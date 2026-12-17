@@ -49,6 +49,15 @@ export async function warmLive(): Promise<void> {
   await invoke('stream_stt_start', { modelId: LIVE_MODEL_ID });
 }
 
+/**
+ * Start loading the model at the voice shortcut press, so it loads while the popup shows and
+ * the microphone opens instead of after. Never starts a dictation by itself; a no-op when the
+ * model is already loaded (or not downloaded: the start reports that).
+ */
+export function warmLiveAtPress(): void {
+  void invoke('stream_stt_warm', { modelId: LIVE_MODEL_ID }).catch(() => { /* the start reports it */ });
+}
+
 /** Free the model when live dictation is switched off. It holds a few hundred megabytes. */
 export async function releaseLive(): Promise<void> {
   await invoke('stream_stt_release');

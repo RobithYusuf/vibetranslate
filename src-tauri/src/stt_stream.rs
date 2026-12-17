@@ -81,15 +81,19 @@ const MIN_EMIT_INTERVAL_MS: u128 = 200;
 
 /// Drop the model after this long without a dictation.
 ///
-/// It costs ~510MB of real footprint while loaded, and before this it stayed loaded for the
-/// rest of the session after a single dictation, even overnight. Evicting is close to free
-/// because reloading is not on any critical path: LiveSession starts recording immediately
-/// and queues audio while the model loads (~1.4s measured), so the user's first words are
-/// captured either way.
+/// It costs ~510MB of real footprint while loaded. Reloading is NOT free, though: measured on
+/// this kind of machine it takes 2.3-3.2s, and while it loads the audio is queued but the live
+/// text shows nothing, so the transcript visibly starts seconds behind the voice. At 3 minutes
+/// that happened on most dictations of a normal day (gaps of 5-20 minutes between them). And
+/// evicting barely gives memory back (below). So the model now stays for half an hour.
 ///
 /// What eviction does NOT do — measured, see the note where it fires — is return the pages to
 /// the operating system. It caps growth rather than shrinking the process.
-const IDLE_EVICT_AFTER: std::time::Duration = std::time::Duration::from_secs(180);
+const IDLE_EVICT_AFTER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Serialises model loads: a warm-up fired at the shortcut press and the start that follows it
+/// a moment later must share one load, not run two multi-second loads side by side.
+static LOAD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The watchdog is spawned once, lazily, the first time a model is actually loaded.
 static EVICTOR_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -132,10 +136,8 @@ fn model_dir(app: &tauri::AppHandle, id: &str) -> Result<std::path::PathBuf, Str
         .join(id))
 }
 
-#[tauri::command]
-pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
-    dlog!("[LiveSTT] start requested: {model_id}");
-    let dir = model_dir(&app, &model_id)?;
+fn recognizer_config(app: &tauri::AppHandle, model_id: &str) -> Result<OnlineRecognizerConfig, String> {
+    let dir = model_dir(app, model_id)?;
     let f = |n: &str| dir.join(n).to_string_lossy().to_string();
 
     let encoder = f("encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx");
@@ -164,6 +166,61 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
         enable_endpoint: false,
         ..Default::default()
     };
+    Ok(cfg)
+}
+
+/// Load the recognizer unless a session already holds one. Runs on a blocking thread, under
+/// LOAD_LOCK (never under SESSION, see stream_stt_start), and installs the session before the
+/// lock is released, so a caller waiting on it always finds the model. false: already there.
+async fn load_if_absent(cfg: OnlineRecognizerConfig, accepting: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _load = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if SESSION.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            return Ok(false);
+        }
+        let t0 = std::time::Instant::now();
+        let r = OnlineRecognizer::create(&cfg).ok_or("gagal memuat model live")?;
+        dlog!("[LiveSTT] model loaded in {}ms", t0.elapsed().as_millis());
+        crate::diag::log("live", &format!("model loaded in {}ms", t0.elapsed().as_millis()));
+        install_session(r, accepting);
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn install_session(recognizer: OnlineRecognizer, accepting: bool) {
+    let stream = recognizer.create_stream();
+    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(Session {
+        recognizer,
+        stream,
+        last_emitted: String::new(),
+        last_emit_at: std::time::Instant::now() - std::time::Duration::from_secs(1),
+        last_used: std::time::Instant::now(),
+        accepting,
+        seg: 0,
+    });
+    start_idle_evictor();
+}
+
+/// Start loading the model the moment the voice shortcut is pressed, while the popup shows
+/// and the microphone opens (~0.5-1s), instead of after. Accepts no audio by itself; the
+/// stream_stt_start that follows picks the loaded model up.
+#[tauri::command]
+pub async fn stream_stt_warm(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
+    if let Some(s) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        s.last_used = std::time::Instant::now();
+        return Ok(());
+    }
+    let cfg = recognizer_config(&app, &model_id)?;
+    load_if_absent(cfg, false).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
+    dlog!("[LiveSTT] start requested: {model_id}");
+    let cfg = recognizer_config(&app, &model_id)?;
 
     {
         let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
@@ -178,14 +235,11 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
     // Load OUTSIDE the lock. Holding it across the multi-second 340MB load parked every
     // other command on the mutex — pressing Esc during a cold start left stream_stt_cancel
     // blocked for the whole load, so the cancel visibly did nothing.
-    let t0 = std::time::Instant::now();
-    let recognizer = tauri::async_runtime::spawn_blocking(move || OnlineRecognizer::create(&cfg))
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or("gagal memuat model live")?;
-    dlog!("[LiveSTT] model loaded in {}ms", t0.elapsed().as_millis());
-    crate::diag::log("live", &format!("model loaded in {}ms", t0.elapsed().as_millis()));
+    if load_if_absent(cfg, true).await? {
+        return Ok(());
+    }
 
+    // Someone else's load (the press-time warm-up, or a racing start) put the model in place.
     let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(s) = guard.as_mut() {
         // Two starts raced; the earlier winner is already warm, so drop ours. Renew only an idle
@@ -195,20 +249,10 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
             s.renew();
             s.accepting = true;
         }
+        s.last_used = std::time::Instant::now();
         return Ok(());
     }
-    let stream = recognizer.create_stream();
-    *guard = Some(Session {
-        recognizer,
-        stream,
-        last_emitted: String::new(),
-        last_emit_at: std::time::Instant::now() - std::time::Duration::from_secs(1),
-        last_used: std::time::Instant::now(),
-        accepting: true,
-        seg: 0,
-    });
-    start_idle_evictor();
-    Ok(())
+    Err("model live tidak termuat".into())
 }
 
 /// Feed one chunk of PCM. `samples_b64` is base64 of little-endian i16 mono at `sample_rate`.

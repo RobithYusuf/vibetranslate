@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Copy, Check, ArrowRight, RefreshCw, ChevronDown } from 'lucide-react';
+import { Copy, Check, ArrowRight, Loader2, ChevronDown } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { LANGUAGES, LANGUAGE_MAP } from '@/utils/constants';
 import { translateText } from '@/services/openai';
@@ -9,6 +9,7 @@ import { useAppStore } from '@/stores/appStore';
 import { loadSettings } from '@/services/storage';
 import { loadAllApiKeys } from '@/services/secrets';
 import type { AIProvider } from '@/types';
+import { useI18n } from '@/i18n';
 
 interface TranslationData {
   original: string;
@@ -21,6 +22,7 @@ interface TranslationData {
 const translationCache = new Map<string, string>();
 
 export default function TranslationPopup() {
+  const { t } = useI18n();
   const [translation, setTranslation] = useState<TranslationData | null>(null);
   const [selectedTargetLang, setSelectedTargetLang] = useState<string>('en');
   const [isRetranslating, setIsRetranslating] = useState(false);
@@ -167,127 +169,99 @@ export default function TranslationPopup() {
     : 'Auto';
   const targetLangName = LANGUAGE_MAP[selectedTargetLang] || selectedTargetLang;
 
+  // Result-led: the translation is the first thing you read; the original sits under it.
   return (
-    <div className="h-screen w-screen bg-slate-50 flex flex-col overflow-hidden">
-      {/* Language Header with Dropdown */}
-      <div className="px-4 py-3 bg-gradient-to-r from-blue-600 to-blue-700 flex items-center justify-center gap-3">
-        {/* Source Language (static) */}
-        <span className="px-2.5 py-1 bg-white/20 rounded-md text-white text-sm font-medium">
-          {sourceLangName}
-        </span>
-        
-        <ArrowRight size={16} className="text-white/80" />
-        
-        {/* Target Language (dropdown) */}
+    <div className="h-screen w-screen bg-group text-ink flex flex-col overflow-hidden">
+      {/* Language bar: source (static) → target (menu) */}
+      <div className="h-[46px] shrink-0 px-4 bg-window border-b border-line flex items-center justify-center gap-2.5">
+        <span className="text-[13px] text-ink-2">{sourceLangName}</span>
+        <ArrowRight size={14} className="text-ink-3" />
         <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setShowLangDropdown(!showLangDropdown)}
             disabled={isRetranslating || isLoading}
-            className="flex items-center gap-1.5 px-2.5 py-1 bg-white/30 hover:bg-white/40 rounded-md text-white text-sm font-medium transition-colors disabled:opacity-50"
+            aria-haspopup="listbox"
+            aria-expanded={showLangDropdown}
+            className={`flex items-center gap-1.5 h-7 pl-2.5 pr-2 rounded-control bg-field border text-[13px] font-semibold text-ink shadow-control transition-colors disabled:opacity-60 ${
+              showLangDropdown || isRetranslating ? 'border-accent ring-[3px] ring-accent/20' : 'border-line-strong hover:border-ink-3/60'
+            }`}
           >
-            {isRetranslating ? (
-              <RefreshCw size={12} className="animate-spin" />
-            ) : null}
+            {isRetranslating && <Loader2 size={13} className="animate-spin text-accent" />}
             {targetLangName}
-            <ChevronDown size={14} className={`transition-transform ${showLangDropdown ? 'rotate-180' : ''}`} />
+            <ChevronDown size={14} className="text-ink-2" />
           </button>
-          
-          {/* Dropdown Menu */}
+
           {showLangDropdown && (
-            <div className="absolute top-full left-0 mt-1 w-40 bg-white rounded-lg shadow-lg border border-slate-200 py-1 z-50 max-h-60 overflow-auto">
-              {targetLanguages.map((lang) => (
-                <button
-                  key={lang.code}
-                  onClick={() => handleTargetLangChange(lang.code)}
-                  className={`w-full px-3 py-2 text-left text-sm hover:bg-blue-50 transition-colors ${
-                    lang.code === selectedTargetLang
-                      ? 'bg-blue-100 text-blue-700 font-medium'
-                      : 'text-slate-700'
-                  }`}
-                >
-                  {lang.name}
-                </button>
-              ))}
+            <div role="listbox" className="vt-pop-down absolute top-full left-0 right-0 mx-auto mt-1.5 w-44 bg-field rounded-[8px] shadow-pop p-1 z-50 max-h-64 overflow-auto">
+              {targetLanguages.map((lang) => {
+                const on = lang.code === selectedTargetLang;
+                return (
+                  <button
+                    key={lang.code}
+                    role="option"
+                    aria-selected={on}
+                    onClick={() => handleTargetLangChange(lang.code)}
+                    className={`w-full flex items-center justify-between px-2.5 py-1 rounded-[5px] text-left text-[13px] transition-colors ${
+                      on ? 'bg-accent text-accent-on' : 'text-ink hover:bg-accent hover:text-accent-on'
+                    }`}
+                  >
+                    {lang.name}
+                    {on && <Check size={13} />}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
       {/* Content */}
-      <div className="flex-1 p-4 space-y-4 overflow-auto">
+      <div className="flex-1 min-h-0 overflow-auto px-5 py-5">
         {isLoading ? (
-          <div className="flex items-center justify-center h-full">
-            <div className="flex items-center gap-2 text-slate-500 text-sm">
-              <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-              <span>Translating...</span>
-            </div>
+          <div className="flex items-center justify-center h-full gap-2 text-ink-2 text-[13px]">
+            <Loader2 size={15} className="animate-spin text-accent" />
+            <span>{t('loadingTranslating')}…</span>
           </div>
         ) : translation ? (
           <>
-            {/* Original */}
-            <div>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                  Original
-                </span>
-                <span className="text-xs text-slate-400">({sourceLangName})</span>
-              </div>
-              <div className="p-3.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 max-h-44 overflow-auto leading-relaxed shadow-sm">
-                {translation.original}
-              </div>
-            </div>
-
-            {/* Translated */}
-            <div>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-xs font-semibold text-blue-600 uppercase tracking-wider">
-                  Translated
-                </span>
-                <span className="text-xs text-blue-400">({targetLangName})</span>
-                {isRetranslating && (
-                  <RefreshCw size={12} className="text-blue-400 animate-spin" />
-                )}
-              </div>
-              <div className={`p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-sm text-slate-800 max-h-44 overflow-auto leading-relaxed font-medium shadow-sm ${isRetranslating ? 'opacity-50' : ''}`}>
-                {translation.translated}
-              </div>
+            <p
+              key={translation.translated}
+              aria-live="polite"
+              className={`vt-swap text-[18px] leading-[1.45] font-medium text-ink select-text transition-opacity ${isRetranslating ? 'opacity-45' : ''}`}
+            >
+              {translation.translated}
+            </p>
+            <div className="vt-fade mt-4 pt-3.5 border-t border-line flex gap-3" style={{ animationDelay: '60ms' }}>
+              <span className="shrink-0 text-[12px] font-semibold text-ink-2 pt-[1px]">{t('popupOriginal')}</span>
+              <p className="text-[13px] leading-[1.5] text-ink-2 select-text">{translation.original}</p>
             </div>
           </>
         ) : (
-          <div className="flex items-center justify-center h-full text-slate-400 text-sm">
-            No translation data
+          <div className="flex items-center justify-center h-full text-ink-3 text-[13px]">
+            {t('popupNoData')}
           </div>
         )}
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 bg-white border-t border-slate-200 flex gap-2">
+      <div className="shrink-0 px-4 py-3 bg-window border-t border-line flex items-center gap-2">
+        <span className="mr-auto text-[12px] text-ink-2 tabular-nums">
+          {translation && !isLoading
+            ? `${translation.original.length} → ${translation.translated.length} ${t('popupChars')}`
+            : ''}
+        </span>
+        <button
+          onClick={handleClose}
+          className="h-8 px-4 rounded-[7px] bg-field text-ink border border-line-strong shadow-control text-[13px] hover:bg-group-2 transition-colors"
+        >
+          {t('updateClose')}
+        </button>
         <button
           onClick={handleCopy}
           disabled={!translation || isRetranslating}
-          className={`flex-1 py-2.5 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all ${
-            copied 
-              ? 'bg-green-500 text-white' 
-              : 'bg-blue-600 hover:bg-blue-700 text-white disabled:bg-slate-200 disabled:text-slate-400'
-          }`}
+          className="h-8 px-4 rounded-[7px] bg-accent text-accent-on text-[13px] font-medium flex items-center gap-1.5 hover:bg-accent-hover transition-colors disabled:opacity-50"
         >
-          {copied ? (
-            <>
-              <Check size={14} />
-              Copied!
-            </>
-          ) : (
-            <>
-              <Copy size={14} />
-              Copy Result
-            </>
-          )}
-        </button>
-        <button 
-          onClick={handleClose} 
-          className="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-medium transition-colors"
-        >
-          Close
+          {copied ? <><Check size={14} /> {t('copied')}</> : <><Copy size={14} /> {t('popupCopy')}</>}
         </button>
       </div>
     </div>

@@ -3,7 +3,9 @@ import { getDeviceId } from '@/utils/deviceId';
 import { open as openUrl } from '@tauri-apps/plugin-shell';
 import { getVersion } from '@tauri-apps/api/app';
 import { useAppStore } from '../stores/appStore';
+import { Lock, AlertCircle } from 'lucide-react';
 import APP_CONFIG from '../config';
+import { useI18n } from '@/i18n';
 
 interface PaywallProps {
   onActivated: () => void;
@@ -16,6 +18,7 @@ export function Paywall({ onActivated }: PaywallProps) {
   const [appVersion, setAppVersion] = useState('1.0.0');
   
   const { setLicenseKey: saveLicenseKey, setLicenseStatus } = useAppStore();
+  const { t } = useI18n();
 
   useEffect(() => {
     getVersion().then(v => setAppVersion(v)).catch(() => {});
@@ -23,7 +26,7 @@ export function Paywall({ onActivated }: PaywallProps) {
   
   const handleActivate = async () => {
     if (!licenseKey.trim()) {
-      setError('Please enter a license key');
+      setError(t('paywallEnterKey'));
       return;
     }
     
@@ -51,10 +54,10 @@ export function Paywall({ onActivated }: PaywallProps) {
         setLicenseStatus('valid');
         onActivated();
       } else {
-        setError(data.error || 'Invalid license key');
+        setError(data.error || t('paywallInvalid'));
       }
     } catch (err) {
-      setError('Could not connect to server. Please try again.');
+      setError(t('paywallOffline'));
     } finally {
       setLoading(false);
     }
@@ -72,57 +75,50 @@ export function Paywall({ onActivated }: PaywallProps) {
   };
   
   return (
-    <div className="h-screen flex items-center justify-center bg-[#1e1e1e] text-white p-8">
-      <div className="max-w-md w-full text-center">
-        {/* Icon */}
-        <div className="text-6xl mb-6">🔒</div>
-        
-        {/* Title */}
-        <h1 className="text-2xl font-bold mb-2">License Required</h1>
-        <p className="text-white/60 mb-8">
-          The free period has ended. Please enter your license key to continue using VibeTranslate.
-        </p>
-        
-        {/* License Input */}
-        <div className="mb-4">
-          <input
-            type="text"
-            value={licenseKey}
-            onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
-            placeholder="VIBE-XXXX-XXXX-XXXX"
-            className="w-full px-4 py-3 bg-[#2d2d2d] border border-[#454545] rounded-lg text-center text-lg tracking-wider font-mono focus:outline-none focus:border-[#6366f1]"
-            disabled={loading}
-          />
+    <div className="h-full flex items-center justify-center bg-canvas text-ink p-8">
+      <div className="max-w-[400px] w-full text-center">
+        <div className="w-[60px] h-[60px] mx-auto mb-5 rounded-[14px] bg-accent-soft grid place-items-center">
+          <Lock size={26} className="text-accent" strokeWidth={2} />
         </div>
-        
-        {/* Error */}
+
+        <h1 className="text-[22px] font-bold tracking-[-0.01em] mb-2">{t('paywallTitle')}</h1>
+        <p className="text-[13px] leading-[1.5] text-ink-2 mb-6">{t('paywallDesc')}</p>
+
+        <input
+          type="text"
+          value={licenseKey}
+          onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
+          placeholder="VIBE-XXXX-XXXX-XXXX"
+          aria-label={t('paywallKeyLabel')}
+          spellCheck={false}
+          className="w-full h-11 px-4 bg-field border border-line-strong rounded-[8px] text-center text-[17px] tracking-[0.14em] font-mono text-ink placeholder:text-ink-3 focus:outline-none focus:border-accent focus:ring-[3px] focus:ring-accent/20 disabled:opacity-60"
+          disabled={loading}
+        />
+
         {error && (
-          <div className="mb-4 text-red-400 text-sm">
-            {error}
+          <div role="alert" className="mt-3 flex items-center justify-center gap-1.5 text-[12.5px] text-danger">
+            <AlertCircle size={14} className="shrink-0" /> {error}
           </div>
         )}
-        
-        {/* Buttons */}
-        <div className="flex gap-3">
+
+        <div className="flex gap-2.5 mt-4">
           <button
             onClick={handleActivate}
             disabled={loading || !licenseKey.trim()}
-            className="flex-1 py-3 bg-[#6366f1] hover:bg-[#818cf8] rounded-lg font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex-1 h-9 rounded-[7px] bg-accent text-accent-on text-[13px] font-medium hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {loading ? 'Activating...' : 'Activate License'}
+            {loading ? t('paywallActivating') : t('paywallActivate')}
           </button>
-          
           <button
             onClick={handleBuy}
-            className="flex-1 py-3 bg-[#2d2d2d] hover:bg-[#3d3d3d] border border-[#454545] rounded-lg font-semibold transition-colors"
+            className="flex-1 h-9 rounded-[7px] bg-field text-ink border border-line-strong shadow-control text-[13px] font-medium hover:bg-group-2 transition-colors"
           >
-            Buy License
+            {t('paywallBuy')}
           </button>
         </div>
-        
-        {/* Help */}
-        <p className="mt-6 text-sm text-white/40">
-          Need help? Contact {APP_CONFIG.SUPPORT_EMAIL}
+
+        <p className="mt-5 text-[12px] text-ink-2">
+          {t('paywallHelp')} {APP_CONFIG.SUPPORT_EMAIL}
         </p>
       </div>
     </div>

@@ -10,6 +10,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.69',
+    date: '2026-12-17',
+    changes: [
+      'A fresh new look: redesigned Settings with a calmer sidebar grouped into Settings and Help, a new voice popup, translation popup and loading screen, in light and dark',
+      'Smooth, quiet motion throughout. In the notch, the voice popup slides out of the camera and folds back into it, without stutter',
+      'While your voice is being processed, a small blooming mark shows the work, and it turns into a check when done',
+      'Live text appears word by word, and starts right away instead of seconds after you begin speaking',
+      'More accurate voice: silence is trimmed before transcription, a wrong language detection is caught and retried, and phantom words such as "hai" or "thanks for watching" at the very start or end are removed',
+      'Shortcuts can be a double tap of one modifier, with left and right told apart (for example, Right Option twice)',
+      'Pressing the voice shortcut goes straight to Listening, without Settings flashing up first, and answers at once even when the app is in the background',
+      'A missing Accessibility or Microphone permission is shown in the sidebar and with a "!" next to the menu-bar icon',
+      '"Notch" position works on external monitors too',
+      'Text size no longer cuts off the bottom of the window. New fonts: Geist (now the default) and Onest',
+      'macOS: the Dock icon shows only while Settings is open. When Settings is closed, VibeTranslate stays in the menu bar, and you can reopen it from the menu-bar icon',
+      'Start at login now stays quietly in the menu bar instead of opening Settings',
+      'Cmd/Ctrl+1 to 6 switches Settings tabs; a narrow window folds the sidebar into icons',
+      'New address: VibeTranslate now lives at vibetranslate.web.id (the old vibetranslate.id address is retiring). Updates and the free translation service move with it; nothing to change on your side',
+    ],
+  },
+  {
     version: '1.0.68',
     date: '2026-10-06',
     changes: [

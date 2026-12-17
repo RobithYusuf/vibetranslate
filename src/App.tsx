@@ -17,6 +17,7 @@ import RecordingOverlay from './components/RecordingOverlay';
 import { TranscriptOverlay } from '@/components/TranscriptOverlay';
 import { Paywall } from './components/Paywall';
 import UpdateModal from './components/UpdateModal';
+import { useApplyTheme } from './components/settings/theme';
 import logo from '@/assets/logo.png';
 
 function App() {
@@ -46,6 +47,8 @@ function App() {
   const updater = useUpdater(isMainWindow);
 
   useSettings();
+  // Light/dark tokens for every window (settings, popup, overlays) from one stored choice.
+  useApplyTheme();
 
   // While a voice recording is active, forward Enter/Esc to the overlay from THIS window too.
   // The overlay is focused on show, but activation can race and land key status on the settings
@@ -280,10 +283,10 @@ function App() {
   // Show loading while checking status
   if (statusLoading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-[#1e1e1e] text-white">
+      <div className="h-full flex items-center justify-center bg-window text-ink">
         <div className="text-center">
           <img src={logo} alt="VibeTranslate" className="w-12 h-12 mx-auto mb-4 animate-pulse" />
-          <p className="text-white/60">Loading...</p>
+          <p className="text-ink-2">Loading...</p>
         </div>
       </div>
     );

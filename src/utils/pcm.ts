@@ -1,7 +1,8 @@
 // Convert a recorded Blob (WebM/Opus from MediaRecorder) into 16 kHz mono PCM16,
 // base64-encoded — the input format of the local sherpa-onnx engine (transcribe_local).
 // Decoding + resampling happen with WebAudio, so no native codecs are involved.
-export async function blobToPcm16kBase64(blob: Blob): Promise<string> {
+/** Decode any recorded Blob to 16 kHz mono float samples (WebAudio decode + resample). */
+export async function blobToPcm16k(blob: Blob): Promise<Float32Array> {
   const TARGET_RATE = 16000;
   const buf = await blob.arrayBuffer();
   const probe = new AudioContext();
@@ -18,7 +19,11 @@ export async function blobToPcm16kBase64(blob: Blob): Promise<string> {
   src.connect(off.destination);
   src.start();
   const rendered = await off.startRendering();
-  const f32 = rendered.getChannelData(0);
+  return rendered.getChannelData(0);
+}
+
+export async function blobToPcm16kBase64(blob: Blob): Promise<string> {
+  const f32 = await blobToPcm16k(blob);
   const i16 = new Int16Array(f32.length);
   for (let i = 0; i < f32.length; i++) {
     const s = Math.max(-1, Math.min(1, f32[i]));
@@ -31,4 +36,20 @@ export async function blobToPcm16kBase64(blob: Blob): Promise<string> {
     bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
   return btoa(bin);
+}
+
+/** 16-bit PCM mono WAV. Every Whisper endpoint (Groq, OpenAI, the local engine) reads it. */
+export function encodeWav16(samples: Float32Array, sampleRate = 16000): Blob {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
 }

@@ -38,8 +38,12 @@ impl Default for TrayShortcuts {
     }
 }
 
+// Only a keyboard combo is a menu accelerator. A mouse button ("Mouse3", "Hold3+Mouse0") or a
+// double-tapped modifier ("DoubleTap+RightAlt") fails to parse, and one bad accelerator made
+// build_tray_menu fail, so the tray silently kept its old (default) shortcut labels.
 fn acc(s: &str) -> Option<&str> {
-    if s.trim().is_empty() {
+    let native = s.split('+').any(|p| p.starts_with("Mouse") || p.starts_with("Hold") || p == "DoubleTap");
+    if s.trim().is_empty() || native {
         None
     } else {
         Some(s)
@@ -154,5 +158,18 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
         }
     });
 
+    Ok(())
+}
+
+// A "!" beside the menu-bar icon while a permission VibeTranslate needs is missing, so it is
+// noticed with the Settings window closed. Settings sends it whenever the state changes.
+// (Windows tray icons have no title; the tooltip says it there.)
+#[tauri::command]
+pub fn set_tray_attention<R: Runtime>(app: tauri::AppHandle<R>, on: bool) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id("main") {
+        #[cfg(target_os = "macos")]
+        let _ = tray.set_title(if on { Some("!") } else { None });
+        let _ = tray.set_tooltip(Some(if on { "VibeTranslate — permission needed" } else { "VibeTranslate" }));
+    }
     Ok(())
 }

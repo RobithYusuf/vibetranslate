@@ -202,6 +202,8 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         #[cfg(target_os = "macos")]
+        set_dock_icon(&handle, true);
+        #[cfg(target_os = "macos")]
         activate_app();
         if let Some(window) = handle.get_webview_window("settings") {
             let _ = window.unminimize();
@@ -209,6 +211,7 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
             let _ = window.set_focus();
         } else {
             let _ = WebviewWindowBuilder::new(&handle, "settings", WebviewUrl::App("index.html".into()))
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .title("VibeTranslate")
                 .inner_size(850.0, 500.0)
                 .resizable(true)
@@ -229,10 +232,65 @@ pub async fn show_settings_window(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn hide_settings_window(app: AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("settings") {
-        window.hide().map_err(|e| e.to_string())?;
-    }
+    conceal_settings(&app);
     Ok(())
+}
+
+/// Hide Settings, and on macOS take the app out of the Dock with it.
+///
+/// VibeTranslate lives in the menu bar; the Dock icon only makes sense while its window is
+/// open. Hiding the window (close button, Hide Window, Cmd+H) used to leave the icon sitting in
+/// the Dock with nothing behind it. Opening Settings again (tray, Dock-less relaunch) brings
+/// the icon back: see reveal_settings.
+pub fn conceal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window("settings") {
+            let _ = window.hide();
+        }
+        #[cfg(target_os = "macos")]
+        set_dock_icon(&handle, false);
+    });
+}
+
+/// Regular = Dock icon and app menu; Accessory = menu bar only (still activates, still shows
+/// the overlays and popups).
+#[cfg(target_os = "macos")]
+pub fn set_dock_icon<R: tauri::Runtime>(app: &AppHandle<R>, visible: bool) {
+    let policy = if visible { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
+    let _ = app.set_activation_policy(policy);
+}
+
+/// The app menu's "Hide VibeTranslate" (Cmd+H) hides the whole app, not just Settings, and the
+/// Dock icon stayed. Treat it as hiding Settings: conceal it, then unhide the app without
+/// activating it, so the app is never left in AppKit's hidden state (a hidden app's overlays
+/// would not show on the next shortcut).
+#[cfg(target_os = "macos")]
+pub fn watch_app_hide<R: tauri::Runtime>(app: &AppHandle<R>) {
+    use block::ConcreteBlock;
+    use cocoa::base::{id, nil};
+    use cocoa::foundation::NSString;
+    use objc::{class, msg_send, sel, sel_impl};
+    let handle = app.clone();
+    let block = ConcreteBlock::new(move |_note: id| {
+        if let Some(window) = handle.get_webview_window("settings") {
+            let _ = window.hide();
+        }
+        set_dock_icon(&handle, false);
+        unsafe {
+            let ns_app: id = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![ns_app, unhideWithoutActivation];
+        }
+    })
+    .copy();
+    unsafe {
+        let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
+        let name = NSString::alloc(nil).init_str("NSApplicationDidHideNotification");
+        let queue: id = msg_send![class!(NSOperationQueue), mainQueue];
+        let _: id = msg_send![center, addObserverForName: name object: nil queue: queue usingBlock: &*block];
+    }
+    // The observer lives as long as the app.
+    std::mem::forget(block);
 }
 
 #[tauri::command]
@@ -622,8 +680,13 @@ mod notch_native {
         pub notch_h: f64,
     }
 
-    /// Displays with a notch, and the primary display's height (for converting to AppKit's
-    /// bottom-left coordinates). Main thread.
+    /// Width of the notch drawn on a display that has none, about a MacBook's.
+    const VIRTUAL_NOTCH_W: f64 = 180.0;
+    /// How far a drawn notch reaches below the menu bar.
+    const VIRTUAL_NOTCH_EXTRA: f64 = 8.0;
+
+    /// Every display with its notch (a drawn one where there is no camera notch), and the
+    /// primary display's height (for converting to AppKit's bottom-left coordinates). Main thread.
     pub unsafe fn notch_screens() -> (Vec<NotchScreen>, f64) {
         let mut out = Vec::new();
         let screens: id = msg_send![class!(NSScreen), screens];
@@ -645,25 +708,28 @@ mod notch_native {
             if has_insets != YES || has_aux != YES {
                 continue;
             }
-            let insets: NSEdgeInsets = msg_send![s, safeAreaInsets];
-            if insets.top <= 0.0 {
-                continue;
-            }
             let f: NSRect = msg_send![s, frame];
+            let y = pf.size.height - (f.origin.y + f.size.height);
+            let insets: NSEdgeInsets = msg_send![s, safeAreaInsets];
             let left: NSRect = msg_send![s, auxiliaryTopLeftArea];
             let right: NSRect = msg_send![s, auxiliaryTopRightArea];
             let notch_w = f.size.width - left.size.width - right.size.width;
-            if notch_w <= 0.0 || notch_w > f.size.width / 2.0 {
-                continue;
+            if insets.top > 0.0 && notch_w > 0.0 && notch_w <= f.size.width / 2.0 {
+                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w, notch_h: insets.top });
+            } else {
+                // No camera notch (an external monitor): draw one. Centred in the menu bar
+                // and as tall as it, so "Notch" sits at the very top on every display instead
+                // of falling back to the pill under the menu bar. The menu bar of a display
+                // has nothing in its middle; its menus and icons stay clear on both sides.
+                let vf: NSRect = msg_send![s, visibleFrame];
+                let bar = (f.origin.y + f.size.height) - (vf.origin.y + vf.size.height);
+                // A little deeper than the bar: exactly as tall, the content sat pressed against
+                // the top edge of a large external display. A camera notch hangs below the
+                // menu bar the same way.
+                let bar = if bar >= 22.0 && bar <= 44.0 { bar } else { 24.0 };
+                let notch_h = bar + VIRTUAL_NOTCH_EXTRA;
+                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w: VIRTUAL_NOTCH_W, notch_h });
             }
-            out.push(NotchScreen {
-                x: f.origin.x,
-                y: pf.size.height - (f.origin.y + f.size.height),
-                w: f.size.width,
-                h: f.size.height,
-                notch_w,
-                notch_h: insets.top,
-            });
         }
         (out, pf.size.height)
     }
@@ -914,53 +980,177 @@ fn order_back_other_windows(app: &AppHandle, keep: &'static str) {
 // This version queues behind that `show()`, pushes our other windows to the back, and orders
 // the all-Spaces overlay front and key. Only then does it activate, so the app's frontmost
 // window is already on the current desktop and macOS has no reason to switch.
+// Windows of ours that present_overlay_on_active_space took off screen, by label, so
+// hide_recording can put them back.
+#[cfg(target_os = "macos")]
+static HIDDEN_FOR_OVERLAY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+// Put back (behind everything, without activating) the windows the overlay hid. A window the
+// user reopened meanwhile (Dock, tray) is visible again and is left where it is.
+#[cfg(target_os = "macos")]
+fn restore_hidden_for_overlay(app: &AppHandle) {
+    let labels = std::mem::take(&mut *HIDDEN_FOR_OVERLAY.lock().unwrap_or_else(|e| e.into_inner()));
+    if labels.is_empty() {
+        return;
+    }
+    let ptrs: Vec<usize> = labels
+        .iter()
+        .filter_map(|l| app.get_webview_window(l))
+        .filter_map(|w| w.ns_window().ok().map(|p| p as usize))
+        .collect();
+    let _ = app.run_on_main_thread(move || {
+        use cocoa::base::{id, nil, BOOL, YES};
+        use objc::{msg_send, sel, sel_impl};
+        unsafe {
+            for ptr in &ptrs {
+                let ns = *ptr as id;
+                let visible: BOOL = msg_send![ns, isVisible];
+                if visible != YES {
+                    let _: () = msg_send![ns, orderBack: nil];
+                }
+            }
+        }
+    });
+}
+
+// The recording popup's own entrance and exit, done by AppKit on the window itself (the page
+// inside is opaque, so CSS cannot move the window's edges). The notch grows sideways out of
+// the camera housing and shrinks back into it; the pill slides in from its edge and fades.
+#[cfg(target_os = "macos")]
+mod overlay_motion {
+    use cocoa::base::{id, nil, YES};
+    use cocoa::foundation::{NSPoint, NSRect, NSSize};
+    use objc::{class, msg_send, sel, sel_impl};
+
+    pub const IN_SECS: f64 = 0.34;
+    pub const OUT_SECS: f64 = 0.2;
+    /// Arrive: quick to start, long soft landing. Leave: eases away.
+    pub const IN_CURVE: (f32, f32, f32, f32) = (0.16, 1.0, 0.3, 1.0);
+    pub const OUT_CURVE: (f32, f32, f32, f32) = (0.4, 0.0, 1.0, 1.0);
+
+    /// Bumped by every show and hide: a hide that waited for its exit animation gives up if
+    /// a newer show or hide came in meanwhile, so it can never hide the NEXT session.
+    pub static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// How the current popup came in, so it leaves the same way: (in the notch, at the
+    /// bottom of the screen). The notch is animated by the page itself (its shape opens out
+    /// of the camera housing over a transparent window); only the pill moves natively.
+    pub static SHAPE: std::sync::Mutex<(bool, bool)> = std::sync::Mutex::new((false, false));
+
+    /// Where the pill starts its entrance / ends its exit: a little toward its screen edge.
+    pub fn offset(frame: NSRect, from_below: bool) -> NSRect {
+        let dy = if from_below { -12.0 } else { 12.0 }; // AppKit's y grows upwards
+        NSRect::new(NSPoint::new(frame.origin.x, frame.origin.y + dy), NSSize::new(frame.size.width, frame.size.height))
+    }
+
+    /// Main thread. Moves the window (the pill keeps its size, so the page inside never has to
+    /// lay out again mid-move) along a cubic-bezier curve.
+    pub unsafe fn animate(ns: id, to: NSRect, alpha: f64, secs: f64, curve: (f32, f32, f32, f32)) {
+        let _: () = msg_send![class!(NSAnimationContext), beginGrouping];
+        let ctx: id = msg_send![class!(NSAnimationContext), currentContext];
+        let _: () = msg_send![ctx, setDuration: secs];
+        let tf: id = match objc::runtime::Class::get("CAMediaTimingFunction") {
+            Some(cls) => objc::Message::send_message(
+                cls,
+                objc::runtime::Sel::register("functionWithControlPoints::::"),
+                (curve.0, curve.1, curve.2, curve.3),
+            )
+            .unwrap_or(nil),
+            None => nil,
+        };
+        if tf != nil {
+            let _: () = msg_send![ctx, setTimingFunction: tf];
+        }
+        let anim: id = msg_send![ns, animator];
+        let _: () = msg_send![anim, setFrame: to display: YES];
+        let _: () = msg_send![anim, setAlphaValue: alpha];
+        let _: () = msg_send![class!(NSAnimationContext), endGrouping];
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str) {
     // Collect the raw NSWindow pointers here: tauri getters called from inside the main-thread
     // closure would block waiting on the main thread itself.
     let mut overlay: Option<usize> = None;
-    let mut others: Vec<usize> = Vec::new();
+    let mut others: Vec<(String, usize)> = Vec::new();
     for (label, w) in app.webview_windows() {
         if let Ok(ptr) = w.ns_window() {
             if label == keep {
                 overlay = Some(ptr as usize);
-            } else {
-                others.push(ptr as usize);
+            } else if label != "transcript" {
+                // The live transcript panel belongs to the overlay; it is shown after this.
+                others.push((label, ptr as usize));
             }
         }
     }
     let level = overlay_level_for(keep);
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let shape = *overlay_motion::SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<String>>();
     let _ = app.run_on_main_thread(move || {
-        use cocoa::base::{id, nil, BOOL, YES};
+        use cocoa::base::{id, nil, BOOL, NO, YES};
         use objc::{class, msg_send, sel, sel_impl};
+        let mut hidden: Vec<String> = Vec::new();
         unsafe {
-            for ptr in &others {
+            let ns_app: id = msg_send![class!(NSApplication), sharedApplication];
+            // From another app, activation brings every visible window of ours to the front,
+            // and pushing them back afterwards was too late: Settings flashed up for a moment
+            // before "Listening" on every voice shortcut. Take them off screen BEFORE activating
+            // (hide_recording puts them back). If the user is already in our app, leave them.
+            let we_are_active: BOOL = msg_send![ns_app, isActive];
+            for (label, ptr) in &others {
                 let ns = *ptr as id;
                 let visible: BOOL = msg_send![ns, isVisible];
                 if visible == YES {
-                    let _: () = msg_send![ns, orderBack: nil];
+                    if we_are_active == YES {
+                        let _: () = msg_send![ns, orderBack: nil];
+                    } else {
+                        let _: () = msg_send![ns, orderOut: nil];
+                        hidden.push(label.clone());
+                    }
                 }
             }
+            let mut resting: Option<cocoa::foundation::NSRect> = None;
             if let Some(ptr) = overlay {
                 let ns = ptr as id;
                 let _: () = msg_send![ns, setLevel: level];
                 let behavior: u64 = (1 << 0) | (1 << 4) | (1 << 8); // allSpaces|stationary|fsAux
                 let _: () = msg_send![ns, setCollectionBehavior: behavior];
+                // The pill is ordered in transparent and a little off, and glides in after
+                // activation below. The notch comes in at once: its page opens the shape.
+                if shape.0 {
+                    let _: () = msg_send![ns, setAlphaValue: 1.0f64];
+                } else {
+                    let frame: cocoa::foundation::NSRect = msg_send![ns, frame];
+                    let start = overlay_motion::offset(frame, shape.1);
+                    let _: () = msg_send![ns, setAlphaValue: 0.0f64];
+                    let _: () = msg_send![ns, setFrame: start display: NO];
+                    resting = Some(frame);
+                }
                 let _: () = msg_send![ns, orderFrontRegardless];
                 let _: () = msg_send![ns, makeKeyWindow];
             }
-            let ns_app: id = msg_send![class!(NSApplication), sharedApplication];
             let _: () = msg_send![ns_app, activateIgnoringOtherApps: YES];
             // Activation may hand key status back to the app's previous main window.
             if let Some(ptr) = overlay {
                 let _: () = msg_send![ptr as id, makeKeyAndOrderFront: nil];
+                if let Some(to) = resting {
+                    overlay_motion::animate(ptr as id, to, 1.0, overlay_motion::IN_SECS, overlay_motion::IN_CURVE);
+                }
             }
         }
-        let _ = tx.send(());
+        let _ = tx.send(hidden);
     });
     // Bounded: a wedged main thread must not hang the voice start forever.
-    let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+    if let Ok(hidden) = rx.recv_timeout(std::time::Duration::from_millis(500)) {
+        if !hidden.is_empty() {
+            let mut slot = HIDDEN_FOR_OVERLAY.lock().unwrap_or_else(|e| e.into_inner());
+            for l in hidden {
+                if !slot.contains(&l) {
+                    slot.push(l);
+                }
+            }
+        }
+    }
 }
 
 // Build the recording overlay once (hidden). Pre-created at startup so it is
@@ -971,6 +1161,9 @@ pub fn ensure_recording_window(app: &AppHandle) {
     }
     #[allow(unused_mut)]
     let mut builder = WebviewWindowBuilder::new(app, "recording", WebviewUrl::App("index.html#/recording".into()))
+        // Hidden between dictations, and WebKit suspends a hidden web view by default: the next
+        // 'voice-start' then waited for it to wake. See the settings window in tauri.conf.json.
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .title("")
         .inner_size(286.0, 46.0)
         .resizable(false)
@@ -992,6 +1185,21 @@ pub fn ensure_recording_window(app: &AppHandle) {
         position_recording_window(&window, "top"); // startup default; repositioned on show
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
+        // Let the page be see-through where it draws nothing: in the notch the window is
+        // clear and the page opens its black shape out of the camera housing (the pill paints
+        // its whole window, so it looks the same as before).
+        #[cfg(target_os = "macos")]
+        let _ = window.with_webview(|wv| unsafe {
+            use cocoa::base::{id, nil, NO};
+            use cocoa::foundation::NSString;
+            use objc::{class, msg_send, sel, sel_impl};
+            let wk = wv.inner() as id;
+            if wk != nil {
+                let no: id = msg_send![class!(NSNumber), numberWithBool: NO];
+                let key = NSString::alloc(nil).init_str("drawsBackground");
+                let _: () = msg_send![wk, setValue: no forKey: key];
+            }
+        });
     }
 }
 
@@ -1163,6 +1371,20 @@ pub async fn show_recording(app: AppHandle, position: Option<String>) -> Result<
     if let Some(window) = app.get_webview_window("recording") {
         apply_recording_layout(&app, &window, position.as_deref().unwrap_or("top"));
         let _ = window.set_always_on_top(true);
+        #[cfg(target_os = "macos")]
+        {
+            overlay_motion::GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let layout = RECORDING_LAYOUT.lock().map(|g| *g).unwrap_or(PILL_LAYOUT);
+            let shape = (layout.notch, position.as_deref() == Some("bottom"));
+            *overlay_motion::SHAPE.lock().unwrap_or_else(|e| e.into_inner()) = shape;
+        }
+        // macOS orders the window in itself (collapsed, then opening out): show() here would
+        // put it on screen at full size for a frame first.
+        #[cfg(target_os = "macos")]
+        if window.ns_window().is_err() {
+            window.show().map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(target_os = "macos"))]
         window.show().map_err(|e| e.to_string())?;
         // Bring the app to the foreground FIRST so WebKit un-mutes the mic (getUserMedia is
         // silent for a background app), then focus the overlay so ✓/✗ + Esc work.
@@ -1194,8 +1416,42 @@ pub async fn show_recording(app: AppHandle, position: Option<String>) -> Result<
 #[tauri::command]
 pub async fn hide_recording(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("recording") {
+        // Leave the way it came (see overlay_motion), then hide. A show that arrives during the
+        // exit wins: this hide then does nothing.
+        #[cfg(target_os = "macos")]
+        {
+            use std::sync::atomic::Ordering;
+            let gen = overlay_motion::GEN.fetch_add(1, Ordering::SeqCst) + 1;
+            let shape = *overlay_motion::SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Ok(ptr) = window.ns_window() {
+                let ns = ptr as usize;
+                let animating = on_main(&app, move || unsafe {
+                    use cocoa::base::{id, BOOL, YES};
+                    use objc::{msg_send, sel, sel_impl};
+                    let ns = ns as id;
+                    let visible: BOOL = msg_send![ns, isVisible];
+                    // The notch's page has already folded its shape away before asking to hide.
+                    if visible != YES || shape.0 {
+                        return false;
+                    }
+                    let frame: cocoa::foundation::NSRect = msg_send![ns, frame];
+                    let to = overlay_motion::offset(frame, shape.1);
+                    overlay_motion::animate(ns, to, 0.0, overlay_motion::OUT_SECS, overlay_motion::OUT_CURVE);
+                    true
+                })
+                .unwrap_or(false);
+                if animating {
+                    std::thread::sleep(std::time::Duration::from_millis((overlay_motion::OUT_SECS * 1000.0) as u64 + 20));
+                    if overlay_motion::GEN.load(Ordering::SeqCst) != gen {
+                        return Ok(());
+                    }
+                }
+            }
+        }
         window.hide().map_err(|e| e.to_string())?;
     }
+    #[cfg(target_os = "macos")]
+    restore_hidden_for_overlay(&app);
     Ok(())
 }
 

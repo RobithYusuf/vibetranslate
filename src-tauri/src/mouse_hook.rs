@@ -17,6 +17,11 @@
 //   bit 8      = Cmd/Ctrl primary   bit 9 = Shift   bit 10 = Alt   bit 11 = Control (mac secondary)
 //   bit 12     = Super (Windows key)
 //   bits 16-23 = HOLD extra button (0 = none; the mouse button held as a modifier for kind #2)
+//   bit 24     = MODIFIER TAP: a lone modifier pressed twice ("DoubleTap+RightAlt"), bits 0-7 then
+//                name WHICH physical modifier (1 LeftMeta, 2 RightMeta, 3 LeftShift, 4 RightShift,
+//                5 LeftAlt, 6 RightAlt, 7 LeftControl, 8 RightControl). Left and right are told
+//                apart, so a rarely used right-hand key can be a trigger without stealing the
+//                left one. Keyboard events are only watched, never swallowed.
 //
 //   - macOS:  a raw CGEventTap (the core-graphics safe wrapper can't delete an event, only listen).
 //             Needs Accessibility permission — the SAME one the app uses to simulate copy/paste.
@@ -89,6 +94,8 @@ pub fn set_mouse_bindings(keys: Vec<u32>) {
         HOLD_MASK.store(hold_mask, Ordering::Relaxed);
         // A binding change can't leave a stale hold latched.
         CURRENT_HOLD.store(0, Ordering::Relaxed);
+        let any_tap = BOUND.lock().map(|b| b.iter().any(|k| k & MOD_TAP != 0)).unwrap_or(false);
+        MOD_TAP_BOUND.store(any_tap, Ordering::Relaxed);
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -178,11 +185,119 @@ fn handle_mouse(dom: i64, kb_mods: u32, is_down: bool) -> bool {
     }
 
 }
+// ===================== double-tapped modifier (macOS + Windows) =====================
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) const MOD_TAP: u32 = 1 << 24;
+// Any modifier-tap binding at all; when none, keyboard events return at once.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+static MOD_TAP_BOUND: AtomicBool = AtomicBool::new(false);
+
+// A tap is a lone modifier pressed and released quickly with nothing else in between; the second
+// press of the same key soon after the first tap fires. Firing on the second PRESS (not release)
+// makes it feel instant and lets hold-to-talk work as "tap, then tap and hold".
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const TAP_MAX_HOLD_MS: u128 = 350; // longer than this is a held modifier, not a tap
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const TAP_MAX_GAP_MS: u128 = 400; // first release -> second press
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+struct TapState {
+    down: u8,               // modifier id currently held alone (0 none)
+    down_at: Option<std::time::Instant>,
+    clean: bool,            // nothing else pressed since `down`
+    last_tap: u8,           // id of the last clean tap (0 none)
+    last_tap_at: Option<std::time::Instant>,
+    fired: u32,             // key fired by the second press, released on its key-up
+    fired_id: u8,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+static TAP_STATE: Mutex<TapState> = Mutex::new(TapState {
+    down: 0,
+    down_at: None,
+    clean: false,
+    last_tap: 0,
+    last_tap_at: None,
+    fired: NO_KEY,
+    fired_id: 0,
+});
+
+/// A modifier went down or up. `others` = another modifier is held at the same time (then it is a
+/// chord like Cmd+Shift, never a tap).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn handle_modifier(id: u8, is_down: bool, others: bool) {
+    use tauri::Emitter;
+    if !MOD_TAP_BOUND.load(Ordering::Relaxed) || id == 0 {
+        return;
+    }
+    let Ok(mut st) = TAP_STATE.lock() else { return };
+    let now = std::time::Instant::now();
+    if is_down {
+        if others {
+            st.clean = false;
+            st.last_tap = 0;
+            return;
+        }
+        let quick = st.last_tap == id
+            && st.last_tap_at.is_some_and(|t| now.duration_since(t).as_millis() <= TAP_MAX_GAP_MS);
+        st.last_tap = 0;
+        st.down = id;
+        st.down_at = Some(now);
+        if quick {
+            st.clean = false; // this press is the trigger, its release is not a new first tap
+            let key = MOD_TAP | id as u32;
+            if is_bound(key) {
+                if let Some(app) = APP.get() {
+                    let _ = app.emit("global-mouse-button", key);
+                }
+                st.fired = key;
+                st.fired_id = id;
+            }
+        } else {
+            st.clean = true;
+        }
+    } else {
+        if st.fired != NO_KEY && st.fired_id == id {
+            let key = std::mem::replace(&mut st.fired, NO_KEY);
+            st.fired_id = 0;
+            if let Some(app) = APP.get() {
+                let _ = app.emit("global-mouse-button-release", key);
+            }
+        }
+        let tap = st.down == id
+            && st.clean
+            && st.down_at.is_some_and(|t| now.duration_since(t).as_millis() <= TAP_MAX_HOLD_MS);
+        if tap {
+            st.last_tap = id;
+            st.last_tap_at = Some(now);
+        } else if st.down == id {
+            st.last_tap = 0;
+        }
+        if st.down == id {
+            st.down = 0;
+        }
+    }
+}
+
+/// Any other key or a mouse click: the modifier being held is part of a shortcut (Option+E,
+/// Cmd+click), so it is no tap, and a pending first tap is forgotten.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn handle_other_input() {
+    if !MOD_TAP_BOUND.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut st) = TAP_STATE.lock() {
+        st.clean = false;
+        st.last_tap = 0;
+    }
+}
+
 // ===================== macOS: CGEventTap =====================
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{handle_mouse, CURRENT_HOLD, STARTED, SWALLOWED, TAP_ACTIVE, APP};
+    use super::{handle_modifier, handle_mouse, handle_other_input, CURRENT_HOLD, STARTED, SWALLOWED, TAP_ACTIVE, APP};
     use std::os::raw::c_void;
     use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -219,6 +334,9 @@ mod imp {
     const RIGHT_UP: u32 = 4;
     const OTHER_DOWN: u32 = 25;
     const OTHER_UP: u32 = 26;
+    const KEY_DOWN: u32 = 10;
+    const FLAGS_CHANGED: u32 = 12;
+    const KEYBOARD_EVENT_KEYCODE: u32 = 9;
     const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
     const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
     const MOUSE_EVENT_BUTTON_NUMBER: u32 = 3;
@@ -263,6 +381,31 @@ mod imp {
             return event;
         }
 
+        if etype == KEY_DOWN {
+            handle_other_input();
+            return event; // keyboard is only watched, never swallowed
+        }
+        if etype == FLAGS_CHANGED {
+            // Which physical key changed (left and right have their own key codes), and the
+            // device-dependent flag bits say whether THAT side is now down.
+            let code = CGEventGetIntegerValueField(event, KEYBOARD_EVENT_KEYCODE);
+            let (id, bit): (u8, u64) = match code {
+                55 => (1, 0x08),   // left Command
+                54 => (2, 0x10),   // right Command
+                56 => (3, 0x02),   // left Shift
+                60 => (4, 0x04),   // right Shift
+                58 => (5, 0x20),   // left Option
+                61 => (6, 0x40),   // right Option
+                59 => (7, 0x01),   // left Control
+                62 => (8, 0x2000), // right Control
+                _ => return event, // Fn, Caps Lock: not offered
+            };
+            let flags = CGEventGetFlags(event);
+            let all_sides = 0x08 | 0x10 | 0x02 | 0x04 | 0x20 | 0x40 | 0x01 | 0x2000u64;
+            handle_modifier(id, flags & bit != 0, flags & all_sides & !bit != 0);
+            return event;
+        }
+
         let button_number = || {
             let b = CGEventGetIntegerValueField(event, MOUSE_EVENT_BUTTON_NUMBER);
             if b == 2 {
@@ -281,6 +424,9 @@ mod imp {
             _ => return event,
         };
 
+        if is_down {
+            handle_other_input(); // Cmd+click is not a tap of Cmd
+        }
         let kb = kb_mods(CGEventGetFlags(event));
         if handle_mouse(dom, kb, is_down) {
             std::ptr::null_mut()
@@ -307,7 +453,10 @@ mod imp {
                 | (1u64 << RIGHT_DOWN)
                 | (1u64 << RIGHT_UP)
                 | (1u64 << OTHER_DOWN)
-                | (1u64 << OTHER_UP);
+                | (1u64 << OTHER_UP)
+                // Keyboard, watched only (returned unchanged), for double-tapped modifiers.
+                | (1u64 << KEY_DOWN)
+                | (1u64 << FLAGS_CHANGED);
             let port = CGEventTapCreate(
                 SESSION_EVENT_TAP,
                 HEAD_INSERT_EVENT_TAP,
@@ -354,18 +503,66 @@ mod imp {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{handle_mouse, STARTED, TAP_ACTIVE, APP};
-    use std::sync::atomic::Ordering;
+    use super::{handle_modifier, handle_mouse, handle_other_input, STARTED, TAP_ACTIVE, APP};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, SetWindowsHookExW, HHOOK, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-        WM_XBUTTONDOWN, WM_XBUTTONUP,
+        CallNextHookEx, GetMessageW, SetWindowsHookExW, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+        MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+        WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
     };
+
+    // Side-specific modifiers held right now (bit = modifier id), to drop auto-repeat key-downs
+    // and to tell a lone press from a chord.
+    static KB_DOWN: AtomicU32 = AtomicU32::new(0);
+
+    // Keyboard is only watched (always passed on), for double-tapped modifiers. Injected events
+    // (our own simulated Ctrl+C / Ctrl+V) are ignored.
+    unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 {
+            let k = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+            if k.flags.0 & LLKHF_INJECTED.0 == 0 {
+                let msg = wparam.0 as u32;
+                let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                let id: u8 = match k.vkCode {
+                    0x5B => 1, // left Win
+                    0x5C => 2, // right Win
+                    0xA0 => 3, // left Shift
+                    0xA1 => 4, // right Shift
+                    0xA4 => 5, // left Alt
+                    0xA5 => 6, // right Alt
+                    0xA2 => 7, // left Ctrl
+                    0xA3 => 8, // right Ctrl
+                    _ => 0,
+                };
+                // AltGr (right Alt on many layouts) first sends a fake left Ctrl with scan code
+                // 0x21D; counting it would make every AltGr press a Ctrl+Alt chord.
+                let altgr_ctrl = k.vkCode == 0xA2 && k.scanCode == 0x21D;
+                if id != 0 && !altgr_ctrl {
+                    let bit = 1u32 << id;
+                    let held = KB_DOWN.load(Ordering::Relaxed);
+                    if down {
+                        if held & bit == 0 {
+                            KB_DOWN.fetch_or(bit, Ordering::Relaxed);
+                            handle_modifier(id, true, held & !bit != 0);
+                        }
+                    } else if up {
+                        KB_DOWN.fetch_and(!bit, Ordering::Relaxed);
+                        handle_modifier(id, false, false);
+                    }
+                } else if id == 0 && down {
+                    handle_other_input();
+                }
+            }
+        }
+        CallNextHookEx(HHOOK(std::ptr::null_mut()), code, wparam, lparam)
+    }
 
     fn down(vk: i32) -> bool {
         unsafe { (GetAsyncKeyState(vk) as u16) & 0x8000 != 0 }
@@ -413,6 +610,9 @@ mod imp {
             };
 
             if let Some((dom, is_down)) = mapped {
+                if is_down {
+                    handle_other_input(); // Ctrl+click is not a tap of Ctrl
+                }
                 if handle_mouse(dom, kb_mods(), is_down) {
                     return LRESULT(1); // swallow
                 }
@@ -432,6 +632,10 @@ mod imp {
             match SetWindowsHookExW(WH_MOUSE_LL, Some(hook_proc), HINSTANCE(hmod.0), 0) {
                 Ok(_hook) => {
                     TAP_ACTIVE.store(true, Ordering::SeqCst);
+                    // Same thread, so the one message loop below serves both hooks.
+                    if let Err(e) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), HINSTANCE(hmod.0), 0) {
+                        crate::diag::log("mouse", &format!("keyboard hook failed: {e}"));
+                    }
                     // A low-level hook only fires while the installing thread pumps messages.
                     let mut msg = MSG::default();
                     // GetMessageW returns -1 on error, and BOOL(-1).as_bool() is TRUE — an error
@@ -464,5 +668,93 @@ pub fn start(app: tauri::AppHandle) {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = app;
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod tests {
+    use super::*;
+    use std::thread::sleep;
+    use std::time::Duration;
+
+    const RIGHT_ALT: u8 = 6;
+    const LEFT_ALT: u8 = 5;
+
+    fn fired() -> u32 {
+        TAP_STATE.lock().unwrap().fired
+    }
+    fn reset() {
+        let mut st = TAP_STATE.lock().unwrap();
+        *st = TapState { down: 0, down_at: None, clean: false, last_tap: 0, last_tap_at: None, fired: NO_KEY, fired_id: 0 };
+    }
+
+    #[test]
+    fn double_tap_fires_only_on_a_clean_quick_second_press() {
+        set_mouse_bindings(vec![MOD_TAP | RIGHT_ALT as u32]);
+
+        // tap, tap -> fires on the second press, released on its key-up
+        reset();
+        handle_modifier(RIGHT_ALT, true, false);
+        handle_modifier(RIGHT_ALT, false, false);
+        handle_modifier(RIGHT_ALT, true, false);
+        assert_eq!(fired(), MOD_TAP | RIGHT_ALT as u32, "double tap");
+        handle_modifier(RIGHT_ALT, false, false);
+        assert_eq!(fired(), NO_KEY, "released");
+
+        // Option+E (a key pressed while held) is no tap
+        reset();
+        handle_modifier(RIGHT_ALT, true, false);
+        handle_other_input();
+        handle_modifier(RIGHT_ALT, false, false);
+        handle_modifier(RIGHT_ALT, true, false);
+        assert_eq!(fired(), NO_KEY, "chord with a key");
+
+        // held too long is no tap
+        reset();
+        handle_modifier(RIGHT_ALT, true, false);
+        sleep(Duration::from_millis(TAP_MAX_HOLD_MS as u64 + 50));
+        handle_modifier(RIGHT_ALT, false, false);
+        handle_modifier(RIGHT_ALT, true, false);
+        assert_eq!(fired(), NO_KEY, "long hold");
+
+        // second press too late
+        reset();
+        handle_modifier(RIGHT_ALT, true, false);
+        handle_modifier(RIGHT_ALT, false, false);
+        sleep(Duration::from_millis(TAP_MAX_GAP_MS as u64 + 50));
+        handle_modifier(RIGHT_ALT, true, false);
+        assert_eq!(fired(), NO_KEY, "slow second press");
+
+        // left then right is not a double tap of right
+        reset();
+        handle_modifier(LEFT_ALT, true, false);
+        handle_modifier(LEFT_ALT, false, false);
+        handle_modifier(RIGHT_ALT, true, false);
+        assert_eq!(fired(), NO_KEY, "left then right");
+
+        // with another modifier held (Shift+Option) it is a chord
+        reset();
+        handle_modifier(RIGHT_ALT, true, true);
+        handle_modifier(RIGHT_ALT, false, false);
+        handle_modifier(RIGHT_ALT, true, true);
+        assert_eq!(fired(), NO_KEY, "chord with a modifier");
+
+        // the left key alone is not bound -> nothing fires
+        reset();
+        handle_modifier(LEFT_ALT, true, false);
+        handle_modifier(LEFT_ALT, false, false);
+        handle_modifier(LEFT_ALT, true, false);
+        assert_eq!(fired(), NO_KEY, "unbound left");
+
+        // a triple tap fires once (the third press starts fresh)
+        reset();
+        for _ in 0..2 {
+            handle_modifier(RIGHT_ALT, true, false);
+            handle_modifier(RIGHT_ALT, false, false);
+        }
+        handle_modifier(RIGHT_ALT, true, false);
+        assert_eq!(fired(), NO_KEY, "third press after a fired double tap");
+
+        set_mouse_bindings(vec![]);
     }
 }

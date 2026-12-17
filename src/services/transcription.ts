@@ -21,7 +21,15 @@ interface TranscribeOptions {
   // (e.g. "typo, hapus, commit, deploy"). Fixes similar-sounding short words.
   prompt?: string;
   signal?: AbortSignal;
+  // What the on-device live model heard for the same recording, when there is one. An
+  // independent second opinion: a closing "terima kasih" that Whisper adds but the live model
+  // never heard is Whisper's hallucination, not the user's words.
+  witness?: string;
 }
+
+// What one transcription call returns: the text, and the language Whisper detected (ISO code
+// when known). The language is what lets an auto-detect run be checked at all.
+interface SttResult { text: string; language?: string }
 
 // Whisper auto-detect mis-transcribes short/noisy audio specifically into CJK scripts
 // (Chinese / Japanese kana / Korean hangul) — that's the hallucination we guard against.
@@ -35,6 +43,28 @@ function looksWrongScript(text: string): boolean {
   if (letters.length < 2) return false;
   const cjk = (letters.match(CJK_RE) || []).length;
   return cjk / letters.length > 0.5; // majority CJK/kana/hangul -> mis-detection
+}
+
+// Whisper reports the detected language as a name ("indonesian", "English") or, from some
+// providers, as a code. Normalise to ISO-639-1 for the few that matter here; anything else
+// is returned lowercased, which is enough to tell it is NOT one of the expected ones.
+const LANG_NAMES: Record<string, string> = {
+  english: 'en', indonesian: 'id', malay: 'ms', javanese: 'jw', sundanese: 'su',
+};
+export function normalizeLang(l?: string): string | undefined {
+  if (!l) return undefined;
+  const n = l.trim().toLowerCase();
+  if (!n) return undefined;
+  return LANG_NAMES[n] ?? n;
+}
+
+// Auto-detect is meant for the mix this app's users actually speak: Indonesian and English
+// (Settings says so). Whisper's guess on short or noisy clips wanders off to languages that
+// merely SOUND alike (Malay, Estonian, Tagalog...) and returns confident gibberish in them.
+// Those are the runs worth a second pass with the language forced.
+function looksWrongLanguage(detected: string | undefined, fallback: string): boolean {
+  if (!detected) return false; // provider did not say: nothing to judge by
+  return detected !== 'en' && detected !== fallback;
 }
 
 // Pick the first STT provider the user actually has a key for.
@@ -120,8 +150,10 @@ async function hedgedFetch(
 
 // ~6KB per second of 48kbps Opus. The server answers ~1s per minute of audio, plus its own
 // hedge against a slow model; this waits a little past that before opening a second connection.
+// A silence-trimmed recording is 16 kHz 16-bit WAV, ~32KB per second rather than Opus's ~6KB.
 function clientHedgeDelay(blob: Blob): number {
-  return Math.round(3500 + (blob.size / 6000) * 60); // 18s clip ≈ 4.6s, 60s clip ≈ 7.1s
+  const bytesPerSecond = blob.type.includes('wav') ? 32000 : 6000;
+  return Math.round(3500 + (blob.size / bytesPerSecond) * 60); // 18s clip ≈ 4.6s, 60s clip ≈ 7.1s
 }
 
 /**
@@ -158,6 +190,56 @@ function isHallucinationPhrase(t: string): boolean {
   return HALLUCINATION_PHRASES.has(n) || HALLUCINATION_PHRASES.has(n.replace(/[.!?,]+$/g, '').trim());
 }
 
+// Video-outro lines Whisper learned from YouTube subtitles. Nobody dictates these, so they are
+// removed wherever they END the transcript, even glued to real speech ("...besok. Terima kasih
+// telah menonton."). The whole-text blocklist above only caught them when they were alone.
+const OUTRO_TAIL_RE = /(?:^|[\s,]+|(?<=[.!?]))(?:terima\s*kasih\s+(?:telah|sudah|banyak\s+telah)\s+menonton|jangan\s+lupa\s+(?:like|subscribe)[^.!?]*|thanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+watching|please\s+subscribe[^.!?]*|subtitles\s+by\s+the\s+amara\.org\s+community)[\s.!?]*$/i;
+// A plain closing "terima kasih" / "thank you" is something people DO say, so it is only
+// dropped when a second opinion (the live model's text) shows it was never said.
+const THANKS_TAIL_RE = /(?:^|[\s,]+|(?<=[.!?]))(?:terima\s*kasih(?:\s+banyak)?|makasih|thank\s+you(?:\s+very\s+much)?|thanks)[\s.!?]*$/i;
+const THANKS_SAID_RE = /terima\s*kasih|makasih|thank/i;
+
+// "Hai" / "halo" / "hi" that Whisper writes over the breath or click at either end of a
+// recording (seen in the transcript log: "Hai coba kamu..." and "...gitu hai hai" where the live
+// model, listening to the same audio, heard nothing there). People do open with a greeting, so
+// it is only dropped when the witness shows none at that end. The live model hears an
+// Indonesian "hai" as "high", so that counts as said.
+const GREET = String.raw`(?:hai|hay|hi|high|halo|hallo|helo|hello|hey)`;
+const GREET_HEAD_RE = new RegExp(String.raw`^(?:${GREET}[\s,.!?]+)+`, 'i');
+const GREET_TAIL_RE = new RegExp(String.raw`(?:^|[\s,]+|(?<=[.!?]))(?:${GREET}[\s,.!?]*)+$`, 'i');
+const WITNESS_HEAD_RE = new RegExp(String.raw`^\W*(?:\S+\s+){0,2}?${GREET}\b`, 'i');
+const WITNESS_TAIL_RE = new RegExp(String.raw`\b${GREET}(?:\s+\S+){0,2}\W*$`, 'i');
+
+function stripGhostGreetings(text: string, witness: string): string {
+  let t = text;
+  if (!WITNESS_HEAD_RE.test(witness)) {
+    const cut = t.replace(GREET_HEAD_RE, '');
+    // Keep the sentence capitalised after the cut ("Hai coba..." -> "Coba...").
+    if (cut !== t && cut.trim()) t = cut.charAt(0).toUpperCase() + cut.slice(1);
+  }
+  if (!WITNESS_TAIL_RE.test(witness)) {
+    const cut = t.replace(GREET_TAIL_RE, '');
+    if (cut.trim()) t = cut;
+  }
+  return t;
+}
+
+export function stripHallucinatedTail(text: string, witness?: string): string {
+  let t = text;
+  for (let i = 0; i < 3; i++) {
+    const next = t.replace(OUTRO_TAIL_RE, '');
+    if (next === t) break;
+    t = next;
+  }
+  if (witness !== undefined && witness.trim() && !THANKS_SAID_RE.test(witness)) {
+    t = t.replace(THANKS_TAIL_RE, '');
+  }
+  if (witness !== undefined && witness.trim()) t = stripGhostGreetings(t, witness);
+  t = t.trim();
+  // Keep the sentence's own full stop when the cut left the text ending mid-air on a comma.
+  return t.replace(/[,;:]+$/, '').trim();
+}
+
 // Clean transcript from a verbose_json (segments) or plain ({text}) response.
 function cleanTranscript(data: { text?: string; segments?: WhisperSegment[] }): string {
   let text: string;
@@ -169,7 +251,7 @@ function cleanTranscript(data: { text?: string; segments?: WhisperSegment[] }): 
   // Music-note tokens are what Whisper writes for background music, never speech.
   text = text.replace(/[\u2669-\u266F\u{1F3B5}\u{1F3B6}\u{1F3BC}]/gu, ' ').replace(/\s{2,}/g, ' ').trim();
   if (!text || isHallucinationPhrase(text)) return '';
-  return text;
+  return stripHallucinatedTail(text);
 }
 
 // Server-side transcription via the built-in free server (uses the server's Groq key).
@@ -178,7 +260,7 @@ async function transcribeViaServer(
   language?: string,
   prompt?: string,
   signal?: AbortSignal
-): Promise<string> {
+): Promise<SttResult> {
   const ext = fileExtensionFor(blob.type);
   const form = new FormData();
   form.append('file', blob, `recording.${ext}`);
@@ -226,9 +308,10 @@ async function transcribeViaServer(
 
   const data = await response.json();
   // Server already filters; apply the phrase blocklist as a final client-side net.
-  const text = (data?.text ?? '').trim();
+  const text = stripHallucinatedTail((data?.text ?? '').trim());
   if (!text || isHallucinationPhrase(text)) throw new Error('No speech detected. Please try again.');
-  return text;
+  // `language` is sent by servers from this release on; older ones simply leave it out.
+  return { text, language: normalizeLang(typeof data?.language === 'string' ? data.language : undefined) };
 }
 
 // Direct transcription using the user's own Groq/OpenAI key.
@@ -239,7 +322,7 @@ async function transcribeDirect(
   prompt?: string,
   signal?: AbortSignal,
   prefer?: string
-): Promise<string> {
+): Promise<SttResult> {
   const picked = pickProvider(apiKeys, prefer);
   if (!picked) {
     throw new Error(
@@ -292,7 +375,7 @@ async function transcribeDirect(
   const data = await response.json();
   const text = cleanTranscript(data); // drop hallucinated/silence segments + phrase blocklist
   if (!text) throw new Error('No speech detected — speak a bit louder/closer to the mic.');
-  return text;
+  return { text, language: normalizeLang(typeof data?.language === 'string' ? data.language : undefined) };
 }
 
 /**
@@ -303,7 +386,7 @@ async function transcribeDirect(
  * - Otherwise (incl. Built-in/Free provider with no key) → use the free server endpoint.
  */
 export async function transcribe(options: TranscribeOptions): Promise<string> {
-  const { blob, apiKeys, language, fallbackLanguage, prompt, signal, preferProvider } = options;
+  const { blob, apiKeys, language, fallbackLanguage, prompt, signal, preferProvider, witness } = options;
 
   if (!blob || blob.size === 0) {
     throw new Error('No audio was recorded. Try again and speak after the indicator appears.');
@@ -315,19 +398,30 @@ export async function transcribe(options: TranscribeOptions): Promise<string> {
     : !!(apiKeys.groq || apiKeys.openai);
   const runOnce = (lang?: string) =>
     hasOwnKey ? transcribeDirect(blob, apiKeys, lang, prompt, signal, preferProvider) : transcribeViaServer(blob, lang, prompt, signal);
+  const finish = (r: SttResult) => {
+    const t = stripHallucinatedTail(r.text, witness);
+    if (!t) throw new Error('No speech detected. Please try again.');
+    return t;
+  };
 
-  const text = await runOnce(language);
+  const first = await runOnce(language);
 
-  // Auto-detect safety net: if Whisper guessed a non-Latin script (the JP/CN failure mode),
-  // retry once with the user's forced language. Only when we actually auto-detected.
+  // Auto-detect safety net: Whisper guessed a non-Latin script (the JP/CN failure mode) or a
+  // language the user is not speaking (Malay, Estonian...). Retry once with the language
+  // forced. Only when we actually auto-detected; an explicit "From" is never second-guessed.
   const autoDetected = !language || language === 'auto';
-  if (autoDetected && fallbackLanguage && fallbackLanguage !== 'auto' && looksWrongScript(text)) {
-    console.warn(`[STT] auto-detect returned non-Latin script, retrying as '${fallbackLanguage}'`);
-    try {
-      return await runOnce(fallbackLanguage);
-    } catch {
-      return text; // retry failed (e.g. network) -> keep the original rather than nothing
+  if (autoDetected && fallbackLanguage && fallbackLanguage !== 'auto') {
+    const wrongScript = looksWrongScript(first.text);
+    const wrongLang = looksWrongLanguage(first.language, fallbackLanguage);
+    if (wrongScript || wrongLang) {
+      diag('stt', `auto-detect gave ${wrongScript ? 'non-Latin script' : `'${first.language}'`}, retrying as '${fallbackLanguage}'`);
+      try {
+        return finish(await runOnce(fallbackLanguage));
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        // Retry failed (e.g. network): the first text is still better than nothing.
+      }
     }
   }
-  return text;
+  return finish(first);
 }

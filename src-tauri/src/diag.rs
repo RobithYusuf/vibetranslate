@@ -173,6 +173,56 @@ pub fn folder() -> Option<PathBuf> {
     FILE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
+// ---------- transcript debug log (opt-in, local only) ----------
+//
+// The diagnostics log above must never hold dictated text: users copy and send it. Testing
+// recognition accuracy needs exactly that text, though: what the live model heard while the
+// user spoke, what Whisper returned, what was pasted. So it goes to a SEPARATE file, written
+// only while `transcripts-debug.on` exists in the log folder (created by hand for a test
+// session, deleted afterwards), and never included in a report.
+
+fn transcript_debug_paths() -> Option<(PathBuf, PathBuf)> {
+    let dir = folder()?;
+    Some((dir.join("transcripts-debug.on"), dir.join("transcripts-debug.log")))
+}
+
+#[tauri::command]
+pub fn transcript_debug(stage: String, text: String) {
+    let Some((flag, path)) = transcript_debug_paths() else { return };
+    if !flag.exists() {
+        return;
+    }
+    if std::fs::metadata(&path).map(|m| m.len() > 2 * 1024 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&path, path.with_extension("log.1"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let one_line = text.replace('\n', " / ");
+        let _ = writeln!(f, "{} {:<12} {}", timestamp(), stage.chars().take(12).collect::<String>(), one_line);
+    }
+}
+
+/// Whether the opt-in transcript debug log is on (so the app only spends work on it then).
+#[tauri::command]
+pub fn transcript_debug_enabled() -> bool {
+    transcript_debug_paths().map(|(flag, _)| flag.exists()).unwrap_or(false)
+}
+
+/// Save one recording for offline accuracy testing (same opt-in as `transcript_debug`), into
+/// `debug-audio/` next to the log, so the exact audio can be re-run through other settings.
+#[tauri::command]
+pub fn transcript_debug_audio(name: String, ext: String, data_b64: String) {
+    use base64::Engine as _;
+    if !transcript_debug_enabled() {
+        return;
+    }
+    let Some(dir) = folder().map(|d| d.join("debug-audio")) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let safe = |t: &str| t.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect::<String>();
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data_b64.as_bytes()) else { return };
+    let stamp = timestamp().replace([' ', ':'], "-");
+    let _ = std::fs::write(dir.join(format!("{stamp}-{}.{}", safe(&name), safe(&ext))), bytes);
+}
+
 // ---------- commands ----------
 
 #[tauri::command]

@@ -7,8 +7,36 @@
 // The primary "CommandOrControl" is ⌘ on macOS and Ctrl on Windows — the native hook sets bit 8
 // for whichever that platform's primary is, so the same recorded shortcut matches on both.
 // Examples: "Mouse3" → 3, "Alt+Mouse3" → 3 | (1<<10), "Hold3+Mouse0" → 0 | (3<<16).
+// A lone modifier pressed twice, left and right told apart: "DoubleTap+RightAlt". Same native hook
+// (bit 24 + the modifier id in bits 0-7, see mouse_hook.rs), so it works in every app and needs no
+// keyboard-plugin registration.
+export const SIDE_MODIFIERS = [
+  'LeftMeta', 'RightMeta', 'LeftShift', 'RightShift', 'LeftAlt', 'RightAlt', 'LeftControl', 'RightControl',
+] as const;
+export type SideModifier = (typeof SIDE_MODIFIERS)[number];
+const MOD_TAP = 1 << 24;
+const MOD_TAP_RE = /^DoubleTap\+(Left|Right)(Meta|Shift|Alt|Control)$/;
+
+/** KeyboardEvent.code of a modifier ("AltRight") -> our token ("RightAlt"), else null. */
+export function sideModifierFromCode(code: string): SideModifier | null {
+  const m = /^(Meta|Shift|Alt|Control)(Left|Right)$/.exec(code);
+  return m ? (`${m[2]}${m[1]}` as SideModifier) : null;
+}
+
+/** "2× Right Option" style label, or null when the shortcut is not a modifier double-tap. */
+export function formatModifierTap(shortcut: string, mac: boolean): string | null {
+  const m = MOD_TAP_RE.exec(shortcut);
+  if (!m) return null;
+  const names: Record<string, string> = mac
+    ? { Meta: 'Cmd', Shift: 'Shift', Alt: 'Option', Control: 'Control' }
+    : { Meta: 'Win', Shift: 'Shift', Alt: 'Alt', Control: 'Ctrl' };
+  return `2× ${m[1]} ${names[m[2]]}`;
+}
+
 export function encodeMouseShortcut(shortcut: string): number | null {
   if (!shortcut) return null;
+  const tap = MOD_TAP_RE.exec(shortcut);
+  if (tap) return MOD_TAP | (SIDE_MODIFIERS.indexOf(`${tap[1]}${tap[2]}` as SideModifier) + 1);
   let button: number | null = null;
   let hold = 0;
   let mods = 0;

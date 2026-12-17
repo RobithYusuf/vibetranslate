@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://vibetranslate.id">Website</a> •
-  <a href="https://vibetranslate.id/download">Download</a> •
+  <a href="https://vibetranslate.web.id">Website</a> •
+  <a href="https://vibetranslate.web.id/download">Download</a> •
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -103,7 +103,7 @@ Defaults (all customizable in **Settings → Shortcuts**):
 
 ## 📦 Install
 
-Get it from [vibetranslate.id/download](https://vibetranslate.id/download) or [Releases](../../releases).
+Get it from [vibetranslate.web.id/download](https://vibetranslate.web.id/download) or [Releases](../../releases).
 
 - **macOS** — open the DMG, drag to Applications, then grant **Accessibility** when prompted
   (needed to copy the selection and paste the result). Microphone is only requested for voice.
@@ -211,4 +211,4 @@ key or the offline models.
 
 ---
 
-© VibeTranslate — [vibetranslate.id](https://vibetranslate.id)
+© VibeTranslate — [vibetranslate.web.id](https://vibetranslate.web.id)

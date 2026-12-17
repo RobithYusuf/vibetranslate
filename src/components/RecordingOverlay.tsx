@@ -1,7 +1,8 @@
 import { useEffect, useState, useRef } from 'react';
 import { listen, emit, emitTo } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { Loader2, Check, X } from 'lucide-react';
+import { Loader2, Check, X, AlertCircle } from 'lucide-react';
+import { VoiceBloom } from '@/components/VoiceBloom';
 import { VoiceStatus, VoiceMode } from '@/types';
 import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTODETECT_FALLBACK_LANG } from '@/utils/constants';
 import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput } from '@/services/audioRecorder';
@@ -14,11 +15,41 @@ import { setClipboardText } from '@/services/clipboard';
 import { simulatePasteToApp } from '@/services/keyboard';
 import { cleanupTranscript } from '@/services/openai';
 import { blobToPcm16kBase64 } from '@/utils/pcm';
+import { trimSilence, warmSilenceTrim } from '@/services/silenceTrim';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
-import { applyVoiceCorrections } from '@/utils/voiceCorrections';
+import { applyVoiceCorrections, fixBrandName } from '@/utils/voiceCorrections';
 import { notify } from '@/services/notify';
-import { diag, errorKind } from '@/services/diag';
+import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
 import logoMark from '@/assets/logo-mark.png';
+import { useI18n } from '@/i18n';
+import type { TranslationKey } from '@/i18n';
+
+// The pill's text is set in English by the session logic (and goes to diagnostics as-is);
+// it is translated only for display, by exact string.
+const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
+  'Getting ready…': 'vsStarting',
+  'Listening': 'vsListening',
+  'Transcribing…': 'vsTranscribing',
+  'Translating…': 'vsTranslating',
+  'Tidying…': 'vsCleaning',
+  'Pasting…': 'vsPasting',
+  'Done': 'vsDone',
+  'Error': 'vsError',
+  'No speech detected': 'veNoSpeech',
+  'No audio captured': 'veNoAudio',
+  'Recording too long': 'veTooLong',
+  'Server busy — try again': 'veBusy',
+  'Server unreachable': 'veUnreachable',
+  'Mic permission needed': 'vePermission',
+  'No microphone found': 'veNoMic',
+  'Mic blocked — allow it again': 'veMicBlockedAgain',
+  'Mic hears nothing — check input': 'veMicSilent',
+  'Mic blocked — allow in Settings': 'veMicBlockedSettings',
+  'Mic blocked by device policy': 'veMicPolicy',
+  'Allow the mic, then retry': 'veMicAllow',
+  'Offline model failed — sending online': 'veOfflineFallback',
+  'Copied — press ⌘V to paste': 'veCopiedPaste',
+};
 
 const EMPTY_BARS = new Array(VOICE_BAR_COUNT).fill(0);
 
@@ -30,6 +61,8 @@ interface RecordingLayout {
   wing: number;
 }
 const PILL_LAYOUT: RecordingLayout = { notch: false, notchWidth: 0, notchHeight: 0, wing: 0 };
+// How long the notch takes to fold back in (.vt-notch in styles.css), before the window hides.
+const NOTCH_FOLD_MS = 380;
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
 
@@ -50,6 +83,7 @@ function shortVoiceError(msg: string): string {
   if (/too large|too long/i.test(msg)) return 'Recording too long';
   if (/busy|429|rate/i.test(msg)) return 'Server busy — try again';
   if (/unreachable|fetch|network|load failed/i.test(msg)) return 'Server unreachable';
+  if (/accessibility/i.test(msg)) return 'Copied — press ⌘V to paste';
   if (/permission|denied/i.test(msg)) return 'Mic permission needed';
   if (/no microphone|not found/i.test(msg)) return 'No microphone found';
   // Fallback: first clause only, hard-capped.
@@ -138,7 +172,11 @@ type RunConfig = VoiceStartPayload['config'];
  * hidden, because this window is always on-screen during a recording.
  */
 export default function RecordingOverlay() {
+  const { t } = useI18n();
   const [status, setStatus] = useState<VoiceStatus>('starting');
+  // In the notch the window is clear and this shape opens out of the camera housing: open
+  // while a session runs, folded back into the housing before the window hides.
+  const [notchOpen, setNotchOpen] = useState(false);
   const muteGateRef = useRef<Promise<void> | null>(null);
   // Bumped once per voice session. The mute is global system state, so an un-mute belonging to
   // a session that has already ended must never be allowed to fire during the NEXT one.
@@ -225,7 +263,17 @@ export default function RecordingOverlay() {
     // Track the hide timer so a fresh begin() can cancel it — otherwise a stale timer
     // from this (finishing) session can hide the NEXT session's overlay mid-recording.
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = setTimeout(() => { hideTimerRef.current = null; void invoke('hide_recording').catch(() => {}); }, delay);
+    hideTimerRef.current = setTimeout(() => {
+      hideTimerRef.current = null;
+      // The notch folds back into the camera housing first; the window hides once it is in.
+      // (The pill leaves natively, inside hide_recording.)
+      if (layoutRef.current.notch) {
+        setNotchOpen(false);
+        hideTimerRef.current = setTimeout(() => { hideTimerRef.current = null; void invoke('hide_recording').catch(() => {}); }, NOTCH_FOLD_MS);
+        return;
+      }
+      void invoke('hide_recording').catch(() => {});
+    }, delay);
   };
 
   // Pre-warm the Silero VAD assets into the HTTP cache at startup — the onnxruntime WASM is ~13MB
@@ -261,6 +309,7 @@ export default function RecordingOverlay() {
     onLiveTranscript((p) => {
       if (!liveRef.current?.isActive || p.isFinal) return;
       livePartialsRef.current++;
+      transcriptDebug(`live seg${p.seg}`, p.text);
       if (editorRef.current.onPartial(p.text, p.seg)) publishView();
     }).then((f) => { un = f; });
     return () => { un?.(); };
@@ -302,7 +351,20 @@ export default function RecordingOverlay() {
       // A stop that arrives before the microphone is live (quick push-to-talk tap, Enter during
       // "Starting…") had no recorder to stop: it errored with "No active recording", or hung
       // waiting for a 'stop' event from a recorder that had not started. Run it once capture is up.
-      if (!captureLiveRef.current) { pendingStopRef.current = true; return; }
+      if (!captureLiveRef.current) {
+        // Toggle mode: a second press while the mic is still opening (~0.3-0.7 s, longer cold)
+        // is nearly always "did it register?" — every "No speech detected" in the diagnostics
+        // of 2026-12-17 was such a press, followed by a third press to start again. Running it
+        // stopped a recorder that had not captured a byte. Ignore it: the recording starts as
+        // asked, and the next press finishes it (Esc still cancels).
+        // Hold-to-talk: the key was released already, so keep the stop for when capture is up.
+        if (!config.holdToTalk && !auto) {
+          diag('voice', 'second press before the mic was live: ignored');
+          return;
+        }
+        pendingStopRef.current = true;
+        return;
+      }
       // Every ref below is shared by all sessions, and begin() resets them for the next one. A
       // run that was cancelled while awaiting something that cannot be aborted (local model,
       // live finish, PCM conversion) would otherwise wake up inside the NEXT session, paste its
@@ -319,6 +381,19 @@ export default function RecordingOverlay() {
         if (sessionIdRef.current !== runId) return;
         const tStt = performance.now();
         const lvl = micLevelSummary();
+        // Stopped within a moment of the mic going live (a quick hold-to-talk tap, a double
+        // press): nothing was said, and an error saying "No speech detected" only told the user
+        // they did something wrong. End it quietly, like a cancel.
+        const recMs = recStartedAtRef.current ? Date.now() - recStartedAtRef.current : 0;
+        if (!auto && recMs < 700 && blob.size < 8 * 1024) {
+          diag('voice', `stopped ${recMs}ms after the mic went live: ended quietly`);
+          void restoreAudio();
+          setLiveText('');
+          void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+          if (stale()) return;
+          finishSession('cancel');
+          return;
+        }
         diag('voice', `stop ${auto ? 'auto' : 'manual'} rec=${recStartedAtRef.current ? ((Date.now() - recStartedAtRef.current) / 1000).toFixed(1) : '?'}s audio=${Math.round(blob.size / 1024)}KB voiced=${Math.round(voicedMs)}ms level loud=${lvl.loudMs}ms/${lvl.heardMs}ms peak=${lvl.peak}`);
         // Even when something gets transcribed, a near-silent input usually means garbage text
         // from the start chime or the room: tell the user where to look.
@@ -346,6 +421,15 @@ export default function RecordingOverlay() {
           finishSession('error');
           return;
         }
+
+        // Cut the silence out before Whisper hears it: silent stretches are where it invents
+        // "Terima kasih telah menonton" and wrong-language gibberish. Only ever removes silence,
+        // and falls back to the untouched recording on any doubt (see silenceTrim.ts).
+        const sttBlob = await trimSilence(blob);
+        if (stale()) return;
+        // Opt-in accuracy testing only (transcripts-debug.on): keep the exact audio.
+        void transcriptDebugAudio('original', blob);
+        if (sttBlob !== blob) void transcriptDebugAudio('trimmed', sttBlob);
 
         // Spoken language for Whisper = the translation source ("From"). 'auto' = detect;
         // transcribe() guards a wrong (JP/CN) auto-detect by retrying with the fallback.
@@ -376,6 +460,7 @@ export default function RecordingOverlay() {
           // text, because corrections, cleanup, translation and the paste are all downstream.
           const liveFinal = editorRef.current.finalText(await liveSession.finish());
           diag('live', `partials=${livePartialsRef.current} final chars=${liveFinal.length}`);
+          transcriptDebug('live final', liveFinal);
           rawTranscript = liveFinal;
           sttPath = 'live';
           // Hybrid: the on-device model is instant but has no punctuation and mishears more
@@ -392,16 +477,21 @@ export default function RecordingOverlay() {
             const hc = new AbortController();
             const onAbort = () => hc.abort();
             controller.signal.addEventListener('abort', onAbort, { once: true });
-            const timer = setTimeout(() => hc.abort(), 5000);
+            // 8s, not 5s: a wrong auto-detect (Malay, Estonian...) now costs a second, forced-
+            // language pass, and timing out there threw the corrected text away.
+            const timer = setTimeout(() => hc.abort(), 8000);
             try {
               const better = await transcribe({
-                blob,
+                blob: sttBlob,
                 provider: config.provider,
                 apiKeys: config.apiKeys,
                 preferProvider: config.voiceSttEngine,
                 language: config.sourceLang || 'auto',
                 fallbackLanguage: VOICE_AUTODETECT_FALLBACK_LANG,
                 signal: hc.signal,
+                // The live model heard the same audio: a "terima kasih" it never heard is
+                // Whisper's YouTube-outro hallucination, not the user's words.
+                witness: liveFinal,
               });
               if (better.trim()) { rawTranscript = better; sttPath = liveFinal.trim() ? 'live+whisper' : 'live-empty->whisper'; }
             } catch (e) {
@@ -416,7 +506,7 @@ export default function RecordingOverlay() {
         } else if (['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(config.voiceSttEngine)) {
           try {
             const t0 = performance.now();
-            const samplesB64 = await blobToPcm16kBase64(blob);
+            const samplesB64 = await blobToPcm16kBase64(sttBlob);
             rawTranscript = await invoke<string>('transcribe_local', { modelId: config.voiceSttEngine, samplesB64, sampleRate: 16000, language: config.sourceLang || '' });
             console.log(`[Voice] local engine ok in ${Math.round(performance.now() - t0)}ms`);
           } catch (localErr) {
@@ -426,7 +516,7 @@ export default function RecordingOverlay() {
             // a console warning is invisible to them, and the README now promises this is shown.
             announce('transcribing', 'Offline model failed — sending online');
             rawTranscript = await transcribe({
-              blob,
+              blob: sttBlob,
               provider: config.provider,
               apiKeys: config.apiKeys,
               preferProvider: config.voiceSttEngine,
@@ -437,7 +527,7 @@ export default function RecordingOverlay() {
           }
         } else {
           rawTranscript = await transcribe({
-            blob,
+            blob: sttBlob,
             provider: config.provider,
             apiKeys: config.apiKeys,
             preferProvider: config.voiceSttEngine,
@@ -448,17 +538,20 @@ export default function RecordingOverlay() {
         }
         if (stale()) return;
         diag('stt', `${sttPath} ok ${Math.round(performance.now() - tStt)}ms chars=${rawTranscript.length}`);
+        transcriptDebug(`stt ${sttPath}`, rawTranscript);
         // User correction dictionary: deterministic fixes for habitual mis-hearings, applied to
         // the transcript BEFORE translation/pasting (voice only).
-        const transcript = config.voiceCorrections?.length
+        const transcript = fixBrandName(config.voiceCorrections?.length
           ? applyVoiceCorrections(rawTranscript, config.voiceCorrections)
-          : rawTranscript;
+          : rawTranscript);
 
         let out = transcript;
-        // Original mode + 'AI tidy' toggle: proofread the transcript (mishearings +
-        // punctuation only — same language, same style). Failure keeps the raw transcript;
-        // this step can never make voice worse than having the feature off.
-        if (modeRef.current === 'original' && config.voiceCleanup && transcript.trim()) {
+        // 'AI tidy' toggle: proofread the transcript (mishearings + punctuation only — same
+        // language, same style). Failure keeps the raw transcript; this step can never make
+        // voice worse than having the feature off. Before translating too: a translator handed
+        // "info IC" translates "info IC", while the proofreader restores "invoice" (measured on
+        // Indonesian dictation, 2026-12-17). Costs one extra AI call, only for users who opted in.
+        if (config.voiceCleanup && transcript.trim()) {
           announce('cleaning');
           try {
             out = await cleanupTranscript({
@@ -472,8 +565,11 @@ export default function RecordingOverlay() {
             });
           } catch (e) {
             console.warn('[Voice] AI tidy failed, pasting raw transcript:', e);
+            // A refusal says why (dropped words, ellipsis...): the reason, never the text.
+            diag('voice', `AI tidy not used: ${String(e instanceof Error ? e.message : e).slice(0, 80)}`);
             out = transcript;
           }
+          transcriptDebug('tidy', out);
           if (stale()) return;
         }
         // Over the translate cap (~6 min of speech): NEVER discard the user's dictation — fall
@@ -488,7 +584,7 @@ export default function RecordingOverlay() {
           const isCustom = config.provider === 'custom';
           const chosenModel = isCustom ? config.customModel : config.model;
           const r = await translateText({
-            text: transcript,
+            text: out,
             sourceLang: config.sourceLang,
             targetLang: config.targetLang,
             apiKey: config.apiKeys[config.provider] || '',
@@ -496,6 +592,7 @@ export default function RecordingOverlay() {
             model: chosenModel === 'auto' ? undefined : chosenModel,
             baseURL: isCustom ? config.customBaseURL : undefined,
             signal: controller.signal,
+            fromSpeech: true,
           });
           out = r.translatedText;
         }
@@ -523,6 +620,8 @@ export default function RecordingOverlay() {
         await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current);
 
         diag('voice', `pasted chars=${out.length} mode=${modeRef.current}`);
+        transcriptDebug(`pasted ${modeRef.current}`, out);
+        transcriptDebug('---', '');
         // The text appearing IS the confirmation: hide the pill at once (finishSession 'done'
         // has no linger) and let the chime play on its own instead of waiting for it.
         announce('done');
@@ -548,6 +647,18 @@ export default function RecordingOverlay() {
           if (sessionIdRef.current !== runId) return;
           announce('error', reason);
           finishSession('error');
+        } else if (/accessibility/i.test(msg)) {
+          // The text is already on the clipboard (written just before the paste). Was labelled
+          // "Mic permission needed", which sent the user to the wrong setting and hid the text.
+          diag('voice', 'paste blocked: accessibility missing, text left on the clipboard');
+          cancelRecording();
+          void notify(
+            'Text copied, not pasted',
+            'Your text is on the clipboard: paste it with ⌘V. To paste automatically, allow VibeTranslate in System Settings › Privacy & Security › Accessibility.',
+          );
+          void invoke('open_accessibility_settings').catch(() => {});
+          announce('error', 'Copied — press ⌘V to paste');
+          finishSession('error');
         } else {
           console.error('[Voice] Failed:', msg);
           diag('voice', `failed: ${errorKind(msg)}`);
@@ -565,6 +676,7 @@ export default function RecordingOverlay() {
 
     // Esc / cancel: abort any in-flight transcribe/translate, paste nothing, hide at once.
     const cancel = () => {
+      if (startedRef.current && !finishedRef.current) diag('voice', 'cancelled');
       cancelledRef.current = true;
       abortRef.current?.abort();
       cancelRecording();
@@ -585,6 +697,10 @@ export default function RecordingOverlay() {
       // Cancel any pending hide from a just-finished session so it can't hide THIS overlay.
       if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
       startedRef.current = true;
+      // Next frame, so the folded shape the window was shown with is painted first and the
+      // opening is seen from its start.
+      // Two frames: the first can run before the freshly shown window has composited.
+      requestAnimationFrame(() => requestAnimationFrame(() => setNotchOpen(true)));
       finishedRef.current = false;
       configRef.current = payload.config;
       {
@@ -602,7 +718,7 @@ export default function RecordingOverlay() {
         // Surface a FORCED listening language ("· ID") — speaking English while From=Indonesia
         // makes Whisper indonesianize the speech; seeing the tag beats debugging it after.
         if (cfg.sourceLang && cfg.sourceLang !== 'auto') {
-          setEngineTag((t) => `${t} · ${cfg.sourceLang.toUpperCase()}`);
+          setEngineTag((t) => `${t} ${cfg.sourceLang.toUpperCase()}`);
         }
       }
       modeRef.current = payload.mode;
@@ -635,11 +751,22 @@ export default function RecordingOverlay() {
       if (!['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(payload.config.voiceSttEngine)) {
         prewarmTranscription();
       }
+      warmSilenceTrim(); // load the silence-trim model while the user speaks (every engine)
       // Live dictation. All the startup/queueing subtleties live in LiveSession — see the
       // header comment there before changing the ordering here.
       const wantLive = !!payload.config.voiceLiveMode;
       const tBegin = Date.now();
       diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}`);
+      // Pasting needs Accessibility. Say so NOW, not after the user has dictated for a minute:
+      // the recording still works and the text ends up on the clipboard (see the paste catch).
+      void invoke<{ accessibility: boolean }>('permission_status').then((p) => {
+        if (p.accessibility) return;
+        diag('voice', 'accessibility missing at start: text will be copied, not pasted');
+        void notify(
+          'VibeTranslate cannot paste yet',
+          'Allow VibeTranslate in System Settings › Privacy & Security › Accessibility. Until then your text is copied to the clipboard: paste it yourself with ⌘V.',
+        );
+      }).catch(() => { /* a status check never blocks dictation */ });
       // Dev scaffolding: Vite replaces import.meta.env.DEV with a literal, so this whole line
       // is removed from production bundles rather than firing an IPC call users never see the
       // output of.
@@ -793,6 +920,13 @@ export default function RecordingOverlay() {
   // Pill, or grown out of the MacBook notch. Rust says which on every show; read it on mount
   // too, in case this window was created after the last announcement.
   const [layout, setLayout] = useState<RecordingLayout>(PILL_LAYOUT);
+  const layoutRef = useRef<RecordingLayout>(PILL_LAYOUT);
+  useEffect(() => { layoutRef.current = layout; }, [layout]);
+  // The window is see-through where this page draws nothing (the notch opens over it).
+  useEffect(() => {
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+  }, []);
   useEffect(() => {
     let un: (() => void) | undefined;
     void invoke<RecordingLayout>('recording_layout').then(setLayout).catch(() => { /* pill */ });
@@ -815,10 +949,13 @@ export default function RecordingOverlay() {
   // part still being recognised, plus whether edit keys will actually reach us right now.
   const publishView = () => {
     const v = editorRef.current.view();
+    // The live model is English-leaning and spells an Indonesian "hai" as "high". Display only:
+    // what is pasted comes from the whole-recording pass.
+    const shown = (t: string) => configRef.current?.sourceLang === 'id' ? t.replace(/\bhigh\b/gi, (m) => (m === m.toUpperCase() ? 'HAI' : 'hai')) : t;
     setLiveText(v.full);
     void emitTo('transcript', 'transcript-view', {
-      committed: v.committed,
-      live: v.live,
+      committed: shown(v.committed),
+      live: shown(v.live),
       keys: document.hasFocus(),
       finishKey: configRef.current?.finishKey || '',
       holdToTalk: !!configRef.current?.holdToTalk,
@@ -872,39 +1009,50 @@ export default function RecordingOverlay() {
   }, [status, recStartedAt]);
 
   const recording = status === 'recording';
-  const icon = recording ? null
-    : status === 'done' ? <Check size={15} className="text-green-400" />
-    : status === 'error' ? <X size={15} className="text-red-400" />
-    : <Loader2 size={15} className="text-blue-400 animate-spin" />;
-
   const processing = status === 'transcribing' || status === 'translating' || status === 'pasting';
   const busy = recording || processing; // cancel (Esc) is available the whole time
+  const shownMessage = VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
+
+  // The notch is hardware-black in both themes, so it always uses the dark palette.
+  // Working and done share one mark (VoiceBloom), so finishing reads as the same thing
+  // settling, not one icon swapped for another.
+  const working = processing || status === 'cleaning' || status === 'done';
+  const icon = (onBlack: boolean) => recording ? null
+    : status === 'error' ? <AlertCircle size={16} className={onBlack ? 'text-[#F0565B]' : 'text-danger'} />
+    // Opening the mic: a breathing record dot says "about to listen" better than a spinner.
+    : status === 'starting' ? <span className="grid h-4 w-4 place-items-center"><span className="vt-breathe h-2 w-2 rounded-full bg-rec" /></span>
+    : <Loader2 size={16} className={(onBlack ? 'text-[#10B981]' : 'text-accent') + ' animate-spin'} />;
 
   const levelBars = (
-    <div className="flex h-4 shrink-0 items-end gap-[3px]">
+    <div className="flex h-4 shrink-0 items-center gap-[3px]" aria-hidden="true">
       {bars.map((b, i) => (
         <span
           key={i}
-          className="w-[3px] rounded-full bg-red-500"
-          style={{ height: String(Math.max(15, Math.min(100, b * 100))) + '%', transition: 'height 70ms ease-out' }}
+          className="w-[3px] rounded-full bg-rec"
+          // Centred like a waveform, eased so it moves with the voice instead of ticking.
+          style={{ height: String(Math.max(18, Math.min(100, b * 100))) + '%', transition: 'height 110ms cubic-bezier(0.2, 0, 0, 1)' }}
         />
       ))}
     </div>
   );
   const logo = (
-    <img src={logoMark} alt="" aria-hidden="true" draggable={false} className="relative h-5 w-5 shrink-0 select-none object-contain opacity-90" />
+    <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px] bg-[#E3E3E6]">
+      <img src={logoMark} alt="" aria-hidden="true" draggable={false} className="h-[15px] w-[15px] select-none object-contain" />
+    </span>
   );
   // ✓ = finish -> transcribe & paste (click, Enter, or re-press shortcut); ✗ = cancel (Esc).
   // Framed as a group in the pill; bare in the notch, where the black shape is the frame.
-  const actions = (framed: boolean) => busy ? (
-    <div className={'flex shrink-0 items-center gap-1 ' + (framed ? 'rounded-lg border border-white/10 bg-black/20 p-0.5 shadow-inner' : '')}>
+  const actions = (onBlack: boolean) => busy ? (
+    <div className={'flex shrink-0 items-center gap-[3px] ' + (onBlack ? '' : 'rounded-[8px] border border-hud-line bg-hud-ink/[0.04] p-[2px]')}>
       {recording && (
         <button
           type="button"
           onClick={() => processHandlerRef.current()}
-          title="Done — Enter, or press the voice shortcut again (works from any app)"
-          aria-label="Done"
-          className="vt-action-button vt-action-button-done flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-emerald-200 transition-all duration-150 active:scale-90"
+          title={t('voiceDoneTitle')}
+          aria-label={t('vsDone')}
+          className={'flex h-[24px] w-[26px] cursor-pointer items-center justify-center rounded-[6px] transition-all duration-150 active:scale-90 ' + (onBlack
+            ? 'bg-[#123A2E] text-[#6EE7B7] hover:brightness-125'
+            : 'bg-accent-soft text-accent-ink hover:brightness-95')}
         >
           <Check size={14} strokeWidth={2.5} />
         </button>
@@ -912,9 +1060,11 @@ export default function RecordingOverlay() {
       <button
         type="button"
         onClick={() => cancelHandlerRef.current()}
-        title="Cancel (Esc)"
-        aria-label="Cancel (Esc)"
-        className="vt-action-button vt-action-button-cancel flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-rose-200 transition-all duration-150 active:scale-90"
+        title={t('voiceCancelTitle')}
+        aria-label={t('voiceCancelTitle')}
+        className={'flex h-[24px] w-[26px] cursor-pointer items-center justify-center rounded-[6px] transition-all duration-150 active:scale-90 ' + (onBlack
+          ? 'bg-[#3B1D1D] text-[#F0565B] hover:brightness-125'
+          : 'bg-danger-soft text-danger hover:brightness-95')}
       >
         <X size={14} strokeWidth={2.5} />
       </button>
@@ -925,25 +1075,33 @@ export default function RecordingOverlay() {
   // it, pure black so the shape and the housing read as one.
   if (layout.notch) {
     return (
-      <div className="flex h-screen w-screen select-none flex-col overflow-hidden bg-black">
-        <div className="flex shrink-0 items-center" style={{ height: layout.notchHeight }}>
-          <div className="flex h-full min-w-0 items-center gap-2.5 pl-4" style={{ width: layout.wing }}>
+      <div className={'vt-notch flex h-screen w-screen select-none flex-col overflow-hidden' + (notchOpen ? ' is-open' : '') + (notchMessageRow ? ' has-row' : '')}>
+        <div className="flex shrink-0 items-stretch justify-center" style={{ height: layout.notchHeight }}>
+          <div className="vt-notch-slot shrink-0" style={{ width: layout.wing }}>
+          <div className="vt-notch-wing vt-notch-wing-l flex h-full min-w-0 items-center gap-2.5 pl-4">
             {logo}
-            {recording ? levelBars : <span className="shrink-0">{icon}</span>}
+            {recording ? <span className="vt-swap flex items-center">{levelBars}</span>
+              : working ? <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={24} checkClassName="text-white" /></span>
+              : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(true)}</span>}
           </div>
-          <div className="h-full shrink-0" style={{ width: layout.notchWidth }} aria-hidden="true" />
-          <div className="flex h-full min-w-0 items-center justify-end gap-2 pr-2.5" style={{ width: layout.wing }}>
+          </div>
+          <div className="vt-notch-core h-full shrink-0 bg-black" style={{ width: layout.notchWidth }} aria-hidden="true" />
+          <div className="vt-notch-slot shrink-0" style={{ width: layout.wing }}>
+          <div className="vt-notch-wing vt-notch-wing-r flex h-full min-w-0 items-center justify-end gap-2 pr-2.5">
             {recording ? (
-              <span className="shrink-0 text-[11px] tabular-nums text-white/60">{elapsedLabel}</span>
-            ) : status !== 'error' ? (
-              <span className="min-w-0 truncate text-[11px] font-medium text-white/80" title={message}>{message}</span>
-            ) : null}
-            {actions(false)}
+              <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{elapsedLabel}</span>
+            ) : (
+              <span key={`msg-${status}`} className={'vt-swap min-w-0 truncate text-[11.5px] font-medium text-[#F5F5F7]' + (processing ? ' vt-shimmer' : '')} title={shownMessage}>
+                {status === 'error' ? t('vsError') : shownMessage}
+              </span>
+            )}
+            {actions(true)}
+          </div>
           </div>
         </div>
         {notchMessageRow && (
-          <div role="alert" className="flex flex-1 items-start justify-center px-4 text-center text-[11.5px] font-medium leading-tight text-red-300">
-            {message}
+          <div role="alert" className="vt-notch-row flex flex-1 items-start justify-center rounded-b-[14px] bg-black px-4 text-center text-[11.5px] font-medium leading-tight text-[#F0565B]">
+            {shownMessage}
           </div>
         )}
       </div>
@@ -951,27 +1109,33 @@ export default function RecordingOverlay() {
   }
 
   return (
-    <div className="relative flex h-screen w-screen items-center justify-between gap-1.5 overflow-hidden bg-[#1c1c1e] px-2.5 select-none">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+    <div className="relative flex h-screen w-screen items-center justify-between gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {logo}
-        {recording ? <div className="ml-1.5">{levelBars}</div> : <span className="shrink-0">{icon}</span>}
-        <span className={'mx-1 min-w-[52px] flex-1 overflow-hidden whitespace-nowrap py-0.5 text-[11px] font-medium leading-normal ' + (status === 'error' ? 'text-red-300' : 'text-white/85')}>
-          {message}
+        {recording ? <div className="vt-swap ml-0.5">{levelBars}</div>
+          : working ? <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={20} checkClassName="text-hud-ink" /></span>
+          : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}
+        <span
+          key={`msg-${status}`}
+          className={'vt-swap min-w-[52px] flex-1 overflow-hidden text-ellipsis whitespace-nowrap py-0.5 text-[12px] font-medium leading-normal ' + (status === 'error' ? 'text-danger' : 'text-hud-ink') + (processing ? ' vt-shimmer' : '')}
+          title={shownMessage}
+        >
+          {shownMessage}
         </span>
-        {recording && (
-          <span className="flex w-[70px] shrink-0 items-center gap-1.5 text-[10px] text-white/40">
-            <span className="w-7 shrink-0 text-right tabular-nums">{elapsedLabel}</span>
-            {engineTag && (
+        {(recording || processing) && (
+          <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-hud-2">
+            <span className="tabular-nums">{elapsedLabel}</span>
+            {engineTag && !recording && (
               <>
-                <span className="h-3 w-px shrink-0 bg-white/15" aria-hidden="true" />
-                <span className="min-w-0 truncate text-[9px] text-white/30" title="Transcription engine">{engineTag}</span>
+                <span className="h-3 w-px shrink-0 bg-hud-line" aria-hidden="true" />
+                <span className="max-w-[56px] truncate text-[10px]" title="Transcription engine">{engineTag}</span>
               </>
             )}
           </span>
         )}
       </div>
 
-      {actions(true) ?? <span className="w-4 shrink-0" />}
+      {actions(false) ?? <span className="w-1 shrink-0" />}
     </div>
   );
 }

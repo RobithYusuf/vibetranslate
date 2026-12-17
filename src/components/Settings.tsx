@@ -1,11 +1,10 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { warmLive, releaseLive } from '@/services/sttStream';
-import { 
-  Key, Languages, Keyboard, Sparkles, Copy, Globe, Accessibility,
-  Volume2, Loader2, CheckCircle, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic, Palette, ChevronRight, RefreshCw, X,
-  Gift, HardDrive, Lock, Cloud, Download, Bug, SlidersHorizontal, Type, ALargeSmall, PanelTop, Power,
+import {
+  KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
+  Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal, ArrowRight, ScanSearch,
+  Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useSettings } from '@/hooks/useSettings';
 import { useAppStatus } from '@/hooks/useAppStatus';
@@ -26,11 +25,19 @@ import { getDeviceId } from '@/utils/deviceId';
 import Toggle from './Toggle';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
-import { Card, CardHeader, SettingCard, IconBox, Segmented, btnPrimary, btnSecondary } from './settings/ui';
+import {
+  Section, Group, Row, PageHeader, Badge, Banner, Segmented, Keys, shortcutKeys,
+  btnPrimary, btnSecondary, btnLink, btnGhost, fieldClass, type Tint, type Tone,
+} from './settings/ui';
+import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
+import type { TranslationKey } from '@/i18n';
+import { formatModifierTap, sideModifierFromCode } from '@/utils/mouseShortcut';
 import logo from '@/assets/logo.png';
+import logoMark from '@/assets/logo-mark.png';
 
-type TabType = 'general' | 'shortcuts' | 'appearance' | 'feedback' | 'tutorial';
+
+type TabType = 'general' | 'voice' | 'shortcuts' | 'appearance' | 'feedback' | 'tutorial';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -524,6 +531,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     // A mouse shortcut is any combo ENDING in a mouse button (Mouse1/3/4/5), with or without
     // modifiers — e.g. "Mouse3", "Alt+Mouse3", "CommandOrControl+Shift+Mouse4".
     const mouseShortcut = keys.length > 0 && /^Mouse\d+$/.test(keys[keys.length - 1]);
+    const modifierTap = keys.length === 2 && keys[0] === 'DoubleTap';
     if (keys.length < 2 && !singleFnKey && !mouseShortcut) return;
     const newShortcut = keys.join('+');
     if (which === 'translate') setShortcut(newShortcut);
@@ -552,17 +560,17 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
     if (warnKey) {
       toast(t(warnKey), { icon: '⚠️', duration: 6000 });
-    } else if (mouseShortcut) {
-      // Mouse shortcuts need the native global hook, which requires Accessibility permission.
+    } else if (mouseShortcut || modifierTap) {
+      // Mouse shortcuts (and double-tapped modifiers) need the native global hook, which requires Accessibility permission.
       // If it isn't active, tell the user how to enable it (and retry the hook once granted).
       void invoke<boolean>('mouse_hook_active').then((active) => {
         if (active) {
-          toast.success(`Mouse shortcut set: ${formatShortcut(newShortcut)}`);
+          toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
         } else {
           void invoke('restart_mouse_hook').catch(() => {});
           toast(t('mouseHookPermission'), { icon: '🖱️', duration: 9000 });
         }
-      }).catch(() => toast.success(`Mouse shortcut set: ${formatShortcut(newShortcut)}`));
+      }).catch(() => toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`));
     } else {
       toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
     }
@@ -571,10 +579,34 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // Modifier tokens (used to tell whether the combo already has a "real" key).
   const MODIFIER_TOKENS = ['CommandOrControl', 'Control', 'Super', 'Alt', 'Shift'];
 
+  // Double-tapping a lone modifier records "DoubleTap+RightAlt" (left/right kept apart). Same
+  // timing as the native hook: a press under 350 ms, the second press within 400 ms.
+  const modTapRef = useRef<{ code: string; downAt: number; clean: boolean; lastUp: number; lastCode: string }>(
+    { code: '', downAt: 0, clean: false, lastUp: 0, lastCode: '' },
+  );
+
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (!isRecording) return;
     e.preventDefault();
     e.stopPropagation();
+    const side = sideModifierFromCode(e.code);
+    const tap = modTapRef.current;
+    if (side && !e.repeat) {
+      const lone = [e.metaKey, e.ctrlKey, e.altKey, e.shiftKey].filter(Boolean).length <= 1;
+      const now = performance.now();
+      if (lone && tap.lastCode === e.code && now - tap.lastUp <= 400) {
+        tap.lastCode = '';
+        finalizeShortcut(['DoubleTap', side]);
+        return;
+      }
+      tap.code = lone ? e.code : '';
+      tap.downAt = now;
+      tap.clean = lone;
+      tap.lastCode = '';
+    } else if (!side) {
+      tap.clean = false;
+      tap.lastCode = '';
+    }
 
     const keys: string[] = [];
     // Primary modifier is platform-specific: on macOS it's Cmd (metaKey), on Windows/Linux
@@ -613,6 +645,15 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const handleKeyUp = useCallback((e: KeyboardEvent) => {
     if (!isRecording) return;
     e.preventDefault();
+    const tap = modTapRef.current;
+    if (sideModifierFromCode(e.code) && tap.code === e.code) {
+      const now = performance.now();
+      if (tap.clean && now - tap.downAt <= 350) {
+        tap.lastCode = e.code;
+        tap.lastUp = now;
+      }
+      tap.code = '';
+    }
     // Fallback for slow human input where keydown didn't yet see a real key; no-op if
     // finalizeShortcut already ran (isRecording is null by then).
     finalizeShortcut(recordedKeys);
@@ -699,6 +740,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
   const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
   const formatShortcut = (s: string) => {
+    const tap = formatModifierTap(s, isMac);
+    if (tap) return tap;
     // Friendly labels for mouse buttons (left/right included for chord triggers).
     const btnName = (n: string) =>
       ({ '0': 'Left', '1': 'Middle', '2': 'Right', '3': 'Back', '4': 'Forward', '5': 'Side' }[n] ?? `Btn ${n}`);
@@ -742,7 +785,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       case 'website':
         try {
           const { open } = await import('@tauri-apps/plugin-shell');
-          await open('https://vibetranslate.id');
+          await open('https://vibetranslate.web.id');
         } catch (e) {
           console.warn('Could not open website:', e);
         }
@@ -756,39 +799,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     }
   };
 
-  type MenuItem = { type: 'separator' } | { type?: 'item'; label: string; shortcut?: string; action: string };
-  
   const menuKey = isMac ? 'Cmd' : 'Ctrl';
-  const menus: { label: string; items: MenuItem[] }[] = [
-    {
-      label: 'File',
-      items: [
-        { label: 'Hide Window', shortcut: `${menuKey}+H`, action: 'hide' },
-        { type: 'separator' },
-        { label: 'Quit', shortcut: `${menuKey}+Q`, action: 'quit' },
-      ]
-    },
-    {
-      label: 'Edit',
-      items: [
-        { label: 'Clear Logs', action: 'clear-logs' },
-        { label: 'Copy Logs', shortcut: `${menuKey}+C`, action: 'copy-logs' },
-      ]
-    },
-    {
-      label: 'View',
-      items: [
-        { label: showConsole ? '✓ Console' : '  Console', action: 'toggle-console' },
-      ]
-    },
-    {
-      label: 'Help',
-      items: [
-        { label: 'Visit Website', action: 'website' },
-        { label: 'About VibeTranslate', action: 'about' },
-      ]
-    },
-  ];
 
   // Diagnostics: copy or send the safe event log (see src-tauri/src/diag.rs).
   const [diagNote, setDiagNote] = useState('');
@@ -843,13 +854,23 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // missing (a user who never scrolls down otherwise only found out when shortcuts silently
   // did nothing) and returns to the bottom once everything is granted. A microphone that was
   // simply never asked is not "missing": most people grant it the first time they use voice.
-  const permsNeedAttention = isMac && !!perms && (
-    !perms.accessibility || perms.microphone === 'denied' || perms.microphone === 'restricted'
-  );
   const micState = perms?.microphone;
+  // With voice on, a microphone that was never allowed counts too: the permission card then
+  // stays at the TOP of Umum and the sidebar flags it, instead of sliding below the fold
+  // where a small window never shows it.
+  const micNotAsked = isMac && !!perms && voiceEnabled
+    && !['granted', 'authorized', 'denied', 'restricted'].includes(String(micState));
+  const permsNeedAttention = isMac && !!perms && (
+    !perms.accessibility || micState === 'denied' || micState === 'restricted' || micNotAsked
+  );
   // Rust reports "granted" (see permission_status); "authorized" is accepted too. Checking only
   // "authorized" showed a granted mic as "Not asked yet" with an Allow button that did nothing.
   const micOk = micState === 'granted' || micState === 'authorized';
+  // Mirror it on the menu-bar icon, for when this window is closed.
+  useEffect(() => {
+    if (!isMac || !perms) return;
+    void invoke('set_tray_attention', { on: permsNeedAttention }).catch(() => { /* no tray */ });
+  }, [permsNeedAttention, perms]);
   const micBad = micState === 'denied' || micState === 'restricted';
   const requestMicrophone = async () => {
     // Asking for the mic is what makes macOS show its permission prompt (and list the app in
@@ -866,1253 +887,1282 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       }
     }
   };
-  // One compact row per permission: icon, name + one-line description, then status and the
-  // action on the right, so a granted card is two lines instead of five. Help text only
-  // appears below a row that actually needs attention.
-  const permRow = (opts: {
-    icon: LucideIcon;
-    tone: 'ok' | 'warn' | 'bad' | 'idle';
-    title: string;
-    desc: string;
-    status: string;
-    action?: { label: string; onClick: () => void; primary?: boolean };
-    help?: React.ReactNode;
-  }) => {
-    const tint = ({ ok: 'green', warn: 'amber', bad: 'red', idle: 'neutral' } as const)[opts.tone];
-    const txt = { ok: 'text-green-400/90', warn: 'text-amber-400/90', bad: 'text-red-400/90', idle: 'text-white/40' }[opts.tone];
-    const btn = opts.action?.primary
-      ? (opts.tone === 'bad' ? 'bg-red-600/80 hover:bg-red-500 text-white font-medium' : 'bg-amber-600 hover:bg-amber-500 text-white font-medium')
-      : 'bg-white/5 hover:bg-white/10 text-white/70 border border-white/10';
-    return (
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-3">
-          <IconBox icon={opts.icon} tint={tint} />
-          <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-medium text-white/90 leading-tight">{opts.title}</div>
-            <div className="text-[12px] text-white/45 truncate mt-0.5">{opts.desc}</div>
-          </div>
-          {perms && <span className={`text-[11px] shrink-0 ${txt}`}>● {opts.status}</span>}
-          {opts.action && (
-            <button onClick={opts.action.onClick} className={`shrink-0 px-3 py-1.5 text-[12px] rounded transition-colors ${btn}`}>
-              {opts.action.label}
+  // One row per permission: name + status badge, a one-line description (or what to do when
+  // it is blocked), and the action on the right.
+  const permBadge = (tone: Tone, label: string) => perms ? <Badge tone={tone} dot>{label}</Badge> : null;
+  const permissionsSection = isMac ? (
+    <Section
+      title={t('sectionPermissions')}
+      footnote={perms && !perms.accessibility ? t('macAccessibilityHelp') : undefined}
+    >
+      {perms?.accessibility && micOk ? (
+        <Group>
+          <Row
+            title={t('permAllGrantedTitle')}
+            badge={permBadge('accent', t('permGranted'))}
+            desc={t('permAllGrantedDesc')}
+            aside={
+              <button onClick={() => { void invoke('open_accessibility_settings').catch(() => {}); }} className={btnSecondary}>
+                {t('permBannerOpen')}
+              </button>
+            }
+          />
+        </Group>
+      ) : (
+      <Group>
+        <Row
+          title={t('macAccessibility')}
+          badge={permBadge(perms?.accessibility ? 'accent' : 'warn', perms?.accessibility ? t('permGranted') : t('permMissing'))}
+          desc={t('macAccessibilityDesc')}
+          aside={
+            <button
+              onClick={() => { void invoke('open_accessibility_settings').catch(() => {}); }}
+              className={perms && !perms.accessibility ? btnPrimary : btnSecondary}
+            >
+              {perms?.accessibility ? t('permBannerOpen') : t('openAccessibilitySettings')}
             </button>
+          }
+        />
+        <Row
+          title={t('macMicrophone')}
+          badge={permBadge(
+            micOk ? 'accent' : micBad ? 'danger' : micNotAsked ? 'warn' : 'neutral',
+            micOk ? t('permGranted') : micState === 'denied' ? t('permBlocked') : micState === 'restricted' ? t('permRestricted') : t('permNotAsked'),
           )}
-        </div>
-        {opts.help && <div className="pl-11 text-[12px]">{opts.help}</div>}
-      </div>
-    );
-  };
-  const permissionsCard = isMac ? (
-    <Card attention={permsNeedAttention}>
-      {permRow({
-        icon: Accessibility,
-        tone: perms?.accessibility ? 'ok' : 'warn',
-        title: t('macAccessibility'),
-        desc: t('macAccessibilityDesc'),
-        status: perms?.accessibility ? t('permGranted') : t('permMissing'),
-        action: {
-          label: perms?.accessibility ? t('permBannerOpen') : t('openAccessibilitySettings'),
-          onClick: () => { void invoke('open_accessibility_settings').catch(() => {}); },
-          primary: !perms?.accessibility,
-        },
-        help: perms && !perms.accessibility ? <p className="text-amber-400/80">{t('macAccessibilityHelp')}</p> : undefined,
-      })}
-      <div className="border-t border-white/5" />
-      {permRow({
-        icon: Mic,
-        tone: micOk ? 'ok' : micBad ? 'bad' : 'idle',
-        title: t('macMicrophone'),
-        desc: t('macMicrophoneDesc'),
-        status: micOk ? t('permGranted') : micState === 'denied' ? t('permBlocked') : micState === 'restricted' ? t('permRestricted') : t('permNotAsked'),
-        action: micState === 'denied'
-          ? { label: t('openMicrophoneSettings'), onClick: () => { void invoke('open_microphone_settings').catch(() => {}); }, primary: true }
-          : perms && !micOk && !micBad
-            ? { label: t('allowMicrophone'), onClick: () => { void requestMicrophone(); } }
-            : undefined,
-        help: micState === 'denied'
-          ? <p className="text-red-400/90">{t('permMicDenied')}</p>
-          : micState === 'restricted'
-            ? <p className="text-red-400/90">{t('permMicRestricted')}</p>
-            : undefined,
-      })}
-    </Card>
+          desc={micState === 'denied' ? t('permMicDenied') : micState === 'restricted' ? t('permMicRestricted') : t('macMicrophoneDesc')}
+          aside={
+            micState === 'denied' ? (
+              <button onClick={() => { void invoke('open_microphone_settings').catch(() => {}); }} className={btnSecondary}>
+                {t('openMicrophoneSettings')}
+              </button>
+            ) : perms && !micOk && !micBad ? (
+              <button onClick={() => { void requestMicrophone(); }} className={micNotAsked ? btnPrimary : btnSecondary}>
+                {t('allowMicrophone')}
+              </button>
+            ) : undefined
+          }
+        />
+      </Group>
+      )}
+    </Section>
   ) : null;
 
-  return (
-    <div className="h-screen flex flex-col bg-[#1e1e1e] text-white">
-      <Toaster position="top-center" />
-      
-      {/* Title Bar - macOS style */}
-      <div className="h-8 bg-[#323233] flex items-center justify-between px-2 select-none" data-tauri-drag-region>
-        {/* Menu Bar */}
-        <div className="flex items-center gap-1 text-[14px]">
-          {menus.map((menu) => (
-            <div key={menu.label} className="relative">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setActiveMenu(activeMenu === menu.label ? null : menu.label);
-                }}
-                className={`px-2.5 py-0.5 rounded ${
-                  activeMenu === menu.label ? 'bg-[#0058d1] text-white' : 'hover:bg-white/10'
-                }`}
-              >
-                {menu.label}
-              </button>
-              
-              {activeMenu === menu.label && (
-                <div className="absolute top-full left-0 mt-0.5 bg-[#2d2d2d] border border-[#454545] rounded-md shadow-xl py-1 min-w-[180px] z-50">
-                  {menu.items.map((item, idx) => {
-                    if (item.type === 'separator') {
-                      return <div key={idx} className="h-px bg-[#454545] my-1" />;
-                    }
-                    return (
-                      <button
-                        key={idx}
-                        onClick={() => handleMenuAction(item.action)}
-                        className="w-full px-3 py-1 text-left text-[14px] hover:bg-[#0058d1] flex justify-between items-center"
-                      >
-                        <span>{item.label}</span>
-                        {item.shortcut && <span className="text-white/50 text-[12px]">{item.shortcut}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+  // ---------------------------------------------------------------- shared bits
+
+  const [themePref, setThemePref] = useThemePref();
+  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal';
+  const stopRecordingShortcut = () => { setIsRecording(null); setRecordedKeys([]); };
+  // The shortcut as key caps in a well, and Rekam; while recording, the well turns into the
+  // "press keys" target and the button into Batal.
+  const shortcutControl = (which: RecKind, value: string) => (
+    isRecording === which ? (
+      <>
+        <div className="w-[150px] h-[30px] rounded-control border-2 border-accent bg-accent-soft flex items-center justify-center gap-1.5 px-1.5 text-[12.5px] font-medium text-accent-ink">
+          {recordedKeys.length > 0
+            ? <Keys keys={shortcutKeys(recordedKeys.join('+'))} />
+            : <><Keyboard size={14} /> {t('pressKeys')}</>}
+        </div>
+        <button onClick={stopRecordingShortcut} className={`${btnLink} w-[72px] justify-center`}>{t('cancel')}</button>
+      </>
+    ) : (
+      <>
+        <div className="w-[150px] h-[30px] rounded-control bg-group-2 border border-line flex items-center justify-center px-1.5 overflow-hidden">
+          <Keys shortcut={value} />
+        </div>
+        <button onClick={() => { setIsRecording(which); setRecordedKeys([]); }} className={`${btnSecondary} w-[72px]`}>
+          {t('record')}
+        </button>
+      </>
+    )
+  );
+
+  // What the voice engine will actually use right now (shown as the Suara tab's status pill).
+  const sttStatus: { tone: Tone; text: string } = voiceSttEngine in LOCAL_STT_MODELS
+    ? (sttReady[voiceSttEngine] === false ? { tone: 'warn', text: t('sttStatusNoModel') } : { tone: 'accent', text: t('voiceSttActiveLocal') })
+    : voiceSttEngine === 'groq' || voiceSttEngine === 'openai'
+      ? ((apiKeys[voiceSttEngine as 'groq' | 'openai'] || '').trim()
+        ? { tone: 'accent', text: t('voiceSttActiveByok').replace('{provider}', voiceSttEngine === 'groq' ? 'Groq' : 'OpenAI') }
+        : { tone: 'warn', text: t('sttStatusNoKey') })
+      : (apiKeys.groq || apiKeys.openai)
+        ? { tone: 'accent', text: t('voiceSttActiveByok').replace('{provider}', apiKeys.groq ? 'Groq' : 'OpenAI') }
+        : { tone: 'accent', text: t('voiceSttActiveServer') };
+
+  const sttOptions = [
+    { value: 'auto', label: t('sttEngineAuto'), description: t('sttEngineAutoDesc'), icon: <Cloud size={14} /> },
+    { value: 'groq', label: t('sttEngineGroq'), description: t('sttEngineGroqDesc'), icon: <KeyRound size={14} /> },
+    {
+      value: 'omnilingual-300m',
+      label: `${t('sttEngineOmni')}${sttReady['omnilingual-300m'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
+      description: t('sttEngineOmniDesc'),
+      icon: <HardDrive size={14} />,
+    },
+    {
+      value: 'whisper-turbo',
+      label: `${t('sttEngineTurbo')}${sttReady['whisper-turbo'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
+      description: t('sttEngineTurboDesc'),
+      icon: <HardDrive size={14} />,
+    },
+    {
+      value: 'parakeet-v3',
+      label: `${t('sttEngineParakeet')}${sttReady['parakeet-v3'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
+      description: t('sttEngineParakeetDesc'),
+      icon: <HardDrive size={14} />,
+    },
+    { value: 'openai', label: t('sttEngineOpenai'), description: t('sttEngineOpenaiDesc'), icon: <Lock size={14} /> },
+  ];
+
+  const downloadStt = (m: string) => {
+    setSttDl((d) => ({ ...d, [m]: { received: 0, total: 1 } }));
+    void invoke('download_stt_model', { modelId: m }).catch((e) => {
+      setSttDl((d) => { const n = { ...d }; delete n[m]; return n; });
+      toast.error(String(e));
+    });
+  };
+
+  const dimmed = appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none';
+  const isServer = provider === 'server';
+
+  const NAV: { id: TabType; label: string; icon: typeof Mic; tint: Tint }[] = [
+    { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
+    { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'red' },
+    { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
+    { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
+    { id: 'feedback', label: t('tabFeedback'), icon: MessageSquare, tint: 'pink' },
+    { id: 'tutorial', label: t('tabTutorial'), icon: BookOpen, tint: 'indigo' },
+  ];
+  const activeLabel = NAV.find((n) => n.id === activeTab)?.label ?? '';
+
+  const headerStatus = (() => {
+    if (activeTab === 'general') {
+      if (!appEnabled) return <Badge tone="neutral" dot size="md">{t('off')}</Badge>;
+      return (
+        <Badge tone="accent" dot size="md">
+          {isServer ? t('statusFreeBuiltin') : t('statusOwnKey').replace('{provider}', AI_PROVIDERS[provider].name.split(' ')[0])}
+        </Badge>
+      );
+    }
+    if (activeTab === 'voice' && voiceEnabled) return <Badge tone={sttStatus.tone} dot size="md">{sttStatus.text}</Badge>;
+    return undefined;
+  })();
+
+  const openShell = async (url: string) => {
+    const { open } = await import('@tauri-apps/plugin-shell');
+    await open(url);
+  };
+
+  // ---------------------------------------------------------------- tabs
+
+  const generalTab = (
+    <>
+      {permsNeedAttention && permissionsSection}
+
+      {/* Translation engine: free built-in vs own key, then what that choice needs. */}
+      <div className={`space-y-6 transition-opacity ${dimmed}`}>
+        <Section title={t('sectionEngine')}>
+          <Group>
+            <div className="p-2.5 grid grid-cols-2 gap-2">
+              {([
+                { id: 'server', icon: Sparkles, title: t('providerFreeTitle'), desc: t('providerFreeLong'), on: isServer, disabled: !serverAvailable, pick: () => { if (serverAvailable) setProvider('server'); } },
+                { id: 'own', icon: KeyRound, title: t('providerOwnTitle'), desc: t('providerOwnLong'), on: !isServer, disabled: false, pick: () => { if (isServer) setProvider('groq'); } },
+              ] as const).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={c.on}
+                  onClick={c.pick}
+                  disabled={c.disabled}
+                  className={`vt-press text-left rounded-[8px] border px-3 py-2 ${
+                    c.on
+                      ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]'
+                      : 'border-line-strong bg-field hover:border-ink-3/60'
+                  } ${c.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+                >
+                  <div className="flex items-center gap-2">
+                    <c.icon size={15} className={c.on ? 'text-accent' : 'text-ink-2'} />
+                    <span className="flex-1 text-[13px] font-semibold text-ink">{c.title}</span>
+                    {c.on
+                      ? <CheckCircle2 size={16} className="text-accent shrink-0" />
+                      : <Circle size={16} className="text-line-strong shrink-0" />}
+                  </div>
+                  <p className="text-[11.5px] leading-[1.4] text-ink-2 mt-0.5 truncate" title={c.desc}>{c.desc}</p>
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
 
-        {/* Spacer */}
-        <div className="flex-1" data-tauri-drag-region />
-
-        {/* Status & Title */}
-        <div className="flex items-center gap-2.5 text-[12px]">
-          <span className="text-white/40">
-            {saveStatus === 'saving' && 'Saving...'}
-            {saveStatus === 'saved' && <span className="text-green-400">✓ Saved</span>}
-          </span>
-          {/* Top-bar manual update check — shows the update modal if a newer version exists,
-              otherwise toasts "up to date". Complements the auto-check (which only runs once
-              per launch, so it's easy to miss). */}
-          {onCheckForUpdates && (
-            <button
-              onClick={handleCheckForUpdates}
-              disabled={checkingUpdate}
-              title={t('checkForUpdates')}
-              aria-label={t('checkForUpdates')}
-              className="p-1 rounded hover:bg-white/10 text-white/45 hover:text-white/90 disabled:opacity-50 transition-colors"
-            >
-              <RefreshCw size={14} className={checkingUpdate ? 'animate-spin' : ''} />
-            </button>
-          )}
-          <span className="text-[14px] font-medium text-white/80">VibeTranslate</span>
-          {import.meta.env.DEV && (
-            <span
-              title="Running the local dev build (not production)"
-              className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 text-[9px] font-bold tracking-wider leading-none"
-            >
-              DEV
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Update Banner - Disabled until updater is properly configured */}
-      {/* <UpdateBanner /> */}
-
-      {/* Warning Banner */}
-      {warningMessage && (
-        <div className="px-3 py-2 bg-yellow-500/20 border-b border-yellow-500/30 flex items-center gap-2 text-yellow-200 text-[12px]">
-          <AlertTriangle size={14} className="text-yellow-400 shrink-0" />
-          <span className="flex-1">{warningMessage}</span>
-          <a 
-            href={APP_CONFIG.PRICING_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-2 py-0.5 bg-yellow-500 text-black font-medium rounded text-[12px] hover:bg-yellow-400 transition-colors"
-          >
-            Get License
-          </a>
-        </div>
-      )}
-
-      {/* Tab Bar */}
-      <div className="h-11 bg-[#252526] border-b border-[#1e1e1e] flex items-end px-3 gap-0.5">
-        {[
-          { id: 'general', label: t('tabGeneral'), icon: <SlidersHorizontal size={15} /> },
-          { id: 'shortcuts', label: t('tabShortcuts'), icon: <Keyboard size={15} /> },
-          { id: 'appearance', label: t('tabAppearance'), icon: <Palette size={15} /> },
-          { id: 'feedback', label: t('tabFeedback'), icon: <MessageSquare size={15} /> },
-          { id: 'tutorial', label: t('tabTutorial'), icon: <BookOpen size={15} /> },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id as TabType)}
-            className={`relative flex items-center gap-1.5 h-9 px-3.5 text-[13px] font-medium rounded-t-md border-b-2 transition-colors ${
-              activeTab === tab.id
-                ? 'border-[#0078d4] text-white bg-[#1e1e1e]'
-                : 'border-transparent text-white/55 hover:text-white/90 hover:bg-white/5'
-            }`}
-          >
-            {tab.icon}
-            {tab.label}
-            {/* A missing permission is flagged on the tab that fixes it. */}
-            {tab.id === 'general' && permsNeedAttention && (
-              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" aria-label={t('permBadge')} />
+            {!isServer && (
+              <Row
+                title={t('providerLabel')}
+                desc={t('providerRowDesc')}
+                aside={
+                  <Select
+                    value={provider}
+                    onChange={(value) => { console.log('[Settings] Provider:', value); setProvider(value as AIProvider); }}
+                    options={availableProviders.filter((p) => p !== 'server').map((p) => ({ value: p, label: AI_PROVIDERS[p].name }))}
+                    maxHeight={220}
+                    className="w-[240px]"
+                  />
+                }
+              />
             )}
-          </button>
-        ))}
-      </div>
 
-      {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Settings Panel */}
-        <div className={`${showConsole ? 'w-1/2' : 'flex-1'} min-w-0 flex flex-col bg-[#1e1e1e]`}>
-          {/* Missing permissions, pinned ABOVE the scrolling content on every tab. The full
-              card sits at the bottom of General, where a user who never scrolls that far
-              only found out when shortcuts silently did nothing. One line per problem. */}
-          {isMac && permsNeedAttention && activeTab !== 'general' && (
-            <div role="alert" className="shrink-0 border-b border-amber-500/20 bg-amber-500/[0.08] px-6 py-2 space-y-1.5">
-              {!perms.accessibility && (
-                <div className="flex items-center gap-2.5">
-                  <Accessibility size={14} className="text-amber-400 shrink-0" />
-                  <span className="flex-1 min-w-0 text-[12.5px] text-amber-100/90">{t('permBannerAx')}</span>
-                  <button
-                    onClick={() => { void invoke('open_accessibility_settings').catch(() => {}); }}
-                    className="shrink-0 px-2.5 py-1 text-[12px] font-medium bg-amber-600 hover:bg-amber-500 text-white rounded transition-colors"
-                  >
-                    {t('permBannerOpen')}
-                  </button>
-                </div>
-              )}
-              {(perms.microphone === 'denied' || perms.microphone === 'restricted') && (
-                <div className="flex items-center gap-2.5">
-                  <Mic size={14} className="text-red-400 shrink-0" />
-                  <span className="flex-1 min-w-0 text-[12.5px] text-red-100/90">
-                    {perms.microphone === 'denied' ? t('permBannerMic') : t('permBannerMicRestricted')}
-                  </span>
-                  {perms.microphone === 'denied' && (
-                    <button
-                      onClick={() => { void invoke('open_microphone_settings').catch(() => {}); }}
-                      className="shrink-0 px-2.5 py-1 text-[12px] font-medium bg-red-600/80 hover:bg-red-500 text-white rounded transition-colors"
-                    >
-                      {t('permBannerOpen')}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {/* min-h-0: a flex child defaults to min-height:auto and would grow past the panel
-              instead of scrolling. */}
-          <div ref={panelScrollRef} className="flex-1 min-h-0 overflow-y-auto p-6">
-          {activeTab === 'general' && (
-            <div className="space-y-4 w-full">
-              {permsNeedAttention && permissionsCard}
-              {/* AI Provider & API Key — and the app-wide power switch, in this header.
-                  It used to be a whole card of its own at the BOTTOM of the tab titled
-                  "Translation Active": furthest from everything it controls, and the name
-                  lied — in code it disables every shortcut, voice included. Riding on the
-                  first card costs no vertical space, and everything it governs dims below
-                  it when off, so cause and effect need no explaining. */}
-              <Card>
-                <CardHeader
-                  icon={Key} tint="blue" title={t('aiProvider')} desc={t('aiProviderDesc')}
-                  aside={<Toggle enabled={appEnabled} onChange={setAppEnabled} />}
-                />
-                <div className={`space-y-3 ${appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none'} transition-opacity`}>
-                {/* Mode: Free (Built-in) vs Own API Key */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => { if (serverAvailable) setProvider('server'); }}
-                    disabled={!serverAvailable}
-                    className={`text-left px-3 py-2 rounded-lg border-2 transition-colors ${
-                      provider === 'server'
-                        ? 'border-green-500 bg-green-500/10'
-                        : 'border-[#3c3c3c] bg-[#1e1e1e] hover:border-[#555]'
-                    } ${!serverAvailable ? 'opacity-40 cursor-not-allowed' : ''}`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Gift size={14} className="text-green-400 shrink-0" />
-                      <span className="text-[13px] font-semibold text-white">{t('providerFreeTitle')}</span>
-                      {provider === 'server' && <CheckCircle size={15} className="text-green-400 ml-auto" />}
-                    </div>
-                    <p className="text-[11px] text-white/50 mt-0.5">{t('providerFreeDesc')}</p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { if (provider === 'server') setProvider('groq'); }}
-                    className={`text-left px-3 py-2 rounded-lg border-2 transition-colors ${
-                      provider !== 'server'
-                        ? 'border-[#0078d4] bg-[#0078d4]/10'
-                        : 'border-[#3c3c3c] bg-[#1e1e1e] hover:border-[#555]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Key size={14} className="text-[#3b9eff] shrink-0" />
-                      <span className="text-[13px] font-semibold text-white">{t('providerOwnTitle')}</span>
-                      {provider !== 'server' && <CheckCircle size={15} className="text-[#3b9eff] ml-auto" />}
-                    </div>
-                    <p className="text-[11px] text-white/50 mt-0.5">OpenAI · Groq · Gemini · OpenRouter</p>
-                  </button>
-                </div>
-
-                {/* Provider picker (own-key only) + Base URL (custom) + model */}
-                <div className="flex flex-wrap items-center gap-2">
-                  {provider !== 'server' && (
-                    <Select
-                      value={provider}
-                      onChange={(value) => { console.log('[Settings] Provider:', value); setProvider(value as AIProvider); }}
-                      options={availableProviders.filter((p) => p !== 'server').map((p) => ({ value: p, label: AI_PROVIDERS[p].name }))}
-                      maxHeight={200}
-                    />
-                  )}
-                  {/* Model: dropdown from the live /models list; text input for custom until fetched */}
-                  {provider === 'custom' && availableModels.length === 0 ? (
+            {!isServer && (
+              <Row
+                title={t('apiKeyLabel')}
+                desc={
+                  <>
+                    {isMac ? t('apiKeyDescMac') : t('apiKeyDescOther')}
+                    {provider !== 'custom' && (
+                      <>
+                        {' '}
+                        <button
+                          onClick={async () => {
+                            const urls: Record<string, string> = {
+                              openai: 'https://platform.openai.com/api-keys',
+                              openrouter: 'https://openrouter.ai/keys',
+                              groq: 'https://console.groq.com/keys',
+                              gemini: 'https://aistudio.google.com/apikey',
+                            };
+                            // A custom endpoint has no canonical key page: no link for it.
+                            const url = urls[provider];
+                            if (!url) return;
+                            await openShell(url);
+                          }}
+                          className="text-accent-ink font-medium hover:underline"
+                        >
+                          {t('getApiKey')} →
+                        </button>
+                      </>
+                    )}
+                  </>
+                }
+                aside={
+                  <div className="relative w-[240px]">
+                    <KeyRound size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" />
                     <input
-                      type="text"
-                      value={customModel}
-                      onChange={(e) => setCustomModel(e.target.value)}
-                      placeholder={t('modelPlaceholder')}
-                      className="flex-1 px-3 py-1.5 text-[14px] bg-[#3c3c3c] border border-[#454545] rounded focus:outline-none focus:border-[#0078d4]"
+                      type={showApiKey ? 'text' : 'password'}
+                      value={apiKey || ''}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder={AI_PROVIDERS[provider].keyPlaceholder}
+                      className={`${fieldClass} pl-7 pr-12 font-mono text-[12px] ${
+                        apiKeyStatus === 'valid' ? '!border-accent' : apiKeyStatus === 'invalid' ? '!border-danger' : ''
+                      }`}
                     />
-                  ) : (
-                    <Select
-                      value={provider === 'custom' ? customModel : model}
-                      onChange={(value) => { console.log('[Settings] Model:', value); (provider === 'custom' ? setCustomModel : setModel)(value); }}
-                      options={availableModels.map((m) => ({
-                        value: m.id,
-                        label: m.name,
-                        description: m.id === 'offline-nllb' ? t('mtOfflineDesc') : undefined,
-                        icon: m.id === 'offline-nllb' ? <HardDrive size={13} /> : undefined,
-                      }))}
-                      className="flex-1"
-                      maxHeight={240}
-                      searchable
-                    />
-                  )}
-                </div>
+                    <span className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                      {apiKeyStatus === 'testing' && <Loader2 size={13} className="text-ink-3 animate-spin" />}
+                      {apiKeyStatus === 'valid' && <CheckCircle2 size={13} className="text-accent" />}
+                      {apiKeyStatus === 'invalid' && <XCircle size={13} className="text-danger" />}
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey(!showApiKey)}
+                        title={showApiKey ? t('hide') : t('show')}
+                        aria-label={showApiKey ? t('hide') : t('show')}
+                        className="w-6 h-6 grid place-items-center rounded-[5px] text-ink-3 hover:text-ink"
+                      >
+                        {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                      </button>
+                    </span>
+                  </div>
+                }
+              />
+            )}
 
-                {/* Custom Base URL */}
-                {provider === 'custom' && (
+            {provider === 'custom' && (
+              <Row
+                title="Base URL"
+                aside={
                   <input
                     type="text"
                     value={customBaseURL}
                     onChange={(e) => setCustomBaseURL(e.target.value)}
                     placeholder={t('baseUrlPlaceholder')}
-                    className="w-full px-3 py-1.5 text-[14px] bg-[#3c3c3c] border border-[#454545] rounded focus:outline-none focus:border-[#0078d4]"
+                    className={`${fieldClass} w-[240px]`}
                   />
-                )}
+                }
+              />
+            )}
 
-                {/* Live model fetch status */}
-                {provider !== 'server' && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-white/40">
-                    {modelsLoading ? (
-                      <><Loader2 size={11} className="animate-spin text-blue-400" /> {t('modelsFetching')}</>
-                    ) : fetchedModels.length > 0 ? (
-                      <><CheckCircle size={11} className="text-green-400" /> {fetchedModels.length} {t('modelsLoadedLive')}</>
+            <Row
+              title={t('modelLabel')}
+              desc={
+                isServer ? t('modelAutoDesc')
+                  : modelsLoading ? <span className="inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {t('modelsFetching')}</span>
+                  : fetchedModels.length > 0 ? <span className="inline-flex items-center gap-1.5 text-accent-ink font-medium"><CheckCircle2 size={12} /> {fetchedModels.length} {t('modelsLoadedLive')}</span>
+                  : (provider === 'custom' ? t('enterKeyBaseUrlToLoadModels') : t('enterKeyToLoadModels'))
+              }
+              aside={
+                provider === 'custom' && availableModels.length === 0 ? (
+                  <input
+                    type="text"
+                    value={customModel}
+                    onChange={(e) => setCustomModel(e.target.value)}
+                    placeholder={t('modelPlaceholder')}
+                    className={`${fieldClass} w-[240px]`}
+                  />
+                ) : (
+                  <Select
+                    value={provider === 'custom' ? customModel : model}
+                    onChange={(value) => { console.log('[Settings] Model:', value); (provider === 'custom' ? setCustomModel : setModel)(value); }}
+                    options={availableModels.map((m) => ({
+                      value: m.id,
+                      label: m.id === 'auto' ? t('modelAuto') : m.name,
+                      description: m.id === 'offline-nllb' ? t('mtOfflineDesc') : undefined,
+                      icon: m.id === 'offline-nllb' ? <HardDrive size={13} /> : undefined,
+                    }))}
+                    className={isServer ? 'w-[200px]' : 'w-[240px]'}
+                    maxHeight={240}
+                    searchable
+                  />
+                )
+              }
+            />
+          </Group>
+        </Section>
+
+        <Section
+          title={t('languages')}
+          footnote={`${t('maxCharsInfo').replace('{max}', '5000')}. ${t('tipAutoDetectDesc')}`}
+        >
+          <Group>
+            <div className="p-3.5 grid grid-cols-[1fr_auto_1fr] items-end gap-2.5">
+              <label className="block min-w-0">
+                <span className="block text-[11.5px] text-ink-2 mb-1.5">{t('fromLang')}</span>
+                <Select
+                  value={sourceLang}
+                  onChange={(value) => { console.log('[Settings] Source Lang:', value); setSourceLang(value); }}
+                  options={LANGUAGES.map((lang) => ({
+                    value: lang.code,
+                    label: lang.code === 'auto' ? t('autoDetect') : lang.name,
+                    icon: lang.code === 'auto' ? <ScanSearch size={14} /> : <Languages size={14} />,
+                  }))}
+                  maxHeight={220}
+                  minWidth={140}
+                />
+              </label>
+              <button
+                onClick={swapLanguages}
+                disabled={sourceLang === 'auto'}
+                title={t('swapLanguages')}
+                aria-label={t('swapLanguages')}
+                className="h-7 w-7 grid place-items-center rounded-control bg-group-2 text-ink-2 hover:text-ink disabled:hover:text-ink-2 transition-colors"
+              >
+                <ArrowRight size={14} />
+              </button>
+              <label className="block min-w-0">
+                <span className="block text-[11.5px] text-ink-2 mb-1.5">{t('toLang')}</span>
+                <Select
+                  value={targetLang}
+                  onChange={(value) => { console.log('[Settings] Target Lang:', value); setTargetLang(value); }}
+                  options={LANGUAGES.filter((l) => l.code !== 'auto').map((lang) => ({ value: lang.code, label: lang.name, icon: <Languages size={14} /> }))}
+                  maxHeight={220}
+                  minWidth={140}
+                />
+              </label>
+            </div>
+          </Group>
+        </Section>
+
+        <Group>
+          <Row
+            title={t('activeShortcuts')}
+            badge={enhanceEnabled ? <Badge tone="neutral">{t('enhanceMode')}</Badge> : undefined}
+            desc={t('activeShortcutsDesc')}
+            aside={<button onClick={() => setActiveTab('shortcuts')} className={btnLink}>{t('editShortcuts')}</button>}
+          />
+          <div className={`grid divide-x divide-line ${voiceEnabled ? 'grid-cols-4' : 'grid-cols-3'}`}>
+            {[
+              { label: enhanceEnabled ? 'Enhance & replace' : t('translateReplace'), sc: shortcut },
+              { label: enhanceEnabled ? 'Enhance in a popup' : t('shortPopup'), sc: popupShortcut },
+              { label: enhanceEnabled ? 'CLI enhance (replace)' : t('shortCli'), sc: terminalShortcut },
+              ...(voiceEnabled ? [{ label: t('tabVoice'), sc: voiceShortcut }] : []),
+            ].map((c) => (
+              <div key={c.label} className="px-3.5 py-2 min-w-0">
+                <div className="text-[11.5px] text-ink-2 mb-1 truncate">{c.label}</div>
+                <Keys shortcut={c.sc} className="flex-wrap" />
+              </div>
+            ))}
+          </div>
+          <Row
+            title={t('startAtLogin')}
+            desc={t('startAtLoginDesc')}
+            aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} label={t('startAtLogin')} />}
+          />
+        </Group>
+
+        {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
+        {!permsNeedAttention && permissionsSection}
+      </div>
+    </>
+  );
+
+  const voiceTab = (
+    <div className={`space-y-6 transition-opacity ${dimmed}`}>
+      <Section footnote={t('voiceLangFollowNote')}>
+        <Group>
+          <Row
+            title={t('voiceInput')}
+            desc={t('voiceInputDesc')}
+            aside={<Toggle enabled={voiceEnabled} onChange={setVoiceEnabled} label={t('voiceInput')} />}
+          />
+          {voiceEnabled && (
+            <Row
+              title={t('sttEngine')}
+              desc={sttOptions.find((o) => o.value === voiceSttEngine)?.description}
+              aside={<Select value={voiceSttEngine} onChange={setVoiceSttEngine} options={sttOptions} className="w-[240px]" maxHeight={240} />}
+            >
+              {/* Offline model chosen but not installed -> inline download */}
+              {voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] === false && (
+                <div className="mt-2.5">
+                  {sttDl[voiceSttEngine] ? (
+                    <div>
+                      <div className="flex justify-between text-[11px] text-ink-2 mb-1">
+                        <span>{t('sttDownloading')}</span>
+                        <span className="tabular-nums">{Math.round(sttDl[voiceSttEngine].received / 1048576)} / {Math.max(1, Math.round(sttDl[voiceSttEngine].total / 1048576))} MB</span>
+                      </div>
+                      <div className="h-1.5 bg-group-2 rounded-full overflow-hidden">
+                        <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${Math.min(100, (sttDl[voiceSttEngine].received / Math.max(1, sttDl[voiceSttEngine].total)) * 100)}%` }} />
+                      </div>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => downloadStt(voiceSttEngine)} className={btnSecondary}>
+                      <Download size={14} /> {t('sttDownloadCta').replace('{size}', LOCAL_STT_MODELS[voiceSttEngine]?.size ?? '')}
+                    </button>
+                  )}
+                </div>
+              )}
+              {/* Explicit BYOK engine without a key -> inline key field (same store as the
+                  translation provider: one key feeds translate AND voice) */}
+              {(voiceSttEngine === 'groq' || voiceSttEngine === 'openai') && !(apiKeys[voiceSttEngine as 'groq' | 'openai'] || '').trim() && (
+                <input
+                  type="password"
+                  placeholder={t('sttKeyPlaceholder').replace('{provider}', voiceSttEngine === 'groq' ? 'Groq' : 'OpenAI')}
+                  onChange={(e) => setApiKeyFor(voiceSttEngine as 'groq' | 'openai', e.target.value.trim() || null)}
+                  className={`${fieldClass} mt-2.5 font-mono text-[12px]`}
+                />
+              )}
+            </Row>
+          )}
+        </Group>
+      </Section>
+
+      {voiceEnabled && (
+        <>
+          <Section title={t('sectionRecording')}>
+            <Group>
+              <Row
+                title={t('voiceShortcutMode')}
+                desc={t(voiceHoldToTalk ? 'voiceHoldHint' : 'voiceTapHint')}
+                aside={
+                  <Segmented
+                    className="w-[300px]"
+                    value={voiceHoldToTalk ? 'hold' : 'tap'}
+                    onChange={(v) => setVoiceHoldToTalk(v === 'hold')}
+                    options={[
+                      { value: 'tap', label: t('voiceTapLabel'), icon: <Pointer size={13} />, title: t('voiceTapDesc') },
+                      { value: 'hold', label: t('voiceHoldLabel'), icon: <Hand size={13} />, title: t('voiceHoldDesc') },
+                    ]}
+                  />
+                }
+              />
+              <Row
+                title={t('voiceStopMode')}
+                desc={voiceAutoStop ? `${t('voiceAutoHint')} · Beta` : t('voiceManualHint')}
+                aside={
+                  <Segmented
+                    className="w-[300px]"
+                    value={voiceAutoStop ? 'auto' : 'manual'}
+                    onChange={(v) => setVoiceAutoStop(v === 'auto')}
+                    options={[
+                      { value: 'manual', label: t('voiceManualLabel'), title: t('voiceManualDesc') },
+                      { value: 'auto', label: t('voiceAutoStopLabel'), title: t('voiceAutoStopDesc') },
+                    ]}
+                  />
+                }
+              />
+              {voiceAutoStop && (
+              <Row
+                title={t('voiceSilenceLabel')}
+                desc={t('voiceSilenceHint')}
+                aside={
+                  <div title={t('voiceAutoStopDesc')}>
+                    <Select
+                      value={String(voiceSilenceSec)}
+                      onChange={(v) => setVoiceSilenceSec(parseFloat(v))}
+                      options={[1, 1.5, 2, 3, 4, 5].map((sec) => ({ value: String(sec), label: `${sec} ${t('voiceSilenceSeconds')}` }))}
+                      className="w-[120px]"
+                      minWidth={120}
+                      maxHeight={200}
+                    />
+                  </div>
+                }
+              />
+              )}
+              <Row
+                title={t('voiceMaxLabel')}
+                desc={t('voiceMaxHint')}
+                aside={
+                  <div title={t('voiceMaxDesc')}>
+                    <Select
+                      value={String(voiceMaxMinutes)}
+                      onChange={(v) => {
+                        const n = parseInt(v, 10);
+                        if (Number.isFinite(n)) setVoiceMaxMinutes(Math.min(15, Math.max(1, n)));
+                      }}
+                      options={Array.from({ length: 15 }, (_, i) => i + 1).map((m) => ({ value: String(m), label: `${m} ${t('voiceMaxMinutes')}` }))}
+                      className="w-[120px]"
+                      minWidth={120}
+                      maxHeight={220}
+                    />
+                  </div>
+                }
+              />
+            </Group>
+          </Section>
+
+          <Section title={t('sectionMicResult')}>
+            <Group>
+              <Row
+                title={t('micDeviceLabel')}
+                desc={lastMicUsed ? `${t('micDeviceHint')} · ${t('micLastUsed')}: ${lastMicUsed}` : t('micDeviceHint')}
+                aside={
+                  <div title={t('micDeviceDesc')}>
+                    <Select
+                      value={micDeviceId}
+                      onChange={setMicDeviceId}
+                      options={[
+                        { value: '', label: t('micDeviceDefault'), icon: <Mic size={14} /> },
+                        ...micList.map((m) => ({ value: m.id, label: m.label, icon: <Mic size={14} /> })),
+                        ...(micDeviceId && !micList.some((m) => m.id === micDeviceId)
+                          ? [{ value: micDeviceId, label: t('micDeviceMissing'), icon: <Mic size={14} /> }]
+                          : []),
+                      ]}
+                      className="w-[250px]"
+                      maxHeight={220}
+                    />
+                  </div>
+                }
+              />
+              <Row
+                title={<span title={t('micBoostDesc')}>{t('micBoost')}</span>}
+                desc={t('micBoostShortDesc')}
+                aside={<Toggle enabled={micAutoGain} onChange={setMicAutoGain} label={t('micBoost')} />}
+              />
+              <Row
+                title={<span title={t('voiceCleanupDesc')}>{t('voiceCleanupShort')}</span>}
+                badge={<Badge>Beta</Badge>}
+                desc={t('voiceCleanupShortDesc')}
+                aside={<Toggle enabled={voiceCleanup} onChange={setVoiceCleanup} label={t('voiceCleanupShort')} />}
+              />
+              {/* Live dictation (Beta). The toggle only arms once its model is on disk: 340MB is
+                  not something to fetch silently on a toggle flip. */}
+              <Row
+                title={<span title={t('voiceLiveHint')}>{t('voiceLiveShort')}</span>}
+                badge={<Badge>Beta</Badge>}
+                desc={t('voiceLiveShortDesc')}
+                aside={
+                  sttReady['streaming-multi'] !== true ? (
+                    sttDl['streaming-multi'] ? (
+                      <span className="text-[12px] text-ink-2 tabular-nums">
+                        {t('sttDownloading')} {Math.round((sttDl['streaming-multi'].received / Math.max(1, sttDl['streaming-multi'].total)) * 100)}%
+                      </span>
+                    ) : sttReady['streaming-multi'] === undefined ? (
+                      // Status check still in flight: a Toggle here would arm live mode with no model.
+                      <Loader2 size={14} className="text-ink-3 animate-spin" />
                     ) : (
-                      <span>{provider === 'custom' ? t('enterKeyBaseUrlToLoadModels') : t('enterKeyToLoadModels')}</span>
+                      <button type="button" onClick={() => downloadStt('streaming-multi')} className={btnSecondary}>
+                        <Download size={14} /> {t('voiceLiveDownload')}
+                      </button>
+                    )
+                  ) : (
+                    <Toggle
+                      enabled={voiceLiveMode}
+                      label={t('voiceLiveShort')}
+                      onChange={(on) => {
+                        setVoiceLiveMode(on);
+                        // Load now, while the user is still in Settings, rather than on the
+                        // first shortcut press when they are already talking.
+                        if (on) void warmLive().catch(() => { /* first use will load it */ });
+                        else void releaseLive().catch(() => { /* */ });
+                      }}
+                    />
+                  )
+                }
+              />
+              {/* Correction dictionary — collapsible so it doesn't dominate the section */}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setDictOpen((v) => !v)}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 min-h-[44px] text-left"
+                  title={t('voiceDictDesc')}
+                  aria-expanded={dictOpen}
+                >
+                  <span className="flex-1 text-[13px] text-ink">
+                    {t('voiceDictLabel')}
+                    {voiceCorrections.length > 0 && <span className="text-ink-2"> ({voiceCorrections.length})</span>}
+                  </span>
+                  <ChevronRight size={14} className={`text-ink-3 transition-transform ${dictOpen ? 'rotate-90' : ''}`} />
+                </button>
+                {dictOpen && (
+                  <div className="px-3.5 pb-3 space-y-2">
+                    <p className="text-[11.5px] text-ink-2">{t('voiceDictDesc')}</p>
+                    {/* Add-row PINNED ABOVE the list; new entries are prepended so they appear here. */}
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={corrFrom}
+                        onChange={(e) => setCorrFrom(e.target.value)}
+                        placeholder={t('voiceDictFrom')}
+                        maxLength={60}
+                        className={`${fieldClass} flex-1 min-w-0`}
+                      />
+                      <span className="text-ink-3">→</span>
+                      <input
+                        value={corrTo}
+                        onChange={(e) => setCorrTo(e.target.value)}
+                        placeholder={t('voiceDictTo')}
+                        maxLength={60}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && corrFrom.trim()) {
+                            setVoiceCorrections([{ from: corrFrom.trim(), to: corrTo.trim() }, ...voiceCorrections]);
+                            setCorrFrom(''); setCorrTo('');
+                          }
+                        }}
+                        className={`${fieldClass} flex-1 min-w-0`}
+                      />
+                      <button
+                        type="button"
+                        disabled={!corrFrom.trim() || voiceCorrections.length >= 100}
+                        onClick={() => {
+                          setVoiceCorrections([{ from: corrFrom.trim(), to: corrTo.trim() }, ...voiceCorrections]);
+                          setCorrFrom(''); setCorrTo('');
+                        }}
+                        className={`${btnPrimary} w-7 px-0`}
+                        aria-label="+"
+                      >
+                        +
+                      </button>
+                    </div>
+                    {voiceCorrections.length > 5 && (
+                      <input
+                        value={dictQuery}
+                        onChange={(e) => setDictQuery(e.target.value)}
+                        placeholder={t('voiceDictSearch')}
+                        className={fieldClass}
+                      />
+                    )}
+                    {voiceCorrections.length > 0 && (
+                      <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
+                        {voiceCorrections
+                          .map((c, i) => ({ c, i }))
+                          .filter(({ c }) => {
+                            const q = dictQuery.trim().toLowerCase();
+                            return !q || c.from.toLowerCase().includes(q) || c.to.toLowerCase().includes(q);
+                          })
+                          .map(({ c, i }) => (
+                            <div key={i} className="flex items-center gap-2 text-[12px]">
+                              <input
+                                value={c.from}
+                                maxLength={60}
+                                onChange={(e) => setVoiceCorrections(voiceCorrections.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))}
+                                className="flex-1 min-w-0 h-6 px-2 bg-group-2 border border-transparent focus:border-accent rounded-[5px] text-ink outline-none"
+                              />
+                              <span className="text-ink-3">→</span>
+                              <input
+                                value={c.to}
+                                maxLength={60}
+                                onChange={(e) => setVoiceCorrections(voiceCorrections.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))}
+                                className="flex-1 min-w-0 h-6 px-2 bg-group-2 border border-transparent focus:border-accent rounded-[5px] text-accent-ink outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setVoiceCorrections(voiceCorrections.filter((_, j) => j !== i))}
+                                className="p-1 text-ink-3 hover:text-danger transition-colors"
+                                title={t('voiceDictRemove')}
+                                aria-label={t('voiceDictRemove')}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ))}
+                      </div>
                     )}
                   </div>
                 )}
-                {AI_PROVIDERS[provider].isServer ? (
-                  <div className="px-3 py-2 bg-green-500/10 border border-green-500/30 rounded flex items-center gap-2">
-                    <CheckCircle size={14} className="text-green-400" />
-                    <span className="text-[12px] text-green-300">{t('providerBuiltinFree')}</span>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex gap-2">
-                      <div className="flex-1 relative">
-                        <input
-                          type={showApiKey ? 'text' : 'password'}
-                          value={apiKey || ''}
-                          onChange={(e) => setApiKey(e.target.value)}
-                          placeholder={AI_PROVIDERS[provider].keyPlaceholder}
-                          className={`w-full px-3 py-1.5 pr-8 text-[14px] bg-[#3c3c3c] border rounded focus:outline-none ${
-                            apiKeyStatus === 'valid' ? 'border-green-500' :
-                            apiKeyStatus === 'invalid' ? 'border-red-500' :
-                            'border-[#454545] focus:border-[#0078d4]'
-                          }`}
-                        />
-                        <div className="absolute right-2 top-1/2 -translate-y-1/2">
-                          {apiKeyStatus === 'testing' && (
-                            <Loader2 size={14} className="text-blue-400 animate-spin" />
-                          )}
-                          {apiKeyStatus === 'valid' && (
-                            <CheckCircle size={14} className="text-green-400" />
-                          )}
-                          {apiKeyStatus === 'invalid' && (
-                            <XCircle size={14} className="text-red-400" />
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => setShowApiKey(!showApiKey)}
-                        className="px-3 text-[14px] bg-[#3c3c3c] hover:bg-[#454545] border border-[#454545] rounded"
-                      >
-                        {showApiKey ? t('hide') : t('show')}
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[12px] text-white/40">
-                        {provider !== 'openai' && <span className="text-green-400 mr-2">✓ {t('freeTier')}</span>}
-                      </span>
-                      <button
-                        onClick={async () => {
-                          const urls: Record<string, string> = {
-                            openai: 'https://platform.openai.com/api-keys',
-                            openrouter: 'https://openrouter.ai/keys',
-                            groq: 'https://console.groq.com/keys',
-                            gemini: 'https://aistudio.google.com/apikey',
-                          };
-                          // A custom OpenAI-compatible endpoint has no canonical key page, and
-                          // Gemini was simply missing — both used to call open(undefined), which
-                          // does nothing and reads as a dead button.
-                          const url = urls[provider];
-                          if (!url) return;
-                          const { open } = await import('@tauri-apps/plugin-shell');
-                          await open(url);
-                        }}
-                        className="text-[12px] text-blue-400 hover:text-blue-300 hover:underline"
-                      >
-                        {t('getApiKey')} →
-                      </button>
-                    </div>
-                  </>
-                )}
-                </div>
-              </Card>
-
-              <div className={`space-y-4 ${appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none'} transition-opacity`}>
-              {/* Languages (default source + target for translation) */}
-              <Card>
-                <CardHeader icon={Languages} tint="indigo" title={t('languages')} desc={t('maxCharsInfo').replace('{max}', '5000')} />
-                <div className="flex items-center gap-3">
-                  <div className="flex-1 space-y-1">
-                    <span className="text-[12px] text-white/50">{t('fromLang')}</span>
-                    <Select
-                      value={sourceLang}
-                      onChange={(value) => { console.log('[Settings] Source Lang:', value); setSourceLang(value); }}
-                      options={LANGUAGES.map((lang) => ({ value: lang.code, label: lang.name }))}
-                      maxHeight={200}
-                      minWidth={140}
-                    />
-                  </div>
-                  <button
-                    onClick={swapLanguages}
-                    disabled={sourceLang === 'auto'}
-                    className="px-2 py-1.5 mt-5 text-white/60 hover:text-white hover:bg-[#3c3c3c] rounded disabled:opacity-30"
-                  >
-                    ⇄
-                  </button>
-                  <div className="flex-1 space-y-1">
-                    <span className="text-[12px] text-white/50">{t('toLang')}</span>
-                    <Select
-                      value={targetLang}
-                      onChange={(value) => { console.log('[Settings] Target Lang:', value); setTargetLang(value); }}
-                      options={LANGUAGES.filter(l => l.code !== 'auto').map((lang) => ({ value: lang.code, label: lang.name }))}
-                      maxHeight={200}
-                      minWidth={140}
-                    />
-                  </div>
-                </div>
-              </Card>
-
-              {/* Quick Shortcuts Reference */}
-              <Card>
-                <CardHeader
-                  icon={Keyboard} tint="blue" title={t('shortcuts')}
-                  aside={enhanceEnabled ? <span className="px-1.5 py-0.5 bg-purple-500/25 text-purple-300 rounded text-[10px] font-medium">{t('enhanceMode')}</span> : undefined}
-                />
-                <div className="grid gap-2 text-[12px]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/60">{enhanceEnabled ? 'Enhance & replace' : t('translateReplace')}</span>
-                    <code className="px-2 py-0.5 bg-blue-500/20 border border-blue-500/30 rounded text-blue-300 text-[11px]">{formatShortcut(shortcut)}</code>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/60">{enhanceEnabled ? 'Enhance in a popup' : t('translatePopup')}</span>
-                    <code className="px-2 py-0.5 bg-green-500/20 border border-green-500/30 rounded text-green-300 text-[11px]">{formatShortcut(popupShortcut)}</code>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/60">{enhanceEnabled ? 'CLI enhance (replace)' : t('terminalMode')}</span>
-                    <code className="px-2 py-0.5 bg-amber-500/20 border border-amber-500/30 rounded text-amber-300 text-[11px]">{formatShortcut(terminalShortcut)}</code>
-                  </div>
-                  {voiceEnabled && (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <span className="text-white/60">{t('voiceOriginalLabel')}</span>
-                        <code className="px-2 py-0.5 bg-cyan-500/20 border border-cyan-500/30 rounded text-cyan-300 text-[11px]">{formatShortcut(voiceOriginalShortcut)}</code>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-white/60">{t('voiceTranslateLabel')}</span>
-                        <code className="px-2 py-0.5 bg-cyan-500/20 border border-cyan-500/30 rounded text-cyan-300 text-[11px]">{formatShortcut(voiceShortcut)}</code>
-                      </div>
-                    </>
-                  )}
-                </div>
-                <button
-                  onClick={() => setActiveTab('shortcuts')}
-                  className="w-full mt-1 px-3 py-2 rounded-md bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 flex items-center justify-center gap-1.5 text-[12px] font-medium text-blue-300 transition-colors group"
-                >
-                  <Keyboard size={13} /> {t('editShortcuts')}
-                  <ChevronRight size={13} className="group-hover:translate-x-0.5 transition-transform" />
-                </button>
-              </Card>
-
-              {/* Voice Input (Voice Active) — enable + stop mode live here; shortcuts are in the Shortcuts tab */}
-              <Card>
-                <CardHeader
-                  icon={Mic} tint={voiceEnabled ? 'cyan' : 'neutral'} title={t('voiceInput')}
-                  desc={voiceEnabled ? t('voiceInputOnDesc') : t('voiceInputOffDesc')}
-                  aside={<Toggle enabled={voiceEnabled} onChange={setVoiceEnabled} />}
-                />
-                {voiceEnabled && (
-                  <>
-                    {/* Transcription engine — ONE compact picker for every STT source
-                        (auto online: BYOK key else built-in server; offline on-device models).
-                        The status line live-reflects what will actually be used. */}
-                    <div className="bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c]" title={t('voiceSttByokDesc')}>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[11px] text-white/50">{t('sttEngine')}</span>
-                        {voiceSttEngine in LOCAL_STT_MODELS ? (
-                          sttReady[voiceSttEngine] === false ? (
-                            <span className="text-[10px] text-amber-400/90 shrink-0">● {t('sttStatusNoModel')}</span>
-                          ) : (
-                            <span className="text-[10px] text-cyan-300/80 shrink-0">● {t('voiceSttActiveLocal')}</span>
-                          )
-                        ) : voiceSttEngine === 'groq' || voiceSttEngine === 'openai' ? (
-                          (apiKeys[voiceSttEngine as 'groq' | 'openai'] || '').trim() ? (
-                            <span className="text-[10px] text-green-400/90 shrink-0">
-                              ● {t('voiceSttActiveByok').replace('{provider}', voiceSttEngine === 'groq' ? 'Groq' : 'OpenAI')}
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-amber-400/90 shrink-0">● {t('sttStatusNoKey')}</span>
-                          )
-                        ) : (apiKeys.groq || apiKeys.openai) ? (
-                          <span className="text-[10px] text-green-400/90 shrink-0">
-                            ● {t('voiceSttActiveByok').replace('{provider}', apiKeys.groq ? 'Groq' : 'OpenAI')}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-sky-400/90 shrink-0">● {t('voiceSttActiveServer')}</span>
-                        )}
-                      </div>
-                      <Select
-                        value={voiceSttEngine}
-                        onChange={setVoiceSttEngine}
-                        options={[
-                          { value: 'auto', label: t('sttEngineAuto'), description: t('sttEngineAutoDesc'), icon: <Cloud size={13} /> },
-                          { value: 'groq', label: t('sttEngineGroq'), description: t('sttEngineGroqDesc'), icon: <Key size={13} /> },
-                          {
-                            value: 'omnilingual-300m',
-                            label: `${t('sttEngineOmni')}${sttReady['omnilingual-300m'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
-                            description: t('sttEngineOmniDesc'),
-                            icon: <HardDrive size={13} />,
-                          },
-                          {
-                            value: 'whisper-turbo',
-                            label: `${t('sttEngineTurbo')}${sttReady['whisper-turbo'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
-                            description: t('sttEngineTurboDesc'),
-                            icon: <HardDrive size={13} />,
-                          },
-                          {
-                            value: 'parakeet-v3',
-                            label: `${t('sttEngineParakeet')}${sttReady['parakeet-v3'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
-                            description: t('sttEngineParakeetDesc'),
-                            icon: <HardDrive size={13} />,
-                          },
-                          { value: 'openai', label: t('sttEngineOpenai'), description: t('sttEngineOpenaiDesc'), icon: <Lock size={13} /> },
-                        ]}
-                        className="w-full"
-                        maxHeight={220}
-                      />
-                      {/* Offline model chosen but not installed -> inline download card */}
-                      {voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] === false && (
-                        sttDl[voiceSttEngine] ? (
-                          <div className="mt-2">
-                            <div className="flex justify-between text-[10px] text-white/50 mb-1">
-                              <span>{t('sttDownloading')}</span>
-                              <span>{Math.round(sttDl[voiceSttEngine].received / 1048576)} / {Math.max(1, Math.round(sttDl[voiceSttEngine].total / 1048576))} MB</span>
-                            </div>
-                            <div className="h-1.5 bg-[#2a2a2a] rounded overflow-hidden">
-                              <div className="h-full bg-cyan-500 transition-all" style={{ width: `${Math.min(100, (sttDl[voiceSttEngine].received / Math.max(1, sttDl[voiceSttEngine].total)) * 100)}%` }} />
-                            </div>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => { const m = voiceSttEngine; setSttDl((d) => ({ ...d, [m]: { received: 0, total: 1 } })); void invoke('download_stt_model', { modelId: m }).catch((e) => { setSttDl((d) => { const n = { ...d }; delete n[m]; return n; }); toast.error(String(e)); }); }}
-                            className="mt-2 w-full px-2 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[12px] font-medium transition-colors"
-                          >
-                            <span className="inline-flex items-center justify-center gap-1.5"><Download size={13} /> {t('sttDownloadCta').replace('{size}', LOCAL_STT_MODELS[voiceSttEngine]?.size ?? '')}</span>
-                          </button>
-                        )
-                      )}
-                      {/* Explicit BYOK engine without a key -> inline key field (same store as the
-                          provider section above: one key feeds translate AND voice) */}
-                      {(voiceSttEngine === 'groq' || voiceSttEngine === 'openai') && !(apiKeys[voiceSttEngine as 'groq' | 'openai'] || '').trim() && (
-                        <input
-                          type="password"
-                          placeholder={t('sttKeyPlaceholder').replace('{provider}', voiceSttEngine === 'groq' ? 'Groq' : 'OpenAI')}
-                          onChange={(e) => setApiKeyFor(voiceSttEngine as 'groq' | 'openai', e.target.value.trim() || null)}
-                          className="mt-2 w-full px-2 py-1.5 bg-[#2a2a2a] border border-[#3c3c3c] rounded-md text-[12px] text-white outline-none focus:border-cyan-500 placeholder:text-white/30"
-                        />
-                      )}
-                    </div>
-
-                    {/* Compact 2-column grid: label-on-top cells, descriptions moved to tooltips.
-                        Pair related controls; the microphone spans the full row to avoid an empty cell. */}
-                    <div className="grid grid-cols-2 gap-2">
-                      {/* Shortcut mode */}
-                      <div className="bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c]" title={voiceHoldToTalk ? t('voiceHoldDesc') : t('voiceTapDesc')}>
-                        <span className="text-[11px] text-white/50 block mb-1">{t('voiceShortcutMode')}</span>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setVoiceHoldToTalk(false)}
-                            className={`px-2 py-1.5 rounded text-[11px] font-medium border transition-colors ${
-                              !voiceHoldToTalk
-                                ? 'bg-cyan-600 text-white border-cyan-500'
-                                : 'bg-transparent text-white/60 border-[#3c3c3c] hover:bg-white/5'
-                            }`}
-                          >
-                            {t('voiceTapLabel')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setVoiceHoldToTalk(true)}
-                            className={`px-2 py-1.5 rounded text-[11px] font-medium border transition-colors ${
-                              voiceHoldToTalk
-                                ? 'bg-cyan-600 text-white border-cyan-500'
-                                : 'bg-transparent text-white/60 border-[#3c3c3c] hover:bg-white/5'
-                            }`}
-                          >
-                            {t('voiceHoldLabel')}
-                          </button>
-                        </div>
-                        <p className="text-[10px] text-white/40 mt-1">{t(voiceHoldToTalk ? 'voiceHoldHint' : 'voiceTapHint')}</p>
-                      </div>
-
-                      {/* Stop mode */}
-                      <div className="bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c]" title={voiceAutoStop ? t('voiceAutoStopDesc') : t('voiceManualDesc')}>
-                        <span className="text-[11px] text-white/50 block mb-1">{t('voiceStopMode')}</span>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setVoiceAutoStop(false)}
-                            className={`px-2 py-1.5 rounded text-[11px] font-medium border transition-colors ${
-                              !voiceAutoStop
-                                ? 'bg-cyan-600 text-white border-cyan-500'
-                                : 'bg-[#2a2a2a] text-white/55 border-[#3c3c3c] hover:text-white hover:border-[#555]'
-                            }`}
-                          >
-                            {t('voiceManualLabel')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setVoiceAutoStop(true)}
-                            className={`px-2 py-1.5 rounded text-[11px] font-medium border transition-colors flex items-center justify-center gap-1 ${
-                              voiceAutoStop
-                                ? 'bg-cyan-600 text-white border-cyan-500'
-                                : 'bg-[#2a2a2a] text-white/55 border-[#3c3c3c] hover:text-white hover:border-[#555]'
-                            }`}
-                          >
-                            {t('voiceAutoStopLabel')}
-                            <span className="px-1 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[8px] font-bold leading-none tracking-wide">BETA</span>
-                          </button>
-                        </div>
-                        <p className="text-[10px] text-white/35 mt-1 leading-snug">{voiceAutoStop ? t('voiceAutoHint') : t('voiceManualHint')}</p>
-                      </div>
-                      {/* Auto-stop silence pause (only meaningful in auto mode) */}
-                      <div className={`bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c] ${voiceAutoStop ? '' : 'opacity-40'}`} title={t('voiceAutoStopDesc')}>
-                        <span className="text-[11px] text-white/50 block mb-1">{t('voiceSilenceLabel')}</span>
-                        <div className={voiceAutoStop ? '' : 'pointer-events-none'}>
-                          <Select
-                            value={String(voiceSilenceSec)}
-                            onChange={(v) => setVoiceSilenceSec(parseFloat(v))}
-                            options={[1, 1.5, 2, 3, 4, 5].map((sec) => ({ value: String(sec), label: `${sec} ${t('voiceSilenceSeconds')}` }))}
-                            className="w-full"
-                            maxHeight={180}
-                          />
-                        </div>
-                        <p className="text-[10px] text-white/35 mt-1 leading-snug">{t('voiceSilenceHint')}</p>
-                      </div>
-                      {/* Max recording length */}
-                      <div className="bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c]" title={t('voiceMaxDesc')}>
-                        <span className="text-[11px] text-white/50 block mb-1">{t('voiceMaxLabel')}</span>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min={1}
-                            max={15}
-                            step={1}
-                            value={voiceMaxMinutes}
-                            onChange={(e) => {
-                              const v = parseInt(e.target.value, 10);
-                              if (Number.isFinite(v)) setVoiceMaxMinutes(Math.min(15, Math.max(1, v)));
-                            }}
-                            className="w-14 px-2 py-1.5 bg-[#2a2a2a] border border-[#3c3c3c] rounded text-[12px] text-white text-center outline-none focus:border-cyan-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            aria-label={t('voiceMaxLabel')}
-                          />
-                          <span className="text-[11px] text-white/50">{t('voiceMaxMinutes')}</span>
-                          <div className="flex-1" />
-                          {[5, 10, 15].map((m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => setVoiceMaxMinutes(m)}
-                              className={`px-1.5 py-1 rounded text-[10px] font-medium border transition-colors ${
-                                voiceMaxMinutes === m
-                                  ? 'bg-cyan-600 text-white border-cyan-500'
-                                  : 'bg-[#2a2a2a] text-white/50 border-[#3c3c3c] hover:text-white hover:border-[#555]'
-                              }`}
-                            >
-                              {m}
-                            </button>
-                          ))}
-                        </div>
-                        <p className="text-[10px] text-white/35 mt-1 leading-snug">{t('voiceMaxHint')}</p>
-                      </div>
-                      {/* Microphone */}
-                      <div className="col-span-2 bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c]" title={t('micDeviceDesc')}>
-                        <span className="text-[11px] text-white/50 block mb-1">
-                          {t('micDeviceLabel')}
-                          {lastMicUsed && <span className="text-cyan-300/70"> · 🎙 {lastMicUsed}</span>}
-                        </span>
-                        <Select
-                          value={micDeviceId}
-                          onChange={setMicDeviceId}
-                          options={[
-                            { value: '', label: t('micDeviceDefault') },
-                            ...micList.map((m) => ({ value: m.id, label: m.label })),
-                            ...(micDeviceId && !micList.some((m) => m.id === micDeviceId)
-                              ? [{ value: micDeviceId, label: t('micDeviceMissing') }]
-                              : []),
-                          ]}
-                          className="w-full"
-                          maxHeight={200}
-                        />
-                        <p className="text-[10px] text-white/35 mt-1 leading-snug">{t('micDeviceHint')}</p>
-                      </div>
-                    </div>
-
-                    {/* Compact toggle pair: AI tidy | mic boost — same 2-col rhythm as the
-                        grid above; long explanations live in the hover tooltips */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c]" title={t('voiceCleanupDesc')}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] text-white/80 truncate">{t('voiceCleanupLabel')}</span>
-                          <Toggle enabled={voiceCleanup} onChange={setVoiceCleanup} size="sm" />
-                        </div>
-                        <span className="text-[10px] text-white/35 leading-snug block mt-0.5">{t('voiceCleanupHint')}</span>
-                      </div>
-                      <div className="bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-[#3c3c3c]" title={t('micBoostDesc')}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] text-white/80 truncate">{t('micBoost')}</span>
-                          <Toggle enabled={micAutoGain} onChange={setMicAutoGain} size="sm" />
-                        </div>
-                        <span className="text-[10px] text-white/35 leading-snug block mt-0.5">{t('micBoostDesc')}</span>
-                      </div>
-                    </div>
-
-                    {/* Live dictation (Beta). The toggle only arms once its model is on disk:
-                        340MB is not something to fetch silently on a toggle flip, and a user on
-                        a metered connection deserves the number before the download. */}
-                    <div className="bg-[#1e1e1e] rounded-md px-2.5 py-2 border border-amber-500/30">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] text-amber-300/90 truncate">
-                          {t('voiceLiveLabel')}
-                        </span>
-                        {sttReady['streaming-multi'] !== true ? (
-                          sttDl['streaming-multi'] ? (
-                            <span className="text-[10px] text-white/40 tabular-nums shrink-0">
-                              {Math.round((sttDl['streaming-multi'].received / Math.max(1, sttDl['streaming-multi'].total)) * 100)}%
-                            </span>
-                          ) : sttReady['streaming-multi'] === undefined ? (
-                            // Status check still in flight: showing the Toggle here let the
-                            // user arm live mode with no model on disk.
-                            <span className="text-[10px] text-white/25 shrink-0">…</span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => { setSttDl((d) => ({ ...d, 'streaming-multi': { received: 0, total: 1 } })); void invoke('download_stt_model', { modelId: 'streaming-multi' }).catch((e) => { setSttDl((d) => { const n = { ...d }; delete n['streaming-multi']; return n; }); toast.error(String(e)); }); }}
-                              className="text-[10px] text-cyan-300/90 hover:text-cyan-200 underline underline-offset-2 cursor-pointer shrink-0"
-                            >
-                              {t('voiceLiveDownload')}
-                            </button>
-                          )
-                        ) : (
-                          <Toggle
-                            enabled={voiceLiveMode}
-                            onChange={(on) => {
-                              setVoiceLiveMode(on);
-                              // Load now, while the user is still in Settings, rather than on
-                              // the first shortcut press when they are already talking.
-                              if (on) void warmLive().catch(() => { /* first use will load it */ });
-                              else void releaseLive().catch(() => { /* */ });
-                            }}
-                            size="sm"
-                          />
-                        )}
-                      </div>
-                      <span className="text-[10px] text-white/35 leading-snug block mt-0.5">
-                        {t('voiceLiveHint')}
-                      </span>
-                    </div>
-
-                    {/* Correction dictionary — collapsible so it doesn't dominate the section */}
-                    <div className="bg-[#1e1e1e] rounded-md border border-[#3c3c3c]">
-                      <button
-                        type="button"
-                        onClick={() => setDictOpen((v) => !v)}
-                        className="w-full flex items-center justify-between px-3 py-2 text-left"
-                        title={t('voiceDictDesc')}
-                      >
-                        <span className="text-[12px] text-white/80">
-                          {t('voiceDictLabel')}
-                          {voiceCorrections.length > 0 && <span className="text-cyan-300/70"> ({voiceCorrections.length})</span>}
-                        </span>
-                        <ChevronRight size={14} className={`text-white/40 transition-transform ${dictOpen ? 'rotate-90' : ''}`} />
-                      </button>
-                      {dictOpen && (
-                        <div className="px-3 pb-2.5 space-y-2">
-                          <p className="text-[11px] text-white/40">{t('voiceDictDesc')}</p>
-                          {/* Add-row PINNED ABOVE the list: with many entries the form used to sink
-                              below 100 rows — new entries are also prepended so they appear here. */}
-                          <div className="flex items-center gap-2">
-                            <input
-                              value={corrFrom}
-                              onChange={(e) => setCorrFrom(e.target.value)}
-                              placeholder={t('voiceDictFrom')}
-                              maxLength={60}
-                              className="flex-1 min-w-0 px-2 py-1.5 bg-[#2a2a2a] border border-[#3c3c3c] rounded-md text-[12px] text-white outline-none focus:border-cyan-500 placeholder:text-white/30"
-                            />
-                            <span className="text-white/35">→</span>
-                            <input
-                              value={corrTo}
-                              onChange={(e) => setCorrTo(e.target.value)}
-                              placeholder={t('voiceDictTo')}
-                              maxLength={60}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && corrFrom.trim()) {
-                                  setVoiceCorrections([{ from: corrFrom.trim(), to: corrTo.trim() }, ...voiceCorrections]);
-                                  setCorrFrom(''); setCorrTo('');
-                                }
-                              }}
-                              className="flex-1 min-w-0 px-2 py-1.5 bg-[#2a2a2a] border border-[#3c3c3c] rounded-md text-[12px] text-white outline-none focus:border-cyan-500 placeholder:text-white/30"
-                            />
-                            <button
-                              type="button"
-                              disabled={!corrFrom.trim() || voiceCorrections.length >= 100}
-                              onClick={() => {
-                                setVoiceCorrections([{ from: corrFrom.trim(), to: corrTo.trim() }, ...voiceCorrections]);
-                                setCorrFrom(''); setCorrTo('');
-                              }}
-                              className="px-2.5 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[12px] font-medium transition-colors"
-                            >
-                              +
-                            </button>
-                          </div>
-                          {/* Search appears once the list is big enough to need it */}
-                          {voiceCorrections.length > 5 && (
-                            <input
-                              value={dictQuery}
-                              onChange={(e) => setDictQuery(e.target.value)}
-                              placeholder={t('voiceDictSearch')}
-                              className="w-full px-2 py-1.5 bg-[#242424] border border-[#3c3c3c] rounded-md text-[12px] text-white outline-none focus:border-cyan-500 placeholder:text-white/30"
-                            />
-                          )}
-                          {voiceCorrections.length > 0 && (
-                            <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
-                              {voiceCorrections
-                                .map((c, i) => ({ c, i }))
-                                .filter(({ c }) => {
-                                  const q = dictQuery.trim().toLowerCase();
-                                  return !q || c.from.toLowerCase().includes(q) || c.to.toLowerCase().includes(q);
-                                })
-                                .map(({ c, i }) => (
-                                  <div key={i} className="flex items-center gap-2 text-[12px]">
-                                    <input
-                                      value={c.from}
-                                      maxLength={60}
-                                      onChange={(e) => setVoiceCorrections(voiceCorrections.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))}
-                                      className="flex-1 min-w-0 px-2 py-1 bg-[#2a2a2a] border border-transparent focus:border-cyan-500 rounded text-white/75 outline-none"
-                                    />
-                                    <span className="text-white/35">→</span>
-                                    <input
-                                      value={c.to}
-                                      maxLength={60}
-                                      onChange={(e) => setVoiceCorrections(voiceCorrections.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))}
-                                      className="flex-1 min-w-0 px-2 py-1 bg-[#2a2a2a] border border-transparent focus:border-cyan-500 rounded text-cyan-300/90 outline-none"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => setVoiceCorrections(voiceCorrections.filter((_, j) => j !== i))}
-                                      className="p-1 text-white/35 hover:text-red-400 transition-colors"
-                                      title={t('voiceDictRemove')}
-                                    >
-                                      <X size={13} />
-                                    </button>
-                                  </div>
-                                ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Spoken language follows the translation "From" setting */}
-                    <p className="text-[11px] text-white/35 px-1">{t('voiceLangFollowNote')}</p>
-                  </>
-                )}
-              </Card>
-
-              <SettingCard
-                icon={Power} tint="green" title={t('startAtLogin')}
-                aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} />}
-              />
-
-              {/* Permissions card: here at the bottom once everything is granted; it moves to
-                  the TOP of this tab while something is missing (see permsNeedAttention). */}
-              {!permsNeedAttention && permissionsCard}
               </div>
+            </Group>
+          </Section>
+        </>
+      )}
+    </div>
+  );
+
+  const shortcutsTab = (
+    <div className="space-y-6">
+      <Section title={t('sectionTextTranslate')} footnote={t('shortcutsTextNote')}>
+        <Group>
+          <Row title={t('translateReplace')} desc={t('translateReplaceDesc')} aside={shortcutControl('translate', shortcut)} />
+          <Row title={t('translatePopup')} desc={t('translatePopupDesc')} aside={shortcutControl('popup', popupShortcut)} />
+          <Row title={t('terminalMode')} desc={t('terminalModeDesc')} aside={shortcutControl('terminal', terminalShortcut)} />
+        </Group>
+      </Section>
+
+      <Group>
+        <Row
+          title={t('enhanceMode')}
+          desc={enhanceEnabled ? t('enhanceModeOn') : t('enhanceModeOff')}
+          aside={
+            <>
+              <div className="w-[150px] h-[30px] rounded-control bg-group-2 border border-line flex items-center justify-center px-1.5 overflow-hidden">
+                <Keys shortcut={enhanceShortcut} />
+              </div>
+              <Toggle enabled={enhanceEnabled} onChange={setEnhanceEnabled} label={t('enhanceMode')} />
+            </>
+          }
+        />
+      </Group>
+
+      <Section title={t('tabVoice')} footnote={voiceEnabled ? t('voiceShortcutsNote') : undefined}>
+        {voiceEnabled ? (
+          <Group>
+            <Row title={t('voiceTranslateLabel')} desc={t('voiceTranslateRowDesc')} aside={shortcutControl('voice', voiceShortcut)} />
+            <Row title={t('voiceOriginalLabel')} desc={t('voiceOriginalRowDesc')} aside={shortcutControl('voiceOriginal', voiceOriginalShortcut)} />
+          </Group>
+        ) : (
+          <Group>
+            <Row
+              title={t('voiceEnableInGeneral')}
+              aside={<button onClick={() => setActiveTab('voice')} className={btnLink}>{t('tabVoice')} →</button>}
+            />
+          </Group>
+        )}
+      </Section>
+
+      <div className="flex items-start gap-3 rounded-group bg-accent-soft px-3.5 py-3">
+        <Keyboard size={16} className="text-accent shrink-0 mt-0.5" />
+        <div className="min-w-0 space-y-1">
+          <div className="text-[13px] font-semibold text-ink">{t('shortcutTipTitle')}</div>
+          <p className="flex gap-1.5 text-[12px] leading-[1.45] text-ink-2"><Mouse size={13} className="shrink-0 mt-[2px]" />{t('mouseTipDesc')}</p>
+          <p className="flex gap-1.5 text-[12px] leading-[1.45] text-ink-2"><Keyboard size={13} className="shrink-0 mt-[2px]" />{t('modTapTipDesc')}</p>
+        </div>
+      </div>
+    </div>
+  );
+
+  const positions = [
+    { value: 'top', label: t('positionTop') },
+    { value: 'center', label: t('positionCenter') },
+    { value: 'bottom', label: t('positionBottom') },
+    // Kept visible while selected even with no notch connected (lid closed): a saved choice
+    // must not vanish from the control that shows it.
+    ...(notchAvailable || voicePopupPosition === 'notch' ? [{ value: 'notch', label: t('positionNotch') }] : []),
+  ];
+
+  const scaleNames: Record<string, TranslationKey> = { sm: 'scaleSm', md: 'scaleMd', lg: 'scaleLg', xl: 'scaleXl' };
+  const scaleGlyph: Record<string, string> = { sm: 'text-[13px]', md: 'text-[15px]', lg: 'text-[17px]', xl: 'text-[19px]' };
+
+  const appearanceTab = (
+    <div className="space-y-6">
+      <Group>
+        <Row
+          title={t('language')}
+          desc={t('uiLanguageDesc')}
+          aside={
+            <Select
+              value={uiLanguage}
+              onChange={(value) => setUiLanguage(value as Language)}
+              options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
+              className="w-[220px]"
+              maxHeight={150}
+            />
+          }
+        />
+        <Row
+          title={t('theme')}
+          desc={t('themeDesc')}
+          aside={
+            <Segmented<ThemePref>
+              className="w-[300px]"
+              value={themePref}
+              onChange={setThemePref}
+              options={[
+                { value: 'system', label: t('themeSystem'), icon: <Monitor size={13} /> },
+                { value: 'light', label: t('themeLight'), icon: <Sun size={13} /> },
+                { value: 'dark', label: t('themeDark'), icon: <Moon size={13} /> },
+              ]}
+            />
+          }
+        />
+        <div className="px-3.5 py-2.5 flex items-center gap-4">
+          <div className="flex-1 min-w-0">
+            <div className="text-[13px] text-ink">{t('font')}</div>
+            <div className="text-[11.5px] text-ink-2 mt-0.5">{t('fontDesc')}</div>
+            <div className="mt-2 rounded-[8px] bg-group-2 px-3 py-2" style={{ fontFamily: fontStackFor(uiFont) }}>
+              <div className="text-[11px] font-semibold text-ink-2">{t('sampleText')}</div>
+              <div className="text-[14.5px] text-ink leading-snug">{t('fontSample')}</div>
             </div>
-          )}
+          </div>
+          <Select
+            value={uiFont}
+            onChange={setUiFont}
+            options={FONT_OPTIONS.map((f) => ({ value: f.id, label: f.id === 'system' ? t('fontSystem') : f.name }))}
+            className="w-[220px] shrink-0"
+          />
+        </div>
+        <Row
+          title={t('textSize')}
+          desc={t('textSizeDesc')}
+          aside={
+            <Segmented
+              tall
+              className="w-[300px]"
+              value={uiScale}
+              onChange={setUiScale}
+              options={UI_SCALE_OPTIONS.map((s) => ({
+                value: s.id,
+                label: (
+                  <span className="flex flex-col items-center leading-none gap-0.5 py-0.5">
+                    <span className={`${scaleGlyph[s.id] ?? 'text-[15px]'} font-bold`}>A</span>
+                    <span className="text-[10.5px]">{t(scaleNames[s.id] ?? 'scaleMd')}</span>
+                  </span>
+                ),
+              }))}
+            />
+          }
+        />
+      </Group>
 
-          {activeTab === 'shortcuts' && (
-            <div className="space-y-4 w-full">
-              {/* Shortcuts group: Translate, Popup, Terminal + Enhance Mode */}
-              <Card>
-                <CardHeader icon={Keyboard} tint="blue" title={t('shortcuts')} />
-
-                {/* Translate Shortcut */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[14px] font-medium text-white/80">{t('translateReplace')}</label>
-                    <span className="text-[12px] text-white/40">{t('translateReplaceDesc')}</span>
-                  </div>
-                  {isRecording === 'translate' ? (
-                    <div className="flex gap-2">
-                      <div className="flex-1 px-3 py-2 bg-[#0078d4]/20 border-2 border-[#0078d4] rounded text-center animate-pulse">
-                        <span className="text-[14px] font-medium">
-                          {recordedKeys.length > 0 ? formatShortcut(recordedKeys.join('+')) : t('pressKeys')}
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => { setIsRecording(null); setRecordedKeys([]); }}
-                        className="px-3 text-[12px] bg-[#3c3c3c] hover:bg-[#454545] rounded"
-                      >
-                        {t('cancel')}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex gap-2">
-                      <div className="flex-1 px-3 py-1.5 bg-[#3c3c3c] rounded">
-                        <span className="text-[14px] font-mono">{formatShortcut(shortcut)}</span>
-                      </div>
-                      <button
-                        onClick={() => { setIsRecording('translate'); setRecordedKeys([]); }}
-                        className="px-3 text-[12px] bg-[#0078d4] hover:bg-[#0078d4]/80 rounded"
-                      >
-                        {t('record')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Popup Shortcut */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[14px] font-medium text-green-300">{t('translatePopup')}</label>
-                    <span className="text-[12px] text-white/40">{t('translatePopupDesc')}</span>
-                  </div>
-                  {isRecording === 'popup' ? (
-                    <div className="flex gap-2">
-                      <div className="flex-1 px-3 py-2 bg-green-500/20 border-2 border-green-500 rounded text-center animate-pulse">
-                        <span className="text-[14px] font-medium">
-                          {recordedKeys.length > 0 ? formatShortcut(recordedKeys.join('+')) : t('pressKeys')}
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => { setIsRecording(null); setRecordedKeys([]); }}
-                        className="px-3 text-[12px] bg-[#3c3c3c] hover:bg-[#454545] rounded"
-                      >
-                        {t('cancel')}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex gap-2">
-                      <div className="flex-1 px-3 py-1.5 bg-green-500/10 border border-green-500/30 rounded">
-                        <span className="text-[14px] font-mono text-green-300">{formatShortcut(popupShortcut)}</span>
-                      </div>
-                      <button
-                        onClick={() => { setIsRecording('popup'); setRecordedKeys([]); }}
-                        className="px-3 text-[12px] bg-green-600 hover:bg-green-600/80 rounded"
-                      >
-                        {t('record')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Terminal Shortcut */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[14px] font-medium text-amber-300">{t('terminalMode')}</label>
-                    <span className="text-[12px] text-white/40">{t('terminalModeDesc')}</span>
-                  </div>
-                  {isRecording === 'terminal' ? (
-                    <div className="flex gap-2">
-                      <div className="flex-1 px-3 py-2 bg-amber-500/20 border-2 border-amber-500 rounded text-center animate-pulse">
-                        <span className="text-[14px] font-medium">
-                          {recordedKeys.length > 0 ? formatShortcut(recordedKeys.join('+')) : t('pressKeys')}
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => { setIsRecording(null); setRecordedKeys([]); }}
-                        className="px-3 text-[12px] bg-[#3c3c3c] hover:bg-[#454545] rounded"
-                      >
-                        {t('cancel')}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex gap-2">
-                      <div className="flex-1 px-3 py-1.5 bg-amber-500/10 border border-amber-500/30 rounded">
-                        <span className="text-[14px] font-mono text-amber-300">{formatShortcut(terminalShortcut)}</span>
-                      </div>
-                      <button
-                        onClick={() => { setIsRecording('terminal'); setRecordedKeys([]); }}
-                        className="px-3 text-[12px] bg-amber-600 hover:bg-amber-600/80 rounded"
-                      >
-                        {t('record')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Divider */}
-                <div className="border-t border-[#3c3c3c]" />
-
-                {/* Enhance Mode */}
-                <CardHeader
-                  icon={Sparkles} tint="purple" title={t('enhanceMode')}
-                  desc={enhanceEnabled ? t('enhanceModeOn') : t('enhanceModeOff')}
-                  aside={<Toggle enabled={enhanceEnabled} onChange={setEnhanceEnabled} />}
-                />
-              </Card>
-
-              {/* Voice shortcuts only — enable + stop mode live in the General tab */}
-              <Card>
-                <CardHeader icon={Mic} tint="cyan" title={t('voiceInput')} />
-                {voiceEnabled ? (
-                  <>
-                    {/* Voice → Original shortcut (primary — raw transcription, shown first) */}
-                    <div className="space-y-1.5">
-                      <span className="text-[12px] text-white/50">{t('voiceOriginalLabel')}</span>
-                      {isRecording === 'voiceOriginal' ? (
-                        <div className="flex gap-2">
-                          <div className="flex-1 px-3 py-2 bg-cyan-500/20 border-2 border-cyan-500 rounded text-center animate-pulse">
-                            <span className="text-[14px] font-medium">
-                              {recordedKeys.length > 0 ? formatShortcut(recordedKeys.join('+')) : t('pressKeys')}
-                            </span>
-                          </div>
-                          <button
-                            onClick={() => { setIsRecording(null); setRecordedKeys([]); }}
-                            className="px-3 text-[12px] bg-[#3c3c3c] hover:bg-[#454545] rounded"
-                          >
-                            {t('cancel')}
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex gap-2">
-                          <div className="flex-1 px-3 py-1.5 bg-cyan-500/10 border border-cyan-500/30 rounded">
-                            <span className="text-[14px] font-mono text-cyan-300">{formatShortcut(voiceOriginalShortcut)}</span>
-                          </div>
-                          <button
-                            onClick={() => { setIsRecording('voiceOriginal'); setRecordedKeys([]); }}
-                            className="px-3 text-[12px] bg-cyan-600 hover:bg-cyan-600/80 rounded"
-                          >
-                            {t('record')}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Voice → Translate shortcut */}
-                    <div className="space-y-1.5">
-                      <span className="text-[12px] text-white/50">{t('voiceTranslateLabel')}</span>
-                      {isRecording === 'voice' ? (
-                        <div className="flex gap-2">
-                          <div className="flex-1 px-3 py-2 bg-cyan-500/20 border-2 border-cyan-500 rounded text-center animate-pulse">
-                            <span className="text-[14px] font-medium">
-                              {recordedKeys.length > 0 ? formatShortcut(recordedKeys.join('+')) : t('pressKeys')}
-                            </span>
-                          </div>
-                          <button
-                            onClick={() => { setIsRecording(null); setRecordedKeys([]); }}
-                            className="px-3 text-[12px] bg-[#3c3c3c] hover:bg-[#454545] rounded"
-                          >
-                            {t('cancel')}
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex gap-2">
-                          <div className="flex-1 px-3 py-1.5 bg-cyan-500/10 border border-cyan-500/30 rounded">
-                            <span className="text-[14px] font-mono text-cyan-300">{formatShortcut(voiceShortcut)}</span>
-                          </div>
-                          <button
-                            onClick={() => { setIsRecording('voice'); setRecordedKeys([]); }}
-                            className="px-3 text-[12px] bg-cyan-600 hover:bg-cyan-600/80 rounded"
-                          >
-                            {t('record')}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Hint: popup position lives in the Appearance tab */}
-                    <button
-                      onClick={() => setActiveTab('appearance')}
-                      className="text-left text-[11px] text-cyan-400/80 hover:text-cyan-300 hover:underline px-1"
-                    >
-                      {t('voicePopupHint')}
-                    </button>
-                  </>
-                ) : (
-                  <p className="text-[12px] text-white/40">{t('voiceEnableInGeneral')}</p>
-                )}
-              </Card>
-            </div>
-          )}
-
-          {activeTab === 'appearance' && (
-            <div className="space-y-4 w-full">
-              <SettingCard icon={Globe} tint="indigo" title={t('language')} desc={t('uiLanguageDesc')}>
-                <Select
-                  value={uiLanguage}
-                  onChange={(value) => setUiLanguage(value as Language)}
-                  options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
-                  maxHeight={150}
-                />
-              </SettingCard>
-
-              <SettingCard icon={Type} tint="indigo" title={t('font')} desc={t('fontDesc')}>
-                <Select
-                  value={uiFont}
-                  onChange={setUiFont}
-                  options={FONT_OPTIONS.map((f) => ({ value: f.id, label: f.name }))}
-                />
-                <div className="px-3 py-2 rounded-md bg-[#1e1e1e] border border-[#3c3c3c]" style={{ fontFamily: fontStackFor(uiFont) }}>
-                  <p className="text-[15px] text-white/90 leading-snug">{t('fontSample')}</p>
-                  <p className="text-[12px] text-white/50">{t('sampleText')} · 0123456789</p>
-                </div>
-              </SettingCard>
-
-              <SettingCard icon={ALargeSmall} tint="indigo" title={t('textSize')} desc={t('textSizeDesc')}>
-                <Segmented
-                  value={uiScale}
-                  onChange={setUiScale}
-                  options={UI_SCALE_OPTIONS.map((s) => ({
-                    value: s.id,
-                    label: (
-                      <span className="flex flex-col items-center gap-0.5">
-                        <span className="text-[16px] font-bold leading-none">A</span>
-                        <span className="text-[11px] leading-none">{s.name}</span>
-                      </span>
-                    ),
-                  }))}
-                />
-              </SettingCard>
-
-              <SettingCard icon={PanelTop} tint="indigo" title={t('voicePopupPosition')} desc={t('voicePopupPositionDesc')}>
-                <Segmented
-                  value={voicePopupPosition}
-                  onChange={setVoicePopupPosition}
-                  options={[
-                    { value: 'top', label: t('positionTop') },
-                    { value: 'center', label: t('positionCenter') },
-                    { value: 'bottom', label: t('positionBottom') },
-                    // Kept visible while selected even with no notch connected (lid closed):
-                    // a saved choice must not vanish from the control that shows it.
-                    ...(notchAvailable || voicePopupPosition === 'notch' ? [{ value: 'notch', label: t('positionNotch') }] : []),
-                  ]}
-                />
-                {voicePopupPosition === 'notch' && <p className="text-[12px] text-white/45">{t('positionNotchHint')}</p>}
-              </SettingCard>
-            </div>
-          )}
-
-          {activeTab === 'feedback' && (
-            <div className="space-y-4 w-full">
-              <SettingCard
-                icon={Volume2} tint="blue" title={t('soundFeedback')} desc={t('soundFeedbackDesc')}
-                aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} />}
-              />
-
-              <SettingCard
-                icon={Mic} tint="cyan" title={t('voiceSound')} desc={t('voiceSoundDesc')}
-                aside={<Toggle enabled={voiceSoundEnabled} onChange={setVoiceSoundEnabled} />}
-              />
-
-              <SettingCard
-                icon={Loader2} tint="purple" title={t('loadingIndicator')}
-                desc={<>{t('loadingIndicatorDesc')} <span className="text-amber-400/90">{t('loadingWarning')}</span></>}
-                aside={<Toggle enabled={loadingEnabled} onChange={setLoadingEnabled} />}
-              />
-
-              <SettingCard
-                icon={RefreshCw} tint="green" title={t('autoUpdateLabel')} desc={t('autoUpdateDesc')}
-                aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} />}
-              >
+      <Section
+        title={t('voicePopupPosition')}
+        footnote={voicePopupPosition === 'notch' ? t('positionNotchHint') : t('voicePopupPositionDesc')}
+      >
+        <Group>
+          <div className="p-2.5 grid gap-2" style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
+            {positions.map((p) => {
+              const on = voicePopupPosition === p.value;
+              const notch = p.value === 'notch';
+              return (
                 <button
-                  onClick={handleCheckForUpdates}
-                  disabled={checkingUpdate || !onCheckForUpdates}
-                  className={`${btnSecondary} w-full py-2 text-[13px] flex items-center justify-center gap-2`}
+                  key={p.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setVoicePopupPosition(p.value)}
+                  className={`vt-press rounded-[9px] border p-1.5 text-left ${
+                    on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-field hover:border-ink-3/60'
+                  }`}
                 >
-                  <RefreshCw size={14} className={checkingUpdate ? 'animate-spin' : ''} />
+                  {/* A tiny screen showing where the pill appears. */}
+                  <div className="relative aspect-[2] rounded-[5px] overflow-hidden bg-gradient-to-b from-[#2f5e50] to-[#8fbfaa]">
+                    <div className={`absolute left-1/2 top-0 -translate-x-1/2 bg-black rounded-b-[4px] ${notch ? 'w-[46%] h-[11%]' : 'w-[25%] h-[6%]'}`}>
+                      {notch && <span className="absolute left-[12%] top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-rec" />}
+                    </div>
+                    {!notch && (
+                      <div
+                        className={`absolute left-1/2 -translate-x-1/2 w-[41%] h-[11%] rounded-full bg-[#1c1c1e]/90 flex items-center pl-[6%] ${
+                          p.value === 'top' ? 'top-[11%]' : p.value === 'center' ? 'top-1/2 -translate-y-1/2' : 'bottom-[9%]'
+                        }`}
+                      >
+                        <span className="w-1 h-1 rounded-full bg-rec" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-center gap-1.5 pt-1.5 text-[12.5px] text-ink">
+                    {on ? <CheckCircle2 size={14} className="text-accent" /> : <Circle size={14} className="text-line-strong" />}
+                    <span className={on ? 'font-medium' : ''}>{p.label}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </Group>
+      </Section>
+    </div>
+  );
+
+  const feedbackTab = (
+    <div className="space-y-6">
+      <Section
+        title={t('feedbackWhileWorking')}
+        footnote={`${t('recommendation')} ${t('soundOn')} — ${t('soundOnDesc').toLowerCase()}. ${t('loadingOn')} — ${t('loadingOnDesc').toLowerCase()}.`}
+      >
+        <Group>
+          <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />
+          <Row title={t('voiceSound')} desc={t('voiceSoundDesc')} aside={<Toggle enabled={voiceSoundEnabled} onChange={setVoiceSoundEnabled} label={t('voiceSound')} />} />
+          <Row
+            title={t('loadingIndicator')}
+            desc={<>{t('loadingIndicatorDesc')}<span className="block text-warn">{t('loadingWarning')}</span></>}
+            aside={<Toggle enabled={loadingEnabled} onChange={setLoadingEnabled} label={t('loadingIndicator')} />}
+          />
+        </Group>
+      </Section>
+
+      <Section title={t('sectionUpdate')}>
+        <Group>
+          <Row title={t('autoUpdateLabel')} desc={t('autoUpdateDesc')} aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />} />
+          <Row
+            title={t('versionLabel').replace('{v}', appVersion)}
+            desc={t('versionDesc')}
+            aside={
+              <>
+                <button onClick={() => setShowChangelog(true)} className={`${btnLink} mr-2`}>{t('whatsNew')}</button>
+                <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
+                  <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
                   {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
                 </button>
-              </SettingCard>
+              </>
+            }
+          />
+        </Group>
+      </Section>
 
-              {/* Diagnostics: report a problem with the safe event log. */}
-              <SettingCard icon={Bug} tint="rose" title={t('diagTitle')} desc={t('diagDesc')}>
-                <textarea
-                  value={diagNote}
-                  onChange={(e) => setDiagNote(e.target.value.slice(0, 2000))}
-                  placeholder={t('diagNotePlaceholder')}
-                  rows={2}
-                  className="w-full px-3 py-2 text-[13px] bg-[#1e1e1e] border border-[#3c3c3c] rounded-md text-white/80 placeholder:text-white/30 focus:outline-none focus:border-[#007acc] resize-none"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <button onClick={() => { void sendDiagnostics(); }} disabled={diagState === 'sending'} className={btnPrimary}>
-                    {diagState === 'sending' ? t('diagSending') : t('diagSend')}
-                  </button>
-                  <button onClick={() => { void copyDiagnostics(); }} className={btnSecondary}>
-                    {diagState === 'copied' ? t('diagCopied') : t('diagCopy')}
-                  </button>
-                  <button onClick={() => { void diagOpenFolder().catch(() => {}); }} className={btnSecondary}>
-                    {t('diagOpenFolder')}
-                  </button>
+      {/* Diagnostics: report a problem with the safe event log. */}
+      <Section title={t('diagTitle')}>
+        <Group>
+          <div className="p-3.5 space-y-3">
+            <p className="text-[12px] leading-[1.5] text-ink-2">{t('diagDesc')}</p>
+            <textarea
+              value={diagNote}
+              onChange={(e) => setDiagNote(e.target.value.slice(0, 2000))}
+              placeholder={t('diagNotePlaceholder')}
+              rows={3}
+              className={`${fieldClass} h-auto py-2 resize-none leading-[1.45]`}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button onClick={() => { void sendDiagnostics(); }} disabled={diagState === 'sending'} className={btnPrimary}>
+                {diagState === 'sending' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                {diagState === 'sending' ? t('diagSending') : t('diagSend')}
+              </button>
+              <button onClick={() => { void copyDiagnostics(); }} className={btnSecondary}>
+                {diagState === 'copied' ? <Check size={13} /> : <Copy size={13} />}
+                {diagState === 'copied' ? t('diagCopied') : t('diagCopy')}
+              </button>
+              <button onClick={() => { void diagOpenFolder().catch(() => {}); }} className={btnSecondary}>
+                <FolderOpen size={13} /> {t('diagOpenFolder')}
+              </button>
+              <button onClick={() => { void diagClear().catch(() => {}); setDiagRefId(''); }} className={btnGhost}>
+                {t('diagClear')}
+              </button>
+            </div>
+            {diagRefId && (
+              <div className="flex items-center gap-2 rounded-[8px] bg-accent-soft px-3 py-2 text-[12.5px] text-accent-ink">
+                <CheckCircle2 size={14} className="shrink-0" />
+                <span>{t('diagSent')}</span>
+                <span className="font-mono font-semibold select-all">{diagRefId}</span>
+              </div>
+            )}
+            {diagState === 'failed' && (
+              <div className="flex items-center gap-2 rounded-[8px] bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
+                <AlertTriangle size={14} className="shrink-0" /> {t('diagSendFailed')}
+              </div>
+            )}
+          </div>
+        </Group>
+      </Section>
+    </div>
+  );
+
+  // ---------------------------------------------------------------- overflow menu (was the File/Edit/View/Help bar)
+
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const close = () => setMoreOpen(false);
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [moreOpen]);
+  const moreItems: ({ type: 'separator' } | { label: string; shortcut?: string; action: string })[] = [
+    { label: `${showConsole ? '✓ ' : ''}${t('console')}`, action: 'toggle-console' },
+    { label: t('copyLogs'), action: 'copy-logs' },
+    { label: t('clearLogs'), action: 'clear-logs' },
+    { type: 'separator' },
+    { label: t('visitWebsite'), action: 'website' },
+    { label: t('about'), action: 'about' },
+    { type: 'separator' },
+    { label: t('hideWindow'), shortcut: `${menuKey}+H`, action: 'hide' },
+    { label: t('quit'), shortcut: `${menuKey}+Q`, action: 'quit' },
+  ];
+
+  // ---------------------------------------------------------------- sidebar
+
+  // The picked tab's icon takes its section colour (the same hues as the old tiles).
+  const NAV_TINT: Record<Tint, string> = {
+    green: 'text-tile-green', indigo: 'text-tile-indigo', orange: 'text-tile-orange', red: 'text-tile-red',
+    gray: 'text-ink', purple: 'text-tile-purple', blue: 'text-tile-blue', pink: 'text-tile-pink',
+  };
+  // Settings, then help: Tutorial and Feedback are not settings, so they sit apart.
+  const NAV_GROUPS = [
+    { id: 'settings', label: t('navGroupSettings'), items: NAV.filter((n) => n.id !== 'feedback' && n.id !== 'tutorial') },
+    { id: 'help', label: t('navGroupHelp'), items: NAV.filter((n) => n.id === 'feedback' || n.id === 'tutorial') },
+  ];
+  // A narrow window keeps the content readable: the sidebar folds to an icon rail.
+  const [railMode, setRailMode] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 759px)');
+    const on = () => setRailMode(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  // Where the sliding selection sits: measured, since group labels and dividers move rows.
+  const navRef = useRef<HTMLElement | null>(null);
+  const [navTop, setNavTop] = useState(0);
+  useLayoutEffect(() => {
+    // offsetTop, not getBoundingClientRect: under the Text size zoom the rect is in zoomed
+    // pixels while the transform below is not, which left the selection rows away.
+    const el = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (el) setNavTop(el.offsetTop);
+  }, [activeTab, railMode, uiScale]);
+  // Cmd/Ctrl+1..6 jumps to a tab, in sidebar order.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const n = Number(e.key);
+      if (n >= 1 && n <= NAV.length) { e.preventDefault(); setActiveTab(NAV[n - 1].id); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  const statusDot = !appEnabled ? 'bg-ink-3' : permsNeedAttention ? 'bg-warn' : 'bg-accent';
+
+  // ---------------------------------------------------------------- window
+
+  return (
+    <div className="h-full flex bg-window text-ink overflow-hidden">
+      <Toaster
+        position="top-center"
+        toastOptions={{
+          style: {
+            background: 'rgb(var(--c-group))',
+            color: 'rgb(var(--c-text))',
+            border: '1px solid rgb(var(--c-line))',
+            boxShadow: '0 10px 30px var(--shadow)',
+            fontSize: '13px',
+            borderRadius: '10px',
+          },
+          success: { iconTheme: { primary: 'rgb(var(--c-accent))', secondary: 'rgb(var(--c-on-accent))' } },
+        }}
+      />
+
+      {/* Sidebar: brand, sections, and the master switch for every shortcut. */}
+      <aside className={`${railMode ? 'w-[60px]' : 'w-[220px]'} shrink-0 flex flex-col bg-sidebar border-r border-line select-none transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]`}>
+        <div className={`flex items-center gap-2.5 pt-4 pb-4 ${railMode ? 'px-0 justify-center' : 'px-4'}`}>
+          <span className="w-[30px] h-[30px] rounded-[7px] bg-group-2 border border-line grid place-items-center shrink-0">
+            <img src={logoMark} alt="" className="w-[20px] h-[20px] object-contain" draggable={false} />
+          </span>
+          {!railMode && <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="font-brand text-[15px] font-bold tracking-[-0.01em] text-ink leading-tight">VibeTranslate</span>
+              {import.meta.env.DEV && (
+                <span title="Running the local dev build (not production)" className="px-1 py-px rounded bg-warn-soft text-warn text-[8.5px] font-bold tracking-wider leading-none">DEV</span>
+              )}
+            </div>
+            <button onClick={() => setShowChangelog(true)} title={t('whatsNew')} className="text-[11.5px] text-ink-2 hover:text-ink leading-tight">
+              v{appVersion}
+            </button>
+          </div>}
+          {!railMode && <div className="relative">
+            <button
+              onClick={(e) => { e.stopPropagation(); setMoreOpen((v) => !v); }}
+              title={t('moreMenu')}
+              aria-label={t('moreMenu')}
+              aria-expanded={moreOpen}
+              className="w-6 h-6 grid place-items-center rounded-[5px] text-ink-2 hover:text-ink hover:bg-selected/70 transition-colors"
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {moreOpen && (
+              <div className="absolute left-0 top-full mt-1 w-[200px] bg-field rounded-[8px] shadow-pop p-1 z-50" onClick={(e) => e.stopPropagation()}>
+                {moreItems.map((item, idx) => 'type' in item ? (
+                  <div key={idx} className="h-px bg-line my-1 mx-1" />
+                ) : (
                   <button
-                    onClick={() => { void diagClear().catch(() => {}); setDiagRefId(''); }}
-                    className="px-3 py-1.5 text-[12px] text-white/50 hover:text-white/80 rounded transition-colors"
+                    key={idx}
+                    onClick={() => { setMoreOpen(false); void handleMenuAction(item.action); }}
+                    className="w-full flex items-center justify-between px-2.5 py-1 rounded-[5px] text-[13px] text-ink text-left hover:bg-accent hover:text-accent-on transition-colors"
                   >
-                    {t('diagClear')}
+                    <span>{item.label}</span>
+                    {item.shortcut && <span className="text-[11px] opacity-60">{item.shortcut}</span>}
                   </button>
-                </div>
-                {diagRefId && (
-                  <p className="text-[12px] text-green-400/90">
-                    {t('diagSent')} <span className="font-mono font-semibold select-all">{diagRefId}</span>
-                  </p>
-                )}
-                {diagState === 'failed' && <p className="text-[12px] text-amber-400/90">{t('diagSendFailed')}</p>}
-              </SettingCard>
+                ))}
+              </div>
+            )}
+          </div>}
+        </div>
+
+        <nav ref={navRef} className={`relative ${railMode ? 'px-2' : 'px-3'}`} aria-label="Settings">
+          {NAV_GROUPS.map((g, gi) => (
+            <div key={g.id} className={gi ? 'mt-4' : ''}>
+              {railMode
+                ? (gi > 0 && <div className="mx-2 mb-3 h-px bg-line" aria-hidden="true" />)
+                : <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink-3">{g.label}</div>}
+              <div className="space-y-0.5">
+                {g.items.map((n) => {
+                  const on = activeTab === n.id;
+                  const num = NAV.findIndex((x) => x.id === n.id) + 1;
+                  const flagged = (n.id === 'general' && permsNeedAttention) || (n.id === 'voice' && voiceEnabled && isMac && !!perms && !micOk);
+                  const Icon = n.icon;
+                  return (
+                    <button
+                      key={n.id}
+                      onClick={() => setActiveTab(n.id)}
+                      aria-current={on ? 'page' : undefined}
+                      aria-label={railMode ? n.label : undefined}
+                      title={railMode ? `${n.label}  ${menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}${num}` : undefined}
+                      className={`group relative z-[1] w-full h-8 flex items-center rounded-[7px] text-[13px] text-left transition-colors duration-150 ${
+                        railMode ? 'justify-center' : 'gap-2.5 px-2'
+                      } ${on ? 'text-ink font-medium' : 'text-ink-2 hover:text-ink hover:bg-selected/50'}`}
+                    >
+                      {/* Line icons, quiet until picked: the selected tab is the one in colour. */}
+                      <Icon
+                        size={16}
+                        strokeWidth={on ? 2.1 : 1.8}
+                        className={`shrink-0 transition-colors duration-150 ${on ? NAV_TINT[n.tint] : ''}`}
+                      />
+                      {!railMode && <span className="flex-1 truncate">{n.label}</span>}
+                      {flagged ? (
+                        <span
+                          className={`vt-badge grid place-items-center rounded-full bg-warn text-white font-bold leading-none ${
+                            railMode ? 'absolute top-0.5 right-1.5 w-3.5 h-3.5 text-[9px] ring-2 ring-sidebar' : 'w-4 h-4 text-[10px]'
+                          }`}
+                          aria-label={t('permBadge')}
+                          title={t('permBadge')}
+                        >!</span>
+                      ) : !railMode && (
+                        <span className="text-[10.5px] text-ink-3 opacity-0 group-hover:opacity-100 transition-opacity duration-150" aria-hidden="true">
+                          {menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}{num}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {/* The selection slides to the picked tab, wherever its group puts it. */}
+          <span
+            aria-hidden="true"
+            className={`absolute ${railMode ? 'left-2 right-2' : 'left-3 right-3'} top-0 h-8 rounded-[7px] bg-selected transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none`}
+            style={{ transform: `translateY(${navTop}px)` }}
+          />
+        </nav>
+
+        <div className="flex-1" />
+
+        {/* Status and the master switch in one place; "saved" shows here for a moment instead
+            of holding a row of its own. */}
+        {railMode ? (
+          <div className="mx-2 mb-3 flex flex-col items-center gap-2 rounded-group bg-group border border-line py-2.5" title={appEnabled ? t('masterOn') : t('masterOff')}>
+            <span className={`h-2 w-2 rounded-full ${statusDot}`} aria-hidden="true" />
+            <Toggle enabled={appEnabled} onChange={setAppEnabled} label={t('masterOn')} />
+          </div>
+        ) : (
+          <div className="mx-3 mb-3 rounded-group bg-group border border-line px-3 py-2.5">
+            {/* Title and switch on one row; the line under it gets the card's full width, so
+                "Permission needed" never has to squeeze in beside the switch. */}
+            <div className="flex items-center gap-2.5">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot} ${appEnabled && !permsNeedAttention ? 'vt-breathe' : ''}`} aria-hidden="true" />
+              <div className="flex-1 min-w-0 text-[13px] font-semibold text-ink leading-tight truncate">{appEnabled ? t('masterOn') : t('masterOff')}</div>
+              <Toggle enabled={appEnabled} onChange={setAppEnabled} label={t('masterOn')} />
+            </div>
+            <div className="pl-[18px] mt-1 min-w-0" aria-live="polite">
+              {saveStatus !== 'idle' ? (
+                <span key={saveStatus} className="vt-swap flex items-center gap-1 text-[11px] text-ink-2 leading-tight">
+                  {saveStatus === 'saving' ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} className="text-accent" />}
+                  {saveStatus === 'saving' ? t('saving') : t('saved')}
+                </span>
+              ) : appEnabled && permsNeedAttention ? (
+                <button
+                  onClick={() => setActiveTab('general')}
+                  className="block max-w-full text-left text-[11px] font-medium text-warn leading-snug hover:underline"
+                >
+                  {t('permBadge')} →
+                </button>
+              ) : (
+                <div key="desc" className="vt-swap text-[11px] text-ink-2 leading-snug">{appEnabled ? t('masterOnDesc') : t('masterOffDesc')}</div>
+              )}
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* Content */}
+      <main className={`${showConsole ? 'w-[55%]' : 'flex-1'} min-w-0 flex flex-col bg-canvas`}>
+        {/* A readable column: in a maximised or full-screen window the rows stopped stretching
+            across the whole display, with their controls a screen away from their labels. The
+            scrollbar stays at the window edge. */}
+        <div className="px-7">
+          <div className="mx-auto w-full max-w-[820px]">
+            <PageHeader title={activeLabel} status={headerStatus} />
+          </div>
+        </div>
+        <div ref={panelScrollRef} className="flex-1 min-h-0 overflow-y-auto px-7 pb-7 pt-1">
+          <div className="mx-auto w-full max-w-[820px] space-y-6">
+          {warningMessage && (
+            <Banner
+              tone="warn"
+              icon={AlertTriangle}
+              action={
+                <a href={APP_CONFIG.PRICING_URL} target="_blank" rel="noopener noreferrer" className={btnSecondary}>
+                  {t('getLicense')}
+                </a>
+              }
+            >
+              {warningMessage}
+            </Banner>
+          )}
+
+          {/* Missing permissions, pinned above the content on every tab but Umum (which shows
+              the full card at its top). One line per problem. */}
+          {isMac && permsNeedAttention && activeTab !== 'general' && (
+            <div className="space-y-2">
+              {!perms.accessibility && (
+                <Banner
+                  tone="warn"
+                  icon={AlertTriangle}
+                  action={
+                    <button onClick={() => { void invoke('open_accessibility_settings').catch(() => {}); }} className={btnSecondary}>
+                      {t('permBannerOpen')}
+                    </button>
+                  }
+                >
+                  {t('permBannerAx')}
+                </Banner>
+              )}
+              {micNotAsked && (
+                <Banner
+                  tone="warn"
+                  icon={Mic}
+                  action={
+                    <button onClick={() => { void requestMicrophone(); }} className={btnSecondary}>
+                      {t('allowMicrophone')}
+                    </button>
+                  }
+                >
+                  {t('permBannerMicAsk')}
+                </Banner>
+              )}
+              {(perms.microphone === 'denied' || perms.microphone === 'restricted') && (
+                <Banner
+                  tone="danger"
+                  icon={Mic}
+                  action={perms.microphone === 'denied' ? (
+                    <button onClick={() => { void invoke('open_microphone_settings').catch(() => {}); }} className={btnSecondary}>
+                      {t('permBannerOpen')}
+                    </button>
+                  ) : undefined}
+                >
+                  {perms.microphone === 'denied' ? t('permBannerMic') : t('permBannerMicRestricted')}
+                </Banner>
+              )}
             </div>
           )}
 
+          {/* Keyed on the tab so each switch replays the entrance (see .vt-tab). */}
+          <div key={activeTab} className="vt-tab space-y-6">
+          {activeTab === 'general' && generalTab}
+          {activeTab === 'voice' && voiceTab}
+          {activeTab === 'shortcuts' && shortcutsTab}
+          {activeTab === 'appearance' && appearanceTab}
+          {activeTab === 'feedback' && feedbackTab}
           {activeTab === 'tutorial' && (
             <TutorialTab
               permsNeedAttention={permsNeedAttention}
@@ -2123,130 +2173,72 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             />
           )}
           </div>
+          </div>
         </div>
+      </main>
 
-        {/* Console Panel */}
-        {showConsole && (
-          <div className="w-1/2 border-l border-[#454545] flex flex-col bg-[#1e1e1e]">
-            <div className="h-8 bg-[#252526] flex items-center justify-between px-3 border-b border-[#454545]">
-              <div className="flex items-center gap-2">
-                <span className="text-[12px] text-white/60">Console</span>
-                <span className="px-1.5 py-0.5 bg-[#3c3c3c] rounded text-[11px] text-white/50">{logs.length}</span>
-              </div>
-              <div className="flex gap-1">
-                <button
-                  onClick={() => { navigator.clipboard.writeText(logs.join('\n')); toast.success('Copied!'); }}
-                  className="p-1 hover:bg-[#3c3c3c] rounded"
-                  title="Copy"
-                >
-                  <Copy size={12} className="text-white/50" />
-                </button>
-                <button
-                  onClick={() => setLogs([])}
-                  className="px-2 text-[12px] text-white/50 hover:text-white hover:bg-[#3c3c3c] rounded"
-                >
-                  Clear
-                </button>
-              </div>
+      {/* Console (More → Console) */}
+      {showConsole && (
+        <div className="flex-1 min-w-0 border-l border-line flex flex-col bg-group">
+          <div className="h-[52px] shrink-0 flex items-center justify-between px-4 border-b border-line">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold text-ink">{t('console')}</span>
+              <Badge>{logs.length}</Badge>
             </div>
-            <div className="flex-1 overflow-y-auto p-2 font-mono text-[12px] leading-relaxed bg-[#1e1e1e]">
-              {logs.length === 0 ? (
-                <div className="text-white/30">Waiting for events...</div>
-              ) : (
-                logs.map((log, i) => (
-                  <div key={i} className={`${
-                    log.includes('[ERR]') ? 'text-red-400' :
-                    log.includes('[WARN]') ? 'text-yellow-400' :
-                    log.includes('[Enhance]') ? 'text-purple-400' : 'text-green-400'
-                  }`}>
-                    {log}
-                  </div>
-                ))
-              )}
-              <div ref={logsEndRef} />
+            <div className="flex gap-1">
+              <button onClick={() => { navigator.clipboard.writeText(logs.join('\n')); toast.success(t('copied')); }} className={`${btnGhost} px-2`} title={t('copyLogs')} aria-label={t('copyLogs')}>
+                <Copy size={13} />
+              </button>
+              <button onClick={() => setLogs([])} className={btnGhost}>{t('clear')}</button>
+              <button onClick={() => setShowConsole(false)} className={`${btnGhost} px-2`} aria-label={t('updateClose')}><X size={14} /></button>
             </div>
           </div>
-        )}
-      </div>
-
-      {/* Status Bar */}
-      <div className={`h-6 flex items-center justify-between px-2 text-[11px] ${appEnabled ? 'bg-[#007acc]' : 'bg-[#6c6c6c]'}`}>
-        <div className="flex items-center gap-2">
-          <span className={`font-medium ${appEnabled ? 'text-green-200' : 'text-red-200'}`}>
-            {appEnabled ? '● ON' : '○ OFF'}
-          </span>
-          {appEnabled && (
-            <>
-              {enhanceEnabled && <span className="text-purple-200 font-medium">ENHANCE</span>}
-              <span>{formatShortcut(shortcut)}</span>
-              <span className="text-green-200">{formatShortcut(popupShortcut)}</span>
-              <span className="text-amber-200">{formatShortcut(terminalShortcut)}</span>
-              {voiceEnabled && <span className="text-cyan-200">🎙 {formatShortcut(voiceShortcut)}</span>}
-            </>
-          )}
+          <div className="flex-1 overflow-y-auto p-3 font-mono text-[11.5px] leading-relaxed">
+            {logs.length === 0 ? (
+              <div className="text-ink-3">{t('waitingForEvents')}</div>
+            ) : (
+              logs.map((log, i) => (
+                <div key={i} className={log.includes('[ERR]') ? 'text-danger' : log.includes('[WARN]') ? 'text-warn' : 'text-ink-2'}>
+                  {log}
+                </div>
+              ))
+            )}
+            <div ref={logsEndRef} />
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {/* Always visible, whatever tab or scroll position: a missing permission is the one
-              thing that makes every shortcut silently do nothing. One click jumps to the card. */}
-          {permsNeedAttention && (
-            <button
-              onClick={() => {
-                setActiveTab('general');
-                requestAnimationFrame(() => panelScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' }));
-              }}
-              className="bg-amber-500 hover:bg-amber-400 text-black font-medium rounded px-1.5 transition-colors"
-            >
-              ⚠ {t('permBadge')}
-            </button>
-          )}
-          <span className="text-yellow-200">{AI_PROVIDERS[provider].name.split(' ')[0]}</span>
-          <span>{soundEnabled ? '🔊' : '🔇'}</span>
-          <button
-            onClick={() => setShowChangelog(true)}
-            title={t('whatsNew')}
-            className="hover:bg-white/15 rounded px-1 -mx-0.5 transition-colors cursor-pointer"
-          >
-            v{appVersion}
-          </button>
-        </div>
-      </div>
+      )}
 
-      {/* What's New / Changelog (opened by clicking the version) */}
+      {/* What's New / Changelog (sidebar version, or Umpan Balik → Yang baru) */}
       {showChangelog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-          onClick={() => setShowChangelog(false)}
-        >
+        <div className="vt-fade fixed inset-0 z-50 flex justify-center bg-[var(--scrim)] px-6" onClick={() => setShowChangelog(false)}>
           <div
-            className="w-full max-w-md max-h-[80vh] flex flex-col bg-[#252526] border border-[#454545] rounded-lg shadow-2xl overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('whatsNew')}
+            className="vt-drop mt-[52px] w-full max-w-[440px] max-h-[75%] flex flex-col bg-group rounded-b-[12px] shadow-sheet overflow-hidden self-start"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#454545]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
               <div className="flex items-center gap-2">
-                <Sparkles size={16} className="text-blue-400" />
-                <span className="text-[14px] font-semibold text-white">{t('whatsNew')}</span>
+                <Sparkles size={15} className="text-accent" />
+                <span className="text-[14px] font-semibold text-ink">{t('whatsNew')}</span>
               </div>
-              <button
-                onClick={() => setShowChangelog(false)}
-                className="p-1 rounded hover:bg-[#3c3c3c] text-white/50 hover:text-white transition-colors"
-              >
-                <XCircle size={16} />
+              <button onClick={() => setShowChangelog(false)} className={`${btnGhost} w-7 px-0`} aria-label={t('updateClose')}>
+                <X size={15} />
               </button>
             </div>
-            <div className="overflow-y-auto p-4 space-y-4">
+            <div className="overflow-y-auto px-5 py-4 space-y-5">
               {CHANGELOG.map((entry, i) => (
                 <div key={entry.version} className="space-y-1.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-white">v{entry.version}</span>
-                    {i === 0 && (
-                      <span className="px-1.5 py-0.5 rounded bg-green-500/20 text-green-300 text-[9px] font-semibold tracking-wide">{t('latest')}</span>
-                    )}
-                    {entry.date && <span className="text-[11px] text-white/30">{entry.date}</span>}
+                    <span className="text-[13px] font-semibold text-ink">v{entry.version}</span>
+                    {i === 0 && <Badge tone="accent">{t('latest')}</Badge>}
+                    {entry.date && <span className="text-[11px] text-ink-3">{entry.date}</span>}
                   </div>
-                  <ul className="space-y-1 text-[12px] text-white/60">
+                  <ul className="space-y-1 text-[12.5px] leading-[1.5] text-ink-2">
                     {entry.changes.map((c, j) => (
                       <li key={j} className="flex gap-2">
-                        <span className="text-blue-400 mt-px">•</span>
+                        <span className="text-accent mt-[7px] w-1 h-1 rounded-full bg-accent shrink-0" />
                         <span>{c}</span>
                       </li>
                     ))}

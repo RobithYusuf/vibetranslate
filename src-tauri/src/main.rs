@@ -46,6 +46,14 @@ fn main() {
             // Pre-create the hidden voice recording overlay so it shows instantly
             // (non-activating) without bringing the main window forward.
             commands::ensure_recording_window(&app.handle());
+            #[cfg(target_os = "macos")]
+            commands::watch_app_hide(&app.handle());
+            // Started at login: stay in the menu bar instead of opening Settings over whatever
+            // the user is starting their day with (the autostart entry passes --minimized).
+            if std::env::args().any(|a| a == "--minimized") {
+                diag::log("app", "started at login: Settings stays hidden");
+                commands::conceal_settings(&app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -55,8 +63,12 @@ fn main() {
                 if label == "settings" || label == "main" {
                     // Prevent the window from being destroyed
                     api.prevent_close();
-                    // Hide the window instead
-                    let _ = window.hide();
+                    // Hide the window instead (and, on macOS, the Dock icon with it)
+                    if label == "settings" {
+                        commands::conceal_settings(tauri::Manager::app_handle(window));
+                    } else {
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -77,6 +89,9 @@ fn main() {
             stt_stream::stream_stt_cancel,
             stt_stream::stream_stt_commit,
             diag::diag_log,
+            diag::transcript_debug,
+            diag::transcript_debug_enabled,
+            diag::transcript_debug_audio,
             diag::diag_report,
             diag::diag_clear,
             diag::diag_open_folder,
@@ -85,12 +100,14 @@ fn main() {
             commands::set_recording_expanded,
             commands::notch_available,
             stt_stream::stream_stt_release,
+            stt_stream::stream_stt_warm,
             commands::show_popup,
             commands::hide_popup,
             commands::show_loading,
             commands::hide_loading,
             commands::show_recording,
             commands::hide_recording,
+            tray::set_tray_attention,
             commands::set_audio_muted,
             commands::play_sound,
             commands::open_accessibility_settings,

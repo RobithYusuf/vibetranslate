@@ -1,7 +1,11 @@
+import { formatModifierTap } from './mouseShortcut';
+
 // Mouse buttons by their DOM number (see utils/mouseShortcut.ts).
 const MOUSE_NAMES: Record<string, string> = { '0': 'Left', '1': 'Middle', '2': 'Right', '3': 'Back', '4': 'Forward' };
 
 export function formatShortcut(shortcut: string): string {
+  const tap = formatModifierTap(shortcut, isMac());
+  if (tap) return tap;
   return shortcut
     // Mouse shortcuts read as "Hold Back + Left" / "Back", not "Hold3+Mouse0" / "Mouse3".
     .replace(/Hold(\d+)/g, (_, n: string) => `Hold ${MOUSE_NAMES[n] ?? `Button ${n}`}`)

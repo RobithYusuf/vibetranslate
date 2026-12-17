@@ -43,3 +43,12 @@ export function applyVoiceCorrections(text: string, corrections: VoiceCorrection
   }
   return result;
 }
+
+// The app's own name, which Whisper never knows: "Vapetranslate", "Vibe translate", "Vaib
+// translate". A prompt naming it changed nothing (tested on the user's recording, 2026-12-17),
+// so it is fixed here like a correction every user has. Narrow on purpose: one short v/b/f/w
+// syllable directly before "translate", nothing else.
+const BRAND_RE = /(?<![\p{L}\p{N}])[vbfw][aeiy]{1,3}[pbvf]e?[\s-]*translate(?![\p{L}\p{N}])/giu;
+export function fixBrandName(text: string): string {
+  return text.replace(BRAND_RE, 'VibeTranslate');
+}

@@ -10,18 +10,19 @@ export const APP_CONFIG = {
   APP_VERSION: '1.0.33',
   
   // URLs
-  DOMAIN: 'vibetranslate.id',
+  DOMAIN: 'vibetranslate.web.id',
   
-  // API URL - always use production (server deployed on api.vibetranslate.id)
+  // API URL - always production. vibetranslate.id (the old domain) lapsed on 2026-12-22;
+  // the same Workers answer on vibetranslate.web.id.
   get API_URL() {
-    return 'https://api.vibetranslate.id';
+    return 'https://api.vibetranslate.web.id';
   },
   
   // Landing page
   get WEB_URL() {
     return isDev 
       ? 'http://localhost:3000' 
-      : 'https://vibetranslate.id';
+      : 'https://vibetranslate.web.id';
   },
   
   // Pricing page

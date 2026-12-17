@@ -5,6 +5,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource-variable/onest';
 import App from './App';
 import './styles.css';
 

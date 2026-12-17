@@ -1,148 +1,278 @@
+/* The main window scales with Text size through CSS zoom on <body>. Inside a zoomed body, 100vh
+   is zoomed too (measured in WKWebView: 390px tall in a 300px window at 1.3x), so the bottom of
+   the window was cut off. 100% is not, so the main window fills by percentage from here down. */
+html, body, #root { height: 100%; }
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Global Minimalist Scrollbar */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
-}
-
-*::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 10px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
-}
-
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
+/* Design tokens — VibeTranslate grouped-form look (design/vibetranslate-claude.pen).
+   Neutrals are the macOS window greys; the single accent is the brand emerald.
+   Channels are "r g b" so Tailwind's /<alpha> modifiers work (see tailwind.config.js). */
 @layer base {
   :root {
-    /* The active UI font. Settings → Appearance updates this variable, and
-       everything (body + Tailwind font-sans) reads from it, so changing the
-       font applies app-wide instead of only some elements. */
+    /* The active UI font. Settings → Tampilan updates this variable, and everything
+       (body + Tailwind font-sans) reads from it, so a font change applies app-wide. */
     --app-font: 'Inter Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+    color-scheme: light;
+    --c-window: 236 236 238;
+    --c-sidebar: 227 227 230;
+    --c-content: 245 245 247;
+    --c-group: 255 255 255;
+    --c-group-2: 242 242 244;
+    --c-field: 255 255 255;
+    --c-line: 227 227 231;
+    --c-line-strong: 209 209 214;
+    --c-text: 29 29 31;
+    --c-text-2: 110 110 115;
+    --c-text-3: 107 107 112;
+    --c-accent: 4 120 87;
+    --c-accent-hover: 6 95 70;
+    --c-accent-soft: 231 246 239;
+    --c-accent-ink: 4 108 78;
+    --c-on-accent: 255 255 255;
+    --c-selected: 211 211 216;
+    --c-warn: 180 83 9;
+    --c-warn-soft: 254 243 226;
+    --c-warn-line: 245 215 166;
+    --c-danger: 217 45 32;
+    --c-danger-soft: 253 236 234;
+    --c-rec: 255 59 48;
+    --c-hud-solid: 255 255 255; /* overlay windows are opaque: the HUD fill without alpha */
+    --c-hud-text: 29 29 31;
+    --c-hud-2: 99 99 104;
+    --c-key: 255 255 255;
+    --c-key-line: 207 207 212;
+    --hud: rgba(255, 255, 255, 0.95);
+    --hud-line: rgba(0, 0, 0, 0.1);
+    --scrim: rgba(0, 0, 0, 0.25);
+    --shadow: rgba(0, 0, 0, 0.18);
+    --scroll-thumb: rgba(0, 0, 0, 0.18);
   }
+
+  [data-theme='dark'] {
+    color-scheme: dark;
+    --c-window: 28 28 30;
+    --c-sidebar: 35 35 37;
+    --c-content: 28 28 30;
+    --c-group: 42 42 45;
+    --c-group-2: 50 50 53;
+    --c-field: 58 58 61;
+    --c-line: 56 56 59;
+    --c-line-strong: 74 74 78;
+    --c-text: 245 245 247;
+    --c-text-2: 161 161 166;
+    --c-text-3: 140 140 146;
+    --c-accent: 16 185 129;
+    --c-accent-hover: 52 211 153;
+    --c-accent-soft: 18 58 46;
+    --c-accent-ink: 110 231 183;
+    --c-on-accent: 4 38 27;
+    --c-selected: 58 58 61;
+    --c-warn: 251 191 36;
+    --c-warn-soft: 58 44 18;
+    --c-warn-line: 92 69 21;
+    --c-danger: 240 86 91;
+    --c-danger-soft: 59 29 29;
+    --c-rec: 255 69 58;
+    --c-hud-solid: 28 28 30;
+    --c-hud-text: 245 245 247;
+    --c-hud-2: 163 163 169;
+    --c-key: 58 58 61;
+    --c-key-line: 80 80 85;
+    --hud: rgba(28, 28, 30, 0.94);
+    --hud-line: rgba(255, 255, 255, 0.12);
+    --scrim: rgba(0, 0, 0, 0.5);
+    --shadow: rgba(0, 0, 0, 0.5);
+    --scroll-thumb: rgba(255, 255, 255, 0.18);
+  }
+
   html, body {
     font-family: var(--app-font);
   }
   body {
-    @apply bg-gray-50 text-gray-900;
+    @apply bg-canvas text-ink;
+    font-size: 13px;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-    letter-spacing: -0.006em;
+    letter-spacing: -0.003em;
+    font-feature-settings: 'cv11', 'ss01';
   }
 }
+
+/* Minimal scrollbar, themed */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 10px; }
+*::-webkit-scrollbar-corner { background: transparent; }
 
 @layer components {
+  /* Legacy helpers (older components still reference them) — now on the tokens. */
   .btn {
-    @apply px-4 py-2 rounded-lg font-medium transition-colors duration-200;
+    @apply px-3 py-1.5 rounded-control font-medium transition-colors duration-150;
   }
-
   .btn-primary {
-    @apply bg-primary-600 text-white hover:bg-primary-700 active:bg-primary-800;
+    @apply bg-accent text-accent-on hover:bg-accent-hover;
   }
-
   .btn-secondary {
-    @apply bg-gray-200 text-gray-800 hover:bg-gray-300 active:bg-gray-400;
+    @apply bg-field text-ink border border-line-strong hover:bg-group-2;
   }
-
   .input {
-    @apply w-full px-3 py-2 border border-gray-300 rounded-lg;
-    @apply focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent;
+    @apply w-full px-3 py-1.5 bg-field border border-line-strong rounded-control text-ink;
+    @apply focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20;
   }
-
   .card {
-    @apply bg-white rounded-xl shadow-sm border border-gray-200 p-4;
+    @apply bg-group rounded-group border border-line p-4;
   }
-
   .mode-option {
-    @apply border rounded-lg p-3 cursor-pointer transition-all duration-200;
+    @apply border rounded-group p-3 cursor-pointer transition-colors duration-150;
   }
-
   .mode-option.selected {
-    @apply border-primary-500 bg-primary-50;
+    @apply border-accent bg-accent-soft;
   }
-
   .mode-option:not(.selected) {
-    @apply border-gray-200 hover:border-gray-300;
+    @apply border-line hover:border-line-strong;
   }
-
   .overlay-notification {
-    @apply fixed top-4 right-4 bg-white rounded-lg shadow-lg p-4;
-    @apply border border-gray-200 min-w-[200px] z-50;
+    @apply fixed top-4 right-4 bg-hud rounded-group shadow-pop p-4 border border-hud-line min-w-[200px] z-50;
   }
 }
 
-
-.vt-action-button {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.24);
+/* Focus ring for keyboard users only, accent-tinted. */
+:focus-visible {
+  outline: 2px solid rgb(var(--c-accent) / 0.55);
+  outline-offset: 1px;
 }
 
-.vt-action-button::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 255, 255, 0.09) 5px 6px);
-  opacity: 0.5;
-  pointer-events: none;
-  transition: opacity 150ms ease, transform 150ms ease;
+@keyframes vt-spin { to { transform: rotate(360deg); } }
+.vt-spin { animation: vt-spin 0.9s linear infinite; }
+
+/* ---- Motion -------------------------------------------------------------------------------
+   One curve, three durations, one entrance (a short rise + fade). Quick and settled, never
+   bouncy: this is a tool people use dozens of times a day. Anything that moves is listed in the
+   reduced-motion block at the bottom. */
+:root {
+  --vt-ease: cubic-bezier(0.2, 0, 0, 1);        /* on-screen and entrances */
+  --vt-ease-in: cubic-bezier(0.3, 0, 1, 1);     /* exits */
+  --vt-quick: 120ms;
+  --vt-std: 200ms;
+  --vt-slow: 320ms;
 }
 
-.vt-action-button::after {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: inherit;
-  pointer-events: none;
+@keyframes vt-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes vt-drop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes vt-pop  { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes vt-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes vt-grow { from { opacity: 0; transform: scaleX(0.82); } to { opacity: 1; transform: none; } }
+@keyframes vt-badge { 0% { opacity: 0; transform: scale(0.4); } 70% { transform: scale(1.12); } 100% { opacity: 1; transform: none; } }
+
+/* A tab's content: the panel rises, its sections follow in a short cascade (< 200 ms). */
+.vt-tab { animation: vt-rise var(--vt-slow) var(--vt-ease) both; }
+.vt-tab .vt-section { animation: vt-rise var(--vt-slow) var(--vt-ease) both; }
+.vt-tab .vt-section:nth-child(2) { animation-delay: 40ms; }
+.vt-tab .vt-section:nth-child(3) { animation-delay: 80ms; }
+.vt-tab .vt-section:nth-child(n+4) { animation-delay: 120ms; }
+
+.vt-rise { animation: vt-rise var(--vt-slow) var(--vt-ease) both; }
+.vt-drop { animation: vt-drop var(--vt-std) var(--vt-ease) both; }
+.vt-pop  { animation: vt-pop var(--vt-std) var(--vt-ease) both; }
+.vt-pop-up { animation: vt-pop var(--vt-std) var(--vt-ease) both; transform-origin: bottom center; }
+.vt-pop-down { animation: vt-pop var(--vt-std) var(--vt-ease) both; transform-origin: top center; }
+.vt-fade { animation: vt-fade var(--vt-std) var(--vt-ease) both; }
+.vt-grow { animation: vt-grow var(--vt-slow) var(--vt-ease) both; transform-origin: top center; }
+.vt-badge { animation: vt-badge var(--vt-slow) var(--vt-ease) both; }
+/* Overlay windows are opaque, so their background stays put and only the content moves in. */
+@keyframes vt-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.vt-inner > * { animation: vt-in var(--vt-std) var(--vt-ease) both; }
+.vt-inner > *:nth-child(2) { animation-delay: 30ms; }
+.vt-inner > *:nth-child(n+3) { animation-delay: 60ms; }
+.vt-swap { animation: vt-in var(--vt-std) var(--vt-ease) both; }
+
+/* The notch: a black shape that opens sideways out of the camera housing and folds back in.
+   Clipped, not resized, so nothing lays out again while it moves. Opening uses a long soft
+   landing; folding is quicker and waits for the wings to fade first. */
+.vt-notch {
+  /* Opening out of the camera housing. Each wing is a black panel that slides out from
+     behind the housing inside its own clipped slot: only transform and opacity move, which
+     WebKit hands to Core Animation, so the motion holds 60fps while the mic, VAD and live
+     model start up on the main thread. (It used to animate clip-path, which repaints every
+     frame on the CPU and dropped frames at exactly that moment.) */
+  --vt-notch-open: 540ms cubic-bezier(0.32, 0.72, 0, 1);
+  --vt-notch-close: 300ms cubic-bezier(0.4, 0, 0.7, 0.2);
+}
+.vt-notch-slot { position: relative; overflow: hidden; }
+.vt-notch-wing {
+  position: absolute; inset: 0; background: #000;
+  will-change: transform;
+  transition: transform var(--vt-notch-close) 60ms;
+}
+.vt-notch-wing-l { border-bottom-left-radius: 14px; transform: translate3d(100%, 0, 0); }
+.vt-notch-wing-r { border-bottom-right-radius: 14px; transform: translate3d(-100%, 0, 0); }
+.vt-notch.has-row .vt-notch-wing { border-radius: 0; }
+.vt-notch-wing > * { opacity: 0; transition: opacity 120ms ease-in; }
+.vt-notch-core { border-radius: 0 0 10px 10px; transition: border-radius 120ms ease-in 240ms; }
+.vt-notch.is-open .vt-notch-wing { transform: translate3d(0, 0, 0); transition: transform var(--vt-notch-open); }
+.vt-notch.is-open .vt-notch-wing > * { opacity: 1; transition: opacity 300ms var(--vt-ease) 160ms; }
+.vt-notch.is-open .vt-notch-core { border-radius: 0; transition: border-radius 80ms linear; }
+
+/* Live transcript: each new word eases in out of a slight blur. */
+@keyframes vt-word { from { opacity: 0; filter: blur(3px); transform: translateY(2px); } to { opacity: 1; filter: none; transform: none; } }
+.vt-word { display: inline-block; animation: vt-word 280ms var(--vt-ease) both; transition: color 320ms var(--vt-ease); }
+
+/* Working on the dictation (VoiceBloom): a blob that keeps changing shape as it turns, in a
+   ring whose gradient circles. Done: the blob folds away and a check draws itself. */
+@keyframes vt-bloom-in { from { opacity: 0; transform: scale(0.55) rotate(-40deg); } to { opacity: 1; transform: none; } }
+@keyframes vt-bloom-turn { to { transform: rotate(360deg); } }
+.vt-bloom { overflow: visible; animation: vt-bloom-in 520ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.vt-bloom-ring, .vt-bloom-spin, .vt-bloom-blob, .vt-bloom-ring-done { transform-box: view-box; transform-origin: 12px 12px; }
+.vt-bloom-ring { animation: vt-bloom-turn 1.9s linear infinite; transition: opacity 320ms var(--vt-ease); }
+.vt-bloom-spin { animation: vt-bloom-turn 5.6s linear infinite; }
+.vt-bloom-blob { transition: transform 300ms cubic-bezier(0.4, 0, 1, 1), opacity 240ms ease-in; }
+.vt-bloom-ring-done { opacity: 0; transition: opacity 320ms var(--vt-ease); }
+.vt-bloom-check { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+.vt-bloom.is-done .vt-bloom-blob { transform: scale(0.2) rotate(90deg); opacity: 0; }
+.vt-bloom.is-done .vt-bloom-ring { opacity: 0; }
+.vt-bloom.is-done .vt-bloom-ring-done { opacity: 1; }
+.vt-bloom.is-done .vt-bloom-check {
+  stroke-dashoffset: 0; opacity: 1;
+  transition: stroke-dashoffset 380ms cubic-bezier(0.32, 0.72, 0, 1) 180ms, opacity 1ms linear 180ms;
 }
 
-.vt-action-button > svg {
-  position: relative;
-  z-index: 1;
-  transition: transform 150ms ease;
+/* The recording dot while the mic opens. */
+@keyframes vt-breathe { 0%, 100% { transform: scale(0.8); opacity: 0.55; } 50% { transform: scale(1.15); opacity: 1; } }
+.vt-breathe { animation: vt-breathe 1.1s ease-in-out infinite; }
+/* Working (transcribing, translating, pasting): a light sweeps along the status text. A mask,
+   so it works on any text colour. Combined with .vt-swap, which brings it in. */
+@keyframes vt-sheen { from { -webkit-mask-position: 120% 0; mask-position: 120% 0; } to { -webkit-mask-position: -20% 0; mask-position: -20% 0; } }
+.vt-shimmer {
+  -webkit-mask-image: linear-gradient(100deg, #000 35%, rgba(0, 0, 0, 0.4) 50%, #000 65%);
+  mask-image: linear-gradient(100deg, #000 35%, rgba(0, 0, 0, 0.4) 50%, #000 65%);
+  -webkit-mask-size: 300% 100%; mask-size: 300% 100%;
+  animation: vt-in var(--vt-std) var(--vt-ease) both, vt-sheen 1.6s linear 0.2s infinite;
 }
 
-.vt-action-button:hover::before {
-  opacity: 0.85;
-  transform: translateX(3px);
+/* Press feedback for buttons and cards: a slight give, colours ease alongside. */
+.vt-press {
+  transition: transform var(--vt-quick) var(--vt-ease), background-color var(--vt-std) var(--vt-ease),
+    border-color var(--vt-std) var(--vt-ease), color var(--vt-std) var(--vt-ease),
+    box-shadow var(--vt-std) var(--vt-ease), filter var(--vt-quick) var(--vt-ease), opacity var(--vt-std) var(--vt-ease);
 }
-
-.vt-action-button:hover > svg {
-  transform: scale(1.12);
-}
-
-.vt-action-button-done {
-  background: linear-gradient(145deg, rgba(16, 185, 129, 0.62), rgba(5, 150, 105, 0.3));
-  border-color: rgba(110, 231, 183, 0.48);
-}
-
-.vt-action-button-cancel {
-  background: linear-gradient(145deg, rgba(244, 63, 94, 0.58), rgba(190, 24, 93, 0.28));
-  border-color: rgba(253, 164, 175, 0.42);
-}
+.vt-press:active:not(:disabled) { transform: scale(0.97); }
 
 @media (prefers-reduced-motion: reduce) {
-  .vt-action-button::before,
-  .vt-action-button > svg { transition: none; }
+  .vt-spin, .animate-spin, .animate-pulse { animation: none; }
+  .vt-tab, .vt-tab .vt-section, .vt-rise, .vt-drop, .vt-pop, .vt-pop-up, .vt-pop-down, .vt-fade, .vt-grow, .vt-badge, .vt-inner > *, .vt-swap, .vt-word {
+    animation-duration: 1ms !important; animation-delay: 0ms !important;
+  }
+  .vt-press:active:not(:disabled) { transform: none; }
+  .vt-breathe, .vt-shimmer { animation: none; }
+  .vt-bloom, .vt-bloom-ring, .vt-bloom-spin { animation: none; }
+  .vt-bloom-blob, .vt-bloom-check, .vt-bloom-ring, .vt-bloom-ring-done { transition-duration: 1ms !important; transition-delay: 0ms !important; }
+  .vt-notch-wing, .vt-notch.is-open .vt-notch-wing, .vt-notch-wing > *, .vt-notch.is-open .vt-notch-wing > *, .vt-notch-core { transition-duration: 1ms; transition-delay: 0ms; }
 }

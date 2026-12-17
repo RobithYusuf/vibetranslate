@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Download, RefreshCw, AlertTriangle, X, ChevronDown, ChevronRight } from 'lucide-react';
+import { Download, RefreshCw, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import logoMark from '@/assets/logo-mark.png';
 import { useI18n } from '@/i18n';
 import type { UpdatePhase, UpdateInfo } from '@/hooks/useUpdater';
+import { btnPrimary, btnSecondary } from './settings/ui';
 
 interface UpdateModalProps {
   phase: UpdatePhase;
@@ -34,68 +36,72 @@ export default function UpdateModal({ phase, info, progress, stalled, error, onI
     .map((l) => l.replace(/^[•\-]\s*/, '').trim())
     .filter(Boolean);
   const notesPanel = (
-    <div className="bg-[#252526] rounded-lg p-3 max-h-52 overflow-y-auto">
-      <span className="text-[11px] font-medium text-white/40 uppercase tracking-wide">{t('updateWhatsNew')}</span>
+    <div className="bg-group-2 rounded-[8px] px-3.5 py-3 max-h-52 overflow-y-auto">
+      <span className="text-[11px] font-semibold text-ink-2 uppercase tracking-[0.04em]">{t('updateWhatsNew')}</span>
       {noteLines.length > 1 ? (
-        <ul className="mt-1.5 space-y-1.5">
+        <ul className="mt-2 space-y-1.5">
           {noteLines.map((line, i) => (
-            <li key={i} className="flex gap-2 text-[12.5px] text-white/80 leading-relaxed">
-              <span className="text-cyan-400 shrink-0 mt-[1px]">•</span>
+            <li key={i} className="flex gap-2 text-[12.5px] text-ink leading-[1.5]">
+              <span className="w-1 h-1 rounded-full bg-accent shrink-0 mt-[8px]" />
               <span>{line}</span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="mt-1 text-[12.5px] text-white/80 whitespace-pre-line leading-relaxed">
+        <p className="mt-1.5 text-[12.5px] text-ink whitespace-pre-line leading-[1.5]">
           {info?.notes?.trim() || t('updateGenericNotes')}
         </p>
       )}
     </div>
   );
 
+  const title = phase === 'error' ? t('updateFailed')
+    : phase === 'installing' ? t('updateInstalling')
+    : phase === 'downloading' ? t('updateDownloading')
+    : t('updateAvailable');
+
+  // A sheet anchored under the toolbar (macOS style), over a dimmed window.
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md bg-[#1e1e1e] border border-[#3c3c3c] rounded-xl shadow-2xl overflow-hidden">
+    <div className="vt-fade fixed inset-0 z-[9999] flex justify-center bg-[var(--scrim)] px-6">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="vt-drop mt-[52px] self-start w-full max-w-[440px] bg-group rounded-b-[12px] shadow-sheet overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex items-center gap-3 px-5 pt-5 pb-3">
-          <div className={`p-2 rounded-lg ${phase === 'error' ? 'bg-red-500/20' : 'bg-cyan-500/20'}`}>
-            {phase === 'error'
-              ? <AlertTriangle size={20} className="text-red-400" />
-              : busy
-                ? <RefreshCw size={20} className="text-cyan-400 animate-spin" />
-                : <Download size={20} className="text-cyan-400" />}
-          </div>
-          <div className="flex-1">
-            <h2 className="text-[15px] font-semibold text-white/90">
-              {phase === 'error' ? t('updateFailed')
-                : phase === 'installing' ? t('updateInstalling')
-                : phase === 'downloading' ? t('updateDownloading')
-                : t('updateAvailable')}
-            </h2>
+        <div className="flex items-center gap-3.5 px-5 pt-5 pb-4">
+          <span className="w-11 h-11 rounded-[10px] bg-group-2 border border-line grid place-items-center shrink-0">
+            <img src={logoMark} alt="" className="w-7 h-7 object-contain" draggable={false} />
+          </span>
+          <div className="flex-1 min-w-0">
+            <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
             {info && phase !== 'error' && (
-              <p className="text-[12px] text-white/50">v{info.currentVersion} → <span className="text-cyan-400 font-medium">v{info.version}</span></p>
+              <p className="text-[12.5px] text-ink-2 mt-0.5">
+                v{info.currentVersion} <span className="text-ink-3">→</span> <span className="text-accent-ink font-semibold">v{info.version}</span>
+              </p>
             )}
           </div>
-          {phase !== 'installing' && (
-            <button onClick={onDismiss} className="p-1 rounded hover:bg-white/10 text-white/40 hover:text-white/80" aria-label="close">
-              <X size={16} />
-            </button>
-          )}
+          {phase === 'error'
+            ? <AlertTriangle size={19} className="text-danger shrink-0" />
+            : busy
+              ? <RefreshCw size={18} className="text-accent animate-spin shrink-0" />
+              : <Download size={19} className="text-accent shrink-0" />}
         </div>
 
         {/* Body */}
-        <div className="px-5 pb-4">
+        <div className="px-5 pb-5">
           {phase === 'available' && info && notesPanel}
 
           {phase === 'downloading' && (
-            <div className="py-1 space-y-3">
+            <div className="space-y-3">
               <div>
-                <div className="h-2 w-full rounded-full bg-[#2a2a2a] overflow-hidden">
-                  <div className="h-full bg-cyan-500 transition-[width] duration-200" style={{ width: `${pct || 4}%` }} />
+                <div className="h-1.5 w-full rounded-full bg-group-2 overflow-hidden">
+                  <div className="h-full bg-accent rounded-full transition-[width] duration-200" style={{ width: `${pct || 4}%` }} />
                 </div>
-                <p className="mt-2 text-[12px] text-white/50 text-center">{pct > 0 ? `${pct}%` : t('updateStarting')}</p>
+                <p className="mt-2 text-[12px] text-ink-2 tabular-nums">{pct > 0 ? `${pct}%` : t('updateStarting')}</p>
                 {stalled && (
-                  <p className="mt-1.5 text-[12px] text-amber-300/90 text-center">
+                  <p className="mt-1.5 text-[12px] text-warn">
                     {t('updateSlow')} {t('updateManualHint')}
                   </p>
                 )}
@@ -106,7 +112,7 @@ export default function UpdateModal({ phase, info, progress, stalled, error, onI
                   <button
                     type="button"
                     onClick={() => setShowNotes((v) => !v)}
-                    className="flex items-center gap-1 text-[11.5px] text-white/45 hover:text-white/80 transition-colors mx-auto"
+                    className="flex items-center gap-1 text-[12px] text-ink-2 hover:text-ink transition-colors"
                   >
                     {showNotes ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                     {t('updateWhatsNew')}
@@ -118,47 +124,35 @@ export default function UpdateModal({ phase, info, progress, stalled, error, onI
           )}
 
           {phase === 'installing' && (
-            <p className="text-[12.5px] text-white/70 py-2 text-center">{t('updateRestartNote')}</p>
+            <p className="text-[12.5px] text-ink-2">{t('updateRestartNote')}</p>
           )}
 
           {phase === 'error' && (
-            <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-3">
-              <p className="text-[12.5px] text-red-300/90 break-words">{error || 'Unknown error'}</p>
-              <p className="mt-1 text-[11px] text-white/40">{t('updateManualHint')}</p>
+            <div className="bg-danger-soft rounded-[8px] px-3.5 py-3">
+              <p className="text-[12.5px] text-danger break-words">{error || 'Unknown error'}</p>
+              <p className="mt-1 text-[11.5px] text-ink-2">{t('updateManualHint')}</p>
             </div>
           )}
         </div>
 
         {/* Footer */}
-        {(phase === 'available' || phase === 'error') && (
-          <div className="flex items-center gap-2 px-5 py-3 bg-[#181818] border-t border-[#2a2a2a]">
+        {(phase === 'available' || phase === 'error' || phase === 'downloading') && (
+          <div className="flex items-center gap-2 px-5 py-3 bg-group-2/70 border-t border-line">
             {phase === 'available' && (
-              <button
-                onClick={onSkip}
-                className="mr-auto text-[11.5px] text-white/40 hover:text-white/70 transition-colors"
-              >
+              <button onClick={onSkip} className="mr-auto text-[12.5px] text-ink-2 hover:text-ink transition-colors">
                 {t('updateSkip')}
               </button>
             )}
-            <button
-              onClick={onDismiss}
-              className={`${phase === 'error' ? 'ml-auto ' : ''}px-3.5 py-1.5 text-[12.5px] rounded-md text-white/70 hover:text-white hover:bg-white/10 transition-colors`}
-            >
-              {phase === 'error' ? t('updateClose') : t('updateLater')}
+            <button onClick={onDismiss} className={`${phase !== 'available' ? 'ml-auto ' : ''}${btnSecondary}`}>
+              {phase === 'error' ? t('updateClose') : phase === 'downloading' ? t('updateHide') : t('updateLater')}
             </button>
             {phase === 'error' && (
-              <button
-                onClick={onRetry}
-                className="px-3.5 py-1.5 text-[12.5px] font-medium rounded-md bg-cyan-600 hover:bg-cyan-500 text-white transition-colors flex items-center gap-1.5"
-              >
-                <RefreshCw size={14} /> {t('updateRetry')}
+              <button onClick={onRetry} className={btnPrimary}>
+                <RefreshCw size={13} /> {t('updateRetry')}
               </button>
             )}
             {phase === 'available' && (
-              <button
-                onClick={onInstall}
-                className="px-3.5 py-1.5 text-[12.5px] font-medium rounded-md bg-cyan-600 hover:bg-cyan-500 text-white transition-colors flex items-center gap-1.5"
-              >
+              <button onClick={onInstall} className={btnPrimary}>
                 <Download size={14} /> {t('updateNow')}
               </button>
             )}

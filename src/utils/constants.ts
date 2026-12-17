@@ -172,13 +172,15 @@ export const STATUS_MESSAGES: Record<string, string> = {
 // Selectable UI fonts (bundled via @fontsource; 'system' uses the OS default).
 export const FONT_OPTIONS: { id: string; name: string; stack: string }[] = [
   { id: 'inter', name: 'Inter', stack: "'Inter Variable', system-ui, sans-serif" },
-  { id: 'geist', name: 'Geist', stack: "'Geist Variable', system-ui, sans-serif" },
+  { id: 'geist', name: 'Geist', stack: "'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" },
+  { id: 'onest', name: 'Onest', stack: "'Onest Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" },
   { id: 'manrope', name: 'Manrope', stack: "'Manrope Variable', system-ui, sans-serif" },
   { id: 'jakarta', name: 'Plus Jakarta Sans', stack: "'Plus Jakarta Sans Variable', system-ui, sans-serif" },
   { id: 'system', name: 'System (default)', stack: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" },
 ];
 
-export const DEFAULT_UI_FONT = 'inter';
+// Geist by default: the same face as Orca, crisp at the small sizes a settings window uses.
+export const DEFAULT_UI_FONT = 'geist';
 
 export function fontStackFor(id: string): string {
   return (FONT_OPTIONS.find((f) => f.id === id) || FONT_OPTIONS[0]).stack;

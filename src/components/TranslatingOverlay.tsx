@@ -18,11 +18,11 @@ export default function TranslatingOverlay({
   const getIcon = () => {
     switch (status) {
       case 'done':
-        return <Check size={20} className="text-green-500" />;
+        return <Check size={20} className="text-accent" />;
       case 'error':
-        return <X size={20} className="text-red-500" />;
+        return <X size={20} className="text-danger" />;
       default:
-        return <Loader2 size={20} className="text-primary-600 animate-spin" />;
+        return <Loader2 size={20} className="text-accent animate-spin" />;
     }
   };
 
@@ -34,12 +34,12 @@ export default function TranslatingOverlay({
   };
 
   return (
-    <div className="overlay-notification animate-in fade-in slide-in-from-top-2 duration-200">
+    <div className="overlay-notification vt-drop">
       <div className="flex items-center gap-3">
         {getIcon()}
         <span
           className={`text-sm ${
-            status === 'error' ? 'text-red-600' : 'text-gray-700'
+            status === 'error' ? 'text-danger' : 'text-hud-ink'
           }`}
         >
           {getMessage()}

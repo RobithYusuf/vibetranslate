@@ -1,99 +1,272 @@
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
+import { isMac } from '@/utils/helpers';
 
-// Shared building blocks for every Settings tab, so a card looks the same wherever it is:
-// one surface, one icon-box size, one title/description scale. Plain markup, no state: they
-// cost nothing to render and keep each tab's JSX about WHAT it shows, not how it is styled.
+// Shared building blocks of the macOS grouped-form Settings window (design: vibetranslate-claude.pen).
+// Plain markup, no state: each tab's JSX says WHAT it shows; these say how it looks.
 
-export type Tint = 'blue' | 'cyan' | 'green' | 'amber' | 'purple' | 'rose' | 'indigo' | 'red' | 'neutral';
+/* ------------------------------------------------------------------ icon tiles (sidebar) */
+
+export type Tint = 'green' | 'indigo' | 'orange' | 'red' | 'gray' | 'purple' | 'blue' | 'pink';
 
 // Literal class names (Tailwind only generates classes it can see in source).
-const TINTS: Record<Tint, { box: string; icon: string }> = {
-  blue: { box: 'bg-blue-500/15', icon: 'text-blue-400' },
-  cyan: { box: 'bg-cyan-500/15', icon: 'text-cyan-400' },
-  green: { box: 'bg-green-500/15', icon: 'text-green-400' },
-  amber: { box: 'bg-amber-500/15', icon: 'text-amber-400' },
-  purple: { box: 'bg-purple-500/15', icon: 'text-purple-400' },
-  rose: { box: 'bg-rose-500/15', icon: 'text-rose-400' },
-  indigo: { box: 'bg-indigo-500/15', icon: 'text-indigo-400' },
-  red: { box: 'bg-red-500/15', icon: 'text-red-400' },
-  neutral: { box: 'bg-white/5', icon: 'text-white/45' },
+const TILE: Record<Tint, string> = {
+  green: 'bg-tile-green',
+  indigo: 'bg-tile-indigo',
+  orange: 'bg-tile-orange',
+  red: 'bg-tile-red',
+  gray: 'bg-tile-gray',
+  purple: 'bg-tile-purple',
+  blue: 'bg-tile-blue',
+  pink: 'bg-tile-pink',
 };
 
-/** The rounded icon square used in every card header and list row. */
-export function IconBox({ icon: Icon, tint = 'neutral', className = '' }: { icon: LucideIcon; tint?: Tint; className?: string }) {
-  const c = TINTS[tint];
+/** A filled macOS-style icon tile. Used only where it navigates (the sidebar). */
+export function IconBox({ icon: Icon, tint = 'gray', size = 22, className = '' }: { icon: LucideIcon; tint?: Tint; size?: number; className?: string }) {
   return (
-    <span className={`w-8 h-8 rounded-md grid place-items-center shrink-0 ${c.box} ${className}`}>
-      <Icon size={16} className={c.icon} />
+    <span
+      className={`grid place-items-center shrink-0 rounded-[6px] text-white ${TILE[tint]} ${className}`}
+      style={{ width: size, height: size }}
+    >
+      <Icon size={Math.round(size * 0.62)} strokeWidth={2} />
     </span>
   );
 }
 
-/** A settings card surface. `attention` adds the amber ring used for things that need action. */
-export function Card({ children, attention = false, className = '' }: { children: ReactNode; attention?: boolean; className?: string }) {
+/* ------------------------------------------------------------------ layout */
+
+/** A titled section: "Mesin terjemahan", "Bahasa" … with an optional caption underneath. */
+export function Section({ title, children, footnote, className = '' }: {
+  title?: ReactNode;
+  children: ReactNode;
+  footnote?: ReactNode;
+  className?: string;
+}) {
   return (
-    <section className={`bg-[#252526] rounded-lg p-4 space-y-3 ${attention ? 'ring-1 ring-amber-500/40' : ''} ${className}`}>
+    <section className={`vt-section ${className}`}>
+      {title && <h2 className="text-[13px] font-semibold text-ink mb-2 px-px">{title}</h2>}
       {children}
+      {footnote && <p className="text-[11.5px] leading-[1.45] text-ink-2 mt-2 px-px">{footnote}</p>}
     </section>
   );
 }
 
-/** Icon, title and one-line description, with an optional control (toggle, badge, button) on the right. */
-export function CardHeader({ icon, tint, title, desc, aside }: {
-  icon: LucideIcon;
-  tint?: Tint;
+/** The white rounded group of rows, hairline between rows. */
+export function Group({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={`bg-group rounded-group border border-line divide-y divide-line ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+/** One row: title + description on the left, a control on the right. */
+export function Row({ title, desc, badge, aside, children, className = '', align = 'center' }: {
   title: ReactNode;
   desc?: ReactNode;
+  badge?: ReactNode;
   aside?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+  align?: 'center' | 'start';
 }) {
   return (
-    <div className="flex items-center gap-3">
-      <IconBox icon={icon} tint={tint} />
-      <div className="flex-1 min-w-0">
-        <div className="text-[14px] font-medium text-white/90 leading-tight">{title}</div>
-        {desc && <div className="text-[12px] text-white/45 mt-0.5">{desc}</div>}
+    <div className={`px-3.5 py-2.5 min-h-[44px] ${className}`}>
+      <div className={`flex ${align === 'start' ? 'items-start' : 'items-center'} gap-4`}>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 text-[13px] leading-[1.35] text-ink">
+            <span className="min-w-0">{title}</span>
+            {badge}
+          </div>
+          {desc && <div className="text-[11.5px] leading-[1.45] text-ink-2 mt-0.5">{desc}</div>}
+        </div>
+        {aside && <div className="shrink-0 flex items-center gap-2">{aside}</div>}
       </div>
-      {aside && <div className="shrink-0 flex items-center gap-2">{aside}</div>}
+      {children}
     </div>
   );
 }
 
-/** The common case: a card that is just a header, optionally followed by its controls. */
-export function SettingCard({ children, attention, ...header }: Parameters<typeof CardHeader>[0] & { children?: ReactNode; attention?: boolean }) {
+/** Page header: the tab title, with an optional status pill on the right. */
+export function PageHeader({ title, status }: { title: ReactNode; status?: ReactNode }) {
   return (
-    <Card attention={attention}>
-      <CardHeader {...header} />
-      {children}
-    </Card>
+    <div className="flex items-center justify-between gap-3 h-[52px] shrink-0">
+      <h1 className="text-[20px] font-semibold tracking-[-0.01em] text-ink">{title}</h1>
+      {status}
+    </div>
   );
 }
 
-/** Segmented choice buttons (text size, popup position). */
-export function Segmented<T extends string>({ value, onChange, options }: {
+/* ------------------------------------------------------------------ small parts */
+
+export type Tone = 'neutral' | 'accent' | 'warn' | 'danger';
+
+const BADGE: Record<Tone, string> = {
+  neutral: 'bg-group-2 text-ink-2',
+  accent: 'bg-accent-soft text-accent-ink',
+  warn: 'bg-warn-soft text-warn',
+  danger: 'bg-danger-soft text-danger',
+};
+const DOT: Record<Tone, string> = {
+  neutral: 'bg-ink-3',
+  accent: 'bg-accent',
+  warn: 'bg-warn',
+  danger: 'bg-danger',
+};
+
+/** Soft pill: "Beta", "Diizinkan", "Perlu izin", "Diblokir", the header status. */
+export function Badge({ tone = 'neutral', dot = false, size = 'sm', children, title }: {
+  tone?: Tone;
+  dot?: boolean;
+  size?: 'sm' | 'md';
+  children: ReactNode;
+  title?: string;
+}) {
+  return (
+    <span
+      title={title}
+      className={`inline-flex items-center gap-1.5 shrink-0 rounded-full font-semibold whitespace-nowrap ${BADGE[tone]} ${
+        size === 'md' ? 'h-[22px] px-2.5 text-[11.5px]' : 'h-[18px] px-2 text-[10.5px]'
+      }`}
+    >
+      {dot && <span className={`w-1.5 h-1.5 rounded-full ${DOT[tone]}`} />}
+      {children}
+    </span>
+  );
+}
+
+/** Inline notice: permission warnings, the server warning, the mouse-shortcut tip. */
+export function Banner({ tone = 'warn', icon: Icon, children, action }: {
+  tone?: Exclude<Tone, 'neutral'>;
+  icon?: LucideIcon;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  const c = {
+    warn: 'bg-warn-soft border-warn-line text-ink',
+    danger: 'bg-danger-soft border-danger/25 text-ink',
+    accent: 'bg-accent-soft border-transparent text-ink',
+  }[tone];
+  const ic = { warn: 'text-warn', danger: 'text-danger', accent: 'text-accent' }[tone];
+  return (
+    <div role={tone === 'accent' ? undefined : 'alert'} className={`vt-drop flex items-center gap-3 rounded-group border px-3.5 py-2.5 ${c}`}>
+      {Icon && <Icon size={17} className={`shrink-0 ${ic}`} />}
+      <div className="flex-1 min-w-0 text-[12.5px] leading-[1.45]">{children}</div>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
+  );
+}
+
+/** Buttons, so actions match across tabs. 28px control height. */
+export const btnPrimary =
+  'inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-control text-[13px] font-medium bg-accent text-accent-on hover:bg-accent-hover active:brightness-95 vt-press disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap';
+export const btnSecondary =
+  'inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-control text-[13px] font-normal bg-field text-ink border border-line-strong shadow-control hover:bg-group-2 active:bg-selected vt-press disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap';
+export const btnLink =
+  'inline-flex items-center gap-1 text-[13px] font-medium text-accent-ink hover:underline underline-offset-2 disabled:opacity-50 whitespace-nowrap';
+export const btnGhost =
+  'inline-flex items-center justify-center gap-1.5 h-7 px-2.5 rounded-control text-[13px] text-ink-2 hover:text-ink hover:bg-group-2 vt-press disabled:opacity-50 whitespace-nowrap';
+export const btnDanger =
+  'inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-control text-[13px] font-medium bg-danger text-white hover:brightness-110 transition-colors disabled:opacity-50 whitespace-nowrap';
+
+/** Text input / textarea surface. */
+export const fieldClass =
+  'w-full h-7 px-2.5 rounded-control bg-field border border-line-strong text-[13px] text-ink placeholder:text-ink-3 shadow-control focus:outline-none focus:border-accent focus:ring-[3px] focus:ring-accent/20 transition-shadow';
+
+/* ------------------------------------------------------------------ segmented control */
+
+/** macOS segmented control (shortcut mode, stop mode, theme, text size). */
+export function Segmented<T extends string>({ value, onChange, options, className = '', tall = false }: {
   value: T;
   onChange: (v: T) => void;
-  options: { value: T; label: ReactNode }[];
+  options: { value: T; label: ReactNode; icon?: ReactNode; title?: string }[];
+  className?: string;
+  tall?: boolean;
 }) {
+  const n = options.length;
+  const idx = Math.max(0, options.findIndex((o) => o.value === value));
   return (
-    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          onClick={() => onChange(o.value)}
-          aria-pressed={value === o.value}
-          className={`h-11 rounded-md text-[13px] font-medium transition-colors ${
-            value === o.value ? 'bg-indigo-600 text-white' : 'bg-[#1e1e1e] text-white/60 hover:text-white hover:bg-[#3c3c3c]'
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
+    <div
+      role="radiogroup"
+      className={`relative grid gap-0.5 p-[2px] rounded-[7px] bg-group-2 border border-line ${className}`}
+      style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}
+    >
+      {/* The selection slides between segments instead of jumping (2px padding, 2px gaps). */}
+      <span
+        aria-hidden="true"
+        className="absolute top-[2px] bottom-[2px] left-[2px] rounded-[5px] bg-field shadow-seg transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
+        style={{ width: `calc((100% - 4px - ${2 * (n - 1)}px) / ${n})`, transform: `translateX(calc(${idx} * (100% + 2px)))` }}
+      />
+      {options.map((o) => {
+        const on = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            title={o.title}
+            onClick={() => onChange(o.value)}
+            className={`relative flex items-center justify-center gap-1.5 px-2.5 rounded-[5px] text-[12.5px] whitespace-nowrap transition-colors duration-200 ${
+              tall ? 'py-1' : 'h-6'
+            } ${on ? 'text-ink font-medium' : 'text-ink-2 hover:text-ink'}`}
+          >
+            {o.icon}
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-/** Secondary and primary small buttons, so actions match across tabs. */
-export const btnSecondary = 'px-3 py-1.5 text-[12px] bg-white/5 hover:bg-white/10 text-white/70 rounded border border-white/10 transition-colors disabled:opacity-50';
-export const btnPrimary = 'px-3 py-1.5 text-[12px] font-medium bg-[#0e639c] hover:bg-[#1177bb] text-white rounded transition-colors disabled:opacity-50';
+/* ------------------------------------------------------------------ keyboard chips */
+
+const MOUSE_NAMES: Record<string, string> = { '0': 'Left', '1': 'Middle', '2': 'Right', '3': 'Back', '4': 'Forward', '5': 'Side' };
+
+/** Split a stored shortcut ("CommandOrControl+Alt+T", "Hold3+Mouse0") into display key caps. */
+export function shortcutKeys(shortcut: string): string[] {
+  const mac = isMac();
+  if (!shortcut) return [];
+  return shortcut.split('+').filter(Boolean).map((k) => {
+    let m: RegExpExecArray | null;
+    if ((m = /^Hold(\d+)$/.exec(k))) return `Hold ${MOUSE_NAMES[m[1]] ?? m[1]}`;
+    if ((m = /^Mouse(\d+)$/.exec(k))) return `🖱 ${MOUSE_NAMES[m[1]] ?? m[1]}`;
+    switch (k) {
+      case 'CommandOrControl': return mac ? '⌘' : 'Ctrl';
+      case 'Command': case 'Cmd': case 'Super': case 'Meta': return mac ? '⌘' : 'Win';
+      case 'Control': case 'Ctrl': return mac ? '⌃' : 'Ctrl';
+      case 'Alt': case 'Option': return mac ? '⌥' : 'Alt';
+      case 'Shift': return '⇧';
+      case 'Enter': case 'Return': return '↵';
+      case 'Backspace': return '⌫';
+      case 'Escape': return 'esc';
+      case 'ArrowUp': return '↑';
+      case 'ArrowDown': return '↓';
+      case 'ArrowLeft': return '←';
+      case 'ArrowRight': return '→';
+      default: return k;
+    }
+  });
+}
+
+/** One key cap. */
+export function Key({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <kbd
+      className={`inline-flex items-center justify-center h-[22px] min-w-[22px] px-1.5 rounded-[5px] bg-key border border-key-line text-[12px] leading-none font-sans font-medium text-ink whitespace-nowrap shadow-[0_1px_0_rgb(var(--c-key-line))] ${className}`}
+    >
+      {children}
+    </kbd>
+  );
+}
+
+/** A whole shortcut as key caps. */
+export function Keys({ shortcut, keys, className = '' }: { shortcut?: string; keys?: string[]; className?: string }) {
+  const list = keys ?? shortcutKeys(shortcut || '');
+  return (
+    <span className={`inline-flex items-center gap-1 ${className}`}>
+      {list.map((k, i) => <Key key={i}>{k}</Key>)}
+    </span>
+  );
+}

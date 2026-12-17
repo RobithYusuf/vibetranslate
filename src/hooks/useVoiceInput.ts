@@ -7,6 +7,8 @@ import { captureForegroundHwnd } from '@/services/keyboard';
 import { DEFAULT_VOICE_MAX_MINUTES, DEFAULT_VOICE_SILENCE_SEC } from '@/utils/constants';
 import type { VoiceCorrection } from '@/utils/voiceCorrections';
 import { formatShortcut } from '@/utils/helpers';
+import { diag } from '@/services/diag';
+import { warmLiveAtPress } from '@/services/sttStream';
 
 // If the overlay never reports back (dropped 'voice-finished' / overlay wedged), force-clear
 // the recording flag after the max recording window + a generous processing budget, so the
@@ -112,6 +114,10 @@ export function useVoiceInput() {
     // Already recording -> this press is the manual "finish". The overlay does the
     // actual stop + transcribe + paste; we just tell it to.
     if (isRecording) { void emitTo('recording', 'voice-stop'); return; }
+    const tPress = performance.now();
+    // The live model takes 2-3s to load when it is not in memory; begin now, alongside the
+    // popup and the microphone, so the live text is not seconds behind the voice.
+    if (voiceLiveMode) warmLiveAtPress();
 
     // NOTE: no pre-start key guard. Voice transcription ALWAYS falls back to the built-in
     // free server when there's no personal Groq/OpenAI key (see transcription.ts) — so it
@@ -122,6 +128,7 @@ export function useVoiceInput() {
     // A result popup may still be open when the user fires voice — hide it first (same
     // as the translate flow) so the recording overlay is the only thing that comes up.
     try { await invoke('hide_popup'); } catch { /* popup might not exist */ }
+    const tPopup = performance.now();
 
     // Capture the foreground app NOW (before the overlay steals focus) so the
     // overlay can paste back into wherever the user started. Best-effort.
@@ -131,14 +138,20 @@ export function useVoiceInput() {
     // when the user switched and immediately fired voice — the user starts speaking only
     // after the overlay shows, so the round-trip is imperceptible.
     try { targetApp = await captureForegroundHwnd(true, true); } catch (e) { console.warn('[Voice] capture foreground:', e); }
+    const tCapture = performance.now();
     // Snapshot the captured window's position NOW: the recording can run for minutes, and a
     // translate fired meanwhile overwrites the live slot — the paste must still hit the
     // window the user STARTED in.
-    let targetPos: [number, number] | null = null;
-    try { targetPos = (await invoke<[number, number] | null>('get_captured_target_pos')) ?? null; } catch { /* best effort */ }
     // And the process id: two browsers can share one app name (a second Chrome profile).
-    let targetPid: number | null = null;
-    try { targetPid = (await invoke<number | null>('get_captured_target_pid')) ?? null; } catch { /* best effort */ }
+    // Both read the slot captureForegroundHwnd just filled, so they run side by side: every
+    // await here delays the overlay the user is waiting to see.
+    const [posR, pidR] = await Promise.allSettled([
+      invoke<[number, number] | null>('get_captured_target_pos'),
+      invoke<number | null>('get_captured_target_pid'),
+    ]);
+    const targetPos: [number, number] | null = posR.status === 'fulfilled' ? posR.value ?? null : null;
+    const targetPid: number | null = pidR.status === 'fulfilled' ? pidR.value ?? null : null;
+    const tTarget = performance.now();
 
     // Show the overlay FIRST. Only mark recording + hand off if it actually showed —
     // otherwise isRecording would be stuck true and the next press would misfire as a stop.
@@ -149,6 +162,11 @@ export function useVoiceInput() {
       return;
     }
 
+    // Press -> overlay visible was never measured; the mic-open time after it is ("capturing").
+    // Split by step: a 2-3.5 s start (2026-12-17) could be any of them.
+    const tShown = performance.now();
+    const ms = (a: number, b: number) => Math.round(b - a);
+    diag('voice', `overlay shown ${ms(tPress, tShown)}ms after the press (popup ${ms(tPress, tPopup)} capture ${ms(tPopup, tCapture)} target ${ms(tCapture, tTarget)} show ${ms(tTarget, tShown)})`);
     setIsRecording(true);
     // Watchdog: force-clear the flag if the overlay never reports back.
     clearWatchdog();
@@ -201,7 +219,12 @@ export function useVoiceInput() {
   // false and began a second start the overlay ignored, so the user's "stop" was lost and the
   // recording kept running. A press during the start now queues the stop instead.
   const pressVoice = useCallback((mode: VoiceMode) => {
-    if (startingRef.current) { stopAfterStartRef.current = true; return Promise.resolve(); }
+    // A second tap while the start is still in flight is "did it register?", not "stop": the
+    // overlay ignores a stop before the mic is live anyway. Queuing it here also raced the
+    // start: the overlay could get 'voice-stop' before 'voice-start', answer 'voice-finished',
+    // and leave main idle while the overlay went on recording. (Hold-to-talk still queues its
+    // release through stopVoice.)
+    if (startingRef.current) return Promise.resolve();
     if (useAppStore.getState().isRecording) return toggleVoice(mode);
     return startVoice(mode);
   }, [toggleVoice, startVoice]);

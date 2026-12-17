@@ -39,3 +39,24 @@ export function errorKind(msg: string): string {
   if (code) return `http-${code}`;
   return msg.slice(0, 80);
 }
+
+/**
+ * Dictated text, for accuracy testing only. Written to a separate local file and only while
+ * `transcripts-debug.on` exists in the log folder (see src-tauri/src/diag.rs); a no-op otherwise.
+ * Never use diag() for text: that log is the one users send.
+ */
+export function transcriptDebug(stage: string, text: string): void {
+  void invoke('transcript_debug', { stage, text }).catch(() => { /* testing aid only */ });
+}
+
+/** Save the recording (original and, when trimmed, the trimmed copy) under the same opt-in. */
+export async function transcriptDebugAudio(name: string, blob: Blob): Promise<void> {
+  try {
+    if (!(await invoke<boolean>('transcript_debug_enabled'))) return;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+    await invoke('transcript_debug_audio', { name, ext, dataB64: btoa(bin) });
+  } catch { /* testing aid only */ }
+}

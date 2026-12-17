@@ -1,6 +1,10 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { listen, emit } from '@tauri-apps/api/event';
-import logo from '@/assets/logo.png';
+import { Check, X } from 'lucide-react';
+import logoMark from '@/assets/logo-mark.png';
+import { useI18n } from '@/i18n';
+import { useAppStore } from '@/stores/appStore';
+import { LANGUAGES } from '@/utils/constants';
 
 export default function LoadingOverlay() {
   // Enable macOS rounded corners on mount (only on macOS)
@@ -15,6 +19,8 @@ export default function LoadingOverlay() {
         .catch(() => {});
     }
   }, []);
+  const { t } = useI18n();
+  const targetLang = useAppStore((st) => st.targetLang);
   const [dots, setDots] = useState('');
   const [status, setStatus] = useState<'loading' | 'done' | 'error'>('loading');
   const [errorHint, setErrorHint] = useState('');
@@ -49,7 +55,8 @@ export default function LoadingOverlay() {
     if (status !== 'loading') return;
     
     timerRef.current = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000);
+      // Tenths of a second: the design shows "2.4s".
+      const elapsed = Math.floor((Date.now() - startTimeRef.current) / 100) / 10;
       setElapsedTime(elapsed);
     }, 100);
     
@@ -113,76 +120,65 @@ export default function LoadingOverlay() {
   const isLoading = status === 'loading';
 
   const getLoadingText = () => {
-    if (isSuccess) return 'Done!';
-    if (isError) return 'Error';
-    return isEnhancing ? `Enhancing${dots}` : `Translating${dots}`;
+    if (isSuccess) return t('loadingDone');
+    if (isError) return t('loadingFailed');
+    return `${isEnhancing ? t('loadingEnhancing') : t('loadingTranslating')}${dots}`;
   };
+  const targetName = LANGUAGES.find((l) => l.code === targetLang)?.name ?? '';
+  const secs = `${elapsedTime.toFixed(1)}s`;
+
+  // Progress ring around the logo tile: an accent arc spinning while working, a full ring in
+  // the result colour once done.
+  const ring = isError ? 'rgb(var(--c-danger))' : 'rgb(var(--c-accent))';
 
   return (
-    <div className="h-screen w-screen flex items-center justify-center bg-[#1a1a1a] overflow-hidden">
-      <div className="flex flex-col items-center gap-2 text-white px-4 py-3">
-        {/* Logo with spinner around it */}
-        <div className="relative w-14 h-14 flex items-center justify-center">
-          {/* Spinner ring */}
-          {isLoading && (
-            <div className="absolute inset-0">
-              <svg className="w-14 h-14 animate-spin" viewBox="0 0 56 56">
-                <circle 
-                  cx="28" cy="28" r="24" 
-                  fill="none" 
-                  stroke="rgba(59, 130, 246, 0.2)" 
-                  strokeWidth="3"
-                />
-                <circle 
-                  cx="28" cy="28" r="24" 
-                  fill="none" 
-                  stroke="#3b82f6" 
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeDasharray="75 113"
-                />
-              </svg>
-            </div>
-          )}
-          
-          {/* Logo - centered */}
-          <img 
-            src={logo} 
-            alt="VibeTranslate" 
-            className="w-8 h-8 relative z-10"
-          />
-          
-          {/* Success/Error badge */}
+    <div className="h-screen w-screen flex items-center justify-center bg-hud-solid text-hud-ink overflow-hidden select-none">
+      <div className="flex flex-col items-center gap-1.5 px-3 py-3">
+        <div className="relative w-[60px] h-[60px] flex items-center justify-center">
+          <svg className={`absolute inset-0 w-[60px] h-[60px] ${isLoading ? 'animate-spin' : ''}`} viewBox="0 0 60 60" aria-hidden="true">
+            <circle cx="30" cy="30" r="27" fill="none" stroke="rgb(var(--c-line))" strokeWidth="3" opacity={isLoading ? 1 : 0} />
+            <circle
+              cx="30" cy="30" r="27" fill="none" stroke={ring} strokeWidth="3" strokeLinecap="round"
+              strokeDasharray={isLoading ? '42 170' : '170 0'}
+              style={{ transition: 'stroke-dasharray 320ms cubic-bezier(0.2, 0, 0, 1), stroke 200ms' }}
+              transform="rotate(-90 30 30)"
+            />
+          </svg>
+          <span className="relative z-10 w-9 h-9 rounded-[9px] bg-[#E3E3E6] grid place-items-center">
+            <img src={logoMark} alt="VibeTranslate" className="w-6 h-6 object-contain" draggable={false} />
+          </span>
           {isSuccess && (
-            <div className="absolute bottom-0 right-0 w-4 h-4 bg-green-500 rounded-full flex items-center justify-center z-20">
-              <span className="text-white text-[9px] font-bold">✓</span>
-            </div>
+            <span className="vt-badge absolute bottom-0 right-0 z-20 w-[18px] h-[18px] rounded-full bg-accent text-accent-on ring-2 ring-[rgb(var(--c-hud-solid))] grid place-items-center">
+              <Check size={11} strokeWidth={3} />
+            </span>
           )}
           {isError && (
-            <div className="absolute bottom-0 right-0 w-4 h-4 bg-red-500 rounded-full flex items-center justify-center z-20">
-              <span className="text-white text-[9px] font-bold">✗</span>
-            </div>
+            <span className="vt-badge absolute bottom-0 right-0 z-20 w-[18px] h-[18px] rounded-full bg-danger text-white ring-2 ring-[rgb(var(--c-hud-solid))] grid place-items-center">
+              <X size={11} strokeWidth={3} />
+            </span>
           )}
         </div>
-        
-        {/* Status text */}
-        <div className="text-center">
-          <div className="text-[12px] font-medium">{getLoadingText()}</div>
+
+        <div className="text-center mt-1">
+          <div key={status} className={`vt-swap text-[12.5px] font-semibold ${isError ? 'text-danger' : ''}`}>{getLoadingText()}</div>
           {isError && errorHint && (
-            <div className="text-[10px] text-red-300/90 leading-snug mt-0.5 max-w-[130px]">{errorHint}</div>
+            <div className="text-[10.5px] text-hud-2 leading-snug mt-0.5 max-w-[134px]">{errorHint}</div>
           )}
           {isLoading && elapsedTime > 0 && (
-            <div className="text-[10px] text-white/40">{elapsedTime}s</div>
+            <div className="text-[11px] text-hud-2 tabular-nums mt-0.5">{secs}</div>
+          )}
+          {isSuccess && (
+            <div className="text-[11px] text-hud-2 tabular-nums mt-0.5">{targetName ? `${targetName} · ${secs}` : secs}</div>
           )}
         </div>
-        
+
         {/* Cancel button - show after 2 seconds */}
         {isLoading && elapsedTime >= 2 && (
           <button
             onClick={handleCancel}
-            className="px-2.5 py-0.5 text-[10px] text-white/50 hover:text-white hover:bg-white/10 rounded-full transition-colors"
+            className="px-2.5 h-[20px] text-[11px] text-hud-2 bg-hud-ink/[0.06] hover:bg-hud-ink/[0.1] hover:text-hud-ink rounded-full transition-colors"
           >
-            Cancel
+            {t('cancel')}
           </button>
         )}
       </div>
