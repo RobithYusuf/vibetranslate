@@ -8,20 +8,56 @@
 //! It needs the Screen Recording permission. Without it macOS hands screencapture only the
 //! wallpaper, so the grant is checked first and requested (once) instead of reading nothing.
 
-/// Ok(None) = the user cancelled the selection (or it held no text: the caller says so).
+/// What a capture gave: the text read, and the image kept for the history entry (a bare
+/// file name in the history images folder; empty when history is off).
+#[derive(serde::Serialize)]
+pub struct Shot {
+    pub text: String,
+    pub image: String,
+}
+
+/// Ok(None) = the user cancelled the selection. An empty text = the region held none.
 /// Err("permission") = Screen Recording is not granted yet; macOS has been asked.
 #[tauri::command]
-pub async fn screenshot_text() -> Result<Option<String>, String> {
+pub async fn screenshot_text(app: tauri::AppHandle) -> Result<Option<Shot>, String> {
     #[cfg(target_os = "macos")]
     {
-        tauri::async_runtime::spawn_blocking(mac::capture_and_read)
+        let keep = crate::history::image_dir_if_enabled(&app);
+        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep))
             .await
             .map_err(|e| e.to_string())?
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = app;
         Err("unsupported".into())
     }
+}
+
+/// Whether Screen Recording is granted (always true off macOS: nothing to ask).
+#[tauri::command]
+pub fn screen_recording_status() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        mac::CGPreflightScreenCaptureAccess()
+    }
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+/// Ask for Screen Recording now (Settings, when the feature is switched on), so the first
+/// shortcut press just works. macOS shows its prompt once; later calls only report.
+#[tauri::command]
+pub fn request_screen_recording() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        if mac::CGPreflightScreenCaptureAccess() {
+            return true;
+        }
+        mac::CGRequestScreenCaptureAccess()
+    }
+    #[cfg(not(target_os = "macos"))]
+    true
 }
 
 #[cfg(target_os = "macos")]
@@ -33,14 +69,14 @@ mod mac {
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
-        fn CGPreflightScreenCaptureAccess() -> bool;
-        fn CGRequestScreenCaptureAccess() -> bool;
+        pub fn CGPreflightScreenCaptureAccess() -> bool;
+        pub fn CGRequestScreenCaptureAccess() -> bool;
     }
     // Linked for its classes (VNImageRequestHandler, VNRecognizeTextRequest).
     #[link(name = "Vision", kind = "framework")]
     extern "C" {}
 
-    pub fn capture_and_read() -> Result<Option<String>, String> {
+    pub fn capture_and_read(keep: Option<std::path::PathBuf>) -> Result<Option<super::Shot>, String> {
         unsafe {
             if !CGPreflightScreenCaptureAccess() {
                 // Shows the system prompt the first time; later it only lists the app in
@@ -66,9 +102,20 @@ mod mac {
             return Ok(None); // Esc
         }
         let text = recognize(path.to_string_lossy().as_ref());
+        // Keep the crop for the history entry (moved, not copied); otherwise it goes.
+        let mut image = String::new();
+        if let (Ok(t), Some(dir)) = (&text, keep) {
+            if !t.trim().is_empty() && std::fs::create_dir_all(&dir).is_ok() {
+                let name = format!("shot-{ms}.png");
+                let dest = dir.join(&name);
+                if std::fs::rename(&path, &dest).is_ok() || std::fs::copy(&path, &dest).is_ok() {
+                    image = name;
+                }
+            }
+        }
         let _ = std::fs::remove_file(&path);
         let text = text?;
-        Ok(if text.trim().is_empty() { Some(String::new()) } else { Some(text) })
+        Ok(Some(super::Shot { text: if text.trim().is_empty() { String::new() } else { text }, image }))
     }
 
     /// Text in the image at `path`, line by line, top to bottom.

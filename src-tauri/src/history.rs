@@ -48,6 +48,9 @@ pub struct Entry {
     pub window: String,
     #[serde(default)]
     pub pinned: bool,
+    /// A screenshot entry's crop: a file name in the history images folder.
+    #[serde(default)]
+    pub image: String,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +67,8 @@ pub struct NewEntry {
     pub app: String,
     #[serde(default)]
     pub window: String,
+    #[serde(default)]
+    pub image: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -126,7 +131,77 @@ fn load(app: &AppHandle, st: &mut State) {
     st.store = Some(store);
 }
 
+const IMAGES: &str = "history-images";
+
+fn is_image_name(n: &str) -> bool {
+    n.starts_with("shot-") && n.ends_with(".png") && !n.contains('/') && !n.contains('\\') && !n.contains("..")
+}
+
+/// Where screenshot crops are kept, when history is on (else the capture discards its crop).
+pub fn image_dir_if_enabled(app: &AppHandle) -> Option<PathBuf> {
+    let st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if !st.enabled {
+        return None;
+    }
+    app.path().app_data_dir().ok().map(|d| d.join(IMAGES))
+}
+
+/// Delete crops no live entry points to. Ten minutes' grace: a crop is written before its
+/// translation finishes and the entry that keeps it is added.
+fn sweep_images(st: &State) {
+    let (Some(path), Some(store)) = (&st.path, &st.store) else { return };
+    let Some(dir) = path.parent().map(|d| d.join(IMAGES)) else { return };
+    let Ok(rd) = std::fs::read_dir(&dir) else { return };
+    let keep: std::collections::HashSet<&str> =
+        store.entries.iter().filter(|e| !e.deleted && !e.image.is_empty()).map(|e| e.image.as_str()).collect();
+    for f in rd.flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if !is_image_name(&name) || keep.contains(name.as_str()) {
+            continue;
+        }
+        let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs() > 600).unwrap_or(true);
+        if old {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
+fn image_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    load(app, &mut st);
+    let name = st.store.as_ref()?.entries.iter().find(|e| e.id == id && !e.deleted)?.image.clone();
+    if !is_image_name(&name) {
+        return None;
+    }
+    let p = st.path.as_ref()?.parent()?.join(IMAGES).join(name);
+    p.exists().then_some(p)
+}
+
+/// A screenshot entry's crop as a data URL, for its thumbnail.
+#[tauri::command]
+pub fn history_image(app: AppHandle, id: String) -> Option<String> {
+    use base64::Engine;
+    let bytes = std::fs::read(image_path(&app, &id)?).ok()?;
+    Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// Open the crop full size in the default viewer (Preview).
+#[tauri::command]
+pub fn history_open_image(app: AppHandle, id: String) {
+    if let Some(p) = image_path(&app, &id) {
+        #[cfg(target_os = "macos")]
+        if let Ok(mut c) = std::process::Command::new("/usr/bin/open").arg(&p).spawn() {
+            std::thread::spawn(move || {
+                let _ = c.wait();
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = p;
+    }
+}
+
 fn save(st: &State) {
+    sweep_images(st);
     let (Some(path), Some(store)) = (&st.path, &st.store) else { return };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -145,6 +220,7 @@ fn tombstone(e: &mut Entry, now: i64) {
     e.source.clear();
     e.result.clear();
     e.window.clear();
+    e.image.clear();
     e.pinned = false;
     e.updated_at = now;
 }
@@ -223,6 +299,8 @@ pub fn history_add(app: AppHandle, entry: NewEntry) -> Option<String> {
             app: entry.app.chars().take(200).collect(),
             window: entry.window.chars().take(300).collect(),
             pinned: false,
+            // Only a bare name the capture made (shot-*.png): never a path from outside.
+            image: if is_image_name(&entry.image) { entry.image } else { String::new() },
         });
         prune(store, days);
         save(&st);

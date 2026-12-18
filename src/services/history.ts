@@ -21,6 +21,8 @@ export interface HistoryEntry {
   app: string;
   window: string;
   pinned: boolean;
+  /** A screenshot entry's crop (see historyImage). */
+  image?: string;
 }
 
 export interface HistoryPage {
@@ -51,6 +53,7 @@ export function recordHistory(entry: {
   targetLang?: string;
   app?: string;
   window?: string;
+  image?: string;
 }): void {
   void invoke('history_add', {
     entry: {
@@ -58,6 +61,7 @@ export function recordHistory(entry: {
       targetLang: '',
       app: '',
       window: '',
+      image: '',
       ...entry,
     },
   }).catch(() => { /* history never breaks a translation */ });
@@ -75,6 +79,9 @@ export function listHistory(opts: { query?: string; kind?: string; offset?: numb
 export const deleteHistory = (id: string) => invoke('history_delete', { id });
 export const setHistoryPinned = (id: string, pinned: boolean) => invoke('history_set_pinned', { id, pinned });
 export const clearHistory = () => invoke('history_clear');
+/** A screenshot entry's crop as a data URL (null when it has none). */
+export const historyImage = (id: string) => invoke<string | null>('history_image', { id });
+export const openHistoryImage = (id: string) => invoke('history_open_image', { id });
 export const configureHistory = (enabled: boolean, days: number) => invoke('history_configure', { enabled, days });
 
 /** Where the "Translating" indicator goes: centred, or wherever the voice popup goes. */

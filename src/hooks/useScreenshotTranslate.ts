@@ -24,9 +24,9 @@ export function useScreenshotTranslate() {
     try {
       // The app in front before the crosshair appears: where the text was.
       const ctx = await foregroundContext();
-      let text: string | null;
+      let shot: { text: string; image: string } | null;
       try {
-        text = await invoke<string | null>('screenshot_text');
+        shot = await invoke<{ text: string; image: string } | null>('screenshot_text');
       } catch (e) {
         if (String(e).includes('permission')) {
           diag('screenshot', 'screen recording not granted');
@@ -39,7 +39,8 @@ export function useScreenshotTranslate() {
         }
         throw e;
       }
-      if (text === null) return; // Esc: nothing to do
+      if (shot === null) return; // Esc: nothing to do
+      const text = shot.text;
       if (!text.trim()) {
         await notify('No text found', 'There was no readable text in that area. Try a larger or sharper region.');
         return;
@@ -71,6 +72,7 @@ export function useScreenshotTranslate() {
         targetLang: st.targetLang,
         app: ctx.app,
         window: ctx.window,
+        image: shot.image,
       });
       if (loadingShown) {
         await invoke('hide_loading').catch(() => {});

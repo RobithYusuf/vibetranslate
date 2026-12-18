@@ -545,7 +545,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     // modifiers — e.g. "Mouse3", "Alt+Mouse3", "CommandOrControl+Shift+Mouse4".
     const mouseShortcut = keys.length > 0 && /^Mouse\d+$/.test(keys[keys.length - 1]);
     const modifierTap = keys.length === 2 && keys[0] === 'DoubleTap';
-    if (keys.length < 2 && !singleFnKey && !mouseShortcut) return;
+    // One key alone is allowed, with a warning below (it fires every time it is pressed).
+    const singleKey = keys.length === 1 && !MODIFIER_TOKENS.includes(keys[0]) && !mouseShortcut;
+    if (keys.length < 2 && !singleFnKey && !singleKey && !mouseShortcut) return;
     const newShortcut = keys.join('+');
     if (which === 'translate') setShortcut(newShortcut);
     else if (which === 'popup') setPopupShortcut(newShortcut);
@@ -568,8 +570,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const reserved = macNow
       ? ['CommandOrControl+Space', 'CommandOrControl+Tab', 'CommandOrControl+Q', 'CommandOrControl+W', 'CommandOrControl+H', 'CommandOrControl+M', 'CommandOrControl+C', 'CommandOrControl+V', 'CommandOrControl+X', 'CommandOrControl+Z', 'CommandOrControl+A']
       : ['Alt+Tab', 'Alt+F4', 'CommandOrControl+Escape', 'CommandOrControl+Alt+Delete'];
-    let warnKey: 'shortcutDupWarn' | 'shortcutAltGrWarn' | 'shortcutReservedWarn' | null = null;
+    let warnKey: 'shortcutDupWarn' | 'shortcutAltGrWarn' | 'shortcutReservedWarn' | 'singleKeyWarn' | null = null;
     if (others.includes(newShortcut)) warnKey = 'shortcutDupWarn';
+    else if (singleKey && !/^F(1[3-9]|2[0-4])$/i.test(keys[0])) warnKey = 'singleKeyWarn';
     else if (!macNow && /^CommandOrControl\+Alt\+[A-Za-z0-9]$/.test(newShortcut)) warnKey = 'shortcutAltGrWarn';
     else if (reserved.includes(newShortcut)) warnKey = 'shortcutReservedWarn';
 
@@ -934,10 +937,10 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           desc={t('macAccessibilityDesc')}
           aside={
             <button
-              onClick={() => { void invoke('open_accessibility_settings').catch(() => {}); }}
+              onClick={() => { void invoke(perms && !perms.accessibility ? 'request_accessibility' : 'open_accessibility_settings').catch(() => {}); }}
               className={perms && !perms.accessibility ? btnPrimary : btnSecondary}
             >
-              {perms?.accessibility ? t('permBannerOpen') : t('openAccessibilitySettings')}
+              {perms?.accessibility ? t('permBannerOpen') : t('allowAccessibility')}
             </button>
           }
         />
@@ -950,8 +953,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           desc={micState === 'denied' ? t('permMicDenied') : micState === 'restricted' ? t('permMicRestricted') : t('macMicrophoneDesc')}
           aside={
             micState === 'denied' ? (
-              <button onClick={() => { void invoke('open_microphone_settings').catch(() => {}); }} className={btnSecondary}>
-                {t('openMicrophoneSettings')}
+              <button onClick={() => { void invoke('fix_microphone').catch(() => {}); }} className={btnPrimary}>
+                {t('allowMicrophone')}
               </button>
             ) : perms && !micOk && !micBad ? (
               <button onClick={() => { void requestMicrophone(); }} className={micNotAsked ? btnPrimary : btnSecondary}>
@@ -968,6 +971,29 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // ---------------------------------------------------------------- shared bits
 
   const [themePref, setThemePref] = useThemePref();
+ // Screen Recording, for screenshot translate: asked for when the feature is switched on (not
+  // on the first shortcut press), and re-read whenever the window comes back to the front.
+  const [screenOk, setScreenOk] = useState<boolean | null>(null);
+  const refreshScreenOk = useCallback(() => {
+    if (!isMac) return;
+    void invoke<boolean>('screen_recording_status').then(setScreenOk).catch(() => setScreenOk(null));
+  }, [isMac]);
+  useEffect(() => {
+    refreshScreenOk();
+    window.addEventListener('focus', refreshScreenOk);
+    return () => window.removeEventListener('focus', refreshScreenOk);
+  }, [refreshScreenOk]);
+  const askScreen = useCallback(async () => {
+    const ok = await invoke<boolean>('request_screen_recording').catch(() => false);
+    setScreenOk(ok);
+    // macOS shows its own prompt only the first time; after that the switch lives in Settings.
+    if (!ok) void invoke('open_screen_recording_settings').catch(() => {});
+  }, []);
+  const setScreenshotEnabled = (on: boolean) => {
+    setPref('screenshotEnabled', on);
+    if (on) void askScreen();
+  };
+
   type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'screenshot';
   const stopRecordingShortcut = () => { setIsRecording(null); setRecordedKeys([]); };
   // The shortcut as key caps in a well, and Rekam; while recording, the well turns into the
@@ -1634,10 +1660,18 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               aside={
                 <>
                   {prefs.screenshotEnabled && shortcutControl('screenshot', prefs.screenshotShortcut)}
-                  <Toggle enabled={prefs.screenshotEnabled} onChange={(v) => setPref('screenshotEnabled', v)} label={t('screenshotTranslate')} />
+                  <Toggle enabled={prefs.screenshotEnabled} onChange={setScreenshotEnabled} label={t('screenshotTranslate')} />
                 </>
               }
             />
+            {prefs.screenshotEnabled && screenOk !== null && (
+              <Row
+                title={t('screenshotPermission')}
+                desc={screenOk ? t('screenshotPermissionOk') : t('screenshotPermissionNeeded')}
+                badge={screenOk ? <Badge tone="accent" dot>{t('permGranted')}</Badge> : <Badge tone="warn" dot>{t('permMissing')}</Badge>}
+                aside={screenOk ? undefined : <button type="button" className={btnPrimary} onClick={() => void askScreen()}>{t('screenshotAllow')}</button>}
+              />
+            )}
           </Group>
         </Section>
       )}
@@ -2188,8 +2222,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   tone="warn"
                   icon={AlertTriangle}
                   action={
-                    <button onClick={() => { void invoke('open_accessibility_settings').catch(() => {}); }} className={btnSecondary}>
-                      {t('permBannerOpen')}
+                    <button onClick={() => { void invoke('request_accessibility').catch(() => {}); }} className={btnSecondary}>
+                      {t('allowAccessibility')}
                     </button>
                   }
                 >
@@ -2214,8 +2248,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   tone="danger"
                   icon={Mic}
                   action={perms.microphone === 'denied' ? (
-                    <button onClick={() => { void invoke('open_microphone_settings').catch(() => {}); }} className={btnSecondary}>
-                      {t('permBannerOpen')}
+                    <button onClick={() => { void invoke('fix_microphone').catch(() => {}); }} className={btnSecondary}>
+                      {t('allowMicrophone')}
                     </button>
                   ) : undefined}
                 >

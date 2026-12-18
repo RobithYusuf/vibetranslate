@@ -32,11 +32,10 @@ The website, backend services, and internal deployment sources are maintained se
 in a private repository. The live website is public; its source is not part of this repository.
 
 <p align="center">
-  <img src="screenshots/settings-general.png" width="760" alt="VibeTranslate settings: pick the free built-in engine or your own API key, set languages, and see every shortcut in one place">
+  <img src="screenshots/settings-general.png" width="760" alt="VibeTranslate settings: the free built-in engine selected, the languages, and every active shortcut in one place">
 </p>
 
-<p align="center"><sub>The free built-in engine is selected out of the box, so the first translation needs no setup.
-The shortcuts in this screenshot have been customised — the defaults are in the table further down.</sub></p>
+<p align="center"><sub>The free built-in engine is selected out of the box, so the first translation needs no setup.</sub></p>
 
 ---
 
@@ -50,9 +49,23 @@ The shortcuts in this screenshot have been customised — the defaults are in th
 | 🎙️ **Voice → Translate** | Speak Indonesian, get English pasted at your cursor |
 | 📝 **Voice → Dictation** | Speak, get your words as-is (optional AI cleanup for mishearings) |
 | ✍️ **Enhance** | Fix grammar and clarity without translating |
+| 🖼️ **Screenshot Translate** *(macOS)* | Drag over any part of the screen — an image, a video, a PDF, an app that won't let you select — and its text is read on your Mac and translated in the popup |
+| 🕘 **History** | Every translation, kept on this device with the app and window it came from; search it, pin it, and reopen a screenshot's crop |
 
-Also: 11 languages with auto-detect, multi-monitor aware overlays, mouse-button shortcuts,
-system tray, correction dictionary, microphone picker, Bahasa Indonesia + English UI.
+Also: 11 languages with auto-detect, a recording indicator that can sit in the MacBook notch,
+start and finish sounds you pick, multi-monitor aware overlays, mouse-button and single-key
+shortcuts, system tray, correction dictionary, microphone picker, Bahasa Indonesia + English UI.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="screenshots/popup.png" alt="The translation popup: the English translation on top, the Indonesian original below, and a Copy translation button"></td>
+    <td width="50%" valign="top"><img src="screenshots/history.png" alt="The History tab in card view: translations, a voice entry and a screenshot entry with its crop, each with the app and window it came from"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Popup Translate</b> — the result next to its original, ready to copy.</sub></td>
+    <td align="center"><sub><b>History</b> — cards or a dense list; a screenshot keeps its crop.</sub></td>
+  </tr>
+</table>
 
 ## 🧠 How it works
 
@@ -68,7 +81,8 @@ flowchart LR
     LOCAL --> OUT
 ```
 
-Nothing is stored: text goes to the engine you chose and comes straight back to your cursor.
+Nothing is stored on our side: text goes to the engine you chose and comes straight back to your
+cursor. The only copy is the History on your own device, which you can switch off or clear.
 
 ## 🔌 Engines
 
@@ -83,6 +97,7 @@ OpenAI-compatible endpoint.
 | Omnilingual ASR 300M | 348 MB | Speech → text · 1,600+ languages incl. Indonesian |
 | Whisper large-v3-turbo | 987 MB | Speech → text · highest accuracy, with punctuation |
 | Parakeet TDT v3 | 640 MB | Speech → text · English/European specialist |
+| Streaming Zipformer | 340 MB | Live dictation — the words appear while you speak · 8 languages incl. Indonesian. With an online engine, the finished recording is transcribed once more on the server for accuracy |
 
 Speech-to-text therefore works with no internet at all. (Offline *text* translation via
 NLLB-200 exists in the code but has no installer yet — the option only appears once the
@@ -100,13 +115,18 @@ Defaults (all customizable in **Settings → Shortcuts**):
 | Enhance & Replace | `Cmd+Alt+E` | `Ctrl+Alt+E` |
 | Voice → Translate | `Cmd+Alt+V` | `Ctrl+Alt+V` |
 | Voice → Dictation | `Cmd+Alt+Shift+V` | `Ctrl+Alt+Shift+V` |
+| Screenshot Translate | `Cmd+Alt+O` | — (macOS only) |
+
+A shortcut can also be a mouse button, a double-tap of one modifier, or a single key. A single
+key fires every time it is pressed, in any app, so pick one you never type with (F13–F24).
 
 ## 📦 Install
 
 Get it from [vibetranslate.web.id/download](https://vibetranslate.web.id/download) or [Releases](../../releases).
 
 - **macOS** — open the DMG, drag to Applications, then grant **Accessibility** when prompted
-  (needed to copy the selection and paste the result). Microphone is only requested for voice.
+  (needed to copy the selection and paste the result). Microphone is only requested for voice,
+  and Screen Recording only when you switch Screenshot Translate on.
 - **Windows** — run the installer or the portable `.exe`. Lives in the system tray.
 - **Linux (x86_64)** — use the AppImage, or install the `.deb` on Debian/Ubuntu:
 
@@ -178,6 +198,8 @@ An app that holds Accessibility permission owes you a straight answer:
 | **Built-in free engine** | that request's text or audio → our API → the AI provider → back to you |
 | **Your own API key** | the same, but straight to your provider — our servers are not involved |
 | **An offline speech model** | nothing — *unless* the model fails to load, in which case the audio falls back to your configured engine |
+| **Screenshot Translate** | not the picture: macOS reads the text on your Mac (Vision), and only that text goes to your engine |
+| **History** | nothing — it is a file on your device (`history.json`, crops in `history-images/`), deleted after the period you pick |
 
 Plus a status check on launch and on focus (at most once per 5 minutes), and the updater's
 version check. Nothing is stored on our side, the free server is rate-limited by IP which is

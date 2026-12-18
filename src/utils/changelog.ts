@@ -13,8 +13,11 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: '1.0.72',
     date: '2026-12-18',
     changes: [
-      'New History tab: every translation is kept on this Mac with the app and window it came from. Search it, filter it, copy, pin or delete entries. It never leaves your device, and you can turn it off or clear it',
-      'Translate a screenshot (⌘⌥O): drag over any part of the screen, the text is read on your Mac and the translation opens in the popup. macOS asks for Screen Recording permission the first time',
+      'Fixed: turning Accessibility off, or removing VibeTranslate from the list, while it was running could freeze the mouse and keyboard of the whole Mac until a restart',
+      'Permissions that stopped working even though their switch looks on are fixed from the app: "Allow Accessibility" and "Allow microphone" clear the old entry and ask again, so you no longer remove and re-add VibeTranslate by hand',
+      'New History tab: every translation is kept on this Mac with the app and window it came from. Switch between cards and a list, open any entry to read both texts in full, copy, pin or delete it. It never leaves your device, and you can turn it off or clear it',
+      'Translate a screenshot (⌘⌥O): drag over any part of the screen, the text is read on your Mac and the translation opens in the popup. History keeps the screenshot, and macOS asks for Screen Recording as soon as you switch the feature on',
+      'A shortcut can now be a single key, with a warning that it fires on every press',
       'The voice start sound is now heard: it used to be cut off by the mute. You can also pick the start and finish sounds',
       'The "Translating" indicator can appear where the voice popup does, in the notch too (Appearance). Center stays the default',
       'A cleaner notch while you speak: a recording dot instead of the logo, round buttons, and a timer while your words are processed',

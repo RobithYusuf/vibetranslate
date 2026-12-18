@@ -36,6 +36,7 @@ export interface Prefs {
   /** Keep a local history of translations, and for how many days. */
   historyEnabled: boolean;
   historyDays: number;
+  historyView: 'cards' | 'list';
   /** Translate the text in a screenshot region (macOS). */
   screenshotEnabled: boolean;
   screenshotShortcut: string;
@@ -47,6 +48,7 @@ export const DEFAULT_PREFS: Prefs = {
   loadingPosition: 'center',
   historyEnabled: true,
   historyDays: 90,
+  historyView: 'cards',
   screenshotEnabled: true,
   screenshotShortcut: 'CommandOrControl+Alt+O',
 };
@@ -60,6 +62,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
     if (typeof r[k] === typeof DEFAULT_PREFS[k]) (out as unknown as Record<string, unknown>)[k] = r[k];
   });
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
+  if (out.historyView !== 'cards' && out.historyView !== 'list') out.historyView = 'cards';
   if (!(out.historyDays >= 1 && out.historyDays <= 3650)) out.historyDays = DEFAULT_PREFS.historyDays;
   return out;
 }

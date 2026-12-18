@@ -18,7 +18,7 @@ function isValidShortcut(shortcut: string): boolean {
   if (encodeMouseShortcut(shortcut) !== null) return true;
   const parts = shortcut.split('+').map(p => p.trim());
   const isFunctionKey = /^F([1-9]|1[0-9]|2[0-4])$/i.test(shortcut.trim());
-  if (parts.length < 2) return isFunctionKey;
+  if (parts.length < 2) return isFunctionKey || (!!parts[0] && !['control', 'ctrl', 'alt', 'shift', 'meta', 'command', 'commandorcontrol', 'super', 'doubletap'].includes(parts[0].toLowerCase()));
 
   // Last part should be the key (not a modifier)
   const lastPart = parts[parts.length - 1].toLowerCase();

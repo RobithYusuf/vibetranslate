@@ -24,8 +24,9 @@ function isValidShortcut(shortcut: string): boolean {
   const invalidChars = /[´`~§±]/;
   if (invalidChars.test(shortcut)) return false;
   const parts = shortcut.split('+');
-  // Allow a single function key (e.g. "F5"); otherwise require modifier + key.
-  if (parts.length < 2) return isFunctionKey(shortcut);
+  // A single key is allowed (a function key, or any other key the user chose despite the
+  // warning Settings shows); a lone modifier is not.
+  if (parts.length < 2) return isFunctionKey(shortcut) || !['control', 'ctrl', 'alt', 'shift', 'meta', 'command', 'commandorcontrol', 'super', 'doubletap'].includes(shortcut.trim().toLowerCase());
   return shortcut.length >= 3;
 }
 

@@ -103,6 +103,14 @@ pub fn set_mouse_bindings(keys: Vec<u32>) {
     }
 }
 
+/// Take the macOS event tap out of the input chain (no-op elsewhere). See imp::release_tap.
+pub fn release_tap(reason: &str) {
+    #[cfg(target_os = "macos")]
+    imp::release_tap(reason);
+    #[cfg(not(target_os = "macos"))]
+    let _ = reason;
+}
+
 /// Retry starting the hook (e.g. right after the user grants Accessibility on macOS).
 #[tauri::command]
 pub fn restart_mouse_hook(app: tauri::AppHandle) {
@@ -346,6 +354,62 @@ mod imp {
     const TAP_OPTION_DEFAULT: u32 = 0; // 0 = active (can swallow); 1 = listen-only
 
     static TAP_PORT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static TAP_RUNLOOP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> u8;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFMachPortInvalidate(port: CFMachPortRef);
+        fn CFRunLoopStop(rl: *mut c_void);
+    }
+
+    fn trusted() -> bool {
+        unsafe { AXIsProcessTrusted() != 0 }
+    }
+
+    /// Take the tap out of the event chain NOW. An active tap sits in front of every click and
+    /// key press of the whole session; once Accessibility is switched off or the app's entry is
+    /// removed, macOS stops delivering to it but the tap is still in the chain, and the Mac's
+    /// mouse and keyboard stall until the app quits (seen as a frozen Mac that needed a forced
+    /// restart). So a tap that lost its permission is never re-enabled: it is disabled,
+    /// invalidated and its run loop stopped; the next start() builds a fresh one once
+    /// Accessibility is back.
+    pub fn release_tap(reason: &str) {
+        let port = TAP_PORT.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if port.is_null() {
+            return;
+        }
+        unsafe {
+            CGEventTapEnable(port, false);
+            CFMachPortInvalidate(port);
+        }
+        let rl = TAP_RUNLOOP.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !rl.is_null() {
+            unsafe { CFRunLoopStop(rl) };
+        }
+        TAP_ACTIVE.store(false, Ordering::SeqCst);
+        CURRENT_HOLD.store(0, Ordering::SeqCst);
+        SWALLOWED.store(0, Ordering::SeqCst);
+        crate::diag::log("mouse", &format!("hook released ({reason})"));
+    }
+
+    /// Watches the permission while a tap runs, twice a second (AXIsProcessTrusted is a cheap
+    /// local check). Losing it releases the tap before input can pile up behind it.
+    fn watch_permission() {
+        static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if WATCHING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if !TAP_PORT.load(Ordering::SeqCst).is_null() && !trusted() {
+                release_tap("Accessibility was turned off");
+            }
+        });
+    }
 
     fn kb_mods(flags: u64) -> u32 {
         let mut m = 0u32;
@@ -371,6 +435,12 @@ mod imp {
         _user_info: *mut c_void,
     ) -> CGEventRef {
         if etype == TAP_DISABLED_BY_TIMEOUT || etype == TAP_DISABLED_BY_USER_INPUT {
+            // Re-enabling a tap that has lost Accessibility is what keeps the Mac's input stuck
+            // behind it: release it instead.
+            if !trusted() {
+                release_tap("disabled by macOS without Accessibility");
+                return event;
+            }
             let port = TAP_PORT.load(Ordering::SeqCst);
             if !port.is_null() {
                 CGEventTapEnable(port, true);
@@ -484,9 +554,12 @@ mod imp {
                 Ok(source) => {
                     let current = CFRunLoop::get_current();
                     current.add_source(&source, kCFRunLoopCommonModes);
+                    TAP_RUNLOOP.store(current.as_concrete_TypeRef() as *mut c_void, Ordering::SeqCst);
                     CGEventTapEnable(port, true);
                     TAP_ACTIVE.store(true, Ordering::SeqCst);
-                    CFRunLoop::run_current(); // blocks forever, dispatching callbacks
+                    watch_permission();
+                    CFRunLoop::run_current(); // runs until release_tap stops it
+                    TAP_RUNLOOP.store(std::ptr::null_mut(), Ordering::SeqCst);
                     TAP_ACTIVE.store(false, Ordering::SeqCst);
                 }
                 Err(_) => {

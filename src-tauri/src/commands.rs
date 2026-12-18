@@ -1838,6 +1838,65 @@ pub async fn request_microphone_access() -> Result<(), String> {
     Ok(())
 }
 
+/// Ask for Accessibility in one step, the first time and after an old grant went stale.
+///
+/// macOS ties the grant to the app's code signature. When that signature changes (an
+/// ad-hoc local build, or an update from before the stable certificate), the entry stays in
+/// the list with its switch on, but macOS no longer honours it; switching it off and on does
+/// not help, only removing it with − and adding it again does. This does the − part itself:
+/// `tccutil reset` drops this app's entry, then the prompt adds it back for the running
+/// build, so the user only has to switch it on in the list that opens.
+/// Never touches a grant that works: it returns at once when the app is already trusted.
+#[tauri::command]
+pub async fn request_accessibility(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use core_foundation::base::TCFType;
+        use core_foundation::boolean::CFBoolean;
+        use core_foundation::dictionary::CFDictionary;
+        use core_foundation::string::{CFString, CFStringRef};
+        use core_foundation_sys::dictionary::CFDictionaryRef;
+        #[link(name = "ApplicationServices", kind = "framework")]
+        extern "C" {
+            fn AXIsProcessTrusted() -> u8;
+            fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
+            static kAXTrustedCheckOptionPrompt: CFStringRef;
+        }
+        if unsafe { AXIsProcessTrusted() } != 0 {
+            return Ok(true);
+        }
+        // A tap left over from when the grant still worked must be out of the input chain
+        // before the entry is reset, or the Mac's clicks and keys stall behind it.
+        crate::mouse_hook::release_tap("resetting Accessibility");
+        let id = app.config().identifier.clone();
+        let reset = tauri::async_runtime::spawn_blocking(move || {
+            Command::new("/usr/bin/tccutil").args(["reset", "Accessibility", &id]).output()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        match reset {
+            Ok(out) if out.status.success() => crate::diag::log("perm", "accessibility entry reset"),
+            Ok(out) => crate::diag::log("perm", &format!("accessibility reset refused ({})", out.status)),
+            Err(e) => crate::diag::log("perm", &format!("tccutil failed to start: {e}")),
+        }
+        // The prompting check is what puts the running build back in the list.
+        let trusted = unsafe {
+            let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
+            let opts = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
+            AXIsProcessTrustedWithOptions(opts.as_concrete_TypeRef()) != 0
+        };
+        if !trusted {
+            open_accessibility_settings().await?;
+        }
+        return Ok(trusted);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Ok(true)
+    }
+}
+
 // Open macOS Accessibility Settings
 #[tauri::command]
 pub async fn open_accessibility_settings() -> Result<(), String> {
@@ -1858,6 +1917,36 @@ pub async fn open_accessibility_settings() -> Result<(), String> {
     }
     
     Ok(())
+}
+
+/// "Allow microphone" when the grant reads as denied. Like Accessibility, the grant is keyed to
+/// the code signature: after it changes, the switch in System Settings can still be on while
+/// macOS answers "denied" for this build. Dropping this app's entry (`tccutil reset`, this app
+/// only) makes the next request show macOS's own Allow prompt again, so nobody has to remove
+/// and re-add anything. If the reset is refused, the Microphone page opens instead.
+#[tauri::command]
+pub async fn fix_microphone(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let id = app.config().identifier.clone();
+        let ok = tauri::async_runtime::spawn_blocking(move || {
+            Command::new("/usr/bin/tccutil").args(["reset", "Microphone", &id]).output()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+        crate::diag::log("perm", if ok { "microphone entry reset" } else { "microphone reset refused" });
+        if !ok {
+            return open_microphone_settings().await;
+        }
+        return request_microphone_access().await;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Ok(())
+    }
 }
 
 /// Open System Settings at Privacy & Security › Microphone. Used by the permission banner
