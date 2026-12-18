@@ -187,6 +187,9 @@ html, body, #root { height: 100%; }
 .vt-fade { animation: vt-fade var(--vt-std) var(--vt-ease) both; }
 .vt-grow { animation: vt-grow var(--vt-slow) var(--vt-ease) both; transform-origin: top center; }
 .vt-badge { animation: vt-badge var(--vt-slow) var(--vt-ease) both; }
+/* Translating HUD: rises a touch and settles each time it is shown. */
+@keyframes vt-hud-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.vt-hud-in { animation: vt-hud-in 220ms cubic-bezier(0.2, 0, 0, 1) both; }
 /* Overlay windows are opaque, so their background stays put and only the content moves in. */
 @keyframes vt-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .vt-inner > * { animation: vt-in var(--vt-std) var(--vt-ease) both; }
@@ -267,7 +270,7 @@ html, body, #root { height: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
   .vt-spin, .animate-spin, .animate-pulse { animation: none; }
-  .vt-tab, .vt-tab .vt-section, .vt-rise, .vt-drop, .vt-pop, .vt-pop-up, .vt-pop-down, .vt-fade, .vt-grow, .vt-badge, .vt-inner > *, .vt-swap, .vt-word {
+  .vt-tab, .vt-tab .vt-section, .vt-rise, .vt-drop, .vt-pop, .vt-pop-up, .vt-pop-down, .vt-fade, .vt-grow, .vt-badge, .vt-hud-in, .vt-inner > *, .vt-swap, .vt-word {
     animation-duration: 1ms !important; animation-delay: 0ms !important;
   }
   .vt-press:active:not(:disabled) { transform: none; }

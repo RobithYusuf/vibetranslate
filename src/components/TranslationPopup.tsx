@@ -10,6 +10,7 @@ import { loadSettings } from '@/services/storage';
 import { loadAllApiKeys } from '@/services/secrets';
 import type { AIProvider } from '@/types';
 import { useI18n } from '@/i18n';
+import { isMac } from '@/utils/helpers';
 
 interface TranslationData {
   original: string;
@@ -173,8 +174,8 @@ export default function TranslationPopup() {
   return (
     <div className="h-screen w-screen bg-group text-ink flex flex-col overflow-hidden">
       {/* Language bar: source (static) → target (menu) */}
-      <div className="h-[46px] shrink-0 px-4 bg-window border-b border-line flex items-center justify-center gap-2.5">
-        <span className="text-[13px] text-ink-2">{sourceLangName}</span>
+      <div data-tauri-drag-region className={`h-[46px] shrink-0 bg-window border-b border-line flex items-center justify-center gap-2.5 ${isMac() ? 'px-[76px]' : 'px-4'}`}>
+        <span data-tauri-drag-region className="text-[13px] text-ink-2">{sourceLangName}</span>
         <ArrowRight size={14} className="text-ink-3" />
         <div className="relative" ref={dropdownRef}>
           <button

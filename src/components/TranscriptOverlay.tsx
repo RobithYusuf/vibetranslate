@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { onLiveTranscript } from '@/services/sttStream';
 import { useI18n } from '@/i18n';
+import { isMac } from '@/utils/helpers';
 
 const IS_MAC = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
 const MOD = IS_MAC ? '⌘' : 'Ctrl';
@@ -54,18 +55,6 @@ export function TranscriptOverlay() {
   // yanking the view down on every new word.
   const userScrolledAtRef = useRef(0);
 
-  // Round the NATIVE window, the same way the listening pill does. rounded-2xl on the div
-  // only curves the content — the rectangular webview showed through at the corners as four
-  // pale wedges, which is exactly how it was reported.
-  useEffect(() => {
-    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    if (isMac) {
-      const moduleName = '@cloudworxx/tauri-plugin-mac-rounded-corners';
-      import(/* @vite-ignore */ moduleName)
-        .then((mod) => { mod.enableModernWindowStyle({ cornerRadius: 16 }).catch(() => {}); })
-        .catch(() => {});
-    }
-  }, []);
 
   useEffect(() => {
     let un: (() => void) | undefined;
@@ -143,7 +132,7 @@ export function TranscriptOverlay() {
   );
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-hud-solid text-hud-ink overflow-hidden select-none">
+    <div className={`h-screen w-screen flex flex-col bg-hud-solid text-hud-ink overflow-hidden select-none ${isMac() ? 'rounded-[16px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
       <div ref={boxRef} onScroll={onScroll} className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-3 pb-2.5">
         {text ? (
           <p ref={contentRef} className="text-[13.5px] leading-[1.55]">

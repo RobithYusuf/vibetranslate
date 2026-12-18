@@ -337,6 +337,15 @@ pub async fn show_popup(app: AppHandle) -> Result<(), String> {
             .focused(false)
             .accept_first_mouse(true)
             .center();
+        // macOS: no separate grey title bar above the language bar. The bar IS the title bar
+        // (draggable), with the window buttons centred in it.
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 23.0));
+        }
 
         let window = builder.build().map_err(|e: tauri::Error| e.to_string())?;
         center_on_active_monitor(&window); // .center() targets the primary display
@@ -390,7 +399,7 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Res
     } else {
         let base_builder = WebviewWindowBuilder::new(&app, "loading", WebviewUrl::App("index.html#/loading".into()))
             .title("")
-            .inner_size(150.0, 160.0)
+            .inner_size(LOADING_W, LOADING_H)
             .resizable(false)
             .decorations(false)
             .always_on_top(true)
@@ -416,8 +425,46 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Res
         // Same non-activating float treatment as the recording overlay.
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
+        #[cfg(target_os = "macos")]
+        round_hud_window(&window, LOADING_RADIUS);
     }
     Ok(())
+}
+
+/// The translating HUD: a capsule, not a square box.
+const LOADING_W: f64 = 248.0;
+const LOADING_H: f64 = 56.0;
+#[cfg(target_os = "macos")]
+const LOADING_RADIUS: f64 = 16.0;
+
+/// Round a borderless overlay window natively, with the system shadow following the curve.
+/// The page paints the fill and a hairline edge at the same radius. (The JS rounded-corners
+/// plugin the overlays used to load never resolved in a release build, so the loading window
+/// showed as a hard-edged square.)
+#[cfg(target_os = "macos")]
+fn round_hud_window(window: &tauri::WebviewWindow, radius: f64) {
+    use cocoa::base::{id, nil, NO, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+    let _ = window.with_webview(move |webview| unsafe {
+        let ns: id = webview.ns_window() as id;
+        if ns == nil {
+            return;
+        }
+        let clear: id = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![ns, setBackgroundColor: clear];
+        let _: () = msg_send![ns, setOpaque: NO];
+        let view: id = msg_send![ns, contentView];
+        if view != nil {
+            let _: () = msg_send![view, setWantsLayer: YES];
+            let layer: id = msg_send![view, layer];
+            if layer != nil {
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMasksToBounds: YES];
+            }
+        }
+        let _: () = msg_send![ns, setHasShadow: YES];
+        let _: () = msg_send![ns, invalidateShadow];
+    });
 }
 
 #[tauri::command]
@@ -1185,6 +1232,9 @@ pub fn ensure_recording_window(app: &AppHandle) {
         position_recording_window(&window, "top"); // startup default; repositioned on show
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
+        // The pill's own shape; the notch path swaps it for a square top while it sits there.
+        #[cfg(target_os = "macos")]
+        round_hud_window(&window, 14.0);
         // Let the page be see-through where it draws nothing: in the notch the window is
         // clear and the page opens its black shape out of the camera housing (the pill paints
         // its whole window, so it looks the same as before).
@@ -1251,6 +1301,8 @@ pub fn ensure_transcript_window(app: &AppHandle) {
     if let Ok(window) = builder.build() {
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
+        #[cfg(target_os = "macos")]
+        round_hud_window(&window, 16.0);
     }
 }
 

@@ -50,6 +50,8 @@ function looksWrongScript(text: string): boolean {
 // is returned lowercased, which is enough to tell it is NOT one of the expected ones.
 const LANG_NAMES: Record<string, string> = {
   english: 'en', indonesian: 'id', malay: 'ms', javanese: 'jw', sundanese: 'su',
+  tagalog: 'tl', estonian: 'et', finnish: 'fi', hungarian: 'hu', welsh: 'cy', maori: 'mi',
+  hawaiian: 'haw', nynorsk: 'nn', norwegian: 'no', afrikaans: 'af', swahili: 'sw', latin: 'la',
 };
 export function normalizeLang(l?: string): string | undefined {
   if (!l) return undefined;
@@ -58,13 +60,16 @@ export function normalizeLang(l?: string): string | undefined {
   return LANG_NAMES[n] ?? n;
 }
 
-// Auto-detect is meant for the mix this app's users actually speak: Indonesian and English
-// (Settings says so). Whisper's guess on short or noisy clips wanders off to languages that
-// merely SOUND alike (Malay, Estonian, Tagalog...) and returns confident gibberish in them.
-// Those are the runs worth a second pass with the language forced.
+// Whisper's guess on short or noisy Indonesian clips wanders off to languages that merely
+// SOUND alike and returns confident gibberish in them. Only those guesses are worth a second
+// pass as Indonesian. Any other language is believed: someone speaking Spanish or German with
+// "From: Auto" must get Spanish or German back, not a transcript forced into Indonesian (which
+// is what treating every non-English, non-Indonesian guess as wrong used to do).
+const SOUNDS_LIKE_INDONESIAN = new Set(['ms', 'jw', 'jv', 'su', 'tl', 'et', 'fi', 'hu', 'cy', 'mi', 'haw', 'nn', 'no', 'af', 'sw', 'la']);
 function looksWrongLanguage(detected: string | undefined, fallback: string): boolean {
   if (!detected) return false; // provider did not say: nothing to judge by
-  return detected !== 'en' && detected !== fallback;
+  if (detected === 'en' || detected === fallback) return false;
+  return fallback === 'id' ? SOUNDS_LIKE_INDONESIAN.has(detected) : false;
 }
 
 // Pick the first STT provider the user actually has a key for.
@@ -411,7 +416,10 @@ export async function transcribe(options: TranscribeOptions): Promise<string> {
   // forced. Only when we actually auto-detected; an explicit "From" is never second-guessed.
   const autoDetected = !language || language === 'auto';
   if (autoDetected && fallbackLanguage && fallbackLanguage !== 'auto') {
-    const wrongScript = looksWrongScript(first.text);
+    // A person whose computer runs in Japanese, Chinese or Korean is probably speaking it:
+    // CJK text is then the right answer, not the misfire this check exists for.
+    const cjkUser = /^(ja|zh|ko)\b/i.test(globalThis.navigator?.language ?? '');
+    const wrongScript = !cjkUser && looksWrongScript(first.text);
     const wrongLang = looksWrongLanguage(first.language, fallbackLanguage);
     if (wrongScript || wrongLang) {
       diag('stt', `auto-detect gave ${wrongScript ? 'non-Latin script' : `'${first.language}'`}, retrying as '${fallbackLanguage}'`);

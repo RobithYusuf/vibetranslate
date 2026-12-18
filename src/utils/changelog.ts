@@ -10,6 +10,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.70',
+    date: '2026-12-18',
+    changes: [
+      'The "Translating" indicator is now a small rounded capsule showing the target language and time, with the same animated mark as the voice popup',
+      'The voice popup and the live dictation window have properly rounded corners again',
+      'The translation popup drops its separate grey title bar: the language bar is the title bar and you can drag the window by it',
+      'Voice auto-detect no longer turns other languages into Indonesian: Spanish, Japanese, German, French and others are kept as spoken',
+    ],
+  },
+  {
     version: '1.0.69',
     date: '2026-12-17',
     changes: [

@@ -23,6 +23,7 @@ import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/servic
 import logoMark from '@/assets/logo-mark.png';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
+import { isMac } from '@/utils/helpers';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
 // it is translated only for display, by exact string.
@@ -290,16 +291,6 @@ export default function RecordingOverlay() {
     for (const a of assets) void fetch(a).catch(() => {});
   }, []);
 
-  // mac rounded-corners effect (unchanged).
-  useEffect(() => {
-    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    if (isMac) {
-      const moduleName = '@cloudworxx/tauri-plugin-mac-rounded-corners';
-      import(/* @vite-ignore */ moduleName)
-        .then((mod) => { mod.enableModernWindowStyle({ cornerRadius: 14 }).catch(() => {}); })
-        .catch(() => {});
-    }
-  }, []);
 
   // Partial transcripts from the streaming recogniser. Subscribed once for the window's life:
   // the overlay is pre-created and reused for every session, so re-subscribing per session
@@ -1109,7 +1100,7 @@ export default function RecordingOverlay() {
   }
 
   return (
-    <div className="relative flex h-screen w-screen items-center justify-between gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none">
+    <div className={`relative flex h-screen w-screen items-center justify-between gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none ${isMac() ? 'rounded-[14px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {logo}
         {recording ? <div className="vt-swap ml-0.5">{levelBars}</div>

@@ -1,184 +1,138 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { listen, emit } from '@tauri-apps/api/event';
-import { Check, X } from 'lucide-react';
-import logoMark from '@/assets/logo-mark.png';
+import { X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { LANGUAGES } from '@/utils/constants';
+import { VoiceBloom } from '@/components/VoiceBloom';
+import { isMac } from '@/utils/helpers';
 
+type Status = 'loading' | 'done' | 'error';
+
+/**
+ * The "translating" HUD: a small capsule in the middle of the active screen while a shortcut
+ * translation (or enhance) runs. It shares the voice popup's mark (VoiceBloom), so working and
+ * finished read the same in both. The window itself is rounded natively (show_loading); the
+ * page paints the capsule and its hairline edge.
+ */
 export default function LoadingOverlay() {
-  // Enable macOS rounded corners on mount (only on macOS)
-  useEffect(() => {
-    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    if (isMac) {
-      const moduleName = '@cloudworxx/tauri-plugin-mac-rounded-corners';
-      import(/* @vite-ignore */ moduleName)
-        .then((mod) => {
-          mod.enableModernWindowStyle({ cornerRadius: 12 }).catch(() => {});
-        })
-        .catch(() => {});
-    }
-  }, []);
   const { t } = useI18n();
   const targetLang = useAppStore((st) => st.targetLang);
-  const [dots, setDots] = useState('');
-  const [status, setStatus] = useState<'loading' | 'done' | 'error'>('loading');
+  const [status, setStatus] = useState<Status>('loading');
   const [errorHint, setErrorHint] = useState('');
   const [isEnhancing, setIsEnhancing] = useState(false);
-  const [elapsedTime, setElapsedTime] = useState(0);
-  const startTimeRef = useRef<number>(Date.now());
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  // Bumped on every show: re-keys the capsule so its entrance plays each time (the window is reused).
+  const [showKey, setShowKey] = useState(0);
+  const startRef = useRef<number>(Date.now());
 
-  // Reset function to clear and restart timer
-  const resetTimer = useCallback(() => {
-    startTimeRef.current = Date.now();
-    setElapsedTime(0);
+  // The body's canvas colour would show at the rounded corners: paint it like the capsule.
+  useEffect(() => {
+    document.body.style.background = 'rgb(var(--c-hud-solid))';
+  }, []);
+
+  const reset = useCallback(() => {
+    startRef.current = Date.now();
+    setElapsed(0);
     setStatus('loading');
+    setErrorHint('');
   }, []);
 
-  // Animated dots
+  // Tenths of a second while working.
   useEffect(() => {
-    const interval = setInterval(() => {
-      setDots(d => d.length >= 3 ? '' : d + '.');
-    }, 250);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Elapsed time counter - properly managed with ref
-  useEffect(() => {
-    // Clear any existing timer
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    
     if (status !== 'loading') return;
-    
-    timerRef.current = setInterval(() => {
-      // Tenths of a second: the design shows "2.4s".
-      const elapsed = Math.floor((Date.now() - startTimeRef.current) / 100) / 10;
-      setElapsedTime(elapsed);
+    const id = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startRef.current) / 100) / 10);
     }, 100);
-    
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    return () => clearInterval(id);
   }, [status]);
 
-  // Listen for loading events from main window
   useEffect(() => {
-    const unlistenStatus = listen<{ status: string; isEnhancing?: boolean; message?: string }>('loading-status', (event) => {
-      if (event.payload.status === 'done') {
+    const unStatus = listen<{ status: string; isEnhancing?: boolean; message?: string }>('loading-status', (event) => {
+      const p = event.payload;
+      if (p.status === 'done') {
+        setElapsed(Math.floor((Date.now() - startRef.current) / 100) / 10);
         setStatus('done');
-      } else if (event.payload.status === 'error') {
+      } else if (p.status === 'error') {
         setStatus('error');
-        setErrorHint(event.payload.message || '');
+        setErrorHint(p.message || '');
       } else {
-        // Reset everything for new loading
-        setErrorHint('');
-        resetTimer();
+        reset();
       }
-      
-      if (event.payload.isEnhancing !== undefined) {
-        setIsEnhancing(event.payload.isEnhancing);
-      }
+      if (p.isEnhancing !== undefined) setIsEnhancing(p.isEnhancing);
     });
-
-    // Also listen for show event to reset timer
-    const unlistenShow = listen('loading-show', () => {
-      resetTimer();
+    const unShow = listen('loading-show', () => {
+      reset();
+      setShowKey((k) => k + 1);
     });
-
     return () => {
-      unlistenStatus.then(fn => fn());
-      unlistenShow.then(fn => fn());
+      unStatus.then((fn) => fn());
+      unShow.then((fn) => fn());
     };
-  }, [resetTimer]);
+  }, [reset]);
 
-  // Cancel handler
   const handleCancel = useCallback(async () => {
     await emit('translation-cancel');
   }, []);
 
-  // Escape key to cancel
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && status === 'loading') {
-        handleCancel();
-      }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && status === 'loading') handleCancel();
     };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [status, handleCancel]);
 
-  const isSuccess = status === 'done';
-  const isError = status === 'error';
   const isLoading = status === 'loading';
-
-  const getLoadingText = () => {
-    if (isSuccess) return t('loadingDone');
-    if (isError) return t('loadingFailed');
-    return `${isEnhancing ? t('loadingEnhancing') : t('loadingTranslating')}${dots}`;
-  };
+  const isError = status === 'error';
   const targetName = LANGUAGES.find((l) => l.code === targetLang)?.name ?? '';
-  const secs = `${elapsedTime.toFixed(1)}s`;
+  const secs = `${elapsed.toFixed(1)}s`;
 
-  // Progress ring around the logo tile: an accent arc spinning while working, a full ring in
-  // the result colour once done.
-  const ring = isError ? 'rgb(var(--c-danger))' : 'rgb(var(--c-accent))';
+  const title = isError
+    ? t('loadingFailed')
+    : status === 'done'
+      ? t('loadingDone').replace(/!$/, '')
+      : isEnhancing ? t('loadingEnhancing') : t('loadingTranslating');
+
+  // Second line: where it is going and how long it took. An error shows its short reason.
+  const detail = isError
+    ? errorHint
+    : [isEnhancing ? '' : targetName, isLoading && elapsed < 0.3 ? '' : secs].filter(Boolean).join(' · ');
 
   return (
-    <div className="h-screen w-screen flex items-center justify-center bg-hud-solid text-hud-ink overflow-hidden select-none">
-      <div className="flex flex-col items-center gap-1.5 px-3 py-3">
-        <div className="relative w-[60px] h-[60px] flex items-center justify-center">
-          <svg className={`absolute inset-0 w-[60px] h-[60px] ${isLoading ? 'animate-spin' : ''}`} viewBox="0 0 60 60" aria-hidden="true">
-            <circle cx="30" cy="30" r="27" fill="none" stroke="rgb(var(--c-line))" strokeWidth="3" opacity={isLoading ? 1 : 0} />
-            <circle
-              cx="30" cy="30" r="27" fill="none" stroke={ring} strokeWidth="3" strokeLinecap="round"
-              strokeDasharray={isLoading ? '42 170' : '170 0'}
-              style={{ transition: 'stroke-dasharray 320ms cubic-bezier(0.2, 0, 0, 1), stroke 200ms' }}
-              transform="rotate(-90 30 30)"
-            />
-          </svg>
-          <span className="relative z-10 w-9 h-9 rounded-[9px] bg-[#E3E3E6] grid place-items-center">
-            <img src={logoMark} alt="VibeTranslate" className="w-6 h-6 object-contain" draggable={false} />
+    <div className={`h-screen w-screen select-none overflow-hidden bg-hud-solid text-hud-ink ${isMac() ? 'rounded-[16px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
+      <div key={showKey} className="vt-hud-in flex h-full w-full items-center gap-3 pl-3 pr-2.5">
+        <span className="relative grid h-8 w-8 shrink-0 place-items-center">
+          {isError ? (
+            <span className="vt-badge grid h-7 w-7 place-items-center rounded-full bg-danger text-white">
+              <X size={15} strokeWidth={2.75} />
+            </span>
+          ) : (
+            <VoiceBloom done={status === 'done'} size={32} checkClassName="text-hud-ink" />
+          )}
+        </span>
+
+        <span className="flex min-w-0 flex-1 flex-col leading-tight">
+          <span key={status} className={`vt-swap truncate text-[13px] font-semibold tracking-[-0.01em] ${isError ? 'text-danger' : ''}`}>
+            {title}
           </span>
-          {isSuccess && (
-            <span className="vt-badge absolute bottom-0 right-0 z-20 w-[18px] h-[18px] rounded-full bg-accent text-accent-on ring-2 ring-[rgb(var(--c-hud-solid))] grid place-items-center">
-              <Check size={11} strokeWidth={3} />
+          {detail && (
+            <span className="mt-[3px] truncate text-[11.5px] tabular-nums text-hud-2" title={isError ? errorHint : undefined}>
+              {detail}
             </span>
           )}
-          {isError && (
-            <span className="vt-badge absolute bottom-0 right-0 z-20 w-[18px] h-[18px] rounded-full bg-danger text-white ring-2 ring-[rgb(var(--c-hud-solid))] grid place-items-center">
-              <X size={11} strokeWidth={3} />
-            </span>
-          )}
-        </div>
+        </span>
 
-        <div className="text-center mt-1">
-          <div key={status} className={`vt-swap text-[12.5px] font-semibold ${isError ? 'text-danger' : ''}`}>{getLoadingText()}</div>
-          {isError && errorHint && (
-            <div className="text-[10.5px] text-hud-2 leading-snug mt-0.5 max-w-[134px]">{errorHint}</div>
-          )}
-          {isLoading && elapsedTime > 0 && (
-            <div className="text-[11px] text-hud-2 tabular-nums mt-0.5">{secs}</div>
-          )}
-          {isSuccess && (
-            <div className="text-[11px] text-hud-2 tabular-nums mt-0.5">{targetName ? `${targetName} · ${secs}` : secs}</div>
-          )}
-        </div>
-
-        {/* Cancel button - show after 2 seconds */}
-        {isLoading && elapsedTime >= 2 && (
+        {isLoading && (
           <button
             onClick={handleCancel}
-            className="px-2.5 h-[20px] text-[11px] text-hud-2 bg-hud-ink/[0.06] hover:bg-hud-ink/[0.1] hover:text-hud-ink rounded-full transition-colors"
+            title={`${t('cancel')} (Esc)`}
+            aria-label={t('cancel')}
+            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-hud-2 transition-[opacity,background-color,color] duration-200 hover:bg-hud-ink/[0.08] hover:text-hud-ink ${
+              elapsed >= 1.5 ? 'opacity-100' : 'pointer-events-none opacity-0'
+            }`}
           >
-            {t('cancel')}
+            <X size={14} strokeWidth={2.25} />
           </button>
         )}
       </div>
