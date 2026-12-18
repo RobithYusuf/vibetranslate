@@ -40,6 +40,8 @@ export interface Prefs {
   /** Translate the text in a screenshot region (macOS). */
   screenshotEnabled: boolean;
   screenshotShortcut: string;
+  /** The final full stop of a dictation: 'asis' as heard, 'add' always, 'remove' never. */
+  voiceEndPeriod: 'asis' | 'add' | 'remove';
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -51,6 +53,7 @@ export const DEFAULT_PREFS: Prefs = {
   historyView: 'cards',
   screenshotEnabled: true,
   screenshotShortcut: 'CommandOrControl+Alt+O',
+  voiceEndPeriod: 'asis',
 };
 
 /** Keep only known keys whose saved value has the default's type. */
@@ -63,6 +66,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
   });
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
   if (out.historyView !== 'cards' && out.historyView !== 'list') out.historyView = 'cards';
+  if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
   if (!(out.historyDays >= 1 && out.historyDays <= 3650)) out.historyDays = DEFAULT_PREFS.historyDays;
   return out;
 }

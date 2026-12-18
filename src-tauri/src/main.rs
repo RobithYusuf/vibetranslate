@@ -142,6 +142,7 @@ fn main() {
             keyboard::get_captured_target_pos,
             keyboard::get_captured_target_pid,
             stt::transcribe_local,
+            stt::prewarm_stt,
             stt::stt_model_status,
             stt::download_stt_model,
             mt::mt_model_status,

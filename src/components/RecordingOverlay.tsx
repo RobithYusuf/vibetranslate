@@ -18,7 +18,7 @@ import { blobToPcm16kBase64 } from '@/utils/pcm';
 import { trimSilence, warmSilenceTrim } from '@/services/silenceTrim';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
 import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
-import { applyVoiceCorrections, fixBrandName } from '@/utils/voiceCorrections';
+import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voiceCorrections';
 import { notify } from '@/services/notify';
 import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
 import logoMark from '@/assets/logo-mark.png';
@@ -388,7 +388,7 @@ export default function RecordingOverlay() {
           finishSession('cancel');
           return;
         }
-        diag('voice', `stop ${auto ? 'auto' : 'manual'} rec=${recStartedAtRef.current ? ((Date.now() - recStartedAtRef.current) / 1000).toFixed(1) : '?'}s audio=${Math.round(blob.size / 1024)}KB voiced=${Math.round(voicedMs)}ms level loud=${lvl.loudMs}ms/${lvl.heardMs}ms peak=${lvl.peak}`);
+        diag('voice', `stop ${auto ? 'auto' : 'manual'} rec=${recStartedAtRef.current ? ((Date.now() - recStartedAtRef.current) / 1000).toFixed(1) : '?'}s audio=${Math.round(blob.size / 1024)}KB voiced=${Math.round(voicedMs)}ms level loud=${lvl.loudMs}ms/${lvl.heardMs}ms peak=${lvl.peak} boost-min=${lvl.boostMin}`);
         // Even when something gets transcribed, a near-silent input usually means garbage text
         // from the start chime or the room: tell the user where to look.
         if (micHearsNothing()) {
@@ -592,6 +592,7 @@ export default function RecordingOverlay() {
         }
 
         if (stale()) return; // cancelled during the pipeline -> paste nothing
+        out = applyEndPeriod(out, config.voiceEndPeriod ?? 'asis');
 
         // Nothing to paste is an outcome, not a success: without this, a silent dictation
         // wrote '' to the clipboard (destroying whatever the user had there), pasted
@@ -764,6 +765,10 @@ export default function RecordingOverlay() {
       // networks). Offline engines never contact it.
       if (!['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(payload.config.voiceSttEngine)) {
         prewarmTranscription();
+      } else {
+        // Offline: load the model now, while the user speaks, instead of after they stop.
+        // Same language value as the transcribe call, so the loaded model is the one it uses.
+        void invoke('prewarm_stt', { modelId: payload.config.voiceSttEngine, language: payload.config.sourceLang || '' }).catch(() => {});
       }
       warmSilenceTrim(); // load the silence-trim model while the user speaks (every engine)
       // Live dictation. All the startup/queueing subtleties live in LiveSession — see the

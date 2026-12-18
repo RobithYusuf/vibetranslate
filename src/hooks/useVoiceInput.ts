@@ -64,6 +64,7 @@ export interface VoiceStartPayload {
     soundEnabled: boolean;
     voiceSoundEnabled: boolean;
     voiceStartSound?: string;
+    voiceEndPeriod?: 'asis' | 'add' | 'remove';
     voiceDoneSound?: string;
     micAutoGain: boolean;       // AGC: boost quiet mics (single mic knob)
     voiceSttEngine: string;     // 'auto' | 'omnilingual-300m' (offline, experimental)
@@ -188,7 +189,7 @@ export function useVoiceInput() {
       targetApp,
       targetPos,
       targetPid,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't

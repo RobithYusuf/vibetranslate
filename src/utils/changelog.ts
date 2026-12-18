@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.74',
+    date: '2026-12-18',
+    changes: [
+      'Voice: "Boost quiet mic" now follows your microphone. A quiet mic is still turned up, a loud one is left alone, and one that was already too loud is turned down. A loud built-in mic was being pushed into distortion, and dictation kept ending in "No speech detected"',
+      'New setting: Full stop at the end (Voice). Keep it as heard, always add one, or remove it, which suits chats and search boxes',
+      'Offline speech engines stay loaded between dictations and start loading as soon as you press the shortcut, so the text comes back sooner',
+    ],
+  },
+  {
     version: '1.0.73',
     date: '2026-12-18',
     changes: [

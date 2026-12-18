@@ -1504,6 +1504,22 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 desc={t('voiceCleanupShortDesc')}
                 aside={<Toggle enabled={voiceCleanup} onChange={setVoiceCleanup} label={t('voiceCleanupShort')} />}
               />
+              <Row
+                title={t('voiceEndPeriod')}
+                desc={t(prefs.voiceEndPeriod === 'add' ? 'voiceEndPeriodAddDesc' : prefs.voiceEndPeriod === 'remove' ? 'voiceEndPeriodRemoveDesc' : 'voiceEndPeriodAsisDesc')}
+                aside={
+                  <Segmented
+                    className="w-[300px]"
+                    value={prefs.voiceEndPeriod}
+                    onChange={(v) => setPref('voiceEndPeriod', v as 'asis' | 'add' | 'remove')}
+                    options={[
+                      { value: 'asis', label: t('voiceEndPeriodAsis') },
+                      { value: 'add', label: t('voiceEndPeriodAdd') },
+                      { value: 'remove', label: t('voiceEndPeriodRemove') },
+                    ]}
+                  />
+                }
+              />
               {/* Live dictation (Beta). The toggle only arms once its model is on disk: 340MB is
                   not something to fetch silently on a toggle flip. */}
               <Row

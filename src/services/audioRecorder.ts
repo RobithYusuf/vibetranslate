@@ -124,6 +124,9 @@ let safetyTimer: ReturnType<typeof setTimeout> | null = null;
 // Separate AudioContext that applies the software "boost" gain to the RECORDED path
 // only (raw stream still feeds the VAD/meter untouched). null when boost is off.
 let boostContext: AudioContext | null = null;
+// Adjusts the boost to the microphone's level (see the boost graph in startRecording).
+let boostTimer: ReturnType<typeof setInterval> | null = null;
+let boostGainMin = 1; // lowest gain this recording needed: logged, to spot hot microphones
 // Bumped by cancelRecording(). A startRecording() still awaiting the microphone when the user
 // cancelled (and maybe started again) must not install its stream over the new run's
 // globals: its tracks would never be stopped and the mic indicator stayed on until quit.
@@ -216,8 +219,8 @@ let lastFrameMs = 0;
  * the bottom. (Speech on a laptop mic sits well above the 0.01 RMS used here; a quiet room
  * sits well below it.)
  */
-export function micLevelSummary(): { loudMs: number; heardMs: number; peak: number } {
-  return { loudMs: Math.round(lastLoudMs), heardMs: Math.round(lastFrames * lastFrameMs), peak: Math.round(lastPeak * 1000) / 1000 };
+export function micLevelSummary(): { loudMs: number; heardMs: number; peak: number; boostMin: number } {
+  return { loudMs: Math.round(lastLoudMs), heardMs: Math.round(lastFrames * lastFrameMs), peak: Math.round(lastPeak * 1000) / 1000, boostMin: Math.round(boostGainMin * 100) / 100 };
 }
 
 /** True when the latest recording's microphone produced nothing but exact zeros. */
@@ -264,6 +267,7 @@ function cleanup() {
   if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
   teardownAudioGraph();
   if (pcmTap) { try { pcmTap.disconnect(); } catch { /* */ } pcmTap.onaudioprocess = null; pcmTap = null; }
+  if (boostTimer) { clearInterval(boostTimer); boostTimer = null; }
   if (boostContext) { boostContext.close().catch(() => {}); boostContext = null; }
   if (mediaStream) { mediaStream.getTracks().forEach((t) => t.stop()); mediaStream = null; }
   mediaRecorder = null;
@@ -690,6 +694,7 @@ export async function startRecording(opts: StartOptions = {}): Promise<void> {
   // below still read the RAW `stream`, so the floor logic is unaffected by the boost.
   // If anything in the graph fails, fall back to recording the raw stream.
   let recordStream = stream;
+  boostGainMin = 1;
   if (boost) {
     try {
       const Ctx: typeof AudioContext =
@@ -698,7 +703,31 @@ export async function startRecording(opts: StartOptions = {}): Promise<void> {
       boostContext.resume().catch(() => {});
       const src = boostContext.createMediaStreamSource(stream);
       const gain = boostContext.createGain();
-      gain.gain.value = MIC_BOOST_GAIN;
+      gain.gain.value = 1; // raised within a few hundred ms for a quiet mic (below)
+      // The boost follows the microphone. A fixed 2.5x was fine for quiet mics but wrecked
+      // hot ones: a MacBook Pro's built-in mic at 97% input volume delivered raw peaks of 1.96
+      // (already past full scale before any gain), the limiter below cannot undo 5x of
+      // overload, and both takes came back "No speech detected". Every 50 ms the gain is set
+      // so the loudest recent peak lands at ~0.7: quiet mics still get up to 2.5x, loud ones
+      // get none, and a mic that is already clipping is turned DOWN (to as little as 0.25x).
+      const meter = boostContext.createAnalyser();
+      meter.fftSize = 2048;
+      src.connect(meter);
+      const buf = new Float32Array(meter.fftSize);
+      let held = 0; // decaying recent peak, so the gain does not pump between syllables
+      boostGainMin = MIC_BOOST_GAIN;
+      boostTimer = setInterval(() => {
+        meter.getFloatTimeDomainData(buf);
+        let pk = 0;
+        for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > pk) pk = a; }
+        held = Math.max(pk, held * 0.97); // ~1.6 s to halve
+        if (held < 0.008) return; // silence: keep the current gain, never boost room noise up
+        const target = Math.min(MIC_BOOST_GAIN, Math.max(0.25, 0.7 / held));
+        // Down fast (an overload must not get through), back up slowly.
+        const tc = target < gain.gain.value ? 0.01 : 0.4;
+        gain.gain.setTargetAtTime(target, boostContext!.currentTime, tc);
+        if (target < boostGainMin) boostGainMin = target;
+      }, 50);
       // Limiter after the gain: quiet mics get the full boost, but a mic that's
       // already loud is capped near 0 dBFS instead of clipping (which would wreck
       // Whisper accuracy). This is what makes a default-ON 2.5x boost safe for ALL

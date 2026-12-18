@@ -52,3 +52,24 @@ const BRAND_RE = /(?<![\p{L}\p{N}])[vbfw][aeiy]{1,3}[pbvf]e?[\s-]*translate(?![\
 export function fixBrandName(text: string): string {
   return text.replace(BRAND_RE, 'VibeTranslate');
 }
+
+/**
+ * The full stop at the very end of a dictation, as chosen in Settings. Only the final
+ * character is touched: '?' and '!' stay, an ellipsis is never cut down to "..", and "add"
+ * only adds after a letter or digit (a closing quote or bracket is left alone).
+ */
+export function applyEndPeriod(text: string, mode: 'asis' | 'add' | 'remove'): string {
+  if (mode === 'asis') return text;
+  const trail = text.match(/\s*$/)?.[0] ?? '';
+  const body = text.slice(0, text.length - trail.length);
+  if (!body) return text;
+  if (mode === 'remove') {
+    if (/[^.]\.$/u.test(body) || body === '.') return body.slice(0, -1) + trail;
+    if (body.endsWith('\u3002')) return body.slice(0, -1) + trail; // 。
+    return text;
+  }
+  const last = body.slice(-1);
+  if (!/[\p{L}\p{N}]/u.test(last)) return text;
+  const cjk = /[\u3040-\u30ff\u3400-\u9fff]/u.test(last);
+  return body + (cjk ? '\u3002' : '.') + trail;
+}
