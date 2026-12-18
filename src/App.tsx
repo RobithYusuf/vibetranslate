@@ -4,6 +4,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from './stores/appStore';
 import { useSettings } from './hooks/useSettings';
 import { useGlobalShortcut } from './hooks/useGlobalShortcut';
+import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
+import { configureHistory } from './services/history';
+import { isMac } from './utils/helpers';
 import { useTranslation } from './hooks/useTranslation';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { useAppStatus } from './hooks/useAppStatus';
@@ -23,7 +26,9 @@ import logo from '@/assets/logo.png';
 function App() {
   const { shortcut, popupShortcut, terminalShortcut, enhanceEnabled, enhanceShortcut, appEnabled,
     voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceHoldToTalk, uiFont, uiScale, recordingShortcut,
-    voiceLiveMode } = useAppStore();
+    voiceLiveMode, prefs } = useAppStore();
+  const translateScreenshot = useScreenshotTranslate();
+  const screenshotOn = isMac() && prefs.screenshotEnabled;
   const { translate, translatePopup, translateTerminal, enhance, enhancePopup, enhanceTerminal } = useTranslation();
   const { voiceTranslate, voiceOriginal, startVoice, stopVoice } = useVoiceInput();
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
@@ -109,6 +114,7 @@ function App() {
       [enhanceShortcut, enhance, true],
       [voiceShortcut, voiceHoldToTalk ? () => { void startVoice('translate'); } : voiceTranslate, voiceEnabled],
       [voiceOriginalShortcut, voiceHoldToTalk ? () => { void startVoice('original'); } : voiceOriginal, voiceEnabled],
+      [prefs.screenshotShortcut, () => { void translateScreenshot(); }, screenshotOn],
     ];
     for (const [sc, action, enabled] of bindings) {
       if (enabled && encodeMouseShortcut(sc) === key) {
@@ -159,12 +165,19 @@ function App() {
     if (appEnabled && !recordingShortcut) {
       active.push(shortcut, popupShortcut, terminalShortcut, enhanceShortcut);
       if (voiceEnabled) active.push(voiceShortcut, voiceOriginalShortcut);
+      if (screenshotOn) active.push(prefs.screenshotShortcut);
     }
     const keys = active
       .map(encodeMouseShortcut)
       .filter((k): k is number => k !== null);
     void invoke('set_mouse_bindings', { keys });
-  }, [isMainWindow, appEnabled, voiceEnabled, recordingShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut]);
+  }, [isMainWindow, appEnabled, voiceEnabled, recordingShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut]);
+
+  // History is recorded natively (any window can add to it): tell it the switch and retention.
+  useEffect(() => {
+    if (!isMainWindow) return;
+    void configureHistory(prefs.historyEnabled, prefs.historyDays).catch(() => {});
+  }, [isMainWindow, prefs.historyEnabled, prefs.historyDays]);
 
   // Appearance: apply the selected font app-wide (every window) via the --app-font
   // CSS variable, and the UI zoom only in the main settings window (so floating
@@ -213,6 +226,13 @@ function App() {
     shortcut: enhanceShortcut,
     onTrigger: enhance,
     enabled: isMainWindow && appEnabled,
+  });
+
+  // Screenshot → translate (macOS): drag a region, its text is read and translated in the popup.
+  useGlobalShortcut({
+    shortcut: prefs.screenshotShortcut,
+    onTrigger: () => { void translateScreenshot(); },
+    enabled: isMainWindow && appEnabled && screenshotOn,
   });
 
   // Voice → Translate: tap to toggle, or hold while speaking when enabled in Settings.

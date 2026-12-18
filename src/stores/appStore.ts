@@ -26,6 +26,44 @@ import {
   AI_PROVIDERS,
 } from '@/utils/constants';
 
+/** Preferences saved with the settings, under their own names. */
+export interface Prefs {
+  /** System sound when voice starts listening, and when it finishes (macOS names). */
+  voiceStartSound: string;
+  voiceDoneSound: string;
+  /** Where the "Translating" indicator shows: 'center', or 'voice' = where the voice popup does. */
+  loadingPosition: 'center' | 'voice';
+  /** Keep a local history of translations, and for how many days. */
+  historyEnabled: boolean;
+  historyDays: number;
+  /** Translate the text in a screenshot region (macOS). */
+  screenshotEnabled: boolean;
+  screenshotShortcut: string;
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  voiceStartSound: 'Tink',
+  voiceDoneSound: 'Glass',
+  loadingPosition: 'center',
+  historyEnabled: true,
+  historyDays: 90,
+  screenshotEnabled: true,
+  screenshotShortcut: 'CommandOrControl+Alt+O',
+};
+
+/** Keep only known keys whose saved value has the default's type. */
+export function sanitizePrefs(raw: unknown): Prefs {
+  const out: Prefs = { ...DEFAULT_PREFS };
+  if (!raw || typeof raw !== 'object') return out;
+  const r = raw as Record<string, unknown>;
+  (Object.keys(DEFAULT_PREFS) as (keyof Prefs)[]).forEach((k) => {
+    if (typeof r[k] === typeof DEFAULT_PREFS[k]) (out as unknown as Record<string, unknown>)[k] = r[k];
+  });
+  if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
+  if (!(out.historyDays >= 1 && out.historyDays <= 3650)) out.historyDays = DEFAULT_PREFS.historyDays;
+  return out;
+}
+
 interface AppState {
   // License
   licenseKey: string | null;
@@ -92,6 +130,11 @@ interface AppState {
   // Feedback settings
   soundEnabled: boolean;
   loadingEnabled: boolean;
+
+  // Newer preferences, kept as one plain record (see Prefs) so a new one is a single line
+  // here plus its default, instead of a field, a setter and four lists to keep in step.
+  prefs: Prefs;
+  setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
 
   // Auto-update
   autoUpdateCheck: boolean;       // check for updates automatically on startup
@@ -242,6 +285,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Feedback defaults
   soundEnabled: true,
   loadingEnabled: true,
+
+  prefs: { ...DEFAULT_PREFS },
+  setPref: (key, value) => set((st) => ({ prefs: { ...st.prefs, [key]: value } })),
 
   // Auto-update defaults
   autoUpdateCheck: true,

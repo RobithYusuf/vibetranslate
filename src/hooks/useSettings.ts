@@ -1,5 +1,5 @@
 import { useEffect, useCallback } from 'react';
-import { useAppStore } from '@/stores/appStore';
+import { useAppStore, sanitizePrefs } from '@/stores/appStore';
 import { loadSettings, saveSettings } from '@/services/storage';
 import { loadAllApiKeys, saveAllApiKeys, migratePlaintextKeys } from '@/services/secrets';
 import { Settings, AIProvider, LicenseStatus } from '@/types';
@@ -73,6 +73,7 @@ export function useSettings() {
     loadingEnabled,
     autoUpdateCheck,
     skippedUpdateVersion,
+    prefs,
     setLicenseKey,
     setLicenseStatus,
     setAppEnabled,
@@ -278,6 +279,7 @@ export function useSettings() {
             console.warn(`[Settings] Invalid voiceOriginalShortcut "${savedVoiceOriginalShortcut}", resetting to default`);
             setVoiceOriginalShortcut(DEFAULT_VOICE_ORIGINAL_SHORTCUT);
           }
+          useAppStore.setState({ prefs: sanitizePrefs((settings as { prefs?: unknown }).prefs) });
           if (settings.soundEnabled !== undefined) setSoundEnabled(settings.soundEnabled);
           if (settings.loadingEnabled !== undefined) setLoadingEnabled(settings.loadingEnabled);
           if ((settings as { autoUpdateCheck?: boolean }).autoUpdateCheck !== undefined) {
@@ -359,11 +361,12 @@ export function useSettings() {
       loadingEnabled,
       autoUpdateCheck,
       skippedUpdateVersion,
+      prefs,
     };
     console.log('[Settings] Saving settings:', { ...settings, apiKeys: '***', licenseKey: licenseKey ? '***' : null });
     await saveSettings(settings as unknown as Settings);
     console.log('[Settings] Saved successfully');
-  }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceEnabled, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion]);
+  }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceEnabled, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
 
   return { save };
 }

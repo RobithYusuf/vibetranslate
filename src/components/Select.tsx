@@ -131,7 +131,11 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
                 key={option.value}
                 type="button"
                 data-selected={option.value === value}
-                onClick={() => handleSelect(option.value)}
+                // Chosen on release, like a native menu: a press that slips onto the next row
+                // before letting go made no click at all (down and up on different rows), and
+                // the menu just stayed open. Keyboard Enter/Space still arrive as a click.
+                onPointerUp={(e) => { if (e.button === 0) handleSelect(option.value); }}
+                onClick={(e) => { if (e.detail === 0) handleSelect(option.value); }}
                 role="option"
                 aria-selected={option.value === value}
                 className={`group w-full pl-2.5 pr-2 py-1 rounded-[5px] text-left transition-colors ${

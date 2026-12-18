@@ -17,6 +17,7 @@ import { cleanupTranscript } from '@/services/openai';
 import { blobToPcm16kBase64 } from '@/utils/pcm';
 import { trimSilence, warmSilenceTrim } from '@/services/silenceTrim';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
+import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
 import { applyVoiceCorrections, fixBrandName } from '@/utils/voiceCorrections';
 import { notify } from '@/services/notify';
 import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
@@ -191,6 +192,8 @@ export default function RecordingOverlay() {
   const configRef = useRef<RunConfig | null>(null);
   const modeRef = useRef<VoiceMode>('translate');
   const targetAppRef = useRef<string>('');
+  // The app and window it was started in, for the history entry.
+  const contextRef = useRef<Promise<ForegroundContext> | null>(null);
   const targetPosRef = useRef<[number, number] | null>(null);
   const targetPidRef = useRef<number | null>(null);
   const processingRef = useRef(false);            // re-entrancy guard for process()
@@ -611,13 +614,26 @@ export default function RecordingOverlay() {
         await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current);
 
         diag('voice', `pasted chars=${out.length} mode=${modeRef.current}`);
+        {
+          const mode = modeRef.current;
+          const app = targetAppRef.current;
+          void (contextRef.current ?? foregroundContext()).then((ctx) => recordHistory({
+            kind: mode === 'original' ? 'voice-original' : 'voice',
+            source: transcript,
+            result: out,
+            sourceLang: config.sourceLang,
+            targetLang: mode === 'original' ? '' : config.targetLang,
+            app: app || ctx.app,
+            window: ctx.window,
+          }));
+        }
         transcriptDebug(`pasted ${modeRef.current}`, out);
         transcriptDebug('---', '');
         // The text appearing IS the confirmation: hide the pill at once (finishSession 'done'
         // has no linger) and let the chime play on its own instead of waiting for it.
         announce('done');
         finishSession('done');
-        if (config.voiceSoundEnabled) void invoke('play_sound', { soundType: 'success' }).catch(() => { /* */ });
+        if (config.voiceSoundEnabled) void invoke('play_sound', { soundType: 'success', name: config.voiceDoneSound ?? null }).catch(() => { /* */ });
       } catch (err) {
         // A newer session owns the recorder and the overlay now: touching either would end it.
         if (sessionIdRef.current !== runId) return;
@@ -714,6 +730,7 @@ export default function RecordingOverlay() {
       }
       modeRef.current = payload.mode;
       targetAppRef.current = payload.targetApp || '';
+      contextRef.current = foregroundContext();
       targetPosRef.current = payload.targetPos ?? null;
       targetPidRef.current = payload.targetPid ?? null;
       processingRef.current = false;
@@ -727,7 +744,13 @@ export default function RecordingOverlay() {
       const gone = () => cancelledRef.current || finishedRef.current || sessionIdRef.current !== mySession;
       // Play the start chime BEFORE muting: afplay goes through the system output, so a chime
       // started after the mute was never heard.
-      if (payload.config.voiceSoundEnabled) void invoke('play_sound', { soundType: 'start' }).catch(() => {});
+      // The mute below waits for it to finish: afplay takes ~80ms to start, and a mute set
+      // in the meantime silenced the chime before it was ever heard. The mic still opens in
+      // parallel, and the recorder only waits for the mute (beforeStart), so the chime is
+      // neither cut off nor recorded.
+      const chime = payload.config.voiceSoundEnabled
+        ? invoke('play_sound', { soundType: 'start', name: payload.config.voiceStartSound ?? null, wait: true }).catch(() => {})
+        : Promise.resolve();
       // NOT 'recording' yet. Muting the system output and opening the microphone measured
       // ~525ms cold on this machine, and announcing "Listening…" up front told the user to
       // start talking during it — which is exactly why the first words went missing.
@@ -782,7 +805,7 @@ export default function RecordingOverlay() {
       }
 
       muteSessionRef.current += 1;
-      muteGateRef.current = setSystemMute(true);
+      muteGateRef.current = chime.then(() => setSystemMute(true));
       if (gone()) { void restoreAudio(); return; }
       try {
         await startRecording({
@@ -1001,6 +1024,15 @@ export default function RecordingOverlay() {
 
   const recording = status === 'recording';
   const processing = status === 'transcribing' || status === 'translating' || status === 'pasting';
+  // How long the work after recording has taken ("Transcribing 1.2s"), in tenths.
+  const [procTenths, setProcTenths] = useState(0);
+  useEffect(() => {
+    if (!processing) { setProcTenths(0); return; }
+    const t0 = Date.now();
+    const t = setInterval(() => setProcTenths(Math.floor((Date.now() - t0) / 100)), 100);
+    return () => clearInterval(t);
+  }, [processing]);
+  const procLabel = `${(procTenths / 10).toFixed(1)}s`;
   const busy = recording || processing; // cancel (Esc) is available the whole time
   const shownMessage = VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
 
@@ -1033,6 +1065,32 @@ export default function RecordingOverlay() {
   );
   // ✓ = finish -> transcribe & paste (click, Enter, or re-press shortcut); ✗ = cancel (Esc).
   // Framed as a group in the pill; bare in the notch, where the black shape is the frame.
+  // In the notch: round buttons, cancel then finish, the same language as the translating
+  // capsule. In the pill: framed as a group of square buttons.
+  const notchActions = busy ? (
+    <div className="flex shrink-0 items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => cancelHandlerRef.current()}
+        title={t('voiceCancelTitle')}
+        aria-label={t('voiceCancelTitle')}
+        className="grid h-6 w-6 cursor-pointer place-items-center rounded-full bg-white/[0.12] text-[#D4D4D8] transition-all duration-150 hover:bg-white/[0.2] hover:text-white active:scale-90"
+      >
+        <X size={13} strokeWidth={2.5} />
+      </button>
+      {recording && (
+        <button
+          type="button"
+          onClick={() => processHandlerRef.current()}
+          title={t('voiceDoneTitle')}
+          aria-label={t('vsDone')}
+          className="grid h-6 w-6 cursor-pointer place-items-center rounded-full bg-[#10B981] text-[#04261B] transition-all duration-150 hover:brightness-110 active:scale-90"
+        >
+          <Check size={13} strokeWidth={2.8} />
+        </button>
+      )}
+    </div>
+  ) : null;
   const actions = (onBlack: boolean) => busy ? (
     <div className={'flex shrink-0 items-center gap-[3px] ' + (onBlack ? '' : 'rounded-[8px] border border-hud-line bg-hud-ink/[0.04] p-[2px]')}>
       {recording && (
@@ -1070,9 +1128,10 @@ export default function RecordingOverlay() {
         <div className="flex shrink-0 items-stretch justify-center" style={{ height: layout.notchHeight }}>
           <div className="vt-notch-slot shrink-0" style={{ width: layout.wing }}>
           <div className="vt-notch-wing vt-notch-wing-l flex h-full min-w-0 items-center gap-2.5 pl-4">
-            {logo}
-            {recording ? <span className="vt-swap flex items-center">{levelBars}</span>
-              : working ? <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={24} checkClassName="text-white" /></span>
+            {/* No logo tile here: on hardware black it read as a sticker. The red dot says
+                "recording", the bloom says "working". */}
+            {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{levelBars}</span>
+              : working ? <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={22} checkClassName="text-white" /></span>
               : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(true)}</span>}
           </div>
           </div>
@@ -1082,11 +1141,12 @@ export default function RecordingOverlay() {
             {recording ? (
               <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{elapsedLabel}</span>
             ) : (
-              <span key={`msg-${status}`} className={'vt-swap min-w-0 truncate text-[11.5px] font-medium text-[#F5F5F7]' + (processing ? ' vt-shimmer' : '')} title={shownMessage}>
-                {status === 'error' ? t('vsError') : shownMessage}
+              <span key={`msg-${status}`} className="vt-swap flex min-w-0 items-baseline gap-1.5 text-[11.5px] font-medium text-[#F5F5F7]" title={shownMessage}>
+                <span className={'min-w-0 truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : shownMessage}</span>
+                {processing && <span className="shrink-0 text-[11px] font-normal tabular-nums text-[#A3A3A9]">{procLabel}</span>}
               </span>
             )}
-            {actions(true)}
+            {notchActions}
           </div>
           </div>
         </div>
@@ -1115,7 +1175,7 @@ export default function RecordingOverlay() {
         </span>
         {(recording || processing) && (
           <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-hud-2">
-            <span className="tabular-nums">{elapsedLabel}</span>
+            <span className="tabular-nums">{recording ? elapsedLabel : procLabel}</span>
             {engineTag && !recording && (
               <>
                 <span className="h-3 w-px shrink-0 bg-hud-line" aria-hidden="true" />

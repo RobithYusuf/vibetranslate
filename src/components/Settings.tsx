@@ -4,6 +4,7 @@ import {
   KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal, ArrowRight, ScanSearch,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
+  History as HistoryIcon,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useSettings } from '@/hooks/useSettings';
@@ -25,6 +26,8 @@ import { getDeviceId } from '@/utils/deviceId';
 import Toggle from './Toggle';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
+import SoundPicker from './settings/SoundPicker';
+import HistoryTab from './settings/HistoryTab';
 import {
   Section, Group, Row, PageHeader, Badge, Banner, Segmented, Keys, shortcutKeys,
   btnPrimary, btnSecondary, btnLink, btnGhost, fieldClass, type Tint, type Tone,
@@ -37,7 +40,7 @@ import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
 
 
-type TabType = 'general' | 'voice' | 'shortcuts' | 'appearance' | 'feedback' | 'tutorial';
+type TabType = 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'feedback' | 'tutorial';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -65,6 +68,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     autoStart,
     enhanceEnabled,
     enhanceShortcut,
+    prefs,
+    setPref,
     popupShortcut,
     terminalShortcut,
     voiceEnabled,
@@ -219,7 +224,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const panelScrollRef = useRef<HTMLDivElement>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | null>(null);
+  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'screenshot' | null>(null);
 
   // Microphone list for the voice-input device picker. Labels only appear once the app has mic
   // permission (a granted recording session); before that we fall back to a generic name.
@@ -548,6 +553,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     else if (which === 'enhance') setEnhanceShortcut(newShortcut);
     else if (which === 'voice') setVoiceShortcut(newShortcut);
     else if (which === 'voiceOriginal') setVoiceOriginalShortcut(newShortcut);
+    else if (which === 'screenshot') setPref('screenshotShortcut', newShortcut);
     setIsRecording(null);
     setRecordedKeys([]);
 
@@ -557,6 +563,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const others = ([
       ['translate', shortcut], ['popup', popupShortcut], ['terminal', terminalShortcut],
       ['enhance', enhanceShortcut], ['voice', voiceShortcut], ['voiceOriginal', voiceOriginalShortcut],
+      ['screenshot', prefs.screenshotShortcut],
     ] as const).filter(([k]) => k !== which).map(([, v]) => v);
     const reserved = macNow
       ? ['CommandOrControl+Space', 'CommandOrControl+Tab', 'CommandOrControl+Q', 'CommandOrControl+W', 'CommandOrControl+H', 'CommandOrControl+M', 'CommandOrControl+C', 'CommandOrControl+V', 'CommandOrControl+X', 'CommandOrControl+Z', 'CommandOrControl+A']
@@ -582,7 +589,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     } else {
       toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
     }
-  }, [isRecording, setShortcut, setPopupShortcut, setTerminalShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, t]);
+  }, [isRecording, setShortcut, setPopupShortcut, setTerminalShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, setPref, t]);
 
   // Modifier tokens (used to tell whether the combo already has a "real" key).
   const MODIFIER_TOKENS = ['CommandOrControl', 'Control', 'Super', 'Alt', 'Shift'];
@@ -961,7 +968,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // ---------------------------------------------------------------- shared bits
 
   const [themePref, setThemePref] = useThemePref();
-  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal';
+  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'screenshot';
   const stopRecordingShortcut = () => { setIsRecording(null); setRecordedKeys([]); };
   // The shortcut as key caps in a well, and Rekam; while recording, the well turns into the
   // "press keys" target and the button into Batal.
@@ -1037,6 +1044,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
     { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'red' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
+    { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
     { id: 'feedback', label: t('tabFeedback'), icon: MessageSquare, tint: 'pink' },
     { id: 'tutorial', label: t('tabTutorial'), icon: BookOpen, tint: 'indigo' },
@@ -1617,6 +1625,23 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         </Group>
       </Section>
 
+      {isMac && (
+        <Section title={t('screenshotSection')} footnote={t('screenshotNote')}>
+          <Group>
+            <Row
+              title={t('screenshotTranslate')}
+              desc={t('screenshotTranslateDesc')}
+              aside={
+                <>
+                  {prefs.screenshotEnabled && shortcutControl('screenshot', prefs.screenshotShortcut)}
+                  <Toggle enabled={prefs.screenshotEnabled} onChange={(v) => setPref('screenshotEnabled', v)} label={t('screenshotTranslate')} />
+                </>
+              }
+            />
+          </Group>
+        </Section>
+      )}
+
       <Group>
         <Row
           title={t('enhanceMode')}
@@ -1787,6 +1812,24 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           </div>
         </Group>
       </Section>
+
+      <Section title={t('loadingPositionTitle')} footnote={t('loadingPositionDesc')}>
+        <Group>
+          <Row
+            title={t('loadingPositionRow')}
+            aside={
+              <Segmented
+                value={prefs.loadingPosition}
+                onChange={(v) => setPref('loadingPosition', v)}
+                options={[
+                  { value: 'center', label: t('loadingPosCenter') },
+                  { value: 'voice', label: t('loadingPosVoice') },
+                ]}
+              />
+            }
+          />
+        </Group>
+      </Section>
     </div>
   );
 
@@ -1799,6 +1842,20 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         <Group>
           <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />
           <Row title={t('voiceSound')} desc={t('voiceSoundDesc')} aside={<Toggle enabled={voiceSoundEnabled} onChange={setVoiceSoundEnabled} label={t('voiceSound')} />} />
+          {voiceSoundEnabled && (
+            <>
+              <Row
+                title={t('voiceStartSound')}
+                desc={t('voiceStartSoundDesc')}
+                aside={<SoundPicker value={prefs.voiceStartSound} onChange={(v) => setPref('voiceStartSound', v)} type="start" />}
+              />
+              <Row
+                title={t('voiceDoneSound')}
+                desc={t('voiceDoneSoundDesc')}
+                aside={<SoundPicker value={prefs.voiceDoneSound} onChange={(v) => setPref('voiceDoneSound', v)} type="success" />}
+              />
+            </>
+          )}
           <Row
             title={t('loadingIndicator')}
             desc={<>{t('loadingIndicatorDesc')}<span className="block text-warn">{t('loadingWarning')}</span></>}
@@ -2173,6 +2230,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           {activeTab === 'general' && generalTab}
           {activeTab === 'voice' && voiceTab}
           {activeTab === 'shortcuts' && shortcutsTab}
+          {activeTab === 'history' && <HistoryTab />}
           {activeTab === 'appearance' && appearanceTab}
           {activeTab === 'feedback' && feedbackTab}
           {activeTab === 'tutorial' && (

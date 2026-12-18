@@ -530,6 +530,29 @@ mod pid_focus {
         }
     }
 
+    /// Title of the process's focused (else main) window. For a browser this is the tab's
+    /// title. Needs the Accessibility grant the app already has; None without it.
+    pub fn front_window_title(pid: i32) -> Option<String> {
+        unsafe {
+            let ax = AXUIElementCreateApplication(pid);
+            if ax.is_null() {
+                return None;
+            }
+            let title = copy_attr(ax, "AXFocusedWindow").or_else(|| copy_attr(ax, "AXMainWindow")).and_then(|w| {
+                let t = copy_attr(w, "AXTitle").and_then(|v| {
+                    let is_str = core_foundation::base::CFGetTypeID(v) == core_foundation::string::CFString::type_id();
+                    let out = if is_str { Some(CFString::wrap_under_get_rule(v as CFStringRef).to_string()) } else { None };
+                    CFRelease(v);
+                    out
+                });
+                CFRelease(w);
+                t
+            });
+            CFRelease(ax);
+            title.filter(|t| !t.trim().is_empty())
+        }
+    }
+
     /// Bring process `pid` to the front and, when `pos` is known, raise its window at that
     /// position. False when the process is gone: the caller falls back to the name.
     pub fn focus(pid: i32, pos: Option<(i32, i32)>) -> bool {
@@ -2713,4 +2736,33 @@ pub async fn debug_terminal_info() -> Result<String, String> {
     {
         Ok("Debug terminal info only available on Windows".to_string())
     }
+}
+
+
+/// Where a translation happened: the frontmost app and its focused window's title (a browser's
+/// is the tab title). Kept with the history entry so it can say "Slack · #design". Read only;
+/// empty strings when unknown.
+#[derive(serde::Serialize, Default)]
+pub struct ForegroundContext {
+    pub app: String,
+    pub window: String,
+}
+
+#[tauri::command]
+pub fn foreground_context() -> ForegroundContext {
+    #[cfg(target_os = "macos")]
+    {
+        let app = frontmost_name_fast().unwrap_or_default();
+        let window = frontmost_pid_fast().and_then(pid_focus::front_window_title).unwrap_or_default();
+        return ForegroundContext { app, window };
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let hwnd = unsafe { GetForegroundWindow() };
+        let window = get_window_title_windows(hwnd).unwrap_or_default();
+        return ForegroundContext { app: String::new(), window };
+    }
+    #[allow(unreachable_code)]
+    ForegroundContext::default()
 }

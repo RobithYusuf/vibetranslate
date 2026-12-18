@@ -381,7 +381,8 @@ pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
+pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, position: Option<String>) -> Result<(), String> {
+    let position = position.unwrap_or_else(|| "center".into());
     if let Some(window) = app.get_webview_window("loading") {
         if let (Some(px), Some(py)) = (x, y) {
             let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
@@ -389,11 +390,12 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Res
                 y: py as i32,
             }));
         } else {
-            // No explicit coords -> follow the user's active monitor (multi-display setups).
-            center_on_active_monitor(&window);
+            place_loading(&app, &window, &position);
         }
         window.show().map_err(|e| e.to_string())?;
         let _ = window.set_always_on_top(true);
+        #[cfg(target_os = "macos")]
+        refresh_shadow(&window);
         // Emit event to reset timer
         let _ = window.emit("loading-show", ());
     } else {
@@ -403,14 +405,17 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Res
             .resizable(false)
             .decorations(false)
             .always_on_top(true)
+            // Built hidden and shown once shaped: shown at once, its first frames were the
+            // plain square window, before the rounding and the page's own fill arrived.
+            .visible(false)
             // Never take focus: a focusable loading window ACTIVATES the app when shown, which
             // also raises the main settings window — the user only wants the indicator.
             .focused(false)
             .skip_taskbar(true);
-        
+
         #[cfg(target_os = "macos")]
         let base_builder = base_builder.visible_on_all_workspaces(true);
-        
+
         let builder = if let (Some(px), Some(py)) = (x, y) {
             base_builder.position(px, py)
         } else {
@@ -418,17 +423,123 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Res
         };
 
         let window = builder.build().map_err(|e: tauri::Error| e.to_string())?;
-        if x.is_none() || y.is_none() {
-            // .center() centers on the primary display; move to the user's active monitor.
-            center_on_active_monitor(&window);
-        }
         // Same non-activating float treatment as the recording overlay.
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
         #[cfg(target_os = "macos")]
         round_hud_window(&window, LOADING_RADIUS);
+        if x.is_none() || y.is_none() {
+            place_loading(&app, &window, &position);
+        }
+        // A beat for the page to paint its fill, then show (the timer starts on mount).
+        let w = window.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio_sleep_ms(90).await;
+            let _ = w.show();
+            #[cfg(target_os = "macos")]
+            refresh_shadow(&w);
+        });
     }
     Ok(())
+}
+
+async fn tokio_sleep_ms(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms))).await;
+}
+
+/// Recompute the window's shadow from what it shows now, and again once the page has painted
+/// its next frames: a shadow taken from a frame that was not drawn yet left a light line
+/// along the top of the indicator for its first moments.
+#[cfg(target_os = "macos")]
+fn refresh_shadow(window: &tauri::WebviewWindow) {
+    use cocoa::base::{id, nil};
+    use objc::{msg_send, sel, sel_impl};
+    let invalidate = |w: &tauri::WebviewWindow| {
+        let _ = w.with_webview(|webview| unsafe {
+            let ns: id = webview.ns_window() as id;
+            if ns != nil {
+                let _: () = msg_send![ns, invalidateShadow];
+            }
+        });
+    };
+    invalidate(window);
+    let w = window.clone();
+    tauri::async_runtime::spawn(async move {
+        for ms in [60u64, 250] {
+            tokio_sleep_ms(ms).await;
+            invalidate(&w);
+        }
+    });
+}
+
+/// Room beside the notch for the translating indicator: the mark on the left, the status,
+/// its time and the cancel button on the right.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const LOADING_WING: f64 = 150.0;
+static LOADING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
+#[cfg(target_os = "macos")]
+static LOADING_IN_NOTCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Place the translating indicator: centred (the default), or where the voice popup goes when
+/// the user chose "Same as voice popup" (top, bottom, or in the notch).
+fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str) {
+    #[allow(unused_mut)]
+    let mut layout = PILL_LAYOUT;
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::Ordering;
+        let want = position == "notch";
+        let mon = active_monitor(window).map(|m| monitor_rect(&m));
+        if let (true, Ok(ptr), Some(r)) = (want || LOADING_IN_NOTCH.load(Ordering::Relaxed), window.ns_window(), mon) {
+            let ns = ptr as usize;
+            let (rx, ry, rw, rh) = (r.x, r.y, r.w, r.h);
+            let got = on_main(app, move || unsafe {
+                let (screens, primary_h) = notch_native::notch_screens();
+                let near = |a: f64, b: f64| (a - b).abs() < 2.0;
+                let hit = if !want {
+                    None
+                } else if let Some(i) = screens.iter().position(|s| near(s.x, rx) && near(s.y, ry) && near(s.w, rw)) {
+                    Some(i)
+                } else {
+                    let same: Vec<usize> = (0..screens.len()).filter(|&i| near(screens[i].w, rw) && near(screens[i].h, rh)).collect();
+                    if same.len() == 1 { Some(same[0]) } else { None }
+                };
+                match hit.map(|i| &screens[i]) {
+                    Some(s) => {
+                        let w = s.notch_w + 2.0 * LOADING_WING;
+                        let x = s.x + (s.w - w) / 2.0;
+                        notch_native::enter(ns as cocoa::base::id, x, s.y, w, s.notch_h, primary_h);
+                        Some((s.notch_w, s.notch_h))
+                    }
+                    None => {
+                        notch_native::leave_with_radius(ns as cocoa::base::id, (LOADING_W, LOADING_H), LOADING_RADIUS);
+                        None
+                    }
+                }
+            })
+            .flatten();
+            LOADING_IN_NOTCH.store(got.is_some(), Ordering::Relaxed);
+            if let Some((nw, nh)) = got {
+                layout = RecordingLayout { notch: true, notch_width: nw, notch_height: nh, wing: LOADING_WING };
+            }
+        }
+    }
+    if !layout.notch {
+        match position {
+            "top" | "bottom" => position_recording_window(window, position),
+            "notch" => position_recording_window(window, "top"),
+            _ => center_on_active_monitor(window),
+        }
+    }
+    if let Ok(mut g) = LOADING_LAYOUT.lock() {
+        *g = layout;
+    }
+    let _ = app.emit_to("loading", "loading-layout", layout);
+}
+
+#[tauri::command]
+pub fn loading_layout() -> RecordingLayout {
+    LOADING_LAYOUT.lock().map(|g| *g).unwrap_or(PILL_LAYOUT)
 }
 
 /// The translating HUD: a capsule, not a square box.
@@ -781,8 +892,10 @@ mod notch_native {
         (out, pf.size.height)
     }
 
-    // The pill's chrome (style mask, retained background colour), kept while in the notch.
-    static SAVED: std::sync::Mutex<Option<(u64, usize)>> = std::sync::Mutex::new(None);
+    // Each window's own chrome (style mask, retained background colour), kept while it is in
+    // the notch, by window. Two windows can use the notch: the voice popup and the
+    // translating indicator.
+    static SAVED: std::sync::Mutex<Vec<(usize, u64, usize)>> = std::sync::Mutex::new(Vec::new());
 
     pub unsafe fn set_frame_tl(ns: id, x: f64, y: f64, w: f64, h: f64, primary_h: f64) {
         let r = NSRect::new(NSPoint::new(x, primary_h - (y + h)), NSSize::new(w, h));
@@ -816,11 +929,11 @@ mod notch_native {
     /// Borderless, square top, rounded bottom, no shadow, at the given frame.
     pub unsafe fn enter(ns: id, x: f64, y: f64, w: f64, h: f64, primary_h: f64) {
         let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-        if saved.is_none() {
+        if !saved.iter().any(|s| s.0 == ns as usize) {
             let mask: u64 = msg_send![ns, styleMask];
             let bg: id = msg_send![ns, backgroundColor];
             let bg: id = if bg != nil { msg_send![bg, retain] } else { nil };
-            *saved = Some((mask, bg as usize));
+            saved.push((ns as usize, mask, bg as usize));
         }
         let _: () = msg_send![ns, setStyleMask: 0u64];
         let clear: id = msg_send![class!(NSColor), clearColor];
@@ -835,7 +948,15 @@ mod notch_native {
     /// Back to the pill's own chrome and size (top-left kept; the caller re-centres it).
     /// False when it was not in the notch.
     pub unsafe fn leave(ns: id, pill: (f64, f64)) -> bool {
-        let Some((mask, bg)) = SAVED.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        leave_with_radius(ns, pill, 14.0)
+    }
+
+    pub unsafe fn leave_with_radius(ns: id, pill: (f64, f64), radius: f64) -> bool {
+        let found = {
+            let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+            saved.iter().position(|s| s.0 == ns as usize).map(|i| saved.remove(i))
+        };
+        let Some((_, mask, bg)) = found else {
             return false;
         };
         let _: () = msg_send![ns, setStyleMask: mask];
@@ -845,7 +966,7 @@ mod notch_native {
         }
         let _: () = msg_send![ns, setHasShadow: YES];
         let _: () = msg_send![ns, setLevel: 25i64];
-        style_layer(ns, 14.0, false);
+        style_layer(ns, radius, false);
         // Synchronously, here: a deferred resize would let the caller centre the pill using
         // the notch-wide frame it still had.
         let f: NSRect = msg_send![ns, frame];
@@ -1507,18 +1628,41 @@ pub async fn hide_recording(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-// Play system sound for feedback
+/// System sounds a user can pick for the voice start and finish cues (Settings › Voice).
+/// Names only, matched against this list, so a stored setting can never become a path.
+#[cfg(target_os = "macos")]
+const MAC_SOUNDS: &[&str] = &[
+    "Tink", "Pop", "Ping", "Glass", "Purr", "Bottle", "Frog", "Funk", "Hero", "Morse", "Submarine", "Blow", "Sosumi", "Basso",
+];
+#[cfg(target_os = "windows")]
+const WIN_SOUNDS: &[(&str, &str)] = &[
+    ("Tink", "Windows Notify System Generic.wav"),
+    ("Pop", "Windows Ding.wav"),
+    ("Ping", "Windows Notify Email.wav"),
+    ("Glass", "Windows Notify Calendar.wav"),
+    ("Purr", "Windows Notify Messaging.wav"),
+    ("Hero", "tada.wav"),
+    ("Basso", "Windows Critical Stop.wav"),
+];
+
+// Play system sound for feedback. `name` picks a specific sound (falls back to the type's
+// default when it is unknown); `wait` returns only once it has played, bounded, for a caller
+// that must not cut it short (voice start mutes the system output right after its chime).
 #[tauri::command]
-pub async fn play_sound(sound_type: String) -> Result<(), String> {
+pub async fn play_sound(sound_type: String, name: Option<String>, wait: Option<bool>) -> Result<(), String> {
+    let default = match sound_type.as_str() {
+        "start" => "Tink",
+        "success" => "Glass",
+        "error" => "Basso",
+        _ => "Pop",
+    };
     #[cfg(target_os = "macos")]
     {
-        let sound_name = match sound_type.as_str() {
-            "start" => "Tink",
-            "success" => "Glass",
-            "error" => "Basso",
-            _ => "Pop",
-        };
-        
+        let sound_name = name
+            .as_deref()
+            .filter(|n| MAC_SOUNDS.contains(n))
+            .unwrap_or(default);
+
         // afplay directly. Going through osascript -> sh -> afplay cost three processes and
         // ~175ms of AppleScript start-up before the sound, which made the "start" cue land
         // after the action it was announcing.
@@ -1530,43 +1674,50 @@ pub async fn play_sound(sound_type: String) -> Result<(), String> {
         // the whole login session, which then breaks unrelated programs and looks like
         // anything but a sound effect.
         if let Ok(mut child) = Command::new("/usr/bin/afplay").arg(&path).spawn() {
+            let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = child.wait();
+                let _ = tx.send(());
             });
+            if wait.unwrap_or(false) {
+                // Bounded: the longest picker sound is ~1.5s; never hold a voice start longer.
+                let _ = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(1600))).await;
+            }
         }
     }
-    
+
     #[cfg(target_os = "windows")]
     {
-        // Use PowerShell to play Windows system sounds
-        // Run synchronously in background thread to not block
-        let sound = sound_type.clone();
-        std::thread::spawn(move || {
+        let file = name
+            .as_deref()
+            .and_then(|n| WIN_SOUNDS.iter().find(|(k, _)| *k == n).map(|(_, f)| *f))
+            .unwrap_or(match sound_type.as_str() {
+                "start" => "Windows Notify System Generic.wav",
+                "success" => "Windows Notify Calendar.wav",
+                "error" => "Windows Critical Stop.wav",
+                _ => "Windows Ding.wav",
+            });
+        let _ = default;
+        let sound_file = format!(r"C:\Windows\Media\{}", file);
+        let handle = std::thread::spawn(move || {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x08000000;
-            
-            // Map to Windows sound aliases that work with SoundPlayer
-            let sound_file = match sound.as_str() {
-                "start" => r"C:\Windows\Media\Windows Notify System Generic.wav",
-                "success" => r"C:\Windows\Media\Windows Notify Calendar.wav",
-                "error" => r"C:\Windows\Media\Windows Critical Stop.wav",
-                _ => r"C:\Windows\Media\Windows Ding.wav",
-            };
-            
             // Use PowerShell SoundPlayer which is more reliable
-            let cmd = format!(
-                "(New-Object Media.SoundPlayer '{}').PlaySync()",
-                sound_file
-            );
-            
+            let cmd = format!("(New-Object Media.SoundPlayer '{}').PlaySync()", sound_file);
             let _ = std::process::Command::new("powershell")
                 .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &cmd])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output(); // Use output() to wait for completion
         });
+        if wait.unwrap_or(false) {
+            let _ = tauri::async_runtime::spawn_blocking(move || handle.join()).await;
+        }
         dlog!("[play_sound] Windows: Playing sound type: {}", sound_type);
     }
-    
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = (default, name, wait);
+
     Ok(())
 }
 

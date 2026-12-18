@@ -63,6 +63,8 @@ export interface VoiceStartPayload {
     voiceCorrections: VoiceCorrection[]; // post-transcription dictionary
     soundEnabled: boolean;
     voiceSoundEnabled: boolean;
+    voiceStartSound?: string;
+    voiceDoneSound?: string;
     micAutoGain: boolean;       // AGC: boost quiet mics (single mic knob)
     voiceSttEngine: string;     // 'auto' | 'omnilingual-300m' (offline, experimental)
     voiceLiveMode: boolean;     // live dictation (dev only for now)
@@ -186,7 +188,7 @@ export function useVoiceInput() {
       targetApp,
       targetPos,
       targetPid,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't

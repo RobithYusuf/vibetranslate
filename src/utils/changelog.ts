@@ -10,6 +10,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.72',
+    date: '2026-12-18',
+    changes: [
+      'New History tab: every translation is kept on this Mac with the app and window it came from. Search it, filter it, copy, pin or delete entries. It never leaves your device, and you can turn it off or clear it',
+      'Translate a screenshot (⌘⌥O): drag over any part of the screen, the text is read on your Mac and the translation opens in the popup. macOS asks for Screen Recording permission the first time',
+      'The voice start sound is now heard: it used to be cut off by the mute. You can also pick the start and finish sounds',
+      'The "Translating" indicator can appear where the voice popup does, in the notch too (Appearance). Center stays the default',
+      'A cleaner notch while you speak: a recording dot instead of the logo, round buttons, and a timer while your words are processed',
+      'Dropdowns in Settings close as soon as you pick, and are no longer covered by the next section',
+    ],
+  },
+  {
     version: '1.0.71',
     date: '2026-12-18',
     changes: [

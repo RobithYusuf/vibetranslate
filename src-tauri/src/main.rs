@@ -12,6 +12,8 @@ mod stt;
 mod stt_stream;
 mod mt;
 mod diag;
+mod history;
+mod ocr;
 
 use tauri_plugin_autostart::MacosLauncher;
 use plugins::mac_rounded_corners;
@@ -109,6 +111,16 @@ fn main() {
             commands::hide_recording,
             tray::set_tray_attention,
             tray::set_tray_update,
+            keyboard::foreground_context,
+            commands::loading_layout,
+            history::history_configure,
+            history::history_add,
+            history::history_list,
+            history::history_delete,
+            history::history_set_pinned,
+            history::history_clear,
+            ocr::screenshot_text,
+            ocr::open_screen_recording_settings,
             commands::set_audio_muted,
             commands::play_sound,
             commands::open_accessibility_settings,

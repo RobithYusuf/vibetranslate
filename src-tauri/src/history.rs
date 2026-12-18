@@ -1,0 +1,353 @@
+//! Translation history, kept on this device only.
+//!
+//! One JSON file in the app's data folder (`history.json`), loaded once and rewritten
+//! atomically on each change. Small by design: a few thousand short texts.
+//!
+//! Built to sync later without a rewrite. Every entry has a random id, its own `updated_at`
+//! and a `deleted` tombstone instead of disappearing, so two devices can be merged entry by
+//! entry ("newest updated_at wins"). A deleted entry keeps no text. The file also carries a
+//! device id. Nothing here talks to a server: a sync adapter (accounts, end-to-end encrypted,
+//! see the plan) would read `changes_since` and apply remote entries through `merge`.
+//!
+//! Recording is gated HERE (`configure`), not in each window, so the voice overlay and the
+//! main window obey the same switch.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager};
+
+const FILE: &str = "history.json";
+/// Hard cap on live entries; the oldest unpinned ones go first.
+const MAX_ENTRIES: usize = 5000;
+/// Tombstones are only needed until a sync could have seen them.
+const TOMBSTONE_DAYS: i64 = 30;
+/// One text field is never stored longer than this (characters).
+const MAX_TEXT: usize = 20_000;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub id: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub deleted: bool,
+    /// translate | popup | enhance | voice | voice-original | screenshot
+    pub kind: String,
+    pub source: String,
+    pub result: String,
+    #[serde(default)]
+    pub source_lang: String,
+    #[serde(default)]
+    pub target_lang: String,
+    /// The app it happened in, and its window (a browser's tab title).
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub window: String,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewEntry {
+    pub kind: String,
+    pub source: String,
+    pub result: String,
+    #[serde(default)]
+    pub source_lang: String,
+    #[serde(default)]
+    pub target_lang: String,
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub window: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Store {
+    version: u32,
+    device_id: String,
+    entries: Vec<Entry>,
+}
+
+struct State {
+    path: Option<PathBuf>,
+    store: Option<Store>,
+    enabled: bool,
+    days: i64,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { path: None, store: None, enabled: true, days: 90 });
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 128 random bits as hex. RandomState is seeded from the OS per instance, which is enough
+/// for ids that only have to be unique, not secret.
+fn random_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = String::with_capacity(32);
+    for salt in 0..2u64 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_i64(now_ms());
+        h.write_u64(salt);
+        out.push_str(&format!("{:016x}", h.finish()));
+    }
+    out
+}
+
+fn clip(s: &str) -> String {
+    if s.chars().count() <= MAX_TEXT {
+        s.to_string()
+    } else {
+        s.chars().take(MAX_TEXT).collect()
+    }
+}
+
+fn load(app: &AppHandle, st: &mut State) {
+    if st.store.is_some() {
+        return;
+    }
+    let path = app.path().app_data_dir().ok().map(|d| d.join(FILE));
+    let store = path
+        .as_ref()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice::<Store>(&b).ok())
+        .unwrap_or_else(|| Store { version: 1, device_id: random_id(), entries: Vec::new() });
+    st.path = path;
+    st.store = Some(store);
+}
+
+fn save(st: &State) {
+    let (Some(path), Some(store)) = (&st.path, &st.store) else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok(bytes) = serde_json::to_vec(store) else { return };
+    // Write then rename: a crash mid-write never leaves a half file behind.
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// Wipe an entry's content and mark it deleted (kept as a tombstone for a later sync).
+fn tombstone(e: &mut Entry, now: i64) {
+    e.deleted = true;
+    e.source.clear();
+    e.result.clear();
+    e.window.clear();
+    e.pinned = false;
+    e.updated_at = now;
+}
+
+/// Retention: unpinned entries older than `days` become tombstones, tombstones older than
+/// TOMBSTONE_DAYS are dropped, and the live set is capped at MAX_ENTRIES.
+fn prune(store: &mut Store, days: i64) {
+    let now = now_ms();
+    let day = 86_400_000i64;
+    for e in store.entries.iter_mut() {
+        if !e.deleted && !e.pinned && now - e.created_at > days * day {
+            tombstone(e, now);
+        }
+    }
+    store.entries.retain(|e| !(e.deleted && now - e.updated_at > TOMBSTONE_DAYS * day));
+    let live = store.entries.iter().filter(|e| !e.deleted).count();
+    if live > MAX_ENTRIES {
+        let mut extra = live - MAX_ENTRIES;
+        // Entries are kept oldest first.
+        for e in store.entries.iter_mut() {
+            if extra == 0 {
+                break;
+            }
+            if !e.deleted && !e.pinned {
+                tombstone(e, now);
+                extra -= 1;
+            }
+        }
+    }
+}
+
+fn changed(app: &AppHandle) {
+    let _ = app.emit("history-changed", ());
+}
+
+/// The switch and retention from Settings. Turning history off keeps what is stored; the
+/// user clears it with "Clear history".
+#[tauri::command]
+pub fn history_configure(app: AppHandle, enabled: bool, days: i64) {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.enabled = enabled;
+    st.days = days.clamp(1, 3650);
+    load(&app, &mut st);
+    let days = st.days;
+    if let Some(store) = st.store.as_mut() {
+        prune(store, days);
+    }
+    save(&st);
+}
+
+#[tauri::command]
+pub fn history_add(app: AppHandle, entry: NewEntry) -> Option<String> {
+    if entry.source.trim().is_empty() && entry.result.trim().is_empty() {
+        return None;
+    }
+    let id = {
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.enabled {
+            return None;
+        }
+        load(&app, &mut st);
+        let days = st.days;
+        let store = st.store.as_mut()?;
+        let now = now_ms();
+        let id = random_id();
+        store.entries.push(Entry {
+            id: id.clone(),
+            created_at: now,
+            updated_at: now,
+            deleted: false,
+            kind: entry.kind,
+            source: clip(&entry.source),
+            result: clip(&entry.result),
+            source_lang: entry.source_lang,
+            target_lang: entry.target_lang,
+            app: entry.app.chars().take(200).collect(),
+            window: entry.window.chars().take(300).collect(),
+            pinned: false,
+        });
+        prune(store, days);
+        save(&st);
+        id
+    };
+    changed(&app);
+    Some(id)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    items: Vec<Entry>,
+    total: usize,
+}
+
+/// Newest first. `query` matches the texts, the app and the window title, case-insensitively.
+/// `kind` filters by kind; "pinned" lists pinned entries.
+#[tauri::command]
+pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>, offset: Option<usize>, limit: Option<usize>) -> Page {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    load(&app, &mut st);
+    let Some(store) = st.store.as_ref() else { return Page { items: vec![], total: 0 } };
+    let q = query.unwrap_or_default().trim().to_lowercase();
+    let kind = kind.unwrap_or_default();
+    let matches: Vec<&Entry> = store
+        .entries
+        .iter()
+        .rev()
+        .filter(|e| !e.deleted)
+        .filter(|e| match kind.as_str() {
+            "" | "all" => true,
+            "pinned" => e.pinned,
+            "voice" => e.kind.starts_with("voice"),
+            k => e.kind == k,
+        })
+        .filter(|e| {
+            q.is_empty()
+                || e.source.to_lowercase().contains(&q)
+                || e.result.to_lowercase().contains(&q)
+                || e.app.to_lowercase().contains(&q)
+                || e.window.to_lowercase().contains(&q)
+        })
+        .collect();
+    let total = matches.len();
+    let offset = offset.unwrap_or(0);
+    let limit = limit.unwrap_or(50).min(500);
+    Page { items: matches.into_iter().skip(offset).take(limit).cloned().collect(), total }
+}
+
+#[tauri::command]
+pub fn history_delete(app: AppHandle, id: String) {
+    {
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        load(&app, &mut st);
+        let now = now_ms();
+        if let Some(e) = st.store.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.id == id)) {
+            tombstone(e, now);
+        }
+        save(&st);
+    }
+    changed(&app);
+}
+
+#[tauri::command]
+pub fn history_set_pinned(app: AppHandle, id: String, pinned: bool) {
+    {
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        load(&app, &mut st);
+        let now = now_ms();
+        if let Some(e) = st.store.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.id == id && !e.deleted)) {
+            e.pinned = pinned;
+            e.updated_at = now;
+        }
+        save(&st);
+    }
+    changed(&app);
+}
+
+/// Delete everything (pinned too): every entry becomes a content-free tombstone.
+#[tauri::command]
+pub fn history_clear(app: AppHandle) {
+    {
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        load(&app, &mut st);
+        let now = now_ms();
+        if let Some(store) = st.store.as_mut() {
+            for e in store.entries.iter_mut().filter(|e| !e.deleted) {
+                tombstone(e, now);
+            }
+        }
+        save(&st);
+    }
+    changed(&app);
+}
+
+// ---- For a future sync adapter (unused until accounts exist) ----
+
+/// Every entry, tombstones included, changed after `since` (ms).
+#[allow(dead_code)]
+pub fn changes_since(app: &AppHandle, since: i64) -> Vec<Entry> {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    load(app, &mut st);
+    st.store
+        .as_ref()
+        .map(|s| s.entries.iter().filter(|e| e.updated_at > since).cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Apply entries from another device: newest `updated_at` wins, per id.
+#[allow(dead_code)]
+pub fn merge(app: &AppHandle, remote: Vec<Entry>) {
+    {
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        load(app, &mut st);
+        let Some(store) = st.store.as_mut() else { return };
+        for r in remote {
+            match store.entries.iter_mut().find(|e| e.id == r.id) {
+                Some(e) if r.updated_at > e.updated_at => *e = r,
+                Some(_) => {}
+                None => store.entries.push(r),
+            }
+        }
+        store.entries.sort_by_key(|e| e.created_at);
+        save(&st);
+    }
+    changed(app);
+}

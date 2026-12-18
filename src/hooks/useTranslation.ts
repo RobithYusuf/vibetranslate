@@ -8,6 +8,7 @@ import { useClipboard } from './useClipboard';
 import { useKeyboard } from './useKeyboard';
 import { translateText, enhanceText } from '@/services/openai';
 import { AI_PROVIDERS, MAX_TRANSLATE_CHARS } from '@/utils/constants';
+import { foregroundContext, recordHistory, loadingPosition } from '@/services/history';
 import { captureForegroundHwnd, getTerminalSelection, simulateTerminalCopy, debugTerminalInfo } from '@/services/keyboard';
 
 // Debug mode - set to false in production to hide sensitive logs
@@ -103,7 +104,7 @@ async function reportMissingEngine(loadingEnabled: boolean): Promise<void> {
   );
   if (!loadingEnabled) return;
   try {
-    await invoke('show_loading', { x: null, y: null });
+    await invoke('show_loading', { x: null, y: null, position: loadingPosition() });
     await emit('loading-status', { status: 'error', message: 'No engine — open Settings' });
     await sleep(2200);
     await invoke('hide_loading');
@@ -480,6 +481,8 @@ export function useTranslation() {
       } catch (e) {
         console.warn('[Translate] Could not capture foreground:', e);
       }
+      // Where this happens, for the history entry (read now, while that app is still in front).
+      const contextPromise = foregroundContext();
 
       // Show the loading overlay NOW - instant feedback that the shortcut fired. It is
       // non-activating (focused(false) + overlay level), so it can no longer steal the
@@ -488,7 +491,7 @@ export function useTranslation() {
       // and assume the shortcut was dead.
       if (loadingEnabled) {
         try {
-          await invoke('show_loading', { x: null, y: null });
+          await invoke('show_loading', { x: null, y: null, position: loadingPosition() });
         } catch (e) {
           console.warn('[Translate] Could not show loading:', e);
         }
@@ -688,6 +691,15 @@ export function useTranslation() {
         signal: abortController.signal,
       });
       logContent('Translate', '✅ API Result', result.translatedText);
+      void contextPromise.then((ctx) => recordHistory({
+        kind: effectiveMode === 'popup' ? 'popup' : 'translate',
+        source: textToTranslate,
+        result: result.translatedText,
+        sourceLang: result.detectedLang || sourceLang,
+        targetLang,
+        app: capturedApp || ctx.app,
+        window: ctx.window,
+      }));
       
       // Check if source and target language are the same
       const detectedLang = result.detectedLang || sourceLang;
@@ -960,6 +972,7 @@ export function useTranslation() {
       } catch (e) {
         console.warn('[Enhance] Could not capture foreground:', e);
       }
+      const contextPromise = foregroundContext();
 
       // Show the loading overlay NOW - instant feedback that the shortcut fired. It is
       // non-activating (focused(false) + overlay level), so it can no longer steal the
@@ -968,7 +981,7 @@ export function useTranslation() {
       // and assume the shortcut was dead.
       if (loadingEnabled) {
         try {
-          await invoke('show_loading', { x: null, y: null });
+          await invoke('show_loading', { x: null, y: null, position: loadingPosition() });
         } catch (e) {
           console.warn('[Enhance] Could not show loading:', e);
         }
@@ -1146,6 +1159,14 @@ export function useTranslation() {
         signal: abortController.signal,
       });
       logContent('Enhance', '✅ API Result', result.translatedText);
+      void contextPromise.then((ctx) => recordHistory({
+        kind: 'enhance',
+        source: textToEnhance,
+        result: result.translatedText,
+        targetLang,
+        app: capturedApp || ctx.app,
+        window: ctx.window,
+      }));
       
       // Check if text was unchanged (nothing to enhance)
       if (result.translatedText.trim() === textToEnhance.trim()) {

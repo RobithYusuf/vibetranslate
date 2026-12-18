@@ -173,29 +173,32 @@ html, body, #root { height: 100%; }
 @keyframes vt-badge { 0% { opacity: 0; transform: scale(0.4); } 70% { transform: scale(1.12); } 100% { opacity: 1; transform: none; } }
 
 /* A tab's content: the panel rises, its sections follow in a short cascade (< 200 ms). */
-.vt-tab { animation: vt-rise var(--vt-slow) var(--vt-ease) both; }
-.vt-tab .vt-section { animation: vt-rise var(--vt-slow) var(--vt-ease) both; }
+/* Entrances fill BACKWARDS only: their end state is the element's own, and an animation that
+   stays applied keeps the element a separate stacking layer in WebKit, so a dropdown opened in
+   one section was painted under a toggle of the next section (and the click went to it). */
+.vt-tab { animation: vt-rise var(--vt-slow) var(--vt-ease) backwards; }
+.vt-tab .vt-section { animation: vt-rise var(--vt-slow) var(--vt-ease) backwards; }
 .vt-tab .vt-section:nth-child(2) { animation-delay: 40ms; }
 .vt-tab .vt-section:nth-child(3) { animation-delay: 80ms; }
 .vt-tab .vt-section:nth-child(n+4) { animation-delay: 120ms; }
 
-.vt-rise { animation: vt-rise var(--vt-slow) var(--vt-ease) both; }
-.vt-drop { animation: vt-drop var(--vt-std) var(--vt-ease) both; }
+.vt-rise { animation: vt-rise var(--vt-slow) var(--vt-ease) backwards; }
+.vt-drop { animation: vt-drop var(--vt-std) var(--vt-ease) backwards; }
 .vt-pop  { animation: vt-pop var(--vt-std) var(--vt-ease) both; }
 .vt-pop-up { animation: vt-pop var(--vt-std) var(--vt-ease) both; transform-origin: bottom center; }
 .vt-pop-down { animation: vt-pop var(--vt-std) var(--vt-ease) both; transform-origin: top center; }
-.vt-fade { animation: vt-fade var(--vt-std) var(--vt-ease) both; }
-.vt-grow { animation: vt-grow var(--vt-slow) var(--vt-ease) both; transform-origin: top center; }
+.vt-fade { animation: vt-fade var(--vt-std) var(--vt-ease) backwards; }
+.vt-grow { animation: vt-grow var(--vt-slow) var(--vt-ease) backwards; transform-origin: top center; }
 .vt-badge { animation: vt-badge var(--vt-slow) var(--vt-ease) both; }
 /* Translating HUD: rises a touch and settles each time it is shown. */
 @keyframes vt-hud-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .vt-hud-in { animation: vt-hud-in 220ms cubic-bezier(0.2, 0, 0, 1) both; }
 /* Overlay windows are opaque, so their background stays put and only the content moves in. */
 @keyframes vt-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
-.vt-inner > * { animation: vt-in var(--vt-std) var(--vt-ease) both; }
+.vt-inner > * { animation: vt-in var(--vt-std) var(--vt-ease) backwards; }
 .vt-inner > *:nth-child(2) { animation-delay: 30ms; }
 .vt-inner > *:nth-child(n+3) { animation-delay: 60ms; }
-.vt-swap { animation: vt-in var(--vt-std) var(--vt-ease) both; }
+.vt-swap { animation: vt-in var(--vt-std) var(--vt-ease) backwards; }
 
 /* The notch: a black shape that opens sideways out of the camera housing and folds back in.
    Clipped, not resized, so nothing lays out again while it moves. Opening uses a long soft
