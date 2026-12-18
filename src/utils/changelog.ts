@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.76',
+    date: '2026-12-18',
+    changes: [
+      'Voice: music and other sound now stop about half a second after the shortcut. They used to keep playing for one to two seconds, a different amount each time, because the app waited for the start sound to finish in a separate program before muting',
+      'Sounds play from inside the app, so every cue (start, done, error) is heard sooner',
+    ],
+  },
+  {
     version: '1.0.75',
     date: '2026-12-18',
     changes: [

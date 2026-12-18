@@ -743,12 +743,11 @@ export default function RecordingOverlay() {
       // before this run's microphone request has even returned.
       const mySession = payload.sessionId;
       const gone = () => cancelledRef.current || finishedRef.current || sessionIdRef.current !== mySession;
-      // Play the start chime BEFORE muting: afplay goes through the system output, so a chime
-      // started after the mute was never heard.
-      // The mute below waits for it to finish: afplay takes ~80ms to start, and a mute set
-      // in the meantime silenced the chime before it was ever heard. The mic still opens in
-      // parallel, and the recorder only waits for the mute (beforeStart), so the chime is
-      // neither cut off nor recorded.
+      // Play the start chime BEFORE muting: it goes through the system output, so a chime
+      // started after the mute was never heard. play_sound(wait) returns once the chime has
+      // played for ~0.4s (NSSound, in-process), and the mute that follows is a CoreAudio call,
+      // so background music stops about half a second after the shortcut. It used to wait for
+      // afplay to exit and then an osascript: 1-2s of music, a different amount every time.
       const chime = payload.config.voiceSoundEnabled
         ? invoke('play_sound', { soundType: 'start', name: payload.config.voiceStartSound ?? null, wait: true }).catch(() => {})
         : Promise.resolve();

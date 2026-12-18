@@ -32,6 +32,66 @@ fn restore_output_locked() {
     }
 }
 
+/// The default output device's own mute switch, through CoreAudio: a few microseconds, where
+/// the osascript route below spends ~250ms starting a process. The voice start mutes the Mac
+/// while background music is still playing, so that time was heard as the music carrying on
+/// after the shortcut. None when the device has no settable mute (many HDMI/DisplayPort
+/// displays): the osascript route then turns the volume down instead.
+#[cfg(target_os = "macos")]
+mod native_mute {
+    use std::os::raw::c_void;
+    #[repr(C)]
+    struct Addr {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectGetPropertyData(id: u32, a: *const Addr, qs: u32, qd: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
+        fn AudioObjectSetPropertyData(id: u32, a: *const Addr, qs: u32, qd: *const c_void, size: u32, data: *const c_void) -> i32;
+        fn AudioObjectIsPropertySettable(id: u32, a: *const Addr, settable: *mut u8) -> i32;
+    }
+    const SYSTEM_OBJECT: u32 = 1;
+    const DEFAULT_OUTPUT: u32 = u32::from_be_bytes(*b"dOut");
+    const SCOPE_GLOBAL: u32 = u32::from_be_bytes(*b"glob");
+    const SCOPE_OUTPUT: u32 = u32::from_be_bytes(*b"outp");
+    const MUTE: u32 = u32::from_be_bytes(*b"mute");
+
+    /// Mutes the default output. Returns whether it was already muted before.
+    pub fn mute() -> Option<bool> {
+        unsafe {
+            let a = Addr { selector: DEFAULT_OUTPUT, scope: SCOPE_GLOBAL, element: 0 };
+            let mut dev: u32 = 0;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            if AudioObjectGetPropertyData(SYSTEM_OBJECT, &a, 0, std::ptr::null(), &mut size, &mut dev as *mut u32 as *mut c_void) != 0 || dev == 0 {
+                return None;
+            }
+            let m = Addr { selector: MUTE, scope: SCOPE_OUTPUT, element: 0 };
+            let mut settable: u8 = 0;
+            if AudioObjectIsPropertySettable(dev, &m, &mut settable) != 0 || settable == 0 {
+                return None;
+            }
+            let mut prior: u32 = 0;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            if AudioObjectGetPropertyData(dev, &m, 0, std::ptr::null(), &mut size, &mut prior as *mut u32 as *mut c_void) != 0 {
+                return None;
+            }
+            let on: u32 = 1;
+            if AudioObjectSetPropertyData(dev, &m, 0, std::ptr::null(), std::mem::size_of::<u32>() as u32, &on as *const u32 as *const c_void) != 0 {
+                return None;
+            }
+            // Read back: a device can accept the call and ignore it.
+            let mut now: u32 = 0;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            if AudioObjectGetPropertyData(dev, &m, 0, std::ptr::null(), &mut size, &mut now as *mut u32 as *mut c_void) != 0 || now == 0 {
+                return None;
+            }
+            Some(prior != 0)
+        }
+    }
+}
+
 /// Serialises every audio transition. PRIOR_MUTED and the machine's actual mute state are one
 /// piece of state, but they used to be updated through two separate short lock acquisitions
 /// with a ~120ms `osascript` in between — so two calls could both read "nothing held", or a
@@ -61,10 +121,15 @@ pub async fn set_audio_muted(mute: bool) -> Result<(), String> {
                 .unwrap_or_else(|e| e.into_inner())
                 .is_some();
             if already_holding {
-                let _ = Command::new("osascript")
-                    .arg("-e")
-                    .arg("set volume output muted true")
-                    .output();
+                if native_mute::mute().is_none() {
+                    let _ = Command::new("osascript")
+                        .arg("-e")
+                        .arg("set volume output muted true")
+                        .output();
+                }
+            } else if let Some(prior) = native_mute::mute() {
+                crate::diag::log("audio", "mute ok");
+                *PRIOR_MUTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(prior);
             } else {
                 // Read the prior state and mute in ONE osascript process. Two processes measured
                 // 233ms median (115 + 117) against 119ms combined — and this sits directly
@@ -1648,8 +1713,65 @@ const WIN_SOUNDS: &[(&str, &str)] = &[
 // Play system sound for feedback. `name` picks a specific sound (falls back to the type's
 // default when it is unknown); `wait` returns only once it has played, bounded, for a caller
 // that must not cut it short (voice start mutes the system output right after its chime).
+/// How much of the start chime plays before the voice start mutes the Mac (play_sound wait).
+#[cfg(target_os = "macos")]
+const CHIME_HEARD_MS: u64 = 380;
+
+/// Plays a sound file in-process with NSSound on the main thread. Returns its duration in
+/// seconds once playback has started, or None when NSSound cannot play it (afplay is used
+/// then). Each file's NSSound is created once and kept: releasing it would stop playback.
+#[cfg(target_os = "macos")]
+async fn play_nssound(app: &tauri::AppHandle, path: &str) -> Option<f64> {
+    use cocoa::base::{id, nil, NO, YES};
+    use cocoa::foundation::NSString;
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static SOUNDS: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+
+    let (tx, rx) = std::sync::mpsc::channel::<Option<f64>>();
+    let path = path.to_string();
+    let ran = app.run_on_main_thread(move || {
+        let result = unsafe {
+            let mut cache = SOUNDS.lock().unwrap_or_else(|e| e.into_inner());
+            let map = cache.get_or_insert_with(HashMap::new);
+            let snd: id = match map.get(&path) {
+                Some(&p) => p as id,
+                None => {
+                    let ns_path = NSString::alloc(nil).init_str(&path);
+                    let alloc: id = msg_send![class!(NSSound), alloc];
+                    let snd: id = msg_send![alloc, initWithContentsOfFile: ns_path byReference: YES];
+                    let _: () = msg_send![ns_path, release];
+                    if snd != nil {
+                        map.insert(path.clone(), snd as usize);
+                    }
+                    snd
+                }
+            };
+            if snd == nil {
+                None
+            } else {
+                // Still playing from a quick re-press: restart it from the top.
+                let _: cocoa::base::BOOL = msg_send![snd, stop];
+                let ok: cocoa::base::BOOL = msg_send![snd, play];
+                let duration: f64 = msg_send![snd, duration];
+                if ok == NO { None } else { Some(duration) }
+            }
+        };
+        let _ = tx.send(result);
+    });
+    if ran.is_err() {
+        return None;
+    }
+    // The main thread is normally idle; never hold a voice start behind a busy one.
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(400)).ok().flatten())
+        .await
+        .ok()
+        .flatten()
+}
+
 #[tauri::command]
-pub async fn play_sound(sound_type: String, name: Option<String>, wait: Option<bool>) -> Result<(), String> {
+pub async fn play_sound(app: tauri::AppHandle, sound_type: String, name: Option<String>, wait: Option<bool>) -> Result<(), String> {
     let default = match sound_type.as_str() {
         "start" => "Tink",
         "success" => "Glass",
@@ -1663,10 +1785,27 @@ pub async fn play_sound(sound_type: String, name: Option<String>, wait: Option<b
             .filter(|n| MAC_SOUNDS.contains(n))
             .unwrap_or(default);
 
+        let path = format!("/System/Library/Sounds/{}.aiff", sound_name);
+
+        // In-process first (NSSound). afplay is a new process that also has to wake the audio
+        // device: it measured 0.9-1.4s from spawn to exit for the 0.56s "Tink", and the voice
+        // start waits for this call before it mutes the Mac. Music then kept playing for one
+        // to two seconds after the shortcut, by a different amount every time. NSSound starts
+        // in tens of milliseconds, and its start time is known, so `wait` can be a fixed
+        // stretch of the chime instead of the life of a process.
+        if let Some(duration) = play_nssound(&app, &path).await {
+            if wait.unwrap_or(false) {
+                // Long enough for the chime to be heard (its attack is in the first ~100ms),
+                // short enough that background audio is muted almost at once.
+                let ms = (duration * 1000.0).clamp(0.0, CHIME_HEARD_MS as f64) as u64;
+                let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms))).await;
+            }
+            return Ok(());
+        }
+
         // afplay directly. Going through osascript -> sh -> afplay cost three processes and
         // ~175ms of AppleScript start-up before the sound, which made the "start" cue land
         // after the action it was announcing.
-        let path = format!("/System/Library/Sounds/{}.aiff", sound_name);
 
         // Reap it. Rust's Child has no Drop that waits, so a spawn-and-forget leaves a zombie
         // for the lifetime of the app — and this fires on every translate start, success and
