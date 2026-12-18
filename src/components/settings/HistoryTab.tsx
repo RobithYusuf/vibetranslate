@@ -59,15 +59,26 @@ function KindChip({ kind, size = 24 }: { kind: string; size?: number }) {
   );
 }
 
-/** A screenshot entry's crop, read once per entry and kept for the session. */
+/** A screenshot entry's crop, read once per entry. Capped: each is an image (data URL) that
+ *  would otherwise stay in memory for as long as the app runs. */
 const imageCache = new Map<string, string | null>();
+const IMAGE_CACHE_MAX = 40;
+function cacheImage(id: string, src: string | null) {
+  imageCache.delete(id);
+  imageCache.set(id, src);
+  while (imageCache.size > IMAGE_CACHE_MAX) {
+    const oldest = imageCache.keys().next().value;
+    if (oldest === undefined) break;
+    imageCache.delete(oldest);
+  }
+}
 function useShot(id: string, has: boolean): string | null {
   const [src, setSrc] = useState<string | null>(() => imageCache.get(id) ?? null);
   useEffect(() => {
     if (!has || imageCache.has(id)) return;
     let live = true;
     void historyImage(id).then((u) => {
-      imageCache.set(id, u);
+      cacheImage(id, u);
       if (live) setSrc(u);
     }).catch(() => {});
     return () => { live = false; };

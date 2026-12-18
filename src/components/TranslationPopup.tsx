@@ -19,8 +19,19 @@ interface TranslationData {
   targetLang: string;
 }
 
-// Cache for translations: key = `${original}_${targetLang}`
+// Cache for translations: key = `${original}_${targetLang}`. This window lives as long as the
+// app, so the cache is capped: it only needs to cover switching languages on recent popups.
 const translationCache = new Map<string, string>();
+const TRANSLATION_CACHE_MAX = 50;
+function cacheTranslation(key: string, value: string) {
+  translationCache.delete(key); // re-insert so the newest entry is last
+  translationCache.set(key, value);
+  while (translationCache.size > TRANSLATION_CACHE_MAX) {
+    const oldest = translationCache.keys().next().value;
+    if (oldest === undefined) break;
+    translationCache.delete(oldest);
+  }
+}
 
 export default function TranslationPopup() {
   const { t } = useI18n();
@@ -54,7 +65,7 @@ export default function TranslationPopup() {
       
       // Cache the initial translation
       const cacheKey = `${event.payload.original}_${event.payload.targetLang}`;
-      translationCache.set(cacheKey, event.payload.translated);
+      cacheTranslation(cacheKey, event.payload.translated);
     });
 
     const unlistenShow = listen('tauri://window-created', () => {
@@ -137,7 +148,7 @@ export default function TranslationPopup() {
       if (requestId !== retranslateIdRef.current) return;
 
       // Cache the result
-      translationCache.set(cacheKey, result.translatedText);
+      cacheTranslation(cacheKey, result.translatedText);
 
       setTranslation({
         ...translation,

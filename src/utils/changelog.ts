@@ -10,6 +10,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.77',
+    date: '2026-12-19',
+    changes: [
+      'Uses much less memory. The speech models (live dictation and offline engines) now run in a helper process that closes after a few minutes without dictation, which gives all of their memory back to your Mac. Before, the app kept most of it even after unloading a model',
+      'The live model itself takes about 180MB instead of up to 600MB while loaded',
+      'A speech engine that stops responding is restarted automatically instead of freezing dictation',
+      'With no mouse button or double-tap shortcut set, VibeTranslate no longer watches the mouse and keyboard at all',
+    ],
+  },
+  {
     version: '1.0.76',
     date: '2026-12-18',
     changes: [

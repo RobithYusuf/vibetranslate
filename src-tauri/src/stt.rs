@@ -4,10 +4,9 @@
 // models' public HuggingFace repos into
 // <app-data>/speech-models/<id>/ with .part-then-rename so a killed download never
 // half-installs.
-use base64::Engine as _;
 use sherpa_onnx::{
     OfflineModelConfig, OfflineOmnilingualAsrCtcModelConfig, OfflineRecognizer,
-    OfflineRecognizerConfig, OfflineTransducerModelConfig, OfflineWhisperModelConfig,
+    OfflineTransducerModelConfig, OfflineWhisperModelConfig,
 };
 use tauri::Manager;
 
@@ -295,46 +294,58 @@ pub async fn transcribe_local(
         return Err(format!("Model offline belum terpasang di {}", dir.display()));
     }
 
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(samples_b64.as_bytes())
-        .map_err(|e| format!("base64: {e}"))?;
-    if raw.len() < 2 {
+    if samples_b64.len() < 4 {
         return Err("audio kosong".into());
     }
-    let samples: Vec<f32> = raw
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
-        .collect();
+    // The audio goes to the worker as it came, base64 PCM16: no decoded copy in this process.
+    let req = serde_json::json!({
+        "op": "offline",
+        "model": spec.id,
+        "dir": dir.to_string_lossy(),
+        "language": language,
+        "rate": sample_rate,
+        "pcm": samples_b64,
+    });
+    tauri::async_runtime::spawn_blocking(move || offline_call(&req, DECODE_TIMEOUT))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|v| v.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string())
+}
 
-    let model_config = offline_model_config(spec, &dir, language.as_deref())?;
-    let key = cache_key(spec, &dir, language.as_deref());
+/// The recogniser key and config for an offline model, and whether it is Whisper. Used by
+/// the worker process (speech_worker.rs), which loads and runs the model.
+pub(crate) fn offline_setup(
+    model_id: &str,
+    dir: &std::path::Path,
+    language: Option<&str>,
+) -> Result<(String, OfflineModelConfig, bool), String> {
+    let spec = spec_for(model_id)?;
+    let config = offline_model_config(spec, dir, language)?;
+    Ok((cache_key(spec, dir, language), config, matches!(spec.kind, ModelKind::Whisper)))
+}
 
-    let is_whisper = matches!(spec.kind, ModelKind::Whisper);
-    // sherpa's FFI pointers aren't Send — run on a blocking thread.
-    tauri::async_runtime::spawn_blocking(move || with_recognizer(&key, model_config, |rec| {
-        // Whisper decodes at most ~30s per call: sherpa keeps the first 30 seconds and drops the
-        // rest with only a log line, so a 45s dictation silently lost its last 15s. Decode it in
-        // pieces, cut at pauses. The other engines take the whole clip in one pass.
-        let pieces: Vec<&[f32]> = if is_whisper {
-            split_at_pauses(&samples, sample_rate as usize, WHISPER_MAX_SECS)
-        } else {
-            vec![&samples[..]]
-        };
-        let mut parts: Vec<String> = Vec::with_capacity(pieces.len());
-        for piece in pieces {
-            let stream = rec.create_stream();
-            stream.accept_waveform(sample_rate as i32, piece);
-            rec.decode(&stream);
-            let text = stream.get_result().map(|r| r.text).unwrap_or_default();
-            let text = text.trim();
-            if !text.is_empty() {
-                parts.push(text.to_string());
-            }
+/// Decode one clip with a loaded offline recogniser. Runs in the worker process.
+pub(crate) fn decode_offline(rec: &OfflineRecognizer, samples: &[f32], rate: usize, whisper: bool) -> String {
+    // Whisper decodes at most ~30s per call: sherpa keeps the first 30 seconds and drops the
+    // rest with only a log line, so a 45s dictation silently lost its last 15s. Decode it in
+    // pieces, cut at pauses. The other engines take the whole clip in one pass.
+    let pieces: Vec<&[f32]> = if whisper {
+        split_at_pauses(samples, rate, WHISPER_MAX_SECS)
+    } else {
+        vec![samples]
+    };
+    let mut parts: Vec<String> = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        let stream = rec.create_stream();
+        stream.accept_waveform(rate as i32, piece);
+        rec.decode(&stream);
+        let text = stream.get_result().map(|r| r.text).unwrap_or_default();
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push(text.to_string());
         }
-        parts.join(" ")
-    }))
-    .await
-    .map_err(|e| e.to_string())?
+    }
+    parts.join(" ")
 }
 
 /// The sherpa model config for an offline (one-shot) engine.
@@ -390,18 +401,22 @@ fn offline_model_config(
 // (and sets up onnxruntime) from disk, and that was done on EVERY offline dictation, after the
 // user had stopped talking. Now it is loaded once, ideally while they are still speaking
 // (prewarm_stt), and dropped after a few idle minutes so the memory is not held all day.
+//
+// It lives in a worker process (speech_worker.rs), not in the app: freed inside the app, those
+// pages stayed with the app (macOS's allocator keeps them), so "dropped" gave little back. The
+// worker's exit gives back all of it.
 
-/// sherpa's handle holds raw FFI pointers, so it is not Send. It is only ever used by one
-/// thread at a time (behind RECOGNIZER's mutex), which onnxruntime sessions allow.
-struct LoadedRecognizer {
-    key: String,
-    rec: OfflineRecognizer,
+struct OfflineWorker {
+    worker: crate::speech_worker::Worker,
     last_used: std::time::Instant,
 }
-unsafe impl Send for LoadedRecognizer {}
 
-static RECOGNIZER: std::sync::Mutex<Option<LoadedRecognizer>> = std::sync::Mutex::new(None);
+static OFFLINE: std::sync::Mutex<Option<OfflineWorker>> = std::sync::Mutex::new(None);
 const RECOGNIZER_IDLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// Loading Whisper takes a few seconds and decoding a long clip on the CPU can take tens of
+/// seconds, so these are generous. They only matter for a worker that hangs: it is then killed.
+const LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const DECODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Only Whisper's config depends on the language, and "" and "auto" both mean auto-detect.
 fn cache_key(spec: &ModelSpec, dir: &std::path::Path, language: Option<&str>) -> String {
@@ -412,45 +427,45 @@ fn cache_key(spec: &ModelSpec, dir: &std::path::Path, language: Option<&str>) ->
     format!("{}|{}|{lang}", spec.id, dir.display())
 }
 
-/// Run `f` with the recogniser for `key`, building it first if it is not the one loaded.
-/// Blocking: call from a blocking thread.
-fn with_recognizer<T>(
-    key: &str,
-    model_config: OfflineModelConfig,
-    f: impl FnOnce(&OfflineRecognizer) -> T,
-) -> Result<T, String> {
-    let mut slot = RECOGNIZER.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().map(|l| l.key.as_str()) != Some(key) {
-        *slot = None; // free the old model before loading the next one
-        let t0 = std::time::Instant::now();
-        let config = OfflineRecognizerConfig { model_config, ..Default::default() };
-        let rec = OfflineRecognizer::create(&config)
-            .ok_or_else(|| "gagal memuat model offline".to_string())?;
-        crate::diag::log("stt", &format!(
-            "offline model loaded in {}ms ({})",
-            t0.elapsed().as_millis(),
-            key.split('|').next().unwrap_or("")
-        ));
-        *slot = Some(LoadedRecognizer { key: key.to_string(), rec, last_used: t0 });
+/// Send `req` to the offline worker, starting it first if none runs. Blocking: call from a
+/// blocking thread. A failed call drops the worker, so the next one starts fresh.
+fn offline_call(req: &serde_json::Value, timeout: std::time::Duration) -> Result<serde_json::Value, String> {
+    let mut slot = OFFLINE.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none() {
+        let worker = crate::speech_worker::Worker::spawn()?;
+        *slot = Some(OfflineWorker { worker, last_used: std::time::Instant::now() });
         start_idle_reaper();
     }
-    let loaded = slot.as_mut().expect("loaded above");
-    let out = f(&loaded.rec);
-    loaded.last_used = std::time::Instant::now();
-    Ok(out)
+    let w = slot.as_mut().expect("started above");
+    let t0 = std::time::Instant::now();
+    let out = w.worker.call(req, timeout);
+    w.last_used = std::time::Instant::now();
+    match &out {
+        Ok(_) if req.get("pcm").is_none() => crate::diag::log("stt", &format!(
+            "offline model ready in {}ms ({}, own process)",
+            t0.elapsed().as_millis(),
+            req.get("model").and_then(|m| m.as_str()).unwrap_or("")
+        )),
+        Ok(_) => {}
+        Err(e) => {
+            crate::diag::log("stt", &format!("offline worker failed, dropped: {}", e.chars().take(80).collect::<String>()));
+            *slot = None;
+        }
+    }
+    out
 }
 
-/// One background thread for the app's lifetime: drops the recogniser once idle.
+/// One background thread for the app's lifetime: ends the offline worker once idle.
 fn start_idle_reaper() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         std::thread::spawn(|| loop {
             std::thread::sleep(std::time::Duration::from_secs(30));
             // try_lock: a decode in progress holds the lock and is, by definition, not idle.
-            if let Ok(mut slot) = RECOGNIZER.try_lock() {
-                if slot.as_ref().is_some_and(|l| l.last_used.elapsed() > RECOGNIZER_IDLE) {
-                    *slot = None;
-                    crate::diag::log("stt", "offline model unloaded after idle");
+            if let Ok(mut slot) = OFFLINE.try_lock() {
+                if slot.as_ref().is_some_and(|w| w.last_used.elapsed() > RECOGNIZER_IDLE) {
+                    *slot = None; // the worker exits and its memory goes back
+                    crate::diag::log("stt", "offline model unloaded after idle (worker exited)");
                 }
             }
         });
@@ -473,11 +488,17 @@ pub async fn prewarm_stt(
     if !spec.files.iter().all(|f| dir.join(f.name).exists()) {
         return Ok(());
     }
-    let model_config = offline_model_config(spec, &dir, language.as_deref())?;
-    let key = cache_key(spec, &dir, language.as_deref());
-    tauri::async_runtime::spawn_blocking(move || with_recognizer(&key, model_config, |_| ()))
+    offline_model_config(spec, &dir, language.as_deref())?; // report a bad config here
+    let req = serde_json::json!({
+        "op": "offline",
+        "model": spec.id,
+        "dir": dir.to_string_lossy(),
+        "language": language,
+    });
+    tauri::async_runtime::spawn_blocking(move || offline_call(&req, LOAD_TIMEOUT))
         .await
         .map_err(|e| e.to_string())?
+        .map(|_| ())
 }
 
 

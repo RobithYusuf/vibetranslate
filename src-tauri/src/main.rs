@@ -10,6 +10,7 @@ mod plugins;
 mod mouse_hook;
 mod stt;
 mod stt_stream;
+mod speech_worker;
 mod mt;
 mod diag;
 mod history;
@@ -19,6 +20,11 @@ use tauri_plugin_autostart::MacosLauncher;
 use plugins::mac_rounded_corners;
 
 fn main() {
+    // The app's own executable doubles as the live-dictation model's worker process
+    // (speech_worker.rs). Checked before anything else: the worker must not start Tauri.
+    if std::env::args().nth(1).as_deref() == Some(speech_worker::WORKER_ARG) {
+        speech_worker::run();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())

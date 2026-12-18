@@ -126,6 +126,13 @@ fn mouse_bound() -> bool {
     BOUND.lock().map(|b| b.iter().any(|k| k & MOD_TAP == 0)).unwrap_or(false)
 }
 
+/// Whether anything is bound at all. With no mouse button and no double-tapped modifier
+/// there is nothing to watch, and macOS then has no tap of ours in its input chain.
+#[cfg(target_os = "macos")]
+fn anything_bound() -> bool {
+    BOUND.lock().map(|b| !b.is_empty()).unwrap_or(false)
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn is_bound(key: u32) -> bool {
     BOUND.lock().ok().map(|b| b.contains(&key)).unwrap_or(false)
@@ -314,7 +321,7 @@ fn handle_other_input() {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{handle_modifier, handle_mouse, handle_other_input, mouse_bound, CURRENT_HOLD, STARTED, SWALLOWED, TAP_ACTIVE, APP};
+    use super::{anything_bound, handle_modifier, handle_mouse, handle_other_input, mouse_bound, CURRENT_HOLD, STARTED, SWALLOWED, TAP_ACTIVE, APP};
     use std::sync::atomic::AtomicBool;
     use std::os::raw::c_void;
     use std::sync::atomic::{AtomicPtr, Ordering};
@@ -374,12 +381,25 @@ mod imp {
     }
     const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
 
-    /// The bindings changed between "a mouse button is bound" and "only keys are": rebuild
-    /// the tap in the other mode. A running tap is released (its thread ends) and a new one
-    /// is started once that thread has finished.
+    /// The bindings changed. No tap is kept while nothing is bound; one is built once a
+    /// mouse button or a double-tapped modifier is bound; and a running tap is rebuilt when
+    /// the bindings move between "a mouse button is bound" (active) and "only keys are"
+    /// (listen-only). A running tap is released (its thread ends) before a new one starts.
     pub fn rebuild_if_mode_changed() {
-        if TAP_PORT.load(Ordering::SeqCst).is_null() {
-            return; // no tap yet: start() picks the mode when it builds one
+        let running = !TAP_PORT.load(Ordering::SeqCst).is_null();
+        if !anything_bound() {
+            if running {
+                release_tap("no mouse or double-tap shortcut bound");
+            }
+            return;
+        }
+        if !running {
+            if !STARTED.load(Ordering::SeqCst) {
+                if let Some(app) = APP.get() {
+                    start(app.clone());
+                }
+            }
+            return;
         }
         if TAP_IS_ACTIVE_MODE.load(Ordering::SeqCst) == mouse_bound() {
             return;
@@ -557,6 +577,11 @@ mod imp {
         use core_foundation_sys::runloop::kCFRunLoopCommonModes;
 
         let _ = APP.set(app);
+        // Nothing to watch: no tap. set_mouse_bindings builds one when a binding arrives (the
+        // bindings reach us from the frontend shortly after launch, after this first call).
+        if !anything_bound() {
+            return;
+        }
         if STARTED.swap(true, Ordering::SeqCst) {
             return;
         }

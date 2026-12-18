@@ -581,14 +581,18 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     } else if (mouseShortcut || modifierTap) {
       // Mouse shortcuts (and double-tapped modifiers) need the native global hook, which requires Accessibility permission.
       // If it isn't active, tell the user how to enable it (and retry the hook once granted).
-      void invoke<boolean>('mouse_hook_active').then((active) => {
-        if (active) {
-          toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
-        } else {
-          void invoke('restart_mouse_hook').catch(() => {});
-          toast(t('mouseHookPermission'), { icon: '🖱️', duration: 9000 });
-        }
-      }).catch(() => toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`));
+      // The hook only exists while something needs it, so the FIRST such shortcut starts it:
+      // give the bindings a moment to reach it before asking whether it is running.
+      window.setTimeout(() => {
+        void invoke<boolean>('mouse_hook_active').then((active) => {
+          if (active) {
+            toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
+          } else {
+            void invoke('restart_mouse_hook').catch(() => {});
+            toast(t('mouseHookPermission'), { icon: '🖱️', duration: 9000 });
+          }
+        }).catch(() => toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`));
+      }, 600);
     } else {
       toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
     }

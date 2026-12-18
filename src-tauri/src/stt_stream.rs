@@ -12,12 +12,11 @@
 //! Flow, Superwhisper, Aqua Voice — shows live text in its own window and inserts once, at the
 //! end. The ones that type live (macOS Dictation, Windows Voice Access, VS Code Speech) can
 //! only do it because the OS or the editor owns the text model.
-use base64::Engine as _;
-use sherpa_onnx::{
-    OnlineModelConfig, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream,
-    OnlineTransducerModelConfig,
-};
+use serde_json::json;
+use sherpa_onnx::{OnlineModelConfig, OnlineRecognizerConfig, OnlineTransducerModelConfig};
 use tauri::{Emitter, Manager};
+
+use crate::speech_worker::Worker;
 
 /// Emitted to the overlay as text firms up. Rate-limited by the caller.
 #[derive(Clone, serde::Serialize)]
@@ -32,8 +31,9 @@ pub struct PartialTranscript {
 }
 
 struct Session {
-    recognizer: OnlineRecognizer,
-    stream: OnlineStream,
+    /// The model runs in its own process (speech_worker.rs) so that unloading it gives the
+    /// memory back to the machine.
+    worker: Worker,
     last_emitted: String,
     last_emit_at: std::time::Instant,
     /// When this session last saw audio or a lifecycle call. Drives the idle eviction below.
@@ -57,7 +57,8 @@ impl Session {
     /// and hundreds of megabytes, and that is what stays.
     fn renew(&mut self) {
         self.seg = self.seg.wrapping_add(1);
-        self.stream = self.recognizer.create_stream();
+        // A worker that died is noticed by the next push, which drops the session.
+        let _ = self.worker.call(&json!({ "op": "renew" }), CALL_TIMEOUT);
         self.last_emitted.clear();
         self.last_emit_at = std::time::Instant::now() - std::time::Duration::from_secs(1);
     }
@@ -71,25 +72,24 @@ static SESSION: std::sync::Mutex<Option<Session>> = std::sync::Mutex::new(None);
 static PUSH_ACCEPTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static PUSH_DROPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// The recogniser looks ahead (this model is chunk-16-left-128), so the final words never come
-/// out until it has seen silence past them. Without this a dictation loses its last word every
-/// single time — which reads as a bad model rather than a caller that stopped feeding it.
-const TAIL_SILENCE_MS: usize = 500;
 
 /// The overlay only needs to look alive. More than this is wasted IPC and wasted React renders.
 const MIN_EMIT_INTERVAL_MS: u128 = 200;
 
-/// Drop the model after this long without a dictation.
+/// End the model's worker process after this long without a dictation.
 ///
-/// It costs ~510MB of real footprint while loaded. Reloading is NOT free, though: measured on
-/// this kind of machine it takes 2.3-3.2s, and while it loads the audio is queued but the live
-/// text shows nothing, so the transcript visibly starts seconds behind the voice. At 3 minutes
-/// that happened on most dictations of a normal day (gaps of 5-20 minutes between them). And
-/// evicting barely gives memory back (below). So the model now stays for half an hour.
-///
-/// What eviction does NOT do — measured, see the note where it fires — is return the pages to
-/// the operating system. It caps growth rather than shrinking the process.
-const IDLE_EVICT_AFTER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// Loaded, the model costs ~180-250MB. Reloading takes 2-3s, during which the live text shows
+/// nothing, so a very short wait makes the first words of a dictation lag. It used to stay for
+/// half an hour, because dropping it inside the app gave almost nothing back (482MB -> 442MB:
+/// macOS's allocator keeps freed pages). It now lives in its own process, whose memory all goes
+/// back to the machine when it exits, so ten minutes is worth it.
+/// How long the worker may take. A push decodes 200ms of audio in ~20ms and a load takes 2-3s,
+/// so these only ever trip on a worker that hangs; it is then killed and the session dropped,
+/// instead of every later push, cancel and the idle evictor waiting on it for good.
+const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+const IDLE_EVICT_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// Serialises model loads: a warm-up fired at the shortcut press and the start that follows it
 /// a moment later must share one load, not run two multi-second loads side by side.
@@ -112,17 +112,8 @@ fn start_idle_evictor() {
             .map(|s| s.last_used.elapsed() >= IDLE_EVICT_AFTER)
             .unwrap_or(false);
         if idle {
-            *guard = None;
-            // Measured in the running app, not assumed: the footprint drops far less than the
-            // model's size (482MB -> 442MB), because macOS's allocator keeps the freed pages
-            // on its own free lists — vmmap shows them as MALLOC_SMALL/LARGE "(empty)". Asking
-            // for them back with malloc_zone_pressure_relief was tried and returns 0 bytes.
-            //
-            // Evicting still earns its keep: those pages are now REUSABLE, so the next model
-            // load lands in them instead of growing the process, and a session with many
-            // dictations plateaus instead of climbing. It just does not hand memory back to
-            // the machine, and this comment exists so nobody promises that it does.
-            dlog!("[LiveSTT] idle: model evicted (pages stay on the allocator's free list)");
+            *guard = None; // drops the Worker: its process exits and its memory goes back
+            crate::diag::log("live", "model unloaded after idle (worker exited)");
         }
     });
 }
@@ -136,8 +127,14 @@ fn model_dir(app: &tauri::AppHandle, id: &str) -> Result<std::path::PathBuf, Str
         .join(id))
 }
 
-fn recognizer_config(app: &tauri::AppHandle, model_id: &str) -> Result<OnlineRecognizerConfig, String> {
+fn live_model_dir(app: &tauri::AppHandle, model_id: &str) -> Result<std::path::PathBuf, String> {
     let dir = model_dir(app, model_id)?;
+    config_from_dir(&dir)?; // reports a missing file here, before a worker is started
+    Ok(dir)
+}
+
+/// The recogniser config for the model files in `dir`. Used by the worker process.
+pub(crate) fn config_from_dir(dir: &std::path::Path) -> Result<OnlineRecognizerConfig, String> {
     let f = |n: &str| dir.join(n).to_string_lossy().to_string();
 
     let encoder = f("encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx");
@@ -172,28 +169,27 @@ fn recognizer_config(app: &tauri::AppHandle, model_id: &str) -> Result<OnlineRec
 /// Load the recognizer unless a session already holds one. Runs on a blocking thread, under
 /// LOAD_LOCK (never under SESSION, see stream_stt_start), and installs the session before the
 /// lock is released, so a caller waiting on it always finds the model. false: already there.
-async fn load_if_absent(cfg: OnlineRecognizerConfig, accepting: bool) -> Result<bool, String> {
+async fn load_if_absent(dir: std::path::PathBuf, accepting: bool) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _load = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if SESSION.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
             return Ok(false);
         }
         let t0 = std::time::Instant::now();
-        let r = OnlineRecognizer::create(&cfg).ok_or("gagal memuat model live")?;
-        dlog!("[LiveSTT] model loaded in {}ms", t0.elapsed().as_millis());
-        crate::diag::log("live", &format!("model loaded in {}ms", t0.elapsed().as_millis()));
-        install_session(r, accepting);
+        let mut worker = Worker::spawn()?;
+        worker.call(&json!({ "op": "load", "dir": dir.to_string_lossy() }), LOAD_TIMEOUT)?;
+        dlog!("[LiveSTT] model loaded in {}ms (worker {})", t0.elapsed().as_millis(), worker.pid());
+        crate::diag::log("live", &format!("model loaded in {}ms (own process)", t0.elapsed().as_millis()));
+        install_session(worker, accepting);
         Ok(true)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn install_session(recognizer: OnlineRecognizer, accepting: bool) {
-    let stream = recognizer.create_stream();
+fn install_session(worker: Worker, accepting: bool) {
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(Session {
-        recognizer,
-        stream,
+        worker,
         last_emitted: String::new(),
         last_emit_at: std::time::Instant::now() - std::time::Duration::from_secs(1),
         last_used: std::time::Instant::now(),
@@ -212,15 +208,15 @@ pub async fn stream_stt_warm(app: tauri::AppHandle, model_id: String) -> Result<
         s.last_used = std::time::Instant::now();
         return Ok(());
     }
-    let cfg = recognizer_config(&app, &model_id)?;
-    load_if_absent(cfg, false).await?;
+    let dir = live_model_dir(&app, &model_id)?;
+    load_if_absent(dir, false).await?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
     dlog!("[LiveSTT] start requested: {model_id}");
-    let cfg = recognizer_config(&app, &model_id)?;
+    let dir = live_model_dir(&app, &model_id)?;
 
     {
         let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
@@ -235,7 +231,7 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
     // Load OUTSIDE the lock. Holding it across the multi-second 340MB load parked every
     // other command on the mutex — pressing Esc during a cold start left stream_stt_cancel
     // blocked for the whole load, so the cancel visibly did nothing.
-    if load_if_absent(cfg, true).await? {
+    if load_if_absent(dir, true).await? {
         return Ok(());
     }
 
@@ -262,14 +258,6 @@ pub async fn stream_stt_push(
     samples_b64: String,
     sample_rate: i32,
 ) -> Result<(), String> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(samples_b64.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let samples: Vec<f32> = bytes
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
-        .collect();
-
     let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     let Some(s) = guard.as_mut() else {
         // Not an error: a chunk in flight when the user cancelled is expected.
@@ -283,33 +271,36 @@ pub async fn stream_stt_push(
     }
     PUSH_ACCEPTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-    // Kept after the outage it exposed: a JS-side bug meant this function was never called at
-    // all, and the only reason that was provable — rather than guessable against "the mic is
-    // broken" — was a counter that prints on chunk #0. dlog compiles away in release.
     {
+        // Kept after the outage it exposed: a JS-side bug meant this function was never
+        // called at all, and only a counter printing on chunk #0 proved it. Debug builds only.
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if n % 25 == 0 {
-            let rms = (samples.iter().map(|v| v * v).sum::<f32>() / samples.len().max(1) as f32).sqrt();
-            dlog!("[LiveSTT] push #{n}: {} samples @{}Hz rms={:.4}", samples.len(), sample_rate, rms);
+            dlog!("[LiveSTT] push #{n}: {} bytes @{}Hz", samples_b64.len(), sample_rate);
         }
     }
     s.last_used = std::time::Instant::now();
-    s.stream.accept_waveform(sample_rate, &samples);
-    while s.recognizer.is_ready(&s.stream) {
-        s.recognizer.decode(&s.stream);
-    }
-
-    if let Some(r) = s.recognizer.get_result(&s.stream) {
-        let changed = r.text != s.last_emitted && !r.text.is_empty();
+    let text = match s.worker.text(&json!({ "op": "push", "rate": sample_rate, "pcm": samples_b64 }), CALL_TIMEOUT) {
+        Ok(t) => t,
+        Err(e) => {
+            // The worker died (crash, killed): drop the session so the next dictation starts a
+            // new one instead of failing every chunk.
+            crate::diag::log("live", &format!("worker failed, session dropped: {}", e.chars().take(80).collect::<String>()));
+            *guard = None;
+            return Err(e);
+        }
+    };
+    {
+        let changed = text != s.last_emitted && !text.is_empty();
         let due = s.last_emit_at.elapsed().as_millis() >= MIN_EMIT_INTERVAL_MS;
         if changed && due {
-            dlog!("[LiveSTT] partial: {:?}", &r.text.chars().take(60).collect::<String>());
-            s.last_emitted = r.text.clone();
+            dlog!("[LiveSTT] partial: {:?}", &text.chars().take(60).collect::<String>());
+            s.last_emitted = text.clone();
             s.last_emit_at = std::time::Instant::now();
             let _ = app.emit(
                 "live-transcript",
-                PartialTranscript { text: r.text, is_final: false, seg: s.seg },
+                PartialTranscript { text, is_final: false, seg: s.seg },
             );
         }
     }
@@ -327,17 +318,15 @@ pub async fn stream_stt_finish(app: tauri::AppHandle) -> Result<String, String> 
         return Ok(String::new());
     };
 
-    let tail = vec![0f32; 16000 * TAIL_SILENCE_MS / 1000];
-    s.stream.accept_waveform(16000, &tail);
-    s.stream.input_finished();
-    while s.recognizer.is_ready(&s.stream) {
-        s.recognizer.decode(&s.stream);
-    }
-    let text = s
-        .recognizer
-        .get_result(&s.stream)
-        .map(|r| r.text)
-        .unwrap_or_default();
+    let text = match s.worker.text(&json!({ "op": "finish" }), CALL_TIMEOUT) {
+        Ok(t) => t,
+        Err(e) => {
+            crate::diag::log("live", &format!("worker failed at finish: {}", e.chars().take(80).collect::<String>()));
+            *guard = None;
+            let _ = app.emit("live-transcript", PartialTranscript { text: String::new(), is_final: true, seg: 0 });
+            return Err(e);
+        }
+    };
     dlog!("[LiveSTT] finish: {} chars", text.len());
     // Per-dictation counters: an empty result with chunks accepted means the model heard audio
     // but recognised nothing; with none accepted, the audio never reached it.
@@ -404,13 +393,13 @@ pub async fn stream_stt_commit() -> Result<CommitResult, String> {
     if !s.accepting {
         return Ok(CommitResult { text: String::new(), seg: s.seg });
     }
-    let tail = vec![0f32; 16000 * TAIL_SILENCE_MS / 1000];
-    s.stream.accept_waveform(16000, &tail);
-    s.stream.input_finished();
-    while s.recognizer.is_ready(&s.stream) {
-        s.recognizer.decode(&s.stream);
-    }
-    let text = s.recognizer.get_result(&s.stream).map(|r| r.text).unwrap_or_default();
+    let text = match s.worker.text(&json!({ "op": "finish" }), CALL_TIMEOUT) {
+        Ok(t) => t,
+        Err(e) => {
+            *guard = None;
+            return Err(e);
+        }
+    };
     s.renew(); // keeps accepting = true: the dictation goes on
     s.last_used = std::time::Instant::now();
     Ok(CommitResult { text, seg: s.seg })

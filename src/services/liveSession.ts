@@ -21,6 +21,8 @@ export class LiveSession {
   private active = false;
   private failed = false;
   private cancelled = false;
+  /** Set once finish() has run: the session is over and takes no more audio. */
+  private finished = false;
   private onUnavailable?: (err: unknown) => void;
 
   /** True once the recogniser is up and consuming audio. */
@@ -37,7 +39,7 @@ export class LiveSession {
       .then(() => {
         // The load can outlive the dictation: a session cancelled while its model was
         // still loading must stay dead, not wake up and start consuming.
-        if (this.cancelled) return;
+        if (this.cancelled || this.finished) return;
         this.active = true;
         void this.drain();
       })
@@ -52,7 +54,7 @@ export class LiveSession {
 
   /** Called from the audio tap with each ~200ms PCM chunk. */
   feed(pcm: Int16Array): void {
-    if (this.failed || this.cancelled) return;
+    if (this.failed || this.cancelled || this.finished) return;
     this.queue.push(pcm);
     if (this.queue.length > 150) {
       // The cap is only ever hit while the model is still loading. Splicing chunks out of
@@ -73,6 +75,8 @@ export class LiveSession {
     await (this.drainPromise ?? Promise.resolve());
     await this.drain();
     this.active = false;
+    this.finished = true;
+    this.queue = []; // nothing queued now can reach the recogniser any more
     return finishLive();
   }
 
