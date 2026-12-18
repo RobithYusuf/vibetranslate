@@ -108,6 +108,7 @@ fn main() {
             commands::show_recording,
             commands::hide_recording,
             tray::set_tray_attention,
+            tray::set_tray_update,
             commands::set_audio_muted,
             commands::play_sound,
             commands::open_accessibility_settings,

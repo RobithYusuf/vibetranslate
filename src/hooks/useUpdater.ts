@@ -2,10 +2,12 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { diag, errorKind } from '@/services/diag';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { useAppStore } from '@/stores/appStore';
 
-// In-app auto-update (Tauri updater). Runs ONLY in the main window. Auto-checks once
-// shortly after startup; when an update exists it surfaces a confirm modal (see
+// In-app auto-update (Tauri updater). Runs ONLY in the main window. Auto-checks shortly
+// after startup and then every few hours (the app lives in the menu bar for days); when an update exists it surfaces a confirm modal (see
 // UpdateModal) so the user sees the new version + notes and chooses to install — we
 // never install silently. Install = download (with progress) → install → relaunch.
 export type UpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'installing' | 'error';
@@ -15,6 +17,14 @@ export interface UpdateInfo {
   currentVersion: string; // installed version
   notes: string;          // release notes (manifest `notes`)
 }
+
+/** Between automatic checks while the app keeps running. */
+const RECHECK_MS = 6 * 60 * 60 * 1000;
+
+/** Tell the menu-bar menu which version to offer ("Update to X…"), or none. */
+const reportToTray = (version: string | null) => {
+  invoke('set_tray_update', { version }).catch(() => { /* not in Tauri, or an older shell */ });
+};
 
 export function useUpdater(enabled: boolean) {
   const autoUpdateCheck = useAppStore((s) => s.autoUpdateCheck);
@@ -29,6 +39,8 @@ export function useUpdater(enabled: boolean) {
   const updateRef = useRef<Update | null>(null);
   const checkedRef = useRef(false);
   const installingRef = useRef(false); // re-entrancy guard: block a second install() (double-click)
+  const phaseRef = useRef<UpdatePhase>('idle'); // for the timer and the tray, which outlive renders
+  useEffect(() => { phaseRef.current = phase; }, [phase]);
 
   const runCheck = useCallback(async (manual: boolean) => {
     try {
@@ -42,11 +54,13 @@ export function useUpdater(enabled: boolean) {
         const skipped = useAppStore.getState().skippedUpdateVersion;
         if (!manual && res.version === skipped) { setPhase('idle'); return false; }
         updateRef.current = res;
+        reportToTray(res.version);
         setInfo({ version: res.version, currentVersion: res.currentVersion, notes: res.body || '' });
         setPhase('available');
         return true;
       }
       setPhase('idle'); // up to date
+      reportToTray(null);
       return false;
     } catch (e) {
       // Network hiccup / dev build / endpoint down: stay quiet on the automatic check,
@@ -67,6 +81,28 @@ export function useUpdater(enabled: boolean) {
     const t = setTimeout(() => { void runCheck(false); }, 4000);
     return () => clearTimeout(t);
   }, [enabled, autoUpdateCheck, runCheck]);
+
+  // Then again every few hours. Skipped while the dialog is up or an install is running, so a
+  // check never pulls the rug from under the user.
+  useEffect(() => {
+    if (!enabled || !autoUpdateCheck) return;
+    const id = setInterval(() => {
+      if (phaseRef.current === 'idle' || phaseRef.current === 'error') void runCheck(false);
+    }, RECHECK_MS);
+    return () => clearInterval(id);
+  }, [enabled, autoUpdateCheck, runCheck]);
+
+  // The menu-bar menu's "Check for Updates…" / "Update to X…": Rust has already brought
+  // Settings forward; run a manual check so the dialog (or "up to date") shows there.
+  useEffect(() => {
+    if (!enabled) return;
+    const un = listen('check-updates', () => {
+      const p = phaseRef.current;
+      if (p === 'downloading' || p === 'installing' || p === 'checking') return;
+      window.dispatchEvent(new Event('vt-check-updates'));
+    });
+    return () => { un.then((f) => f()); };
+  }, [enabled]);
 
   const install = useCallback(async () => {
     const upd = updateRef.current;
@@ -126,6 +162,7 @@ export function useUpdater(enabled: boolean) {
   const skip = useCallback(() => {
     const v = updateRef.current?.version;
     if (v) setSkippedUpdateVersion(v);
+    reportToTray(null); // skipped: stop offering it in the menu too
     setPhase('idle');
   }, [setSkippedUpdateVersion]);
 

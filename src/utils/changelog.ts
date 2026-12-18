@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.71',
+    date: '2026-12-18',
+    changes: [
+      '"Check for Updates…" is now in the menu-bar menu and in the "…" menu next to the version. When a new version is out, the menu-bar menu offers it as "Update to …"',
+      'VibeTranslate now checks for updates every few hours while it runs, not only when it starts',
+    ],
+  },
+  {
     version: '1.0.70',
     date: '2026-12-18',
     changes: [

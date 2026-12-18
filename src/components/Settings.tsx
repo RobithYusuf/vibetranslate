@@ -363,6 +363,14 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     }
   }, [onCheckForUpdates, checkingUpdate, t]);
 
+  // "Check for Updates…" in the menu-bar menu lands here (via useUpdater), so it gets the
+  // same spinner and "up to date" toast as the button.
+  useEffect(() => {
+    const run = () => { void handleCheckForUpdates(); };
+    window.addEventListener('vt-check-updates', run);
+    return () => window.removeEventListener('vt-check-updates', run);
+  }, [handleCheckForUpdates]);
+
   // Esc closes the What's New panel.
   useEffect(() => {
     if (!showChangelog) return;
@@ -781,6 +789,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         break;
       case 'toggle-console':
         setShowConsole(!showConsole);
+        break;
+      case 'check-updates':
+        await handleCheckForUpdates();
         break;
       case 'website':
         try {
@@ -1875,6 +1886,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     { label: t('copyLogs'), action: 'copy-logs' },
     { label: t('clearLogs'), action: 'clear-logs' },
     { type: 'separator' },
+    { label: t('checkForUpdates'), action: 'check-updates' },
     { label: t('visitWebsite'), action: 'website' },
     { label: t('about'), action: 'about' },
     { type: 'separator' },

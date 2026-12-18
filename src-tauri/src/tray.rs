@@ -2,13 +2,19 @@ use tauri::{
     image::Image,
     menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Listener, Runtime,
+    AppHandle, Emitter, Listener, Runtime,
 };
+use std::sync::Mutex;
+
+// The menu is rebuilt from scratch whenever something on it changes, so it keeps the last
+// shortcut set and the update it is offering (if any) here.
+static LAST_SHORTCUTS: Mutex<Option<TrayShortcuts>> = Mutex::new(None);
+static UPDATE_VERSION: Mutex<Option<String>> = Mutex::new(None);
 
 // Current shortcut set + which optional features are on. Sent from the frontend (App.tsx)
 // on settings load + whenever a shortcut/toggle changes, so the tray menu always shows the
 // user's ACTUAL (customized) shortcuts — not hardcoded defaults.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 struct TrayShortcuts {
     translate: String,
     popup: String,
@@ -68,6 +74,13 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     let f_voice = MenuItem::with_id(app, "f_voice", "Voice → Translate", false, acc(&s.voice))?;
     let f_voice_orig = MenuItem::with_id(app, "f_voice_orig", "Voice → Dictation", false, acc(&s.voice_original))?;
     let sep2 = PredefinedMenuItem::separator(app)?;
+    // "Check for Updates…", or, once a newer version is known, an offer to install it: the
+    // update dialog lives in Settings, which is usually closed, so this is where it is seen.
+    let update_label = match UPDATE_VERSION.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
+        Some(v) => format!("Update to {v}…"),
+        None => "Check for Updates…".to_string(),
+    };
+    let updates = MenuItem::with_id(app, "check_updates", update_label, true, None::<&str>)?;
     let open = MenuItem::with_id(app, "settings", "Open Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
@@ -80,6 +93,7 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
         items.push(&f_voice_orig);
     }
     items.push(&sep2);
+    items.push(&updates);
     items.push(&open);
     items.push(&quit);
 
@@ -126,6 +140,11 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
             "settings" => {
                 show_settings(app);
             }
+            "check_updates" => {
+                // Settings runs the check and shows the update dialog (or "up to date").
+                show_settings(app);
+                let _ = app.emit("check-updates", ());
+            }
             "quit" => {
                 // Same reason as commands::quit_app: never leave the machine muted.
                 crate::commands::release_mute_if_held();
@@ -150,14 +169,35 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
     let listen_handle = app.handle().clone();
     app.listen("tray-shortcuts", move |event| {
         if let Ok(s) = serde_json::from_str::<TrayShortcuts>(event.payload()) {
-            if let Some(tray) = listen_handle.tray_by_id("main") {
-                if let Ok(menu) = build_tray_menu(&listen_handle, &s) {
-                    let _ = tray.set_menu(Some(menu));
-                }
-            }
+            *LAST_SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+            rebuild_menu(&listen_handle);
         }
     });
 
+    Ok(())
+}
+
+fn rebuild_menu<R: Runtime>(app: &AppHandle<R>) {
+    let s = LAST_SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Ok(menu) = build_tray_menu(app, &s) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+/// Settings reports a newer version it found (or None once there is none to offer), and the
+/// menu-bar menu offers it.
+#[tauri::command]
+pub fn set_tray_update<R: Runtime>(app: tauri::AppHandle<R>, version: Option<String>) -> Result<(), String> {
+    {
+        let mut cur = UPDATE_VERSION.lock().unwrap_or_else(|e| e.into_inner());
+        if *cur == version {
+            return Ok(());
+        }
+        *cur = version;
+    }
+    rebuild_menu(&app);
     Ok(())
 }
 
