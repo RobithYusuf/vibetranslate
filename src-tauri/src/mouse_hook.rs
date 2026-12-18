@@ -96,6 +96,8 @@ pub fn set_mouse_bindings(keys: Vec<u32>) {
         CURRENT_HOLD.store(0, Ordering::Relaxed);
         let any_tap = BOUND.lock().map(|b| b.iter().any(|k| k & MOD_TAP != 0)).unwrap_or(false);
         MOD_TAP_BOUND.store(any_tap, Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        imp::rebuild_if_mode_changed();
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -115,6 +117,13 @@ pub fn release_tap(reason: &str) {
 #[tauri::command]
 pub fn restart_mouse_hook(app: tauri::AppHandle) {
     start(app);
+}
+
+/// Whether any binding is a mouse button, i.e. a press the hook must be able to SWALLOW.
+/// Double-tapped modifiers are only listened to.
+#[cfg(target_os = "macos")]
+fn mouse_bound() -> bool {
+    BOUND.lock().map(|b| b.iter().any(|k| k & MOD_TAP == 0)).unwrap_or(false)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -305,7 +314,8 @@ fn handle_other_input() {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{handle_modifier, handle_mouse, handle_other_input, CURRENT_HOLD, STARTED, SWALLOWED, TAP_ACTIVE, APP};
+    use super::{handle_modifier, handle_mouse, handle_other_input, mouse_bound, CURRENT_HOLD, STARTED, SWALLOWED, TAP_ACTIVE, APP};
+    use std::sync::atomic::AtomicBool;
     use std::os::raw::c_void;
     use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -351,7 +361,42 @@ mod imp {
 
     const SESSION_EVENT_TAP: u32 = 1;
     const HEAD_INSERT_EVENT_TAP: u32 = 0;
-    const TAP_OPTION_DEFAULT: u32 = 0; // 0 = active (can swallow); 1 = listen-only
+    const TAP_OPTION_DEFAULT: u32 = 0; // active: can swallow, and every event WAITS for it
+    const TAP_OPTION_LISTEN_ONLY: u32 = 1; // events are copied to it and never wait
+
+    /// The tap that is running is an active one (it can swallow, and holds up input while
+    /// its callback runs). Only true while a mouse button is bound.
+    static TAP_IS_ACTIVE_MODE: AtomicBool = AtomicBool::new(false);
+
+    #[link(name = "System")]
+    extern "C" {
+        fn pthread_set_qos_class_self_np(qos: u32, relative_priority: i32) -> i32;
+    }
+    const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+
+    /// The bindings changed between "a mouse button is bound" and "only keys are": rebuild
+    /// the tap in the other mode. A running tap is released (its thread ends) and a new one
+    /// is started once that thread has finished.
+    pub fn rebuild_if_mode_changed() {
+        if TAP_PORT.load(Ordering::SeqCst).is_null() {
+            return; // no tap yet: start() picks the mode when it builds one
+        }
+        if TAP_IS_ACTIVE_MODE.load(Ordering::SeqCst) == mouse_bound() {
+            return;
+        }
+        release_tap("bindings changed, switching tap mode");
+        std::thread::spawn(|| {
+            for _ in 0..40 {
+                if !STARTED.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            if let Some(app) = APP.get() {
+                start(app.clone());
+            }
+        });
+    }
 
     static TAP_PORT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
     static TAP_RUNLOOP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -517,6 +562,16 @@ mod imp {
         }
 
         std::thread::spawn(move || unsafe {
+            // The tap thread must never wait behind other work: in active mode every click and
+            // key press of the whole Mac waits for its callback.
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+            // ACTIVE only when a mouse button is bound, because only those presses are
+            // swallowed. Otherwise LISTEN-ONLY: macOS copies events to it and never holds input
+            // back, so a stalled callback, a busy Mac or Accessibility being switched off
+            // cannot freeze the mouse and keyboard (seen on an M1 Pro under load: every click
+            // waited behind active taps for seconds, and the Mac stopped responding).
+            let active = mouse_bound();
+            TAP_IS_ACTIVE_MODE.store(active, Ordering::SeqCst);
             // Tap all button down/up so hold-modifiers + click triggers can be tracked + swallowed.
             let mask = (1u64 << LEFT_DOWN)
                 | (1u64 << LEFT_UP)
@@ -530,7 +585,7 @@ mod imp {
             let port = CGEventTapCreate(
                 SESSION_EVENT_TAP,
                 HEAD_INSERT_EVENT_TAP,
-                TAP_OPTION_DEFAULT,
+                if active { TAP_OPTION_DEFAULT } else { TAP_OPTION_LISTEN_ONLY },
                 mask,
                 tap_callback,
                 std::ptr::null_mut(),
@@ -546,7 +601,7 @@ mod imp {
                 }
                 return;
             }
-            crate::diag::log("mouse", "hook active");
+            crate::diag::log("mouse", if active { "hook active (mouse button bound: can swallow)" } else { "hook active (listen-only)" });
 
             TAP_PORT.store(port, Ordering::SeqCst);
             let mach_port = CFMachPort::wrap_under_create_rule(port as _);

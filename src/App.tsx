@@ -21,7 +21,7 @@ import { TranscriptOverlay } from '@/components/TranscriptOverlay';
 import { Paywall } from './components/Paywall';
 import UpdateModal from './components/UpdateModal';
 import { useApplyTheme } from './components/settings/theme';
-import logo from '@/assets/logo.png';
+import logoMark from '@/assets/logo-mark.png';
 
 function App() {
   const { shortcut, popupShortcut, terminalShortcut, enhanceEnabled, enhanceShortcut, appEnabled,
@@ -303,10 +303,18 @@ function App() {
   // Show loading while checking status
   if (statusLoading) {
     return (
-      <div className="h-full flex items-center justify-center bg-window text-ink">
-        <div className="text-center">
-          <img src={logo} alt="VibeTranslate" className="w-12 h-12 mx-auto mb-4 animate-pulse" />
-          <p className="text-ink-2">Loading...</p>
+      <div className="h-full flex items-center justify-center bg-window text-ink" role="status" aria-live="polite">
+        <div className="flex flex-col items-center">
+          {/* The same tile as the Settings sidebar, at app-icon size. logo.png is 32 px and blurred here. */}
+          <span className="vt-boot-mark grid h-14 w-14 place-items-center rounded-[14px] border border-line bg-group-2 shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
+            <img src={logoMark} alt="VibeTranslate" className="h-9 w-9 object-contain" draggable={false} />
+          </span>
+          <div className="vt-boot-late mt-5 flex flex-col items-center gap-2.5">
+            <div className="h-[3px] w-24 overflow-hidden rounded-full bg-ink/[0.08]" aria-hidden="true">
+              <div className="vt-boot-bar h-full w-2/5 rounded-full bg-accent" />
+            </div>
+            <p className="text-[12px] tracking-[0.01em] text-ink-3">Starting VibeTranslate…</p>
+          </div>
         </div>
       </div>
     );

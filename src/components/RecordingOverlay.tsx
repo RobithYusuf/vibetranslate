@@ -833,11 +833,11 @@ export default function RecordingOverlay() {
           maxMs: payload.config.voiceMaxMs,       // per-user recording cap from Settings
           silenceMs: payload.config.voiceSilenceMs, // auto-stop pause length from Settings
           deviceId: payload.config.micDeviceId,    // preferred microphone from Settings
-          onDeviceLabel: (label) => {
+          onDeviceLabel: (label, voiceProcessing) => {
             void emit('voice-mic-used', label);
             // Device names only ("MacBook Air Microphone", "BlackHole 2ch"): what the recording
             // actually listened to is the first thing to know when a voice report comes in.
-            diag('audio', `input: ${label}${isVirtualInput(label) ? ' (virtual/loopback device)' : ''}${payload.config.micDeviceId ? ' (chosen in Settings)' : ' (system default)'}`);
+            diag('audio', `input: ${label}${isVirtualInput(label) ? ' (virtual/loopback device)' : ''}${payload.config.micDeviceId ? ' (chosen in Settings)' : ' (system default)'}${voiceProcessing ? '' : ', voice processing off'}`);
           },
           onDeviceFallback: (from, to) => {
             diag('audio', `system input "${from}" is a loopback device; used "${to}" instead`);

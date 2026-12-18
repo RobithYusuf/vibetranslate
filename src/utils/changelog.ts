@@ -10,6 +10,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.75',
+    date: '2026-12-18',
+    changes: [
+      'Fixed a Mac that froze (no clicks, no typing) while VibeTranslate was running, most often on a busy Mac or after Accessibility was switched off and on. VibeTranslate now only listens to the keyboard and mouse, so it can never hold them up; it takes the stronger hook only while a mouse button is set as a shortcut, and that hook runs at top priority',
+      'Voice on a MacBook\'s built-in microphone works again: macOS voice processing was turning the room noise into a constant roar, so the level bars stayed full and nothing was heard. The built-in mic is now recorded clean; USB and headset mics are unchanged',
+      'The level bars follow the mic boost, so a loud microphone no longer keeps them full',
+      'A cleaner start screen: a sharp logo, and a small progress bar that only shows up if starting takes a moment',
+    ],
+  },
+  {
     version: '1.0.74',
     date: '2026-12-18',
     changes: [

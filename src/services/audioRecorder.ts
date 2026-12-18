@@ -87,7 +87,7 @@ interface StartOptions {
   deviceId?: string;
   // Reports the label of the microphone ACTUALLY captured (ground truth from the audio
   // track) — surfaces "which mic is the system default right now" in Settings.
-  onDeviceLabel?: (label: string) => void;
+  onDeviceLabel?: (label: string, voiceProcessing: boolean) => void;
   // The system default input was a virtual/loopback device, so a real microphone was used
   // instead (see isVirtualInput).
   onDeviceFallback?: (from: string, to: string) => void;
@@ -102,6 +102,11 @@ const VIRTUAL_INPUT_RE = /blackhole|soundflower|loopback|zoomaudiodevice|zoom au
 
 export function isVirtualInput(label: string): boolean {
   return VIRTUAL_INPUT_RE.test(label);
+}
+
+/** A Mac's own microphone array (MacBook, iMac). See builtInNeedsRawCapture below. */
+export function isBuiltInMacMic(label: string): boolean {
+  return /^(default - )?(macbook|imac|built-in)/i.test(label.trim()) && !isVirtualInput(label);
 }
 
 // Pick a real microphone when the default is a loopback device: prefer the built-in one.
@@ -127,6 +132,7 @@ let boostContext: AudioContext | null = null;
 // Adjusts the boost to the microphone's level (see the boost graph in startRecording).
 let boostTimer: ReturnType<typeof setInterval> | null = null;
 let boostGainMin = 1; // lowest gain this recording needed: logged, to spot hot microphones
+let boostGainNow = 1; // gain the boost is applying right now: the level bars follow it
 // Bumped by cancelRecording(). A startRecording() still awaiting the microphone when the user
 // cancelled (and maybe started again) must not install its stream over the new run's
 // globals: its tracks would never be stopped and the mic indicator stayed on until quit.
@@ -294,7 +300,8 @@ function startVad(stream: MediaStream, opts: StartOptions) {
   // Visual-only: when boost is on, scale the meter so a quiet mic still moves the
   // bars (the recorded audio is boosted the same amount). Does NOT touch the VAD
   // floor/RMS math below, which stays on the raw signal.
-  const barScale = opts.autoGain !== false ? MIC_BOOST_GAIN : 1;
+  // Follows the adaptive gain, so a mic that is already loud does not keep the bars pinned.
+  const barScale = () => (opts.autoGain !== false ? boostGainNow : 1);
   try {
     const Ctx: typeof AudioContext =
       window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -475,7 +482,7 @@ function startVad(stream: MediaStream, opts: StartOptions) {
 
     // 2) single spectrum read -> feeds BOTH the visualizer and the flux feature
     a.getByteFrequencyData(freq);
-    if (onLevel) onLevel(computeBarsFrom(freq, barScale));
+    if (onLevel) onLevel(computeBarsFrom(freq, barScale()));
 
     // 3) spectral flux (positive change, speech is non-stationary) over the SPEECH band
     //    only [fluxLoBin..fluxHiBin]: excludes sub-250Hz fan rumble and >3.8kHz fan hiss.
@@ -611,9 +618,23 @@ export async function startRecording(opts: StartOptions = {}): Promise<void> {
   // energy-VAD floor ramp during pauses. Our GainNode is the one true boost.
   const boost = opts.autoGain !== false;
 
+  // A Mac's built-in microphone is opened WITHOUT echo cancellation / noise suppression.
+  // In WebKit those turn on macOS voice processing, whose own gain control (it cannot be
+  // switched off from here) pumps the built-in array's room noise up to a constant roar:
+  // recordings measured a flat -12 dB RMS for the whole take, peaks past full scale, the
+  // level bars stuck on, and "No speech detected" (MacBook Pro and M1 Pro, 2026-12-17/18).
+  // Echo cancellation is not needed anyway: the speakers are muted while recording. USB and
+  // headset mics keep the processing, which works for them.
+  const target = await (async () => {
+    try {
+      const inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+      return (opts.deviceId ? inputs.find((d) => d.deviceId === opts.deviceId) : inputs.find((d) => d.deviceId === 'default') ?? inputs[0])?.label ?? '';
+    } catch { return ''; }
+  })();
+  const processing = !isBuiltInMacMic(target);
   const baseAudio: MediaTrackConstraints = {
-    echoCancellation: true,  // cancel speaker-played music captured by the mic
-    noiseSuppression: true,  // attenuate steady music/noise -> lower, cleaner floor
+    echoCancellation: processing,  // cancel speaker-played music captured by the mic
+    noiseSuppression: processing,  // attenuate steady music/noise -> lower, cleaner floor
     autoGainControl: false,
     channelCount: 1,
     sampleRate: 48000,       // hint only; timing reads ctx.sampleRate at runtime
@@ -677,13 +698,13 @@ export async function startRecording(opts: StartOptions = {}): Promise<void> {
 
   try {
     const label = stream.getAudioTracks()[0]?.label || '';
-    if (label) opts.onDeviceLabel?.(label);
+    if (label) opts.onDeviceLabel?.(label, processing);
   } catch { /* label is cosmetic */ }
 
   // Some WKWebView/WebView2 builds silently drop these at getUserMedia; re-apply
   // defensively (best-effort). AGC stays off; software boost handles loudness.
   for (const t of stream.getAudioTracks()) {
-    t.applyConstraints({ autoGainControl: false, noiseSuppression: true, echoCancellation: true }).catch(() => {});
+    t.applyConstraints({ autoGainControl: false, noiseSuppression: processing, echoCancellation: processing }).catch(() => {});
   }
 
   mediaStream = stream;
@@ -695,6 +716,7 @@ export async function startRecording(opts: StartOptions = {}): Promise<void> {
   // If anything in the graph fails, fall back to recording the raw stream.
   let recordStream = stream;
   boostGainMin = 1;
+  boostGainNow = 1;
   if (boost) {
     try {
       const Ctx: typeof AudioContext =
@@ -727,6 +749,7 @@ export async function startRecording(opts: StartOptions = {}): Promise<void> {
         const tc = target < gain.gain.value ? 0.01 : 0.4;
         gain.gain.setTargetAtTime(target, boostContext!.currentTime, tc);
         if (target < boostGainMin) boostGainMin = target;
+        boostGainNow = target;
       }, 50);
       // Limiter after the gain: quiet mics get the full boost, but a mic that's
       // already loud is capped near 0 dBFS instead of clipping (which would wreck
