@@ -813,8 +813,14 @@ export default function RecordingOverlay() {
           // silenced before the recorder captures anything. It also replaces the cancel check
           // that used to sit after the mute await — throwing here aborts before the recorder
           // starts, instead of leaving a live mic in a hidden overlay.
+          // With the start sound on, capture does NOT wait for it. afplay measured 0.9-1.4s for
+          // the 0.56s "Tink" (process start + audio device wake-up), and holding the recorder
+          // until it finished and the mute landed made every start take ~1.6s: the overlay
+          // said "Getting ready" while people were already talking, and their first words
+          // were lost. The sound is now the "speak" cue, like system dictation, and the mute
+          // still follows it. The sound itself is non-speech and the silence trim drops it.
           beforeStart: async () => {
-            await muteGateRef.current;
+            if (!payload.config.voiceSoundEnabled) await muteGateRef.current;
             if (gone()) throw new Error('cancelled during startup');
           },
           autoStop: payload.config.voiceAutoStop, // manual mode (false) -> stop only on re-press

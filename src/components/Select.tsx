@@ -6,6 +6,9 @@ interface Option {
   label: string;
   description?: string; // optional dim second line under the label (kept out of the trigger)
   icon?: ReactNode;     // optional small leading icon (SVG), shown in rows and the trigger
+  group?: string;       // a heading is drawn above the first option of each group
+  badge?: ReactNode;    // small tag after the label, in the menu only
+  aside?: ReactNode;    // right-aligned status in the menu row (size, "Downloaded")
 }
 
 interface SelectProps {
@@ -17,9 +20,10 @@ interface SelectProps {
   minWidth?: number;
   dropUp?: boolean; // Force dropdown to open upward
   searchable?: boolean; // show a filter box when there are many options
+  menuWidth?: number;   // the menu can be wider than the trigger; it then lines up on the right
 }
 
-export function Select({ value, onChange, options, className = '', maxHeight = 200, minWidth, dropUp = false, searchable = false }: SelectProps) {
+export function Select({ value, onChange, options, className = '', maxHeight = 200, minWidth, dropUp = false, searchable = false, menuWidth }: SelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [openDirection, setOpenDirection] = useState<'up' | 'down'>('down');
   const [query, setQuery] = useState('');
@@ -105,10 +109,10 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
         <div
           ref={dropdownRef}
           role="listbox"
-          className={`absolute left-0 right-0 z-50 bg-field rounded-[8px] shadow-pop overflow-hidden flex flex-col p-1 ${
-            openDirection === 'up' ? 'bottom-full mb-1 vt-pop-up' : 'top-full mt-1 vt-pop-down'
-          }`}
-          style={{ maxHeight }}
+          className={`absolute z-50 bg-field rounded-[10px] border border-line shadow-pop overflow-hidden flex flex-col p-1 ${
+            menuWidth ? 'right-0' : 'left-0 right-0'
+          } ${openDirection === 'up' ? 'bottom-full mb-1 vt-pop-up' : 'top-full mt-1 vt-pop-down'}`}
+          style={{ maxHeight, width: menuWidth }}
         >
           {showSearch && (
             <div className="flex items-center gap-1.5 px-2 py-1.5 mb-1 border-b border-line shrink-0">
@@ -126,37 +130,49 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
           <div className="overflow-y-auto overflow-x-hidden">
             {filteredOptions.length === 0 ? (
               <div className="px-3 py-2 text-[12px] text-ink-3">No matches</div>
-            ) : filteredOptions.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                data-selected={option.value === value}
-                // Chosen on release, like a native menu: a press that slips onto the next row
-                // before letting go made no click at all (down and up on different rows), and
-                // the menu just stayed open. Keyboard Enter/Space still arrive as a click.
-                onPointerUp={(e) => { if (e.button === 0) handleSelect(option.value); }}
-                onClick={(e) => { if (e.detail === 0) handleSelect(option.value); }}
-                role="option"
-                aria-selected={option.value === value}
-                className={`group w-full pl-2.5 pr-2 py-1 rounded-[5px] text-left transition-colors ${
-                  option.value === value ? 'bg-accent text-accent-on' : 'text-ink hover:bg-accent hover:text-accent-on'
-                }`}
-                title={option.description ? `${option.label} — ${option.description}` : option.label}
-              >
-                <span className="flex items-center gap-2 text-[13px] min-w-0">
-                  {option.icon && <span className="shrink-0 inline-flex">{option.icon}</span>}
-                  <span className="truncate flex-1">{option.label}</span>
-                  {option.value === value && <Check size={13} className="shrink-0" />}
-                </span>
-                {option.description && (
-                  <span className={`block text-[10.5px] leading-snug truncate ${
-                    option.value === value ? 'text-accent-on/75' : 'text-ink-3 group-hover:text-accent-on/75'
-                  }`}>
-                    {option.description}
-                  </span>
-                )}
-              </button>
-            ))}
+            ) : filteredOptions.map((option, i) => {
+              const selected = option.value === value;
+              const heading = option.group && option.group !== filteredOptions[i - 1]?.group ? option.group : null;
+              return (
+                <div key={option.value}>
+                  {heading && (
+                    <div className={`px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink-3 ${i === 0 ? 'pt-1.5' : 'pt-3'}`}>
+                      {heading}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-selected={selected}
+                    // Chosen on release, like a native menu: a press that slips onto the next row
+                    // before letting go made no click at all (down and up on different rows), and
+                    // the menu just stayed open. Keyboard Enter/Space still arrive as a click.
+                    onPointerUp={(e) => { if (e.button === 0) handleSelect(option.value); }}
+                    onClick={(e) => { if (e.detail === 0) handleSelect(option.value); }}
+                    role="option"
+                    aria-selected={selected}
+                    // The chosen row is a soft tint with a check; hover is neutral. Two green rows
+                    // (chosen + hovered) read as two selections, and white on green was hard to read.
+                    className={`w-full pl-2.5 pr-2 py-1.5 rounded-[6px] text-left transition-colors ${
+                      selected ? 'bg-accent/[0.13]' : 'hover:bg-ink/[0.07]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-[13px] min-w-0">
+                      {option.icon && <span className={`shrink-0 inline-flex ${selected ? 'text-accent' : 'text-ink-2'}`}>{option.icon}</span>}
+                      <span className={`truncate ${selected ? 'font-medium text-ink' : 'text-ink'}`}>{option.label}</span>
+                      {option.badge && <span className="shrink-0">{option.badge}</span>}
+                      <span className="flex-1" />
+                      {option.aside && <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{option.aside}</span>}
+                      {selected ? <Check size={14} className="shrink-0 text-accent" /> : <span className="w-[14px] shrink-0" />}
+                    </span>
+                    {option.description && (
+                      <span className={`block text-[11.5px] leading-[1.4] text-ink-3 mt-0.5 ${option.icon ? 'pl-[22px]' : ''} ${menuWidth ? '' : 'truncate'}`}>
+                        {option.description}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

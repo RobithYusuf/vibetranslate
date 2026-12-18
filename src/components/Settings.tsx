@@ -1031,28 +1031,34 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         ? { tone: 'accent', text: t('voiceSttActiveByok').replace('{provider}', apiKeys.groq ? 'Groq' : 'OpenAI') }
         : { tone: 'accent', text: t('voiceSttActiveServer') };
 
+  // Grouped online / offline, short names, and the status on the right instead of glued onto
+  // the label, so nothing in the menu has to be cut off.
+  const tag = (text: string, tone: 'accent' | 'neutral' | 'warn') => (
+    <span className={`rounded-full px-1.5 py-px text-[10px] font-medium leading-[1.5] ${
+      tone === 'accent' ? 'bg-accent/[0.14] text-accent' : tone === 'warn' ? 'bg-warn-soft text-warn' : 'bg-ink/[0.07] text-ink-2'
+    }`}>{text}</span>
+  );
+  const localStatus = (id: string) => sttReady[id] === false
+    ? LOCAL_STT_MODELS[id]?.size
+    : sttReady[id] ? <span className="text-accent">{t('sttDownloaded')}</span> : undefined;
+  const online = t('sttGroupOnline');
+  const offline = t('sttGroupOffline');
   const sttOptions = [
-    { value: 'auto', label: t('sttEngineAuto'), description: t('sttEngineAutoDesc'), icon: <Cloud size={14} /> },
-    { value: 'groq', label: t('sttEngineGroq'), description: t('sttEngineGroqDesc'), icon: <KeyRound size={14} /> },
+    { value: 'auto', group: online, label: t('sttEngineAuto'), description: t('sttEngineAutoDesc'), icon: <Cloud size={14} /> },
+    { value: 'groq', group: online, label: t('sttEngineGroq'), description: t('sttEngineGroqDesc'), icon: <KeyRound size={14} /> },
+    { value: 'openai', group: online, label: t('sttEngineOpenai'), description: t('sttEngineOpenaiDesc'), icon: <Lock size={14} /> },
     {
-      value: 'omnilingual-300m',
-      label: `${t('sttEngineOmni')}${sttReady['omnilingual-300m'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
-      description: t('sttEngineOmniDesc'),
-      icon: <HardDrive size={14} />,
+      value: 'whisper-turbo', group: offline, label: t('sttEngineTurbo'), description: t('sttEngineTurboDesc'),
+      icon: <HardDrive size={14} />, badge: tag(t('sttBadgeRecommended'), 'accent'), aside: localStatus('whisper-turbo'),
     },
     {
-      value: 'whisper-turbo',
-      label: `${t('sttEngineTurbo')}${sttReady['whisper-turbo'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
-      description: t('sttEngineTurboDesc'),
-      icon: <HardDrive size={14} />,
+      value: 'omnilingual-300m', group: offline, label: t('sttEngineOmni'), description: t('sttEngineOmniDesc'),
+      icon: <HardDrive size={14} />, badge: tag(t('sttBadgeExperimental'), 'neutral'), aside: localStatus('omnilingual-300m'),
     },
     {
-      value: 'parakeet-v3',
-      label: `${t('sttEngineParakeet')}${sttReady['parakeet-v3'] === false ? ` — ${t('sttNotDownloaded')}` : ''}`,
-      description: t('sttEngineParakeetDesc'),
-      icon: <HardDrive size={14} />,
+      value: 'parakeet-v3', group: offline, label: t('sttEngineParakeet'), description: t('sttEngineParakeetDesc'),
+      icon: <HardDrive size={14} />, badge: tag(t('sttBadgeEnglish'), 'warn'), aside: localStatus('parakeet-v3'),
     },
-    { value: 'openai', label: t('sttEngineOpenai'), description: t('sttEngineOpenaiDesc'), icon: <Lock size={14} /> },
   ];
 
   const downloadStt = (m: string) => {
@@ -1353,7 +1359,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             <Row
               title={t('sttEngine')}
               desc={sttOptions.find((o) => o.value === voiceSttEngine)?.description}
-              aside={<Select value={voiceSttEngine} onChange={setVoiceSttEngine} options={sttOptions} className="w-[240px]" maxHeight={240} />}
+              aside={<Select value={voiceSttEngine} onChange={setVoiceSttEngine} options={sttOptions} className="w-[220px]" maxHeight={460} menuWidth={400} />}
             >
               {/* Offline model chosen but not installed -> inline download */}
               {voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] === false && (

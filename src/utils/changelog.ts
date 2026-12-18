@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.73',
+    date: '2026-12-18',
+    changes: [
+      'Voice: recording starts as soon as the microphone is open again, about a second sooner. Since 1.0.72 it waited for the start sound to finish, so "Getting ready" stayed up while you were already talking and your first words were lost. The start sound now plays as you can speak',
+      'The transcription engine menu is easier to read: grouped into Online and Offline, short names with a tag (Recommended, Experimental, English only), the size or "Downloaded" on the right, and descriptions that are no longer cut off',
+      'Dropdowns: the chosen item is a soft highlight with a check, and the item under the pointer is grey, so two green rows no longer look selected',
+    ],
+  },
+  {
     version: '1.0.72',
     date: '2026-12-18',
     changes: [
