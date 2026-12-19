@@ -585,7 +585,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     // A mouse shortcut is any combo ENDING in a mouse button (Mouse1/3/4/5), with or without
     // modifiers — e.g. "Mouse3", "Alt+Mouse3", "CommandOrControl+Shift+Mouse4".
     const mouseShortcut = keys.length > 0 && /^Mouse\d+$/.test(keys[keys.length - 1]);
-    const modifierTap = keys.length === 2 && keys[0] === 'DoubleTap';
+    const modifierTap = keys.length === 2 && (keys[0] === 'DoubleTap' || keys[0] === 'Tap');
     // One key alone is allowed, with a warning below (it fires every time it is pressed).
     const singleKey = keys.length === 1 && !MODIFIER_TOKENS.includes(keys[0]) && !mouseShortcut;
     if (keys.length < 2 && !singleFnKey && !singleKey && !mouseShortcut) return;
@@ -644,14 +644,23 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
   // Double-tapping a lone modifier records "DoubleTap+RightAlt" (left/right kept apart). Same
   // timing as the native hook: a press under 350 ms, the second press within 400 ms.
+  // One tap, nothing after it for a moment: "Tap+RightAlt" (pressed once).
   const modTapRef = useRef<{ code: string; downAt: number; clean: boolean; lastUp: number; lastCode: string }>(
     { code: '', downAt: 0, clean: false, lastUp: 0, lastCode: '' },
   );
+  const singleTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelSingleTap = () => {
+    if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
+    singleTapTimer.current = null;
+  };
+  useEffect(() => () => cancelSingleTap(), []);
+  useEffect(() => { if (!isRecording) cancelSingleTap(); }, [isRecording]);
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (!isRecording) return;
     e.preventDefault();
     e.stopPropagation();
+    cancelSingleTap(); // any press after a tap: not a single tap
     const side = sideModifierFromCode(e.code);
     const tap = modTapRef.current;
     if (side && !e.repeat) {
@@ -714,6 +723,16 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       if (tap.clean && now - tap.downAt <= 350) {
         tap.lastCode = e.code;
         tap.lastUp = now;
+        // No second press within the double-tap window: it was pressed once.
+        const side = sideModifierFromCode(e.code);
+        cancelSingleTap();
+        singleTapTimer.current = setTimeout(() => {
+          singleTapTimer.current = null;
+          if (side && modTapRef.current.lastCode === e.code) {
+            modTapRef.current.lastCode = '';
+            finalizeShortcut(['Tap', side]);
+          }
+        }, 420);
       }
       tap.code = '';
     }

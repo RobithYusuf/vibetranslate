@@ -9,13 +9,20 @@
 // Examples: "Mouse3" → 3, "Alt+Mouse3" → 3 | (1<<10), "Hold3+Mouse0" → 0 | (3<<16).
 // A lone modifier pressed twice, left and right told apart: "DoubleTap+RightAlt". Same native hook
 // (bit 24 + the modifier id in bits 0-7, see mouse_hook.rs), so it works in every app and needs no
-// keyboard-plugin registration.
+// keyboard-plugin registration. Pressed ONCE: "Tap+RightAlt" (bit 25 on top), fired when the
+// modifier is let go with nothing else pressed meanwhile (Option+E still types é).
 export const SIDE_MODIFIERS = [
   'LeftMeta', 'RightMeta', 'LeftShift', 'RightShift', 'LeftAlt', 'RightAlt', 'LeftControl', 'RightControl',
 ] as const;
 export type SideModifier = (typeof SIDE_MODIFIERS)[number];
 const MOD_TAP = 1 << 24;
-const MOD_TAP_RE = /^DoubleTap\+(Left|Right)(Meta|Shift|Alt|Control)$/;
+const MOD_TAP_SINGLE = 1 << 25;
+const MOD_TAP_RE = /^(DoubleTap|Tap)\+(Left|Right)(Meta|Shift|Alt|Control)$/;
+
+/** A lone modifier pressed once ("Tap+RightAlt"): it fires on release, so it cannot be held. */
+export function isSingleModifierTap(shortcut: string): boolean {
+  return MOD_TAP_RE.exec(shortcut)?.[1] === 'Tap';
+}
 
 /** KeyboardEvent.code of a modifier ("AltRight") -> our token ("RightAlt"), else null. */
 export function sideModifierFromCode(code: string): SideModifier | null {
@@ -23,14 +30,14 @@ export function sideModifierFromCode(code: string): SideModifier | null {
   return m ? (`${m[2]}${m[1]}` as SideModifier) : null;
 }
 
-/** "2× Right Option" style label, or null when the shortcut is not a modifier double-tap. */
+/** "2× Right Option" / "1× Right Option" label, or null when the shortcut is not a modifier tap. */
 export function formatModifierTap(shortcut: string, mac: boolean): string | null {
   const m = MOD_TAP_RE.exec(shortcut);
   if (!m) return null;
   const names: Record<string, string> = mac
     ? { Meta: 'Cmd', Shift: 'Shift', Alt: 'Option', Control: 'Control' }
     : { Meta: 'Win', Shift: 'Shift', Alt: 'Alt', Control: 'Ctrl' };
-  return `2× ${m[1]} ${names[m[2]]}`;
+  return `${m[1] === 'Tap' ? '1×' : '2×'} ${m[2]} ${names[m[3]]}`;
 }
 
 /**
@@ -48,7 +55,9 @@ export function withShift(shortcut: string): string | null {
 export function encodeMouseShortcut(shortcut: string): number | null {
   if (!shortcut) return null;
   const tap = MOD_TAP_RE.exec(shortcut);
-  if (tap) return MOD_TAP | (SIDE_MODIFIERS.indexOf(`${tap[1]}${tap[2]}` as SideModifier) + 1);
+  if (tap) {
+    return MOD_TAP | (tap[1] === 'Tap' ? MOD_TAP_SINGLE : 0) | (SIDE_MODIFIERS.indexOf(`${tap[2]}${tap[3]}` as SideModifier) + 1);
+  }
   let button: number | null = null;
   let hold = 0;
   let mods = 0;

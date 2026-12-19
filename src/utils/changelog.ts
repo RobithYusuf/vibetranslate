@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.86',
+    date: '2026-12-20',
+    changes: [
+      'A shortcut can be one modifier pressed once, e.g. the right Option: record it by pressing it once. It runs as you let go, so Option+E still types é. Pressing it twice quickly still records the double press',
+    ],
+  },
+  {
     version: '1.0.85',
     date: '2026-12-20',
     changes: [

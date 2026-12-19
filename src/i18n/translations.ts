@@ -422,7 +422,7 @@ export const translations = {
     shortcutTipTitle: 'More than key combos',
     permAllGrantedTitle: 'Accessibility and Microphone',
     permAllGrantedDesc: 'Shortcuts can copy and paste, and voice can listen.',
-    modTapTipDesc: 'Double-tap one key, e.g. the right ⌥: left and right count as different keys. Hold-to-talk: tap, then tap and hold.',
+    modTapTipDesc: 'One key alone, e.g. the right ⌥: press it once, or twice quickly. Left and right count as different keys. Pressed once it fires as you let go (⌥+E still types é); hold-to-talk needs the double press: tap, then tap and hold.',
     mouseTipDesc: 'A mouse button (Back, Forward, Middle, side), alone or with ⌘/⌥/Ctrl/Shift.',
 
     // Character limit
@@ -969,7 +969,7 @@ export const translations = {
     shortcutTipTitle: 'Tidak harus kombinasi tombol',
     permAllGrantedTitle: 'Accessibility dan Mikrofon',
     permAllGrantedDesc: 'Shortcut bisa menyalin dan menempel, voice bisa mendengar.',
-    modTapTipDesc: 'Tekan 2× satu tombol, misalnya ⌥ kanan: kiri dan kanan dihitung tombol berbeda. Tahan-untuk-bicara: tekan, lalu tekan dan tahan.',
+    modTapTipDesc: 'Satu tombol saja, misalnya ⌥ kanan: tekan sekali, atau 2× cepat. Kiri dan kanan dihitung tombol berbeda. Tekan sekali berjalan saat tombol dilepas (⌥+E tetap mengetik é); tahan-untuk-bicara perlu tekan 2×: tekan, lalu tekan dan tahan.',
     mouseTipDesc: 'Tombol mouse (Back, Forward, Middle, samping), sendiri atau dengan ⌘/⌥/Ctrl/Shift.',
 
     // Character limit

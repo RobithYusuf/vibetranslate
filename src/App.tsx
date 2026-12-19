@@ -12,7 +12,7 @@ import { useVoiceInput } from './hooks/useVoiceInput';
 import { useAppStatus } from './hooks/useAppStatus';
 import { useUpdater } from './hooks/useUpdater';
 import { fontStackFor, scaleValueFor } from './utils/constants';
-import { encodeMouseShortcut, withShift } from './utils/mouseShortcut';
+import { encodeMouseShortcut, isSingleModifierTap, withShift } from './utils/mouseShortcut';
 import Settings from './components/Settings';
 import TranslationPopup from './components/TranslationPopup';
 import LoadingOverlay from './components/LoadingOverlay';
@@ -115,8 +115,10 @@ function App() {
       [popupShortcut, enhanceEnabled ? enhancePopup : translatePopup, true],
       [terminalShortcut, enhanceEnabled ? enhanceTerminal : translateTerminal, true],
       [enhanceShortcut, enhance, true],
-      [voiceShortcut, voiceHoldToTalk ? () => { void startVoice('translate'); } : voiceTranslate, voiceEnabled],
-      [voiceOriginalShortcut, voiceHoldToTalk ? () => { void startVoice('original'); } : voiceOriginal, voiceEnabled],
+      // A modifier pressed once fires as it is let go: nothing to hold, so it toggles even
+      // with hold-to-talk on.
+      [voiceShortcut, voiceHoldToTalk && !isSingleModifierTap(voiceShortcut) ? () => { void startVoice('translate'); } : voiceTranslate, voiceEnabled],
+      [voiceOriginalShortcut, voiceHoldToTalk && !isSingleModifierTap(voiceOriginalShortcut) ? () => { void startVoice('original'); } : voiceOriginal, voiceEnabled],
       [prefs.screenshotShortcut, () => { void translateScreenshot(screenshotMode); }, screenshotOn],
     ];
     for (const [sc, action, enabled] of bindings) {

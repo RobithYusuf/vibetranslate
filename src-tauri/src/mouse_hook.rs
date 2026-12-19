@@ -213,6 +213,9 @@ fn handle_mouse(dom: i64, kb_mods: u32, is_down: bool) -> bool {
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) const MOD_TAP: u32 = 1 << 24;
+// With MOD_TAP: pressed ONCE ("Tap+RightAlt"), fired when the clean tap is let go.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const MOD_TAP_SINGLE: u32 = 1 << 25;
 // Any modifier-tap binding at all; when none, keyboard events return at once.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 static MOD_TAP_BOUND: AtomicBool = AtomicBool::new(false);
@@ -295,6 +298,14 @@ fn handle_modifier(id: u8, is_down: bool, others: bool) {
         if tap {
             st.last_tap = id;
             st.last_tap_at = Some(now);
+            // Pressed once: fire now, on the release (so Option+E, which presses E while
+            // Option is down, is never a tap).
+            let key = MOD_TAP | MOD_TAP_SINGLE | id as u32;
+            if is_bound(key) {
+                if let Some(app) = APP.get() {
+                    let _ = app.emit("global-mouse-button", key);
+                }
+            }
         } else if st.down == id {
             st.last_tap = 0;
         }
