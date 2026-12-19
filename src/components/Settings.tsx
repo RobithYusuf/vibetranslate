@@ -251,15 +251,45 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     };
   }, []);
 
-  // The native audio engine picks the microphone by NAME: keep it in step with the chosen id
-  // (a choice made before that engine existed, or a device renamed by the system).
+  // The same microphones as the app itself sees them (native_audio.rs): real names without any
+  // permission, and which one the system records from by default. Polled while Settings is on
+  // screen, because plugging a USB mic in fires no event the app can hear.
+  const [nativeMics, setNativeMics] = useState<{ name: string; builtIn: boolean; isDefault: boolean; virtualInput: boolean }[]>([]);
   useEffect(() => {
-    if (!micDeviceId) {
-      if (prefs.micDeviceName) setPref('micDeviceName', '');
-      return;
-    }
+    let cancelled = false;
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      void invoke<typeof nativeMics>('native_audio_devices')
+        .then((list) => {
+          if (cancelled) return;
+          setNativeMics((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
+        })
+        .catch(() => { /* older build or no audio host */ });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 3000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+  const defaultMicName = nativeMics.find((m) => m.isDefault)?.name ?? '';
+
+  // Choose a microphone by name (the native engine's key), keeping the web engine's id in step
+  // when the web view knows that device, so switching engines keeps the same microphone.
+  const chooseMicByName = useCallback((name: string) => {
+    setPref('micDeviceName', name);
+    setMicDeviceId(name ? micList.find((m) => m.label === name)?.id ?? '' : '');
+  }, [micList, setMicDeviceId, setPref]);
+
+  // A microphone chosen before 1.0.79 was saved by the web view's id only: carry it over to the
+  // name the native engine selects by.
+  useEffect(() => {
+    if (!micDeviceId || prefs.micDeviceName) return;
     const label = micList.find((m) => m.id === micDeviceId)?.label;
-    if (label && !/^Microphone \d+$/.test(label) && label !== prefs.micDeviceName) setPref('micDeviceName', label);
+    if (label && !/^Microphone \d+$/.test(label)) setPref('micDeviceName', label);
   }, [micDeviceId, micList, prefs.micDeviceName, setPref]);
 
   // Voice-correction draft row (added to the dictionary on +).
@@ -1492,11 +1522,30 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 desc={lastMicUsed ? `${t('micDeviceHint')} · ${t('micLastUsed')}: ${lastMicUsed}` : t('micDeviceHint')}
                 aside={
                   <div title={t('micDeviceDesc')}>
+                    {nativeMics.length > 0 ? (
+                      <Select
+                        value={prefs.micDeviceName}
+                        onChange={chooseMicByName}
+                        options={[
+                          { value: '', label: defaultMicName ? `${t('micDeviceDefault')} (${defaultMicName})` : t('micDeviceDefault'), icon: <Mic size={14} /> },
+                          ...nativeMics.map((m) => ({
+                            value: m.name,
+                            label: m.builtIn ? `${m.name} · ${t('micBuiltIn')}` : m.virtualInput ? `${m.name} · ${t('micLoopback')}` : m.name,
+                            icon: <Mic size={14} />,
+                          })),
+                          ...(prefs.micDeviceName && !nativeMics.some((m) => m.name === prefs.micDeviceName)
+                            ? [{ value: prefs.micDeviceName, label: `${prefs.micDeviceName} · ${t('micDeviceMissing')}`, icon: <Mic size={14} /> }]
+                            : []),
+                        ]}
+                        className="w-[250px]"
+                        maxHeight={220}
+                      />
+                    ) : (
                     <Select
                       value={micDeviceId}
                       onChange={setMicDeviceId}
                       options={[
-                        { value: '', label: t('micDeviceDefault'), icon: <Mic size={14} /> },
+                        { value: '', label: defaultMicName ? `${t('micDeviceDefault')} (${defaultMicName})` : t('micDeviceDefault'), icon: <Mic size={14} /> },
                         ...micList.map((m) => ({ value: m.id, label: m.label, icon: <Mic size={14} /> })),
                         ...(micDeviceId && !micList.some((m) => m.id === micDeviceId)
                           ? [{ value: micDeviceId, label: t('micDeviceMissing'), icon: <Mic size={14} /> }]
@@ -1505,14 +1554,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                       className="w-[250px]"
                       maxHeight={220}
                     />
+                    )}
                   </div>
                 }
-              />
-              <Row
-                title={<span title={t('nativeAudioDesc')}>{t('nativeAudio')}</span>}
-                badge={<Badge>Beta</Badge>}
-                desc={t('nativeAudioDesc')}
-                aside={<Toggle enabled={prefs.nativeAudio} onChange={(on) => setPref('nativeAudio', on)} label={t('nativeAudio')} />}
               />
               <Row
                 title={<span title={t('micBoostDesc')}>{t('micBoost')}</span>}

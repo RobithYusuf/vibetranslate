@@ -84,6 +84,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::show_settings_window,
             native_audio::native_audio_start,
+            native_audio::native_audio_devices,
             native_audio::native_audio_stop,
             native_audio::native_audio_take,
             native_audio::native_audio_cancel,

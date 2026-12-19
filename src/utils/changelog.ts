@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.79',
+    date: '2026-12-19',
+    changes: [
+      'The lightweight audio engine is now always on: dictation records with VibeTranslate\'s own engine, with the same speech detection and silence trimming, using much less memory. If it ever cannot open your microphone, the previous engine takes over by itself',
+      'The microphone picker lists every connected microphone by its real name, marks the built-in one, and shows which one "System default" currently means. Plug in a USB microphone and it appears within a few seconds',
+    ],
+  },
+  {
     version: '1.0.78',
     date: '2026-12-19',
     changes: [

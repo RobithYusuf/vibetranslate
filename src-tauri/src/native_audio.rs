@@ -698,6 +698,43 @@ fn stop_active() -> Option<Recorded> {
     active.process.join().ok()
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputDevice {
+    name: String,
+    built_in: bool,
+    /// The one macOS / Windows records from when nothing is chosen.
+    is_default: bool,
+    /// A loopback device (BlackHole, Zoom audio, ...): records the computer's sound, not a voice.
+    virtual_input: bool,
+}
+
+/// The connected microphones by name, for the picker in Settings. Opens no stream, so it
+/// needs no microphone permission and shows no recording indicator.
+#[tauri::command]
+pub async fn native_audio_devices() -> Vec<InputDevice> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let host = cpal::default_host();
+        let default = host.default_input_device().map(|d| device_name(&d)).unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        host.input_devices()
+            .map(|it| {
+                it.map(|d| device_name(&d))
+                    .filter(|n| !n.is_empty() && seen.insert(n.clone()))
+                    .map(|name| InputDevice {
+                        built_in: is_built_in(&name),
+                        is_default: name == default,
+                        virtual_input: is_virtual(&name),
+                        name,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 pub async fn native_audio_start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
     tauri::async_runtime::spawn_blocking(move || start(app, opts))
