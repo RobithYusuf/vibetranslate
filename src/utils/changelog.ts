@@ -10,6 +10,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.83',
+    date: '2026-12-19',
+    changes: [
+      'Screenshot translation reads only what you meant: scraps of the window behind, cut off at the edge of the region, are left out, and words at the start of lines are no longer dropped',
+      'Paragraphs, titles and buttons from a screenshot keep their layout in the translation',
+      'The language of a screenshot is detected on your Mac, and text already in your target language is translated into your other language',
+      'The popup shows the screenshot beside its translation: click it to see it full size. The text read is folded away until you want it',
+      'Long translations in the popup use a calmer text size',
+    ],
+  },
+  {
     version: '1.0.82',
     date: '2026-12-19',
     changes: [

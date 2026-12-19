@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Copy, Check, ArrowRight, Loader2, ChevronDown } from 'lucide-react';
+import { Copy, Check, ArrowRight, Loader2, ChevronDown, ChevronRight, ScanText, X } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { LANGUAGES, LANGUAGE_MAP } from '@/utils/constants';
 import { translateText } from '@/services/openai';
@@ -17,6 +17,27 @@ interface TranslationData {
   translated: string;
   sourceLang: string;
   targetLang: string;
+  /** Set when the text was read from a screenshot (useScreenshotTranslate). */
+  shot?: {
+    id: number;
+    /** The app the region was taken over. */
+    app?: string;
+    at: number;
+    /** Whether the capture can be fetched with `screenshot_preview`. */
+    preview: boolean;
+  };
+}
+
+/** Paragraphs as the text has them (blank lines), each keeping its own line breaks. */
+function paragraphs(text: string): string[] {
+  return text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+}
+
+/** Large for a phrase, calmer for a page of text, so neither feels wrong in the same window. */
+function translationSize(len: number): string {
+  if (len <= 140) return 'text-[18px] leading-[1.45] font-medium';
+  if (len <= 480) return 'text-[16px] leading-[1.55] font-medium';
+  return 'text-[15px] leading-[1.6]';
 }
 
 // Cache for translations: key = `${original}_${targetLang}`. This window lives as long as the
@@ -43,6 +64,12 @@ export default function TranslationPopup() {
   const [showLangDropdown, setShowLangDropdown] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const retranslateIdRef = useRef(0); // bumped per re-translate AND per incoming result
+  // The screenshot a translation came from: an object URL for its bytes, and which capture
+  // it is (the result is sent twice; the picture is fetched once).
+  const [shotUrl, setShotUrl] = useState<string | null>(null);
+  const shotIdRef = useRef(0);
+  const [zoomed, setZoomed] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
 
   // Get store values for API calls
   const { apiKeys, provider, model } = useAppStore();
@@ -62,6 +89,22 @@ export default function TranslationPopup() {
       setSelectedTargetLang(event.payload.targetLang);
       setCopied(false);
       setIsLoading(false);
+
+      const shot = event.payload.shot;
+      if (shot?.id !== shotIdRef.current) {
+        shotIdRef.current = shot?.id ?? 0;
+        setZoomed(false);
+        setShowOriginal(false);
+        setShotUrl(null);
+        if (shot?.preview) {
+          const id = shot.id;
+          invoke<ArrayBuffer>('screenshot_preview')
+            .then((buf) => {
+              if (shotIdRef.current === id) setShotUrl(URL.createObjectURL(new Blob([buf], { type: 'image/png' })));
+            })
+            .catch(() => { /* the picture is a bonus: the translation stands without it */ });
+        }
+      }
       
       // Cache the initial translation
       const cacheKey = `${event.payload.original}_${event.payload.targetLang}`;
@@ -81,6 +124,17 @@ export default function TranslationPopup() {
       clearTimeout(timeout);
     };
   }, []);
+
+  // Each picture's object URL is released when the next one (or none) replaces it.
+  useEffect(() => () => { if (shotUrl) URL.revokeObjectURL(shotUrl); }, [shotUrl]);
+
+  // Esc leaves the enlarged picture first, then (the app's usual) nothing else.
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setZoomed(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomed]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -228,6 +282,27 @@ export default function TranslationPopup() {
       </div>
 
       {/* Content */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      {zoomed && shotUrl && (
+        <div className="vt-fade absolute inset-0 z-40 bg-group flex flex-col">
+          <div className="shrink-0 h-9 px-3 flex items-center border-b border-line">
+            <button
+              onClick={() => setZoomed(false)}
+              className="flex items-center gap-1 text-[12px] text-ink-2 hover:text-ink transition-colors"
+            >
+              <X size={13} /> {t('popupBackToTranslation')}
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 overflow-auto p-3">
+            <img
+              src={shotUrl}
+              alt=""
+              onClick={() => setZoomed(false)}
+              className="w-full h-auto rounded-[6px] border border-line cursor-zoom-out"
+            />
+          </div>
+        </div>
+      )}
       <div className="flex-1 min-h-0 overflow-auto px-5 py-5">
         {isLoading ? (
           <div className="flex items-center justify-center h-full gap-2 text-ink-2 text-[13px]">
@@ -236,23 +311,74 @@ export default function TranslationPopup() {
           </div>
         ) : translation ? (
           <>
-            <p
+            {translation.shot && (
+              <div className="vt-fade mb-4 flex items-center gap-3">
+                {shotUrl ? (
+                  <button
+                    onClick={() => setZoomed(true)}
+                    title={t('popupZoomHint')}
+                    className="shrink-0 h-[64px] w-[112px] rounded-[6px] border border-line-strong overflow-hidden bg-field cursor-zoom-in hover:border-accent transition-colors"
+                  >
+                    <img src={shotUrl} alt="" className="h-full w-full object-cover object-top" />
+                  </button>
+                ) : (
+                  <div className="shrink-0 h-[64px] w-[112px] rounded-[6px] border border-line bg-field flex items-center justify-center text-ink-3">
+                    <ScanText size={18} />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-accent">
+                    <ScanText size={13} /> {t('popupFromScreenshot')}
+                  </div>
+                  <div className="mt-0.5 text-[12px] text-ink-2 truncate">
+                    {[translation.shot.app, new Date(translation.shot.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                  {shotUrl && <div className="mt-0.5 text-[11px] text-ink-3">{t('popupZoomHint')}</div>}
+                </div>
+              </div>
+            )}
+            <div
               key={translation.translated}
               aria-live="polite"
-              className={`vt-swap text-[18px] leading-[1.45] font-medium text-ink select-text transition-opacity ${isRetranslating ? 'opacity-45' : ''}`}
+              className={`vt-swap ${translationSize(translation.translated.length)} text-ink select-text transition-opacity space-y-3 ${isRetranslating ? 'opacity-45' : ''}`}
             >
-              {translation.translated}
-            </p>
-            <div className="vt-fade mt-4 pt-3.5 border-t border-line flex gap-3" style={{ animationDelay: '60ms' }}>
-              <span className="shrink-0 text-[12px] font-semibold text-ink-2 pt-[1px]">{t('popupOriginal')}</span>
-              <p className="text-[13px] leading-[1.5] text-ink-2 select-text">{translation.original}</p>
+              {paragraphs(translation.translated).map((p, i) => (
+                <p key={i} className="whitespace-pre-line">{p}</p>
+              ))}
             </div>
+            {translation.shot ? (
+              <div className="vt-fade mt-4 pt-3 border-t border-line" style={{ animationDelay: '60ms' }}>
+                <button
+                  onClick={() => setShowOriginal((v) => !v)}
+                  aria-expanded={showOriginal}
+                  className="flex items-center gap-1 text-[12px] font-semibold text-ink-2 hover:text-ink transition-colors"
+                >
+                  <ChevronRight size={13} className={`transition-transform ${showOriginal ? 'rotate-90' : ''}`} />
+                  {showOriginal ? t('popupHideOriginal') : t('popupShowOriginal')}
+                </button>
+                {showOriginal && (
+                  <div className="vt-fade mt-2 space-y-2 text-[13px] leading-[1.5] text-ink-2 select-text">
+                    {paragraphs(translation.original).map((p, i) => (
+                      <p key={i} className="whitespace-pre-line">{p}</p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="vt-fade mt-4 pt-3.5 border-t border-line flex gap-3" style={{ animationDelay: '60ms' }}>
+                <span className="shrink-0 text-[12px] font-semibold text-ink-2 pt-[1px]">{t('popupOriginal')}</span>
+                <p className="text-[13px] leading-[1.5] text-ink-2 select-text whitespace-pre-line">{translation.original}</p>
+              </div>
+            )}
           </>
         ) : (
           <div className="flex items-center justify-center h-full text-ink-3 text-[13px]">
             {t('popupNoData')}
           </div>
         )}
+      </div>
       </div>
 
       {/* Footer */}

@@ -55,6 +55,8 @@ fn main() {
             // The voice overlay is built on the first dictation and closed again after a few
             // idle minutes (commands::prepare_recording_window), not kept from startup.
             commands::start_overlay_reaper(app.handle().clone());
+            // A screenshot left from a popup open when the app last quit.
+            ocr::clear_preview(app.handle());
             #[cfg(target_os = "macos")]
             commands::watch_app_hide(&app.handle());
             // Started at login: stay in the menu bar instead of opening Settings over whatever
@@ -133,6 +135,7 @@ fn main() {
             history::history_set_pinned,
             history::history_clear,
             ocr::screenshot_text,
+            ocr::screenshot_preview,
             ocr::open_screen_recording_settings,
             ocr::screen_recording_status,
             ocr::request_screen_recording,

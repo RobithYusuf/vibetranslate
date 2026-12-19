@@ -14,6 +14,255 @@
 pub struct Shot {
     pub text: String,
     pub image: String,
+    /// The language of the text, as the app's codes ('en', 'zh'...); empty when unsure.
+    pub lang: String,
+    /// Whether the capture was kept for the popup (`screenshot_preview`).
+    pub preview: bool,
+}
+
+/// One piece of text Vision read: a line, or part of one. Box normalised to the image, origin
+/// top-left.
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub text: String,
+    pub conf: f32,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// The text to translate, from what Vision read in an image `w`×`h` pixels.
+///
+/// A region drag catches more than the text meant: the edge of whatever sits behind (a word
+/// cut in half, the tail of a code line). Those pieces are dropped: unsure ones touching the
+/// border, and short scraps outside the block the rest of the text forms. Lines are then put
+/// back into reading order and into paragraphs, so the translation keeps the layout
+/// (a dialog's title, its paragraphs and its buttons) instead of one run-on block.
+pub fn assemble(lines: Vec<Line>, w: f64, h: f64) -> String {
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    // In pixels from here on: x and y are scaled differently in Vision's unit box.
+    let mut px: Vec<Line> = lines
+        .into_iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .map(|l| Line { text: l.text.trim().to_string(), x: l.x * w, y: l.y * h, w: l.w * w, h: l.h * h, conf: l.conf })
+        .collect();
+    let edge = |l: &Line| {
+        let m = 0.012 * w.min(h).max(40.0);
+        l.x <= m || l.y <= m || l.x + l.w >= w - m || l.y + l.h >= h - m
+    };
+    let short = |l: &Line| l.text.split_whitespace().count() <= 2 && l.text.chars().count() <= 12;
+    // The block the confident text forms (without the border, when anything is left then).
+    let solid = |l: &Line| l.conf >= 0.9 && l.text.chars().count() >= 4;
+    let inner: Vec<&Line> = px.iter().filter(|l| solid(l) && !edge(l)).collect();
+    let core: Vec<&Line> = if inner.is_empty() { px.iter().filter(|l| solid(l)).collect() } else { inner };
+    if !core.is_empty() {
+        let (x0, x1) = core.iter().fold((f64::MAX, f64::MIN), |(a, b), l| (a.min(l.x), b.max(l.x + l.w)));
+        let (y0, y1) = core.iter().fold((f64::MAX, f64::MIN), |(a, b), l| (a.min(l.y), b.max(l.y + l.h)));
+        let outside = |l: &Line| l.x >= x1 || l.x + l.w <= x0 || l.y >= y1 || l.y + l.h <= y0;
+        let kept: Vec<Line> = px
+            .iter()
+            .filter(|l| {
+                let unsure = l.conf <= 0.5;
+                !((unsure && (edge(l) || outside(l))) || (short(l) && (edge(l) || outside(l))))
+            })
+            .cloned()
+            .collect();
+        if !kept.is_empty() {
+            px = kept;
+        }
+    }
+
+    // Rows: pieces whose vertical middles are within half a line of each other.
+    px.sort_by(|a, b| (a.y + a.h / 2.0).partial_cmp(&(b.y + b.h / 2.0)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut rows: Vec<Vec<Line>> = Vec::new();
+    for l in px {
+        let mid = l.y + l.h / 2.0;
+        match rows.last_mut() {
+            Some(r) if (r[0].y + r[0].h / 2.0 - mid).abs() < r[0].h.min(l.h) * 0.5 => r.push(l),
+            _ => rows.push(vec![l]),
+        }
+    }
+    // Within a row, pieces close together are one line; far apart (two buttons, two
+    // columns) they stay separate lines.
+    struct Seg { text: String, x: f64, y: f64, h: f64, bottom: f64, mid: f64 }
+    let mut segs: Vec<(usize, Seg)> = Vec::new();
+    for (ri, mut r) in rows.into_iter().enumerate() {
+        r.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+        let mut cur: Option<(Seg, f64)> = None; // segment + its right edge
+        for l in r {
+            if let Some((seg, right)) = cur.as_mut() {
+                if l.x - *right < 0.8 * l.h.min(seg.h) {
+                    seg.text.push(' ');
+                    seg.text.push_str(&l.text);
+                    *right = l.x + l.w;
+                    seg.bottom = seg.bottom.max(l.y + l.h);
+                    seg.mid = (seg.x + *right) / 2.0;
+                    continue;
+                }
+                segs.push((ri, cur.take().unwrap().0));
+            }
+            cur = Some((Seg { text: l.text.clone(), x: l.x, y: l.y, h: l.h, bottom: l.y + l.h, mid: l.x + l.w / 2.0 }, l.x + l.w));
+        }
+        if let Some((seg, _)) = cur {
+            segs.push((ri, seg));
+        }
+    }
+    // Paragraphs: a line continues a block when it sits close under the block's last line,
+    // lined up with it (left edges or centres) and the same size. Blocks then read top to
+    // bottom, left to right, so two columns or two cards side by side stay whole.
+    struct Block { lines: Vec<Seg> }
+    let mut blocks: Vec<Block> = Vec::new();
+    for (_, seg) in segs {
+        let fits = |b: &Block| {
+            let p = b.lines.last().unwrap();
+            let gap = seg.y - p.bottom;
+            let lh = p.h.min(seg.h);
+            gap > -0.6 * lh
+                && gap < 0.5 * lh
+                && ((seg.x - p.x).abs() < 1.5 * p.h.max(seg.h) || (seg.mid - p.mid).abs() < 1.5 * p.h.max(seg.h))
+                && (seg.h / p.h - 1.0).abs() < 0.35
+        };
+        match blocks.iter_mut().rev().find(|b| fits(b)) {
+            Some(b) => b.lines.push(seg),
+            None => blocks.push(Block { lines: vec![seg] }),
+        }
+    }
+    blocks.sort_by(|a, b| {
+        let (ta, tb) = (&a.lines[0], &b.lines[0]);
+        if (ta.y - tb.y).abs() < 0.5 * ta.h.min(tb.h) {
+            ta.x.partial_cmp(&tb.x).unwrap_or(std::cmp::Ordering::Equal)
+        } else {
+            ta.y.partial_cmp(&tb.y).unwrap_or(std::cmp::Ordering::Equal)
+        }
+    });
+    let mut out = String::new();
+    let mut prev_short = false;
+    for b in blocks {
+        let mut text = String::new();
+        for l in &b.lines {
+            if text.ends_with('-') && !text.ends_with(" -") {
+                text.pop();
+            } else if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&l.text);
+        }
+        // A run of one-line labels (buttons, a list) stays one line apart, not a paragraph.
+        let is_short = b.lines.len() == 1 && text.split_whitespace().count() <= 5;
+        if !out.is_empty() {
+            out.push_str(if is_short && prev_short { "\n" } else { "\n\n" });
+        }
+        out.push_str(&text);
+        prev_short = is_short;
+    }
+    out
+}
+
+/// The language of `text` in the app's codes, when the system is fairly sure.
+pub fn detect_language(text: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        mac::dominant_language(text)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = text;
+        String::new()
+    }
+}
+
+/// The capture kept for the translation popup: one file, the latest only, removed when the
+/// popup closes, so it never outlives what it is shown for.
+pub fn preview_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    app.path().app_cache_dir().ok().map(|d| d.join(crate::commands::SCREENSHOT_PREVIEW_FILE))
+}
+
+pub fn clear_preview(app: &tauri::AppHandle) {
+    if let Some(p) = preview_path(app) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// The latest capture's bytes (PNG), for the popup's thumbnail.
+#[tauri::command]
+pub fn screenshot_preview(app: tauri::AppHandle) -> Result<tauri::ipc::Response, String> {
+    let p = preview_path(&app).ok_or("no cache dir")?;
+    std::fs::read(p).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod assemble_tests {
+    use super::{assemble, Line};
+
+    fn l(text: &str, conf: f32, x: f64, y: f64, w: f64, h: f64) -> Line {
+        Line { text: text.into(), conf, x, y, w, h }
+    }
+
+    /// What Vision read in a real 1234×632 capture of a dialog over a code editor: the
+    /// dialog, plus scraps of the editor around it.
+    #[test]
+    fn dialog_over_code_keeps_the_dialog_only() {
+        let lines = vec![
+            l("base_ur lenapoint lure dallual.", 0.5, 0.180, 0.0, 0.446, 0.0380),
+            l("Do you trust the author of this vault?", 1.0, 0.071, 0.130, 0.421, 0.0443),
+            l("5.", 1.0, 0.947, 0.133, 0.015, 0.0475),
+            l("You're opening this vault for the first time, and it comes with some plugins.", 1.0, 0.070, 0.275, 0.828, 0.0506),
+            l("If you obtained this vault from someone else, please note that plugins of", 1.0, 0.070, 0.373, 0.805, 0.0656),
+            l("unknown origin might pose security risks.", 1.0, 0.070, 0.430, 0.460, 0.0744),
+            l("If you do not fully trust the author of this vault, we recommend staying in", 1.0, 0.068, 0.551, 0.806, 0.0570),
+            l("Restricted Mode, so the plugins in this vault do not run.", 1.0, 0.071, 0.601, 0.613, 0.0665),
+            l("Browse vault in Restricted Mode", 1.0, 0.221, 0.805, 0.325, 0.0496),
+            l("/v1", 0.5, 0.948, 0.813, 0.045, 0.0380),
+            l("Trust author and enable plugins", 1.0, 0.592, 0.816, 0.311, 0.0411),
+            l("er sh", 1.0, 0.930, 0.896, 0.068, 0.0380),
+        ];
+        assert_eq!(
+            assemble(lines, 1234.0, 632.0),
+            "Do you trust the author of this vault?\n\n\
+             You're opening this vault for the first time, and it comes with some plugins.\n\n\
+             If you obtained this vault from someone else, please note that plugins of unknown origin might pose security risks.\n\n\
+             If you do not fully trust the author of this vault, we recommend staying in Restricted Mode, so the plugins in this vault do not run.\n\n\
+             Browse vault in Restricted Mode\n\
+             Trust author and enable plugins"
+        );
+    }
+
+    /// A tight drag around one line touches every edge: it is the text, not a scrap.
+    #[test]
+    fn tight_selection_is_kept() {
+        let lines = vec![l("Hello", 1.0, 0.0, 0.05, 0.4, 0.9), l("world", 0.5, 0.45, 0.05, 0.5, 0.9)];
+        assert_eq!(assemble(lines, 300.0, 40.0), "Hello world");
+    }
+
+    #[test]
+    fn hyphenated_line_break_is_joined() {
+        let lines = vec![
+            l("This is a long sen-", 1.0, 0.1, 0.30, 0.6, 0.10),
+            l("tence that wraps.", 1.0, 0.1, 0.41, 0.5, 0.10),
+        ];
+        assert_eq!(assemble(lines, 800.0, 400.0), "This is a long sentence that wraps.");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    /// OCR_IMAGE=<png> cargo test ocr_dump -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn ocr_dump() {
+        let Ok(p) = std::env::var("OCR_IMAGE") else { return };
+        let t0 = std::time::Instant::now();
+        let (mut lines, w, h) = super::mac::recognize(&p).unwrap();
+        println!("read in {:?} ({w}x{h})", t0.elapsed());
+        lines.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
+        for l in &lines {
+            println!("conf={:.2} x={:.3} y={:.3} w={:.3} h={:.4} r={:.3} b={:.3} {:?}", l.conf, l.x, l.y, l.w, l.h, l.x + l.w, l.y + l.h, l.text);
+        }
+        let text = super::assemble(lines, w, h);
+        println!("---\n{text}\n--- lang={}", super::detect_language(&text));
+    }
 }
 
 /// Ok(None) = the user cancelled the selection. An empty text = the region held none.
@@ -23,7 +272,8 @@ pub async fn screenshot_text(app: tauri::AppHandle) -> Result<Option<Shot>, Stri
     #[cfg(target_os = "macos")]
     {
         let keep = crate::history::image_dir_if_enabled(&app);
-        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep))
+        let preview = preview_path(&app);
+        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep, preview))
             .await
             .map_err(|e| e.to_string())?
     }
@@ -72,11 +322,76 @@ mod mac {
         pub fn CGPreflightScreenCaptureAccess() -> bool;
         pub fn CGRequestScreenCaptureAccess() -> bool;
     }
-    // Linked for its classes (VNImageRequestHandler, VNRecognizeTextRequest).
+    // Linked for their classes: VNImageRequestHandler and VNRecognizeTextRequest, CIImage,
+    // NLLanguageRecognizer.
     #[link(name = "Vision", kind = "framework")]
     extern "C" {}
+    #[link(name = "CoreImage", kind = "framework")]
+    extern "C" {}
+    #[link(name = "NaturalLanguage", kind = "framework")]
+    extern "C" {}
 
-    pub fn capture_and_read(keep: Option<std::path::PathBuf>) -> Result<Option<super::Shot>, String> {
+    #[repr(C)]
+    struct CGAffineTransform {
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+        tx: f64,
+        ty: f64,
+    }
+
+    unsafe fn ns_to_string(s: id) -> Option<String> {
+        if s == nil {
+            return None;
+        }
+        let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
+        (!c.is_null()).then(|| std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned())
+    }
+
+    /// NLLanguageRecognizer's best guess, kept only above 80 %, mapped to the app's codes.
+    pub fn dominant_language(text: &str) -> String {
+        if text.trim().chars().count() < 3 {
+            return String::new();
+        }
+        autoreleasepool(|| unsafe {
+            let rec: id = msg_send![class!(NLLanguageRecognizer), alloc];
+            let rec: id = msg_send![rec, init];
+            if rec == nil {
+                return String::new();
+            }
+            let ns = NSString::alloc(nil).init_str(text);
+            let _: () = msg_send![rec, processString: ns];
+            let _: () = msg_send![ns, release];
+            let hyp: id = msg_send![rec, languageHypothesesWithMaximum: 1usize];
+            let mut out = String::new();
+            if hyp != nil {
+                let keys: id = msg_send![hyp, allKeys];
+                let n: usize = if keys != nil { msg_send![keys, count] } else { 0 };
+                if n > 0 {
+                    let key: id = msg_send![keys, objectAtIndex: 0usize];
+                    let p: id = msg_send![hyp, objectForKey: key];
+                    let prob: f64 = if p != nil { msg_send![p, doubleValue] } else { 0.0 };
+                    if prob >= 0.8 {
+                        if let Some(code) = ns_to_string(key) {
+                            // BCP-47: "zh-Hans" -> "zh", "pt-BR" -> "pt"; "und" = unknown.
+                            let base = code.split('-').next().unwrap_or("").to_string();
+                            if base != "und" {
+                                out = base;
+                            }
+                        }
+                    }
+                }
+            }
+            let _: () = msg_send![rec, release];
+            out
+        })
+    }
+
+    pub fn capture_and_read(
+        keep: Option<std::path::PathBuf>,
+        preview: Option<std::path::PathBuf>,
+    ) -> Result<Option<super::Shot>, String> {
         unsafe {
             if !CGPreflightScreenCaptureAccess() {
                 // Shows the system prompt the first time; later it only lists the app in
@@ -101,25 +416,44 @@ mod mac {
             let _ = std::fs::remove_file(&path);
             return Ok(None); // Esc
         }
-        let text = recognize(path.to_string_lossy().as_ref());
-        // Keep the crop for the history entry (moved, not copied); otherwise it goes.
+        let text = recognize(path.to_string_lossy().as_ref()).map(|(l, w, h)| super::assemble(l, w, h));
+        let found = matches!(&text, Ok(t) if !t.trim().is_empty());
+        // A copy for the history entry, when history is on.
         let mut image = String::new();
-        if let (Ok(t), Some(dir)) = (&text, keep) {
-            if !t.trim().is_empty() && std::fs::create_dir_all(&dir).is_ok() {
+        if let (true, Some(dir)) = (found, keep) {
+            if std::fs::create_dir_all(&dir).is_ok() {
                 let name = format!("shot-{ms}.png");
-                let dest = dir.join(&name);
-                if std::fs::rename(&path, &dest).is_ok() || std::fs::copy(&path, &dest).is_ok() {
+                if std::fs::copy(&path, dir.join(&name)).is_ok() {
                     image = name;
                 }
             }
         }
+        // The crop the popup shows beside the translation (moved; it replaces the last one).
+        let mut shown = false;
+        if let (true, Some(p)) = (found, preview) {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            shown = std::fs::rename(&path, &p).is_ok() || std::fs::copy(&path, &p).is_ok();
+        }
         let _ = std::fs::remove_file(&path);
         let text = text?;
-        Ok(Some(super::Shot { text: if text.trim().is_empty() { String::new() } else { text }, image }))
+        let lang = if found { super::detect_language(&text) } else { String::new() };
+        Ok(Some(super::Shot {
+            text: if found { text } else { String::new() },
+            image,
+            lang,
+            preview: shown,
+        }))
     }
 
-    /// Text in the image at `path`, line by line, top to bottom.
-    fn recognize(path: &str) -> Result<String, String> {
+    /// Every piece of text Vision finds in the image at `path`, unordered, and the image's
+    /// size in pixels.
+    ///
+    /// The image is read enlarged (2× up to ~2200 px, 1.5× up to ~3500 px): at screen size
+    /// Vision dropped words at the start of lines ("If you obtained" read "you obtained",
+    /// "unknown" read "known", flipping the meaning). Enlarged it read them, no slower.
+    pub(super) fn recognize(path: &str) -> Result<(Vec<super::Line>, f64, f64), String> {
         autoreleasepool(|| unsafe {
             let ns_path = NSString::alloc(nil).init_str(path);
             let url: id = msg_send![class!(NSURL), fileURLWithPath: ns_path];
@@ -127,9 +461,23 @@ mod mac {
             if url == nil {
                 return Err("bad path".into());
             }
+            let image: id = msg_send![class!(CIImage), imageWithContentsOfURL: url];
+            if image == nil {
+                return Err("unreadable image".into());
+            }
+            let extent: NSRect = msg_send![image, extent];
+            let (w, h) = (extent.size.width, extent.size.height);
+            let long = w.max(h);
+            let k = if long <= 2200.0 { 2.0 } else if long <= 3500.0 { 1.5 } else { 1.0 };
+            let image: id = if k > 1.0 {
+                let t = CGAffineTransform { a: k, b: 0.0, c: 0.0, d: k, tx: 0.0, ty: 0.0 };
+                msg_send![image, imageByApplyingTransform: t]
+            } else {
+                image
+            };
             let opts: id = msg_send![class!(NSDictionary), dictionary];
             let handler: id = msg_send![class!(VNImageRequestHandler), alloc];
-            let handler: id = msg_send![handler, initWithURL: url options: opts];
+            let handler: id = msg_send![handler, initWithCIImage: image options: opts];
             let req: id = msg_send![class!(VNRecognizeTextRequest), alloc];
             let req: id = msg_send![req, init];
             if handler == nil || req == nil {
@@ -146,7 +494,7 @@ mod mac {
             let reqs: id = msg_send![class!(NSArray), arrayWithObject: req];
             let mut err: id = nil;
             let ok: BOOL = msg_send![handler, performRequests: reqs error: &mut err];
-            let mut lines: Vec<(f64, f64, String)> = Vec::new();
+            let mut lines: Vec<super::Line> = Vec::new();
             if ok == YES {
                 let results: id = msg_send![req, results];
                 let n: usize = if results != nil { msg_send![results, count] } else { 0 };
@@ -166,9 +514,17 @@ mod mac {
                         continue;
                     }
                     let text = std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned();
-                    // Normalised, origin bottom-left: higher y = nearer the top.
+                    let conf: f32 = msg_send![best, confidence];
+                    // Normalised, origin bottom-left: turned to origin top-left here.
                     let bb: NSRect = msg_send![obs, boundingBox];
-                    lines.push((bb.origin.y + bb.size.height, bb.origin.x, text));
+                    lines.push(super::Line {
+                        text,
+                        conf,
+                        x: bb.origin.x,
+                        y: 1.0 - bb.origin.y - bb.size.height,
+                        w: bb.size.width,
+                        h: bb.size.height,
+                    });
                 }
             }
             let _: () = msg_send![req, release];
@@ -176,15 +532,7 @@ mod mac {
             if ok != YES {
                 return Err("recognition failed".into());
             }
-            // Top to bottom; within one line (tops within ~1% of the image), left to right.
-            lines.sort_by(|a, b| {
-                if (a.0 - b.0).abs() < 0.01 {
-                    a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-                } else {
-                    b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
-                }
-            });
-            Ok(lines.into_iter().map(|l| l.2).collect::<Vec<_>>().join("\n"))
+            Ok((lines, w, h))
         })
     }
 }

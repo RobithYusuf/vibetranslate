@@ -6,8 +6,30 @@ import { translateText } from '@/services/openai';
 import { notify } from '@/services/notify';
 import { diag } from '@/services/diag';
 import { foregroundContext, recordHistory, loadingPosition } from '@/services/history';
+import { LANGUAGE_MAP } from '@/utils/constants';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface Shot {
+  text: string;
+  image: string;
+  /** Language of the text read on this device ('' = not sure). */
+  lang: string;
+  /** The capture is available to the popup (`screenshot_preview`). */
+  preview: boolean;
+}
+
+/**
+ * Which way to translate a screenshot. Usually it is text to READ, so text already in the
+ * target language goes to the other language of the pair (an English dialog with "from
+ * Indonesian to English" set comes out in Indonesian), instead of a copy of itself.
+ */
+export function screenshotDirection(detected: string, source: string, target: string) {
+  const known = detected && detected !== 'auto' && LANGUAGE_MAP[detected] ? detected : '';
+  const from = known || source;
+  const to = known && known === target && source !== 'auto' && source !== known ? source : target;
+  return { from, to };
+}
 
 /**
  * Screenshot → translate: drag a region (the system crosshair), the text in it is read on
@@ -24,9 +46,9 @@ export function useScreenshotTranslate() {
     try {
       // The app in front before the crosshair appears: where the text was.
       const ctx = await foregroundContext();
-      let shot: { text: string; image: string } | null;
+      let shot: Shot | null;
       try {
-        shot = await invoke<{ text: string; image: string } | null>('screenshot_text');
+        shot = await invoke<Shot | null>('screenshot_text');
       } catch (e) {
         if (String(e).includes('permission')) {
           diag('screenshot', 'screen recording not granted');
@@ -45,7 +67,8 @@ export function useScreenshotTranslate() {
         await notify('No text found', 'There was no readable text in that area. Try a larger or sharper region.');
         return;
       }
-      diag('screenshot', `read chars=${text.length}`);
+      const { from, to } = screenshotDirection(shot.lang, st.sourceLang, st.targetLang);
+      diag('screenshot', `read chars=${text.length} lang=${shot.lang || '?'} ${from}->${to}`);
 
       if (st.loadingEnabled) {
         try {
@@ -57,8 +80,8 @@ export function useScreenshotTranslate() {
       const model = st.provider === 'custom' ? st.customModel : st.model;
       const result = await translateText({
         text,
-        sourceLang: st.sourceLang,
-        targetLang: st.targetLang,
+        sourceLang: from,
+        targetLang: to,
         apiKey: st.apiKeys[st.provider] || '',
         provider: st.provider,
         model: model === 'auto' ? undefined : model,
@@ -68,8 +91,8 @@ export function useScreenshotTranslate() {
         kind: 'screenshot',
         source: text,
         result: result.translatedText,
-        sourceLang: result.detectedLang || st.sourceLang,
-        targetLang: st.targetLang,
+        sourceLang: result.detectedLang || from,
+        targetLang: to,
         app: ctx.app,
         window: ctx.window,
         image: shot.image,
@@ -82,8 +105,9 @@ export function useScreenshotTranslate() {
       const data = {
         original: text,
         translated: result.translatedText,
-        sourceLang: result.detectedLang || st.sourceLang,
-        targetLang: st.targetLang,
+        sourceLang: result.detectedLang || from,
+        targetLang: to,
+        shot: { id: Date.now(), app: ctx.app || undefined, at: Date.now(), preview: shot.preview },
       };
       // Same as the popup shortcut: the popup may still be loading its listeners.
       await sleep(300);

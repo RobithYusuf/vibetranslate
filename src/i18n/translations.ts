@@ -531,6 +531,11 @@ export const translations = {
     loadingEnhancing: "Enhancing",
     // UI redesign
     popupOriginal: "Original",
+    popupFromScreenshot: "From a screenshot",
+    popupZoomHint: "Click the picture to enlarge it",
+    popupShowOriginal: "Show the text read",
+    popupHideOriginal: "Hide the text read",
+    popupBackToTranslation: "Back to the translation",
     popupNoData: "No translation yet",
     popupChars: "characters",
     popupCopy: "Copy translation",
@@ -1068,6 +1073,11 @@ export const translations = {
     loadingEnhancing: "Memperbaiki",
     // UI redesign
     popupOriginal: "Asli",
+    popupFromScreenshot: "Dari screenshot",
+    popupZoomHint: "Klik gambar untuk memperbesar",
+    popupShowOriginal: "Lihat teks yang terbaca",
+    popupHideOriginal: "Sembunyikan teks yang terbaca",
+    popupBackToTranslation: "Kembali ke terjemahan",
     popupNoData: "Belum ada terjemahan",
     popupChars: "karakter",
     popupCopy: "Salin terjemahan",

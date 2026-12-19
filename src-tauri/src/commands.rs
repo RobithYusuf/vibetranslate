@@ -438,11 +438,19 @@ fn set_popup_spaces(window: &tauri::WebviewWindow) {
     });
 }
 
+/// The latest screenshot, kept in the app cache while the popup shows its translation
+/// (ocr.rs writes it, closing the popup removes it).
+pub const SCREENSHOT_PREVIEW_FILE: &str = "last-screenshot.png";
+
 #[tauri::command]
 pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("popup") {
         window.hide().map_err(|e| e.to_string())?;
         mark_hidden(&POPUP_HIDDEN_AT, true);
+    }
+    // The screenshot shown beside a translation goes with it.
+    if let Ok(dir) = app.path().app_cache_dir() {
+        let _ = std::fs::remove_file(dir.join(SCREENSHOT_PREVIEW_FILE));
     }
     Ok(())
 }
