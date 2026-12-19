@@ -259,8 +259,8 @@ pub fn quit_app(app: AppHandle) {
 /// Bring Settings to the front from anywhere: the tray icon, the tray menu, a Dock click
 /// (RunEvent::Reopen) or the frontend.
 ///
-/// The window is only ever HIDDEN on close (see main.rs), so it already exists. Showing it is
-/// not enough on macOS: an app that is not active gets its window ordered in BEHIND the app
+/// Closing only hides it, and a minute later it is destroyed (SETTINGS_HIDDEN_AT), so it is
+/// built here when it is gone. Showing it is not enough on macOS: an app that is not active gets its window ordered in BEHIND the app
 /// the user is in, so the click looked like it did nothing ("sometimes it opens, sometimes
 /// not"). Activate first, then show and focus, all on the main thread where AppKit expects it.
 pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
@@ -270,23 +270,56 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
         set_dock_icon(&handle, true);
         #[cfg(target_os = "macos")]
         activate_app();
+        mark_hidden(&SETTINGS_HIDDEN_AT, false);
         if let Some(window) = handle.get_webview_window("settings") {
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
         } else {
             let _ = WebviewWindowBuilder::new(&handle, "settings", WebviewUrl::App("index.html".into()))
+                // An update download keeps going with the window closed (hidden, until reaped).
                 .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .title("VibeTranslate")
-                .inner_size(850.0, 500.0)
+                .inner_size(950.0, 750.0)
                 .resizable(true)
-                // Same floor as the config window: below ~720px the settings grid collapses into
-                // overlapping columns.
+                // Below ~720px the settings grid collapses into overlapping columns.
                 .min_inner_size(720.0, 480.0)
                 .center()
+                .focused(true)
                 .build();
         }
     });
+}
+
+/// When Settings was last hidden (None while it is open). A minute later it is closed for good
+/// (start_overlay_reaper): the window is rebuilt on the next open, and the app keeps no page
+/// alive for it in between. Not while an update is downloading in it (SETTINGS_BUSY).
+static SETTINGS_HIDDEN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const SETTINGS_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+static SETTINGS_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Settings is downloading or installing an update: keep it, hidden or not.
+#[tauri::command]
+pub fn settings_busy(busy: bool) {
+    SETTINGS_BUSY.store(busy, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The menu-bar menu's "Check for Updates…": Settings runs the check. A Settings window built
+/// just now has no listener yet, so the request waits for it (take_update_check).
+static UPDATE_CHECK_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn request_update_check<R: tauri::Runtime>(app: &AppHandle<R>) {
+    if app.get_webview_window("settings").is_some() {
+        let _ = app.emit("check-updates", ());
+    } else {
+        UPDATE_CHECK_PENDING.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    reveal_settings(app);
+}
+
+#[tauri::command]
+pub fn take_update_check() -> bool {
+    UPDATE_CHECK_PENDING.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
 #[tauri::command]
@@ -312,6 +345,7 @@ pub fn conceal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
     let _ = app.run_on_main_thread(move || {
         if let Some(window) = handle.get_webview_window("settings") {
             let _ = window.hide();
+            mark_hidden(&SETTINGS_HIDDEN_AT, true);
         }
         #[cfg(target_os = "macos")]
         set_dock_icon(&handle, false);
@@ -340,6 +374,7 @@ pub fn watch_app_hide<R: tauri::Runtime>(app: &AppHandle<R>) {
     let block = ConcreteBlock::new(move |_note: id| {
         if let Some(window) = handle.get_webview_window("settings") {
             let _ = window.hide();
+            mark_hidden(&SETTINGS_HIDDEN_AT, true);
         }
         set_dock_icon(&handle, false);
         unsafe {
@@ -1417,10 +1452,10 @@ fn mark_hidden(slot: &std::sync::Mutex<Option<std::time::Instant>>, hidden: bool
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = hidden.then(std::time::Instant::now);
 }
 
-/// Close `label` when it has been hidden for OVERLAY_IDLE (and is still not on screen).
-fn reap_hidden(app: &AppHandle, label: &str, slot: &std::sync::Mutex<Option<std::time::Instant>>) {
+/// Close `label` when it has been hidden for `idle` (and is still not on screen).
+fn reap_hidden(app: &AppHandle, label: &str, slot: &std::sync::Mutex<Option<std::time::Instant>>, idle: std::time::Duration) {
     let mut hidden = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if !hidden.is_some_and(|t| t.elapsed() >= OVERLAY_IDLE) {
+    if !hidden.is_some_and(|t| t.elapsed() >= idle) {
         return;
     }
     *hidden = None;
@@ -1435,8 +1470,11 @@ fn reap_hidden(app: &AppHandle, label: &str, slot: &std::sync::Mutex<Option<std:
 pub fn start_overlay_reaper(app: AppHandle) {
     let _ = std::thread::Builder::new().name("overlay-reaper".into()).spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(20));
-        reap_hidden(&app, "popup", &POPUP_HIDDEN_AT);
-        reap_hidden(&app, "loading", &LOADING_HIDDEN_AT);
+        reap_hidden(&app, "popup", &POPUP_HIDDEN_AT, OVERLAY_IDLE);
+        reap_hidden(&app, "loading", &LOADING_HIDDEN_AT, OVERLAY_IDLE);
+        if !SETTINGS_BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+            reap_hidden(&app, "settings", &SETTINGS_HIDDEN_AT, SETTINGS_IDLE);
+        }
         let mut hidden = OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner());
         if !hidden.is_some_and(|t| t.elapsed() >= OVERLAY_IDLE) {
             continue;

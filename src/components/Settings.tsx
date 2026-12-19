@@ -416,6 +416,13 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     window.addEventListener('vt-check-updates', run);
     return () => window.removeEventListener('vt-check-updates', run);
   }, [handleCheckForUpdates]);
+  // The same request made while Settings was closed: this window was built to answer it.
+  const pendingCheckRef = useRef(false);
+  useEffect(() => {
+    if (pendingCheckRef.current) return;
+    pendingCheckRef.current = true;
+    void invoke<boolean>('take_update_check').then((asked) => { if (asked) window.dispatchEvent(new Event('vt-check-updates')); }).catch(() => {});
+  }, []);
 
   // Esc closes the What's New panel.
   useEffect(() => {

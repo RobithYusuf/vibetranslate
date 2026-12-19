@@ -2,7 +2,7 @@ use tauri::{
     image::Image,
     menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Listener, Runtime,
+    AppHandle, Listener, Runtime,
 };
 use std::sync::Mutex;
 
@@ -45,10 +45,10 @@ impl Default for TrayShortcuts {
 }
 
 // Only a keyboard combo is a menu accelerator. A mouse button ("Mouse3", "Hold3+Mouse0") or a
-// double-tapped modifier ("DoubleTap+RightAlt") fails to parse, and one bad accelerator made
+// modifier tap ("DoubleTap+RightAlt", "Tap+RightAlt") fails to parse, and one bad accelerator made
 // build_tray_menu fail, so the tray silently kept its old (default) shortcut labels.
 fn acc(s: &str) -> Option<&str> {
-    let native = s.split('+').any(|p| p.starts_with("Mouse") || p.starts_with("Hold") || p == "DoubleTap");
+    let native = s.split('+').any(|p| p.starts_with("Mouse") || p.starts_with("Hold") || p == "DoubleTap" || p == "Tap");
     if s.trim().is_empty() || native {
         None
     } else {
@@ -142,8 +142,7 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
             }
             "check_updates" => {
                 // Settings runs the check and shows the update dialog (or "up to date").
-                show_settings(app);
-                let _ = app.emit("check-updates", ());
+                crate::commands::request_update_check(app);
             }
             "quit" => {
                 // Same reason as commands::quit_app: never leave the machine muted.
@@ -175,6 +174,15 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
     });
 
     Ok(())
+}
+
+/// The labels saved with the shortcut bindings (brain.rs), so the menu shows the user's own
+/// shortcuts from launch, before any page has sent them.
+pub fn restore_shortcuts<R: Runtime>(app: &AppHandle<R>, value: serde_json::Value) {
+    if let Ok(s) = serde_json::from_value::<TrayShortcuts>(value) {
+        *LAST_SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+        rebuild_menu(app);
+    }
 }
 
 fn rebuild_menu<R: Runtime>(app: &AppHandle<R>) {

@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.87',
+    date: '2026-12-20',
+    changes: [
+      'Lighter when idle: closing Settings now frees its memory a minute later, and the part that runs your shortcuts starts on the first press and stops after a few unused minutes. With nothing in use the app keeps no page open',
+      'Shortcuts are registered by the app itself, so they work from launch even with Settings never opened',
+      'The menu-bar menu shows a shortcut set to one modifier press (such as the right Option) correctly',
+    ],
+  },
+  {
     version: '1.0.86',
     date: '2026-12-20',
     changes: [

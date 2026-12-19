@@ -41,6 +41,11 @@ export function useUpdater(enabled: boolean) {
   const installingRef = useRef(false); // re-entrancy guard: block a second install() (double-click)
   const phaseRef = useRef<UpdatePhase>('idle'); // for the timer and the tray, which outlive renders
   useEffect(() => { phaseRef.current = phase; }, [phase]);
+  // Closing Settings hides it and a minute later destroys it; not while an update downloads.
+  useEffect(() => {
+    if (!enabled) return;
+    void invoke('settings_busy', { busy: phase === 'downloading' || phase === 'installing' }).catch(() => {});
+  }, [enabled, phase]);
 
   const runCheck = useCallback(async (manual: boolean) => {
     try {

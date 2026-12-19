@@ -7,6 +7,7 @@ import { Language } from '@/i18n';
 import { sanitizeCorrections } from '@/utils/voiceCorrections';
 import { isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
 import { encodeMouseShortcut } from '@/utils/mouseShortcut';
+import { emit, listen } from '@tauri-apps/api/event';
 import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_TERMINAL_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT } from '@/utils/constants';
 
 // Validate shortcut format - modifier + key, OR a single function key (F1–F24).
@@ -312,6 +313,15 @@ export function useSettings() {
       }
     };
     load();
+    // The brain (#/brain) runs the shortcuts with its own copy of the settings: read them again
+    // whenever Settings saves (a burst of saves is one read).
+    if (window.location.hash === '#/brain') {
+      let t: ReturnType<typeof setTimeout> | null = null;
+      void listen('settings-changed', () => {
+        if (t) clearTimeout(t);
+        t = setTimeout(() => { t = null; void load(); }, 250);
+      });
+    }
   }, [setApiKey, setProvider, setModel, setShortcut, setPopupShortcut, setTerminalShortcut, setSourceLang, setTargetLang, setAutoStart, setEnhanceEnabled, setEnhanceShortcut, setVoiceEnabled, setVoiceAutoStop, setVoiceHoldToTalk, setVoicePopupPosition, setVoiceSoundEnabled, setMicAutoGain, setVoiceMaxMinutes, setVoiceSilenceSec, setVoiceCorrections, setUiFont, setUiScale, setVoiceShortcut, setVoiceOriginalShortcut, setSoundEnabled, setLoadingEnabled, setAutoUpdateCheck, setSkippedUpdateVersion, setAppEnabled, setUiLanguage, setLicenseKey, setLicenseStatus, setCustomBaseURL, setCustomModel, setSettingsLoaded]);
 
   const save = useCallback(async () => {
@@ -365,6 +375,7 @@ export function useSettings() {
     };
     console.log('[Settings] Saving settings:', { ...settings, apiKeys: '***', licenseKey: licenseKey ? '***' : null });
     await saveSettings(settings as unknown as Settings);
+    void emit('settings-changed').catch(() => {});
     console.log('[Settings] Saved successfully');
   }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceEnabled, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
 

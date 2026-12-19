@@ -16,6 +16,7 @@ mod mt;
 mod diag;
 mod history;
 mod ocr;
+mod brain;
 
 use tauri_plugin_autostart::MacosLauncher;
 use plugins::mac_rounded_corners;
@@ -59,15 +60,24 @@ fn main() {
             ocr::clear_preview(app.handle());
             #[cfg(target_os = "macos")]
             commands::watch_app_hide(&app.handle());
+            // Shortcuts (saved from the last run) and the page that runs them, built on demand.
+            brain::init(app.handle());
             // Started at login: stay in the menu bar instead of opening Settings over whatever
             // the user is starting their day with (the autostart entry passes --minimized).
             if std::env::args().any(|a| a == "--minimized") {
-                diag::log("app", "started at login: Settings stays hidden");
+                diag::log("app", "started at login: Settings stays closed");
                 commands::conceal_settings(&app.handle());
+            } else {
+                commands::reveal_settings(&app.handle());
             }
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                if window.label() == "settings" {
+                    brain::settings_closed();
+                }
+            }
             // Intercept close event on settings window - hide instead of close
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label();
@@ -85,6 +95,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::show_settings_window,
+            commands::settings_busy,
+            commands::take_update_check,
+            brain::set_bindings,
+            brain::suspend_mouse_bindings,
+            brain::last_mic_used,
             native_audio::native_audio_start,
             native_audio::native_audio_devices,
             native_audio::native_audio_stop,
@@ -193,7 +208,13 @@ fn main() {
             // restore the system mute a voice session may be holding. Without this, a
             // Cmd+Q mid-dictation left the machine silent (same failure class as
             // issue #14, just on the other platform).
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                // No code: the last window just closed. That is normal here (Settings and every
+                // overlay are closed when unused); the app lives on in the menu bar.
+                if code.is_none() {
+                    api.prevent_exit();
+                    return;
+                }
                 commands::release_mute_if_held();
             }
         });
