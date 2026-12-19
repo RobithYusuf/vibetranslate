@@ -85,7 +85,7 @@ pub fn assemble(lines: Vec<Line>, w: f64, h: f64) -> String {
     }
     // Within a row, pieces close together are one line; far apart (two buttons, two
     // columns) they stay separate lines.
-    struct Seg { text: String, x: f64, y: f64, h: f64, bottom: f64, mid: f64 }
+    struct Seg { text: String, x: f64, y: f64, h: f64, bottom: f64, mid: f64, right: f64 }
     let mut segs: Vec<(usize, Seg)> = Vec::new();
     for (ri, mut r) in rows.into_iter().enumerate() {
         r.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
@@ -98,11 +98,12 @@ pub fn assemble(lines: Vec<Line>, w: f64, h: f64) -> String {
                     *right = l.x + l.w;
                     seg.bottom = seg.bottom.max(l.y + l.h);
                     seg.mid = (seg.x + *right) / 2.0;
+                    seg.right = *right;
                     continue;
                 }
                 segs.push((ri, cur.take().unwrap().0));
             }
-            cur = Some((Seg { text: l.text.clone(), x: l.x, y: l.y, h: l.h, bottom: l.y + l.h, mid: l.x + l.w / 2.0 }, l.x + l.w));
+            cur = Some((Seg { text: l.text.clone(), x: l.x, y: l.y, h: l.h, bottom: l.y + l.h, mid: l.x + l.w / 2.0, right: l.x + l.w }, l.x + l.w));
         }
         if let Some((seg, _)) = cur {
             segs.push((ri, seg));
@@ -111,9 +112,69 @@ pub fn assemble(lines: Vec<Line>, w: f64, h: f64) -> String {
     // Paragraphs: a line continues a block when it sits close under the block's last line,
     // lined up with it (left edges or centres) and the same size. Blocks then read top to
     // bottom, left to right, so two columns or two cards side by side stay whole.
-    struct Block { lines: Vec<Seg> }
+    //
+    // A table first: two or more rows in a row with the same number of pieces, each piece
+    // under the one above (their spans overlap). Each row becomes one line, cells split by
+    // " | ", so "Model live | 179 MB" stays together instead of one cell per line. One row
+    // alone (two buttons) is not a table.
+    struct Block { lines: Vec<Seg>, table: Option<String> }
+    let mut by_row: Vec<Vec<Seg>> = Vec::new();
+    let mut last_ri = usize::MAX;
+    for (ri, seg) in segs {
+        if ri != last_ri {
+            by_row.push(Vec::new());
+            last_ri = ri;
+        }
+        by_row.last_mut().unwrap().push(seg);
+    }
+    let aligned = |a: &Vec<Seg>, b: &Vec<Seg>| {
+        a.len() >= 2
+            && a.len() == b.len()
+            && a.iter().zip(b.iter()).all(|(p, q)| p.x < q.right && q.x < p.right)
+            && b[0].y - a[0].bottom < 2.5 * a[0].h.max(b[0].h)
+    };
+    let mut in_table = vec![false; by_row.len()];
+    for i in 1..by_row.len() {
+        if aligned(&by_row[i - 1], &by_row[i]) {
+            in_table[i - 1] = true;
+            in_table[i] = true;
+        }
+    }
     let mut blocks: Vec<Block> = Vec::new();
-    for (_, seg) in segs {
+    let mut loose: Vec<Seg> = Vec::new();
+    let mut table: Option<(Seg, String)> = None; // first cell (for placement), rows so far
+    let mut prev_row: Option<Vec<Seg>> = None;
+    for (i, row) in by_row.into_iter().enumerate() {
+        // A table row that does not line up with the row before starts a new table.
+        let continues = in_table[i] && prev_row.as_ref().is_some_and(|p| aligned(p, &row));
+        if !continues {
+            if let Some((first, text)) = table.take() {
+                blocks.push(Block { lines: vec![first], table: Some(text) });
+            }
+        }
+        if in_table[i] {
+            let line = row.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" | ");
+            match table.as_mut() {
+                Some((_, text)) => {
+                    text.push('\n');
+                    text.push_str(&line);
+                }
+                None => {
+                    let first = &row[0];
+                    let anchor = Seg { text: String::new(), x: first.x, y: first.y, h: first.h, bottom: first.bottom, mid: first.mid, right: first.right };
+                    table = Some((anchor, line));
+                }
+            }
+            prev_row = Some(row);
+        } else {
+            prev_row = None;
+            loose.extend(row);
+        }
+    }
+    if let Some((first, text)) = table.take() {
+        blocks.push(Block { lines: vec![first], table: Some(text) });
+    }
+    for seg in loose {
         let fits = |b: &Block| {
             let p = b.lines.last().unwrap();
             let gap = seg.y - p.bottom;
@@ -123,9 +184,9 @@ pub fn assemble(lines: Vec<Line>, w: f64, h: f64) -> String {
                 && ((seg.x - p.x).abs() < 1.5 * p.h.max(seg.h) || (seg.mid - p.mid).abs() < 1.5 * p.h.max(seg.h))
                 && (seg.h / p.h - 1.0).abs() < 0.35
         };
-        match blocks.iter_mut().rev().find(|b| fits(b)) {
+        match blocks.iter_mut().rev().find(|b| b.table.is_none() && fits(b)) {
             Some(b) => b.lines.push(seg),
-            None => blocks.push(Block { lines: vec![seg] }),
+            None => blocks.push(Block { lines: vec![seg], table: None }),
         }
     }
     blocks.sort_by(|a, b| {
@@ -139,6 +200,14 @@ pub fn assemble(lines: Vec<Line>, w: f64, h: f64) -> String {
     let mut out = String::new();
     let mut prev_short = false;
     for b in blocks {
+        if let Some(t) = b.table {
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(&t);
+            prev_short = false;
+            continue;
+        }
         let mut text = String::new();
         for l in &b.lines {
             if text.ends_with('-') && !text.ends_with(" -") {
@@ -234,6 +303,20 @@ mod assemble_tests {
     fn tight_selection_is_kept() {
         let lines = vec![l("Hello", 1.0, 0.0, 0.05, 0.4, 0.9), l("world", 0.5, 0.45, 0.05, 0.5, 0.9)];
         assert_eq!(assemble(lines, 300.0, 40.0), "Hello world");
+    }
+
+    /// A two-column table (from a terminal): rows stay rows.
+    #[test]
+    fn table_rows_stay_together() {
+        let lines = vec![
+            l("Bagian", 1.0, 0.255, 0.101, 0.183, 0.0621),
+            l("RAM", 1.0, 0.699, 0.105, 0.103, 0.0507),
+            l("179 MB", 1.0, 0.669, 0.229, 0.189, 0.0563),
+            l("Model live", 1.0, 0.099, 0.230, 0.311, 0.0507),
+            l("Aplikasi utama", 1.0, 0.103, 0.358, 0.424, 0.0574),
+            l("68 MB", 1.0, 0.672, 0.360, 0.153, 0.0497),
+        ];
+        assert_eq!(assemble(lines, 302.0, 296.0), "Bagian | RAM\nModel live | 179 MB\nAplikasi utama | 68 MB");
     }
 
     #[test]

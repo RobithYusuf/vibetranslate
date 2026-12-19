@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Copy, Check, ArrowRight, Loader2, ChevronDown, ChevronRight, ScanText, X } from 'lucide-react';
+import { Copy, Check, ArrowRight, Loader2, ChevronDown, ChevronRight, Maximize2, ScanText, X } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { LANGUAGES, LANGUAGE_MAP } from '@/utils/constants';
 import { translateText } from '@/services/openai';
@@ -31,6 +31,39 @@ interface TranslationData {
 /** Paragraphs as the text has them (blank lines), each keeping its own line breaks. */
 function paragraphs(text: string): string[] {
   return text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+}
+
+/**
+ * A paragraph that is a table: every line has the same number of cells split by "|" (how a
+ * screenshot's table is read, see ocr.rs; a translation may add Markdown's outer pipes and
+ * a ---- row, both tolerated). Null when it is ordinary text.
+ */
+function asTable(p: string): string[][] | null {
+  const rows = p
+    .split('\n')
+    .map((l) => l.trim().replace(/^\|/, '').replace(/\|$/, ''))
+    .filter((l) => l && !/^[\s|:-]+$/.test(l))
+    .map((l) => l.split('|').map((c) => c.trim()));
+  if (rows.length < 2 || rows[0].length < 2 || rows.some((r) => r.length !== rows[0].length)) return null;
+  return rows;
+}
+
+function Paragraph({ text }: { text: string }) {
+  const table = asTable(text);
+  if (!table) return <p className="whitespace-pre-line">{text}</p>;
+  return (
+    <table className="w-full border-collapse text-[14px] leading-[1.45] font-normal">
+      <tbody>
+        {table.map((row, r) => (
+          <tr key={r} className={r === 0 ? 'font-semibold' : ''}>
+            {row.map((cell, c) => (
+              <td key={c} className="border border-line px-2.5 py-1.5 align-top">{cell}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 /** Large for a phrase, calmer for a page of text, so neither feels wrong in the same window. */
@@ -312,30 +345,28 @@ export default function TranslationPopup() {
         ) : translation ? (
           <>
             {translation.shot && (
-              <div className="vt-fade mb-4 flex items-center gap-3">
-                {shotUrl ? (
+              <div className="vt-fade mb-4">
+                {shotUrl && (
                   <button
                     onClick={() => setZoomed(true)}
                     title={t('popupZoomHint')}
-                    className="shrink-0 h-[64px] w-[112px] rounded-[6px] border border-line-strong overflow-hidden bg-field cursor-zoom-in hover:border-accent transition-colors"
+                    className="group relative block w-full h-[112px] rounded-[8px] border border-line bg-field overflow-hidden cursor-zoom-in hover:border-accent transition-colors"
                   >
-                    <img src={shotUrl} alt="" className="h-full w-full object-cover object-top" />
+                    <img src={shotUrl} alt="" className="h-full w-full object-contain p-1.5" />
+                    <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-[5px] bg-black/65 text-white text-[11px] px-1.5 py-0.5 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                      <Maximize2 size={11} /> {t('popupZoom')}
+                    </span>
                   </button>
-                ) : (
-                  <div className="shrink-0 h-[64px] w-[112px] rounded-[6px] border border-line bg-field flex items-center justify-center text-ink-3">
-                    <ScanText size={18} />
-                  </div>
                 )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-accent">
-                    <ScanText size={13} /> {t('popupFromScreenshot')}
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-ink-2 truncate">
+                <div className={`${shotUrl ? 'mt-2' : ''} flex items-center gap-1.5 text-[12px] min-w-0`}>
+                  <ScanText size={13} className="shrink-0 text-accent" />
+                  <span className="shrink-0 font-semibold text-accent">{t('popupFromScreenshot')}</span>
+                  <span className="text-ink-3">·</span>
+                  <span className="text-ink-2 truncate">
                     {[translation.shot.app, new Date(translation.shot.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })]
                       .filter(Boolean)
                       .join(' · ')}
-                  </div>
-                  {shotUrl && <div className="mt-0.5 text-[11px] text-ink-3">{t('popupZoomHint')}</div>}
+                  </span>
                 </div>
               </div>
             )}
@@ -344,9 +375,7 @@ export default function TranslationPopup() {
               aria-live="polite"
               className={`vt-swap ${translationSize(translation.translated.length)} text-ink select-text transition-opacity space-y-3 ${isRetranslating ? 'opacity-45' : ''}`}
             >
-              {paragraphs(translation.translated).map((p, i) => (
-                <p key={i} className="whitespace-pre-line">{p}</p>
-              ))}
+              {paragraphs(translation.translated).map((p, i) => <Paragraph key={i} text={p} />)}
             </div>
             {translation.shot ? (
               <div className="vt-fade mt-4 pt-3 border-t border-line" style={{ animationDelay: '60ms' }}>
@@ -360,9 +389,7 @@ export default function TranslationPopup() {
                 </button>
                 {showOriginal && (
                   <div className="vt-fade mt-2 space-y-2 text-[13px] leading-[1.5] text-ink-2 select-text">
-                    {paragraphs(translation.original).map((p, i) => (
-                      <p key={i} className="whitespace-pre-line">{p}</p>
-                    ))}
+                    {paragraphs(translation.original).map((p, i) => <Paragraph key={i} text={p} />)}
                   </div>
                 )}
               </div>

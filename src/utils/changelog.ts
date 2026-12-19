@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.84',
+    date: '2026-12-19',
+    changes: [
+      'Tables in a screenshot stay tables: each row is translated together and shown as a table in the popup, instead of one cell per line',
+      'The screenshot preview in the popup is wider and shows the whole picture; hover it to enlarge',
+    ],
+  },
+  {
     version: '1.0.83',
     date: '2026-12-19',
     changes: [
