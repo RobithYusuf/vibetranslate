@@ -52,9 +52,9 @@ fn main() {
             // forward/middle) trigger a shortcut system-wide. Inactive if Accessibility isn't
             // granted yet; the frontend can retry via restart_mouse_hook.
             mouse_hook::start(app.handle().clone());
-            // Pre-create the hidden voice recording overlay so it shows instantly
-            // (non-activating) without bringing the main window forward.
-            commands::ensure_recording_window(&app.handle());
+            // The voice overlay is built on the first dictation and closed again after a few
+            // idle minutes (commands::prepare_recording_window), not kept from startup.
+            commands::start_overlay_reaper(app.handle().clone());
             #[cfg(target_os = "macos")]
             commands::watch_app_hide(&app.handle());
             // Started at login: stay in the menu bar instead of opening Settings over whatever
@@ -93,6 +93,7 @@ fn main() {
             commands::dev_log,
             commands::show_transcript,
             commands::prepare_transcript_window,
+            commands::prepare_recording_window,
             commands::hide_transcript,
             secrets::secret_set,
             secrets::secret_get,

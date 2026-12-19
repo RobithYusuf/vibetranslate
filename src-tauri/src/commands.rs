@@ -1386,8 +1386,52 @@ fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str) {
     }
 }
 
-// Build the recording overlay once (hidden). Pre-created at startup so it is
-// already rendered and its event listeners are ready by the time it's shown.
+/// When the recording overlay was last hidden (None while it is in use). Between dictations it
+/// costs a whole WebKit content process (40-150MB, and WebKit never gives back the memory a
+/// page once used), so after OVERLAY_IDLE unused it is destroyed, with the transcript window,
+/// and built again on the next dictation (see prepare_recording_window).
+static OVERLAY_HIDDEN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const OVERLAY_IDLE: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+/// Live dictation is on, so the transcript window is built along with the overlay.
+static TRANSCRIPT_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Destroys the overlay windows once they have sat unused for OVERLAY_IDLE.
+pub fn start_overlay_reaper(app: AppHandle) {
+    let _ = std::thread::Builder::new().name("overlay-reaper".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        let mut hidden = OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner());
+        if !hidden.is_some_and(|t| t.elapsed() >= OVERLAY_IDLE) {
+            continue;
+        }
+        *hidden = None;
+        let mut closed = false;
+        for label in ["recording", "transcript"] {
+            if let Some(w) = app.get_webview_window(label) {
+                closed |= w.destroy().is_ok();
+            }
+        }
+        if closed {
+            crate::diag::log("voice", "overlay closed after idle (built again on the next dictation)");
+        }
+    });
+}
+
+/// Build the overlay (and, with live dictation on, the transcript window) ahead of showing it.
+/// true = it was just built: the caller waits for the page's 'recording-ready' before showing
+/// it and sending 'voice-start'. Also marks the overlay in use, so the reaper leaves it alone.
+#[tauri::command]
+pub async fn prepare_recording_window(app: AppHandle) -> Result<bool, String> {
+    *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let created = app.get_webview_window("recording").is_none();
+    ensure_recording_window(&app);
+    if TRANSCRIPT_WANTED.load(std::sync::atomic::Ordering::SeqCst) {
+        ensure_transcript_window(&app);
+    }
+    Ok(created)
+}
+
+// Build the recording overlay (hidden): on the first dictation, and again after the reaper
+// closed it (see prepare_recording_window).
 pub fn ensure_recording_window(app: &AppHandle) {
     if app.get_webview_window("recording").is_some() {
         return;
@@ -1448,7 +1492,11 @@ pub fn ensure_recording_window(app: &AppHandle) {
 /// the window appeared as a blank white rectangle while React was still mounting.
 #[tauri::command]
 pub async fn prepare_transcript_window(app: AppHandle) -> Result<(), String> {
-    ensure_transcript_window(&app);
+    TRANSCRIPT_WANTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Built together with the overlay; only right away if the overlay is already there.
+    if app.get_webview_window("recording").is_some() {
+        ensure_transcript_window(&app);
+    }
     Ok(())
 }
 
@@ -1605,6 +1653,7 @@ pub async fn hide_transcript(app: AppHandle) -> Result<(), String> {
 // | "notch" (see apply_recording_layout).
 #[tauri::command]
 pub async fn show_recording(app: AppHandle, position: Option<String>) -> Result<(), String> {
+    *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     ensure_recording_window(&app);
     if let Some(window) = app.get_webview_window("recording") {
         apply_recording_layout(&app, &window, position.as_deref().unwrap_or("top"));
@@ -1687,6 +1736,7 @@ pub async fn hide_recording(app: AppHandle) -> Result<(), String> {
             }
         }
         window.hide().map_err(|e| e.to_string())?;
+        *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     }
     #[cfg(target_os = "macos")]
     restore_hidden_for_overlay(&app);

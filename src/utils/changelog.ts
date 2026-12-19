@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.81',
+    date: '2026-12-19',
+    changes: [
+      'Uses less memory between dictations: the voice popup is now opened when you start dictating and closed again after a few minutes without use, instead of staying in memory all day. It looks and works the same',
+    ],
+  },
+  {
     version: '1.0.80',
     date: '2026-12-19',
     changes: [

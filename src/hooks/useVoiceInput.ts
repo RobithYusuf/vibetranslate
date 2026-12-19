@@ -10,6 +10,26 @@ import { formatShortcut } from '@/utils/helpers';
 import { diag } from '@/services/diag';
 import { warmLiveAtPress } from '@/services/sttStream';
 
+/** Build the overlay if it is not there; true = just built (and its page is ready, or 3s passed). */
+async function prepareOverlay(): Promise<boolean> {
+  let ready = () => {};
+  const readyP = new Promise<void>((r) => { ready = r; });
+  const un = await listen('recording-ready', () => ready());
+  try {
+    const created = await invoke<boolean>('prepare_recording_window');
+    if (created) {
+      const t0 = performance.now();
+      const ok = await Promise.race([readyP.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]);
+      diag('voice', `overlay built on demand, page ${ok ? 'ready' : 'NOT ready'} after ${Math.round(performance.now() - t0)}ms`);
+    }
+    return created;
+  } catch {
+    return false; // show_recording still builds it
+  } finally {
+    un();
+  }
+}
+
 // If the overlay never reports back (dropped 'voice-finished' / overlay wedged), force-clear
 // the recording flag after the max recording window + a generous processing budget, so the
 // next shortcut press isn't misread as a "stop" (which would lock the user out of voice).
@@ -142,7 +162,12 @@ export function useVoiceInput() {
     // (live=false, ~120ms faster) pasted into the previous window on the previous monitor
     // when the user switched and immediately fired voice — the user starts speaking only
     // after the overlay shows, so the round-trip is imperceptible.
-    try { targetApp = await captureForegroundHwnd(true, true); } catch (e) { console.warn('[Voice] capture foreground:', e); }
+    const capture = captureForegroundHwnd(true, true);
+    // The overlay is built on demand (closed after a few idle minutes): build it now, alongside
+    // the capture, and wait for its page to say its listeners are ready before showing it.
+    // Built hidden and unfocused, so the capture still sees the user's own app in front.
+    const overlay = prepareOverlay();
+    try { targetApp = await capture; } catch (e) { console.warn('[Voice] capture foreground:', e); }
     const tCapture = performance.now();
     // Snapshot the captured window's position NOW: the recording can run for minutes, and a
     // translate fired meanwhile overwrites the live slot — the paste must still hit the
@@ -158,6 +183,8 @@ export function useVoiceInput() {
     const targetPid: number | null = pidR.status === 'fulfilled' ? pidR.value ?? null : null;
     const tTarget = performance.now();
 
+    const built = await overlay;
+    const tBuilt = performance.now();
     // Show the overlay FIRST. Only mark recording + hand off if it actually showed —
     // otherwise isRecording would be stuck true and the next press would misfire as a stop.
     try {
@@ -171,7 +198,7 @@ export function useVoiceInput() {
     // Split by step: a 2-3.5 s start (2026-12-17) could be any of them.
     const tShown = performance.now();
     const ms = (a: number, b: number) => Math.round(b - a);
-    diag('voice', `overlay shown ${ms(tPress, tShown)}ms after the press (popup ${ms(tPress, tPopup)} capture ${ms(tPopup, tCapture)} target ${ms(tCapture, tTarget)} show ${ms(tTarget, tShown)})`);
+    diag('voice', `overlay shown ${ms(tPress, tShown)}ms after the press (popup ${ms(tPress, tPopup)} capture ${ms(tPopup, tCapture)} target ${ms(tCapture, tTarget)}${built ? ` built ${ms(tTarget, tBuilt)}` : ''} show ${ms(tBuilt, tShown)})`);
     setIsRecording(true);
     // Watchdog: force-clear the flag if the overlay never reports back.
     clearWatchdog();

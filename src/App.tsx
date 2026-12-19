@@ -34,10 +34,10 @@ function App() {
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
   const [paywallDismissed, setPaywallDismissed] = useState(false);
 
-  // The live transcript overlay is built when live mode is ON — here on startup, and again
-  // when the toggle flips — never when a dictation starts. Creating it 1.4s before showing it
-  // was not enough time for React to mount, and the user got a blank white rectangle. Users
-  // who never enable live dictation still never pay for the window.
+  // With live mode ON, the transcript window is built together with the voice overlay, when a
+  // dictation starts (and closed with it after a few idle minutes): ahead of its first text,
+  // which is what kept it from appearing as a blank white rectangle. Users who never enable
+  // live dictation never pay for the window.
   useEffect(() => {
     if (!voiceLiveMode) return;
     void invoke('prepare_transcript_window').catch(() => {});

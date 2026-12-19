@@ -206,7 +206,8 @@ export default function RecordingOverlay() {
   const recStartedAtRef = useRef(0);
   const livePartialsRef = useRef(0);               // partial results received this dictation (diagnostics)              // capture start, for the diagnostics duration
   const captureLiveRef = useRef(false);           // the recorder is actually capturing (set after startRecording)
-  const pendingStopRef = useRef(false);           // a stop arrived during 'starting'; run it once capture is live
+  const pendingStopRef = useRef(false);
+  const listenersReadyRef = useRef<Promise<void>>(Promise.resolve()); // the lifecycle listeners are registered           // a stop arrived during 'starting'; run it once capture is live
 
   // Button click handlers live inside the lifecycle effect's closure (so they share
   // the same refs/AbortController); bridge them out to the JSX buttons via these refs.
@@ -279,21 +280,6 @@ export default function RecordingOverlay() {
       void invoke('hide_recording').catch(() => {});
     }, delay);
   };
-
-  // Pre-warm the Silero VAD assets into the HTTP cache at startup — the onnxruntime WASM is ~13MB
-  // and the model ~2MB, so fetching them lazily on the FIRST recording delays neural endpointing
-  // (during which only the energy fallback runs). Prefetching here (this overlay is pre-created at
-  // launch) moves that cost to idle. Best-effort, needs no mic, and never touches the record path.
-  useEffect(() => {
-    const assets = [
-      '/ort-wasm-simd-threaded.wasm',
-      '/silero_vad_v5.onnx',
-      '/ort-wasm-simd-threaded.mjs',
-      '/vad.worklet.bundle.min.js',
-    ];
-    for (const a of assets) void fetch(a).catch(() => {});
-  }, []);
-
 
   // Partial transcripts from the streaming recogniser. Subscribed once for the window's life:
   // the overlay is pre-created and reused for every session, so re-subscribing per session
@@ -925,6 +911,8 @@ export default function RecordingOverlay() {
     // The same keys pressed while the transcript window holds focus.
     const unEdit = listen<'word' | 'all' | 'undo'>('voice-edit', (e) => { void edit(e.payload); });
 
+    listenersReadyRef.current = Promise.all([unStart, unStop, unCancel, unEdit]).then(() => {});
+
     // Expose the handlers to the buttons (rendered below) via refs.
     processHandlerRef.current = () => { if (!processingRef.current) void process(); };
     cancelHandlerRef.current = cancel;
@@ -960,7 +948,11 @@ export default function RecordingOverlay() {
   useEffect(() => {
     let un: (() => void) | undefined;
     void invoke<RecordingLayout>('recording_layout').then(setLayout).catch(() => { /* pill */ });
-    void listen<RecordingLayout>('recording-layout', (e) => setLayout(e.payload)).then((f) => { un = f; });
+    const layoutListener = listen<RecordingLayout>('recording-layout', (e) => setLayout(e.payload));
+    void layoutListener.then((f) => { un = f; });
+    // This window is built on demand: tell the main window once every listener is in place,
+    // so it shows the overlay and sends 'voice-start' only to a page that can receive them.
+    void Promise.all([listenersReadyRef.current, layoutListener]).then(() => emit('recording-ready')).catch(() => {});
     return () => { un?.(); };
   }, []);
   // The notch's wings hold a status word at most. An error gets a row of its own underneath,
