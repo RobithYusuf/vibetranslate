@@ -363,6 +363,7 @@ pub async fn show_popup(app: AppHandle) -> Result<(), String> {
     // Popup mode ends here (no paste step follows) — release the target pin set at capture,
     // so the tracker resumes following the user instead of staying frozen for the full 60s.
     crate::keyboard::resume_tracker();
+    mark_hidden(&POPUP_HIDDEN_AT, false);
     if let Some(window) = app.get_webview_window("popup") {
         // Follow the user across displays: if the popup sits on a DIFFERENT monitor than the one
         // the user is working on, bring it over (manual placement on the same display is kept).
@@ -441,6 +442,7 @@ fn set_popup_spaces(window: &tauri::WebviewWindow) {
 pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("popup") {
         window.hide().map_err(|e| e.to_string())?;
+        mark_hidden(&POPUP_HIDDEN_AT, true);
     }
     Ok(())
 }
@@ -448,6 +450,7 @@ pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, position: Option<String>) -> Result<(), String> {
     let position = position.unwrap_or_else(|| "center".into());
+    mark_hidden(&LOADING_HIDDEN_AT, false);
     if let Some(window) = app.get_webview_window("loading") {
         if let (Some(px), Some(py)) = (x, y) {
             let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
@@ -647,6 +650,7 @@ fn round_hud_window(window: &tauri::WebviewWindow, radius: f64) {
 pub async fn hide_loading(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("loading") {
         window.hide().map_err(|e| e.to_string())?;
+        mark_hidden(&LOADING_HIDDEN_AT, true);
     }
     Ok(())
 }
@@ -1395,10 +1399,36 @@ const OVERLAY_IDLE: std::time::Duration = std::time::Duration::from_secs(3 * 60)
 /// Live dictation is on, so the transcript window is built along with the overlay.
 static TRANSCRIPT_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The translation popup and the "Translating" indicator: built on first use (show_popup,
+/// show_loading) and, like the voice overlay, closed again after OVERLAY_IDLE hidden. Each is a
+/// WebKit content process of its own (20-40MB) that otherwise stayed all day after one use.
+static POPUP_HIDDEN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+static LOADING_HIDDEN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn mark_hidden(slot: &std::sync::Mutex<Option<std::time::Instant>>, hidden: bool) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = hidden.then(std::time::Instant::now);
+}
+
+/// Close `label` when it has been hidden for OVERLAY_IDLE (and is still not on screen).
+fn reap_hidden(app: &AppHandle, label: &str, slot: &std::sync::Mutex<Option<std::time::Instant>>) {
+    let mut hidden = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if !hidden.is_some_and(|t| t.elapsed() >= OVERLAY_IDLE) {
+        return;
+    }
+    *hidden = None;
+    if let Some(w) = app.get_webview_window(label) {
+        if !w.is_visible().unwrap_or(true) && w.destroy().is_ok() {
+            crate::diag::log("ui", &format!("{label} window closed after idle"));
+        }
+    }
+}
+
 /// Destroys the overlay windows once they have sat unused for OVERLAY_IDLE.
 pub fn start_overlay_reaper(app: AppHandle) {
     let _ = std::thread::Builder::new().name("overlay-reaper".into()).spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(20));
+        reap_hidden(&app, "popup", &POPUP_HIDDEN_AT);
+        reap_hidden(&app, "loading", &LOADING_HIDDEN_AT);
         let mut hidden = OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner());
         if !hidden.is_some_and(|t| t.elapsed() >= OVERLAY_IDLE) {
             continue;
@@ -1407,6 +1437,9 @@ pub fn start_overlay_reaper(app: AppHandle) {
         let mut closed = false;
         for label in ["recording", "transcript"] {
             if let Some(w) = app.get_webview_window(label) {
+                if label == "recording" && w.is_visible().unwrap_or(true) {
+                    break; // on screen after all: leave both
+                }
                 closed |= w.destroy().is_ok();
             }
         }

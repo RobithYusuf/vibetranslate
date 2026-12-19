@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.82',
+    date: '2026-12-19',
+    changes: [
+      'The translation popup and the "Translating" indicator are also closed after a few minutes out of sight, so one translation no longer keeps them in memory for the rest of the day',
+    ],
+  },
+  {
     version: '1.0.81',
     date: '2026-12-19',
     changes: [
