@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.78',
+    date: '2026-12-19',
+    changes: [
+      'New, in beta: a lightweight audio engine (Settings › Voice › Microphone). It records with VibeTranslate\'s own engine instead of the web view\'s, with the same speech detection and silence trimming, and uses a fraction of the memory while you dictate. Off by default: turn it on to try it',
+    ],
+  },
+  {
     version: '1.0.77',
     date: '2026-12-19',
     changes: [

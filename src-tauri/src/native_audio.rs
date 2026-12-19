@@ -1,0 +1,957 @@
+//! Native microphone capture for dictation: the job of the overlay's Web Audio graph
+//! (src/services/audioRecorder.ts + silenceTrim.ts), done in the app's own process.
+//!
+//! Why: in the web view this needed onnxruntime-web (a 13.5MB WebAssembly engine) for Silero,
+//! a MediaRecorder, three AudioContexts and their render threads, all of which kept the overlay's
+//! WebKit process at 150-250MB between dictations. Here the same Silero v5 model runs through
+//! sherpa-onnx (already linked for speech recognition): measured 55ms to load, 0.3% of one core
+//! while listening, against 240ms and 1.2% in the web view.
+//!
+//! Every number below is the web recorder's, so the audio and the decisions stay the same:
+//! - the adaptive "Boost quiet mic" gain (loudest recent peak -> 0.7, 0.25x..2.5x, every 50ms,
+//!   down fast / up slowly) and the limiter after it (-6dBFS, ratio 20, 3ms / 250ms);
+//! - the level bars (1024-point spectrum, Blackman window, smoothing 0.3, -100..-30dB, 5 bands
+//!   over the first 96 bins, scaled with the boost), on the 200Hz high-passed signal;
+//! - Silero thresholds 0.35, minimum speech 0.4s, pause length from Settings, 8s no-speech;
+//! - the silence trim (pause > 0.7s shortened to 0.25s, 0.25s padding, an energy veto that
+//!   keeps anything clearly louder than the room, only when it removes at least 1s).
+//! The recording is 16 kHz mono WAV, which is what every speech engine here decodes to anyway.
+use std::f32::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use serde::{Deserialize, Serialize};
+use sherpa_onnx::{LinearResampler, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
+use tauri::{Emitter, Manager};
+
+const SR: usize = 16000;
+const MIC_BOOST_GAIN: f32 = 2.5;
+const NO_SPEECH_MS: u64 = 8000;
+const DEFAULT_SILENCE_MS: u32 = 1500;
+const DEFAULT_MAX_MS: u32 = 600_000;
+const BAR_COUNT: usize = 5;
+const FFT_N: usize = 1024;
+const PROC_FRAME: usize = 2048; // the web recorder's ScriptProcessor block: meter + stats rate
+/// sherpa's Silero decides a pause ~0.2s later than vad-web for the same setting (measured on
+/// the same clip: 8.00s vs 7.78s; with 0.1s less, 7.76s), so it is given that much less to wait.
+const SHERPA_PAUSE_LAG_MS: u32 = 100;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartOpts {
+    /// Microphone name from Settings; empty = the system default.
+    device: Option<String>,
+    auto_gain: bool,
+    auto_stop: bool,
+    silence_ms: Option<u32>,
+    max_ms: Option<u32>,
+    /// Send ~200ms PCM chunks to the overlay for live dictation.
+    live: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartInfo {
+    device: String,
+    /// A Mac's built-in microphone (recorded raw, as the web recorder does too).
+    built_in: bool,
+    /// The system default was a loopback device; `device` was used instead.
+    fallback_from: Option<String>,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StopInfo {
+    voiced_ms: f64,
+    had_speech: bool,
+    loud_ms: f64,
+    heard_ms: f64,
+    peak: f32,
+    boost_min: f32,
+    no_signal: bool,
+    bytes: usize,
+    trimmed: bool,
+}
+
+// --- device choice -------------------------------------------------------------------------
+
+fn is_virtual(name: &str) -> bool {
+    const V: [&str; 17] = [
+        "blackhole", "soundflower", "loopback", "zoomaudiodevice", "zoom audio", "background music",
+        "vb-cable", "vb-audio", "cable output", "voicemeeter", "ishowu", "screenflick", "camtasia",
+        "obs virtual", "virtual desktop audio", "teams audio", "webex audio",
+    ];
+    let n = name.to_lowercase();
+    V.iter().any(|v| n.contains(v))
+}
+
+fn is_built_in(name: &str) -> bool {
+    let n = name.trim().to_lowercase();
+    let n = n.strip_prefix("default - ").unwrap_or(&n);
+    (n.starts_with("macbook") || n.starts_with("imac") || n.starts_with("built-in")) && !is_virtual(&n)
+}
+
+fn device_name(d: &cpal::Device) -> String {
+    d.description().map(|x| x.name().to_string()).unwrap_or_default()
+}
+
+/// The device to record from, and the loopback default it replaced, if any.
+fn pick_device(wanted: Option<&str>) -> Result<(cpal::Device, Option<String>), String> {
+    let host = cpal::default_host();
+    let inputs: Vec<cpal::Device> = host.input_devices().map(|i| i.collect()).unwrap_or_default();
+    if let Some(w) = wanted.map(|w| w.trim().trim_start_matches("Default - ")).filter(|w| !w.is_empty()) {
+        if let Some(d) = inputs.iter().find(|d| device_name(d) == w) {
+            return Ok((d.clone(), None));
+        }
+        crate::diag::log("audio", "chosen microphone not found: using the system default");
+    }
+    let default = host.default_input_device().ok_or("No microphone found. Please connect a microphone.")?;
+    let name = device_name(&default);
+    if wanted.map_or(true, |w| w.is_empty()) && is_virtual(&name) {
+        let real = inputs
+            .iter()
+            .filter(|d| !is_virtual(&device_name(d)))
+            .find(|d| {
+                let n = device_name(d).to_lowercase();
+                n.contains("macbook") || n.contains("built-in") || n.contains("internal")
+            })
+            .or_else(|| inputs.iter().find(|d| !is_virtual(&device_name(d))));
+        if let Some(r) = real {
+            return Ok((r.clone(), Some(name)));
+        }
+    }
+    Ok((default, None))
+}
+
+// --- signal pieces --------------------------------------------------------------------------
+
+/// RBJ biquad high-pass (the analysis path's 200Hz, Q 0.707 filter).
+struct HighPass {
+    b0: f32, b1: f32, b2: f32, a1: f32, a2: f32,
+    x1: f32, x2: f32, y1: f32, y2: f32,
+}
+impl HighPass {
+    fn new(rate: f32, f0: f32, q: f32) -> Self {
+        let w = 2.0 * PI * f0 / rate;
+        let (sw, cw) = w.sin_cos();
+        let alpha = sw / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        Self {
+            b0: (1.0 + cw) / 2.0 / a0,
+            b1: -(1.0 + cw) / a0,
+            b2: (1.0 + cw) / 2.0 / a0,
+            a1: -2.0 * cw / a0,
+            a2: (1.0 - alpha) / a0,
+            x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0,
+        }
+    }
+    fn run(&mut self, x: f32) -> f32 {
+        let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2 - self.a1 * self.y1 - self.a2 * self.y2;
+        self.x2 = self.x1;
+        self.x1 = x;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y
+    }
+}
+
+/// In-place radix-2 FFT (N a power of two).
+fn fft(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let ang = -2.0 * PI / len as f32;
+        let (ws, wc) = ang.sin_cos();
+        for start in (0..n).step_by(len) {
+            let (mut cr, mut ci) = (1.0f32, 0.0f32);
+            for k in 0..len / 2 {
+                let (a, b) = (start + k, start + k + len / 2);
+                let tr = re[b] * cr - im[b] * ci;
+                let ti = re[b] * ci + im[b] * cr;
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
+                let nr = cr * wc - ci * ws;
+                ci = cr * ws + ci * wc;
+                cr = nr;
+            }
+        }
+        len <<= 1;
+    }
+}
+
+/// The Web Audio AnalyserNode's getByteFrequencyData, for the bars.
+struct Meter {
+    ring: Vec<f32>,
+    pos: usize,
+    window: Vec<f32>,
+    smooth: Vec<f32>,
+}
+impl Meter {
+    fn new() -> Self {
+        let window = (0..FFT_N)
+            .map(|i| {
+                let x = i as f32 / FFT_N as f32;
+                0.42 - 0.5 * (2.0 * PI * x).cos() + 0.08 * (4.0 * PI * x).cos()
+            })
+            .collect();
+        Self { ring: vec![0.0; FFT_N], pos: 0, window, smooth: vec![0.0; FFT_N / 2] }
+    }
+    fn push(&mut self, x: f32) {
+        self.ring[self.pos] = x;
+        self.pos = (self.pos + 1) % FFT_N;
+    }
+    fn bars(&mut self, scale: f32) -> [f32; BAR_COUNT] {
+        let mut re: Vec<f32> = (0..FFT_N).map(|i| self.ring[(self.pos + i) % FFT_N] * self.window[i]).collect();
+        let mut im = vec![0.0; FFT_N];
+        fft(&mut re, &mut im);
+        let mut bytes = [0u8; 96];
+        for k in 0..FFT_N / 2 {
+            let mag = (re[k] * re[k] + im[k] * im[k]).sqrt() / FFT_N as f32;
+            self.smooth[k] = 0.3 * self.smooth[k] + 0.7 * mag;
+            if k < 96 {
+                let db = 20.0 * self.smooth[k].max(1e-12).log10();
+                bytes[k] = (255.0 / 70.0 * (db + 100.0)).clamp(0.0, 255.0) as u8;
+            }
+        }
+        let per = 96 / BAR_COUNT;
+        let mut out = [0.0; BAR_COUNT];
+        for (b, o) in out.iter_mut().enumerate() {
+            let sum: f32 = bytes[b * per..(b + 1) * per].iter().map(|&v| v as f32).sum();
+            *o = (sum / per as f32 / 255.0 * 1.7 * scale).min(1.0);
+        }
+        out
+    }
+}
+
+/// The boost graph: adaptive gain, then a limiter.
+struct Boost {
+    rate: f32,
+    gain: f32,
+    target: f32,
+    coef: f32,
+    held: f32,
+    tick_peak: f32,
+    tick_left: usize,
+    min: f32,
+    env: f32,
+    att: f32,
+    rel: f32,
+}
+impl Boost {
+    fn new(rate: f32) -> Self {
+        Self {
+            rate,
+            gain: 1.0,
+            target: 1.0,
+            coef: 0.0,
+            held: 0.0,
+            tick_peak: 0.0,
+            tick_left: (rate / 20.0) as usize,
+            min: MIC_BOOST_GAIN,
+            env: 0.0,
+            att: 1.0 - (-1.0 / (0.003 * rate)).exp(),
+            rel: 1.0 - (-1.0 / (0.25 * rate)).exp(),
+        }
+    }
+    fn run(&mut self, x: f32) -> f32 {
+        self.tick_peak = self.tick_peak.max(x.abs());
+        self.tick_left -= 1;
+        if self.tick_left == 0 {
+            self.tick_left = (self.rate / 20.0) as usize;
+            self.held = self.tick_peak.max(self.held * 0.97);
+            self.tick_peak = 0.0;
+            if self.held >= 0.008 {
+                let target = (0.7 / self.held).clamp(0.25, MIC_BOOST_GAIN);
+                let tc = if target < self.gain { 0.01 } else { 0.4 };
+                self.coef = 1.0 - (-1.0 / (tc * self.rate)).exp();
+                self.target = target;
+                self.min = self.min.min(target);
+            }
+        }
+        self.gain += (self.target - self.gain) * self.coef;
+        let y = x * self.gain;
+        // Limiter: hard knee at -6dBFS, ratio 20.
+        let a = y.abs();
+        self.env += (a - self.env) * if a > self.env { self.att } else { self.rel };
+        const THR: f32 = 0.501;
+        let g = if self.env > THR { THR * (self.env / THR).powf(1.0 / 20.0) / self.env } else { 1.0 };
+        (y * g).clamp(-1.0, 1.0)
+    }
+}
+
+fn vad(model: &str, min_silence_s: f32, min_speech_s: f32) -> Option<VoiceActivityDetector> {
+    let cfg = VadModelConfig {
+        silero_vad: SileroVadModelConfig {
+            model: Some(model.into()),
+            threshold: 0.35,
+            min_silence_duration: min_silence_s,
+            min_speech_duration: min_speech_s,
+            window_size: 512,
+            max_speech_duration: 20.0,
+        },
+        sample_rate: SR as i32,
+        num_threads: 1,
+        ..Default::default()
+    };
+    VoiceActivityDetector::create(&cfg, 30.0)
+}
+
+// --- one recording ---------------------------------------------------------------------------
+
+enum Msg {
+    Data(Vec<f32>),
+    Gone(String),
+}
+
+struct Recorded {
+    pcm: Vec<f32>,
+    trim_ranges: Vec<(usize, usize)>,
+    info: StopInfo,
+}
+
+/// Where the recorder's events go: the overlay in the app, a log in the tests.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Level {
+    bars: [f32; BAR_COUNT],
+    // The running microphone summary, so a no-speech verdict can tell a dead mic from a
+    // quiet user before the recording is stopped.
+    peak: f32,
+    heard_ms: f64,
+    loud_ms: f64,
+}
+
+enum Event {
+    Level(Level),
+    Pcm(String),
+    Stop(&'static str),
+}
+type Sink = Box<dyn FnMut(Event) + Send>;
+
+fn overlay_sink(app: tauri::AppHandle) -> Sink {
+    Box::new(move |e| {
+        let _ = match e {
+            Event::Level(b) => app.emit_to("recording", "native-audio-level", b),
+            Event::Pcm(p) => app.emit_to("recording", "native-audio-pcm", p),
+            Event::Stop(r) => app.emit_to("recording", "native-audio-stop", r),
+        };
+    })
+}
+
+struct Proc {
+    sink: Sink,
+    rate: usize,
+    opts: StartOpts,
+    hp: HighPass,
+    meter: Meter,
+    boost: Option<Boost>,
+    rs_raw: Option<LinearResampler>,
+    rs_rec: Option<LinearResampler>,
+    vad_end: Option<VoiceActivityDetector>,
+    vad_trim: Option<VoiceActivityDetector>,
+    pcm: Vec<f32>,
+    live_carry: Vec<f32>,
+    trim_ranges: Vec<(usize, usize)>,
+    // stats on the high-passed raw signal, per PROC_FRAME block
+    blk: usize,
+    blk_sum: f32,
+    peak: f32,
+    frames: u64,
+    loud_ms: f64,
+    // decisions
+    elapsed: u64, // device samples
+    has_spoken: bool,
+    voiced_ms: f64,
+    had_speech: bool,
+    fired: bool,
+    maxed: bool,
+}
+
+impl Proc {
+    fn frame_ms(&self) -> f64 {
+        PROC_FRAME as f64 * 1000.0 / self.rate as f64
+    }
+
+    fn fire(&mut self, reason: &'static str) {
+        if self.fired {
+            return;
+        }
+        self.fired = true;
+        (self.sink)(Event::Stop(reason));
+    }
+
+    fn feed(&mut self, raw: &[f32]) {
+        let mut rec = Vec::with_capacity(raw.len());
+        for &x in raw {
+            // Analysis path: high-passed raw signal -> stats + bars.
+            let h = self.hp.run(x);
+            self.meter.push(h);
+            self.blk_sum += h * h;
+            self.peak = self.peak.max(h.abs());
+            self.blk += 1;
+            if self.blk == PROC_FRAME {
+                self.frames += 1;
+                let rms = (self.blk_sum / PROC_FRAME as f32).sqrt();
+                let fm = self.frame_ms();
+                if self.frames as f64 * fm > 1200.0 && rms > 0.01 {
+                    self.loud_ms += fm;
+                }
+                self.blk = 0;
+                self.blk_sum = 0.0;
+                let scale = if self.opts.auto_gain { self.boost.as_ref().map_or(1.0, |b| b.target) } else { 1.0 };
+                let bars = self.meter.bars(scale);
+                let lvl = Level { bars, peak: self.peak, heard_ms: self.frames as f64 * fm, loud_ms: self.loud_ms };
+                (self.sink)(Event::Level(lvl));
+            }
+            // Recorded path: boosted + limited when "Boost quiet mic" is on, raw otherwise.
+            rec.push(match self.boost.as_mut() { Some(b) => b.run(x), None => x });
+        }
+        self.elapsed += raw.len() as u64;
+
+        let raw16 = match &self.rs_raw { Some(r) => r.resample(raw, false), None => raw.to_vec() };
+        let rec16 = match &self.rs_rec { Some(r) => r.resample(&rec, false), None => rec };
+        self.pcm.extend_from_slice(&rec16);
+
+        if let Some(v) = &self.vad_trim {
+            v.accept_waveform(&rec16);
+            while let Some(s) = v.front() {
+                self.trim_ranges.push((s.start() as usize, (s.start() + s.n()) as usize));
+                v.pop();
+            }
+        }
+
+        if self.opts.live {
+            self.live_carry.extend_from_slice(&rec16);
+            while self.live_carry.len() >= 3200 {
+                let chunk: Vec<u8> = self.live_carry.drain(..3200)
+                    .flat_map(|v| {
+                        let v = v.clamp(-1.0, 1.0);
+                        ((if v < 0.0 { v * 32768.0 } else { v * 32767.0 }) as i16).to_le_bytes()
+                    })
+                    .collect();
+                let b64 = base64::engine::general_purpose::STANDARD.encode(chunk);
+                (self.sink)(Event::Pcm(b64));
+            }
+        }
+
+        let ms = self.elapsed * 1000 / self.rate as u64;
+        if self.opts.auto_stop {
+            let mut ended: Option<f64> = None;
+            if let Some(v) = &self.vad_end {
+                v.accept_waveform(&raw16);
+                if v.detected() {
+                    self.has_spoken = true;
+                    self.had_speech = true;
+                }
+                while let Some(s) = v.front() {
+                    // A segment closed while speech goes on is a forced split of a long run of
+                    // speech, not a pause.
+                    if !v.detected() {
+                        ended = Some(s.n() as f64 / 16.0);
+                    }
+                    v.pop();
+                }
+            }
+            if let Some(voiced) = ended {
+                self.voiced_ms = voiced;
+                self.had_speech = true;
+                self.has_spoken = true;
+                self.fire("silence");
+            } else if !self.has_spoken && ms >= NO_SPEECH_MS && self.vad_end.is_some() {
+                self.fire("nospeech");
+            }
+        }
+        let max = self.opts.max_ms.filter(|m| *m > 0).unwrap_or(DEFAULT_MAX_MS) as u64;
+        if ms >= max && !self.maxed {
+            self.maxed = true;
+            (self.sink)(Event::Stop("maxed"));
+        }
+    }
+
+    fn finish(mut self) -> Recorded {
+        if let Some(r) = &self.rs_rec {
+            let tail = r.resample(&[], true);
+            self.pcm.extend_from_slice(&tail);
+        }
+        if let Some(v) = &self.vad_trim {
+            v.flush();
+            while let Some(s) = v.front() {
+                self.trim_ranges.push((s.start() as usize, (s.start() + s.n()) as usize));
+                v.pop();
+            }
+        }
+        let fm = self.frame_ms();
+        let boost_min = if self.opts.auto_gain { self.boost.as_ref().map_or(1.0, |b| b.min) } else { 1.0 };
+        let info = StopInfo {
+            voiced_ms: self.voiced_ms,
+            had_speech: self.had_speech,
+            loud_ms: self.loud_ms.round(),
+            heard_ms: (self.frames as f64 * fm).round(),
+            peak: (self.peak * 1000.0).round() / 1000.0,
+            boost_min: (boost_min * 100.0).round() / 100.0,
+            no_signal: self.frames >= 20 && self.peak == 0.0,
+            ..Default::default()
+        };
+        Recorded { pcm: self.pcm, trim_ranges: self.trim_ranges, info }
+    }
+}
+
+// --- silence trim (silenceTrim.ts) ------------------------------------------------------------
+
+const TRIM_FRAME: usize = 512;
+
+/// The recording with its pauses shortened, or None when trimming would not clearly help.
+fn trimmed(pcm: &[f32], vad_ranges: &[(usize, usize)]) -> Option<Vec<f32>> {
+    let ms = |n: usize| n * 1000 / SR;
+    if pcm.is_empty() {
+        return None;
+    }
+    let frames = pcm.len().div_ceil(TRIM_FRAME);
+    let rms: Vec<f32> = (0..frames)
+        .map(|f| {
+            let s = &pcm[f * TRIM_FRAME..((f + 1) * TRIM_FRAME).min(pcm.len())];
+            (s.iter().map(|v| v * v).sum::<f32>() / s.len().max(1) as f32).sqrt()
+        })
+        .collect();
+    let mut sorted = rms.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let floor = sorted[frames / 10];
+    let loud = (floor * 2.5).max(0.0015);
+    let mut ranges: Vec<(usize, usize)> = vad_ranges.iter().map(|&(a, b)| (a.min(pcm.len()), b.min(pcm.len()))).collect();
+    // Audible stretches Silero never started on (a whisper) are kept too.
+    let min_run = (150 * SR / 1000).div_ceil(TRIM_FRAME);
+    let mut run_start: Option<usize> = None;
+    for f in 0..=frames {
+        let is_loud = f < frames && rms[f] >= loud;
+        match (is_loud, run_start) {
+            (true, None) => run_start = Some(f),
+            (false, Some(s)) => {
+                if f - s >= min_run {
+                    ranges.push((s * TRIM_FRAME, (f * TRIM_FRAME).min(pcm.len())));
+                }
+                run_start = None;
+            }
+            _ => {}
+        }
+    }
+    if ranges.is_empty() {
+        crate::diag::log("trim", &format!("no speech found in {}ms, sending the original", ms(pcm.len())));
+        return None;
+    }
+    ranges.sort();
+    let pad = 250 * SR / 1000;
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in ranges {
+        let (s, e) = (a.saturating_sub(pad), (b + pad).min(pcm.len()));
+        match merged.last_mut() {
+            Some(last) if s <= last.1 => last.1 = last.1.max(e),
+            _ => merged.push((s, e)),
+        }
+    }
+    let gap = 250 * SR / 1000;
+    let kept: usize = merged.iter().map(|(a, b)| b - a).sum();
+    let total = kept + gap * (merged.len() - 1);
+    let removed = pcm.len().saturating_sub(total);
+    if removed < SR {
+        crate::diag::log("trim", &format!("little silence ({}ms), sending the original", ms(removed)));
+        return None;
+    }
+    let mut out = Vec::with_capacity(total);
+    for (i, (a, b)) in merged.iter().enumerate() {
+        if i > 0 {
+            out.extend(std::iter::repeat_n(0.0, gap));
+        }
+        out.extend_from_slice(&pcm[*a..*b]);
+    }
+    crate::diag::log("trim", &format!("{}ms -> {}ms ({} speech parts, native)", ms(pcm.len()), ms(total), merged.len()));
+    Some(out)
+}
+
+fn wav16(pcm: &[f32]) -> Vec<u8> {
+    let data = pcm.len() * 2;
+    let mut w = Vec::with_capacity(44 + data);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&((36 + data) as u32).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    w.extend_from_slice(&1u16.to_le_bytes()); // mono
+    w.extend_from_slice(&(SR as u32).to_le_bytes());
+    w.extend_from_slice(&((SR * 2) as u32).to_le_bytes());
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&(data as u32).to_le_bytes());
+    for &v in pcm {
+        let v = v.clamp(-1.0, 1.0);
+        w.extend_from_slice(&((if v < 0.0 { v * 32768.0 } else { v * 32767.0 }) as i16).to_le_bytes());
+    }
+    w
+}
+
+// --- the session -------------------------------------------------------------------------------
+
+struct Active {
+    stop: Arc<AtomicBool>,
+    capture: std::thread::JoinHandle<()>,
+    process: std::thread::JoinHandle<Recorded>,
+}
+
+static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+/// The last recording's audio: full, and silence-trimmed when that helped.
+static LAST: Mutex<Option<(Vec<u8>, Option<Vec<u8>>)>> = Mutex::new(None);
+
+/// The Silero model as a file (sherpa loads from a path): the copy bundled with the web assets.
+fn vad_model_path(app: &tauri::AppHandle) -> Result<String, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    let path = dir.join("silero_vad_v5.onnx");
+    let bytes = app
+        .asset_resolver()
+        .get("silero_vad_v5.onnx".into())
+        .map(|a| a.bytes)
+        // An unknown path resolves to the app's index.html: only a real model counts.
+        .filter(|b| b.len() > 1_000_000)
+        .or_else(|| {
+            // Dev builds load the pages from the dev server, so nothing is embedded.
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../public/silero_vad_v5.onnx")).ok()
+        })
+        .ok_or("silero model missing")?;
+    if std::fs::metadata(&path).map(|m| m.len() as usize).ok() != Some(bytes.len()) {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn to_mono<T: Copy>(data: &[T], ch: usize, f: impl Fn(T) -> f32) -> Vec<f32> {
+    if ch <= 1 {
+        return data.iter().map(|&s| f(s)).collect();
+    }
+    data.chunks(ch).map(|c| c.iter().map(|&s| f(s)).sum::<f32>() / ch as f32).collect()
+}
+
+fn build_stream(device: &cpal::Device, tx: SyncSender<Msg>) -> Result<(cpal::Stream, usize), String> {
+    let cfg = device.default_input_config().map_err(|e| format!("Could not access microphone: {e}"))?;
+    let rate = cfg.sample_rate() as usize;
+    let ch = cfg.channels() as usize;
+    let fmt = cfg.sample_format();
+    let config: cpal::StreamConfig = cfg.into();
+    let etx = tx.clone();
+    let err = move |e: cpal::Error| {
+        let _ = etx.try_send(Msg::Gone(e.to_string()));
+    };
+    macro_rules! build {
+        ($t:ty, $conv:expr) => {{
+            let tx = tx.clone();
+            device.build_input_stream::<$t, _, _>(
+                config.clone(),
+                move |data: &[$t], _| {
+                    let _ = tx.try_send(Msg::Data(to_mono(data, ch, $conv)));
+                },
+                err,
+                None,
+            )
+        }};
+    }
+    let stream = match fmt {
+        cpal::SampleFormat::F32 => build!(f32, |s: f32| s),
+        cpal::SampleFormat::I16 => build!(i16, |s: i16| s as f32 / 32768.0),
+        cpal::SampleFormat::I32 => build!(i32, |s: i32| s as f32 / 2147483648.0),
+        cpal::SampleFormat::U16 => build!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0),
+        other => return Err(format!("Unsupported microphone format {other:?}")),
+    }
+    .map_err(|e| {
+        let m = e.to_string();
+        if m.to_lowercase().contains("permission") {
+            "Microphone permission denied. Enable it in System Settings → Privacy → Microphone.".to_string()
+        } else {
+            format!("Could not access microphone: {m}")
+        }
+    })?;
+    stream.play().map_err(|e| format!("Could not access microphone: {e}"))?;
+    Ok((stream, rate))
+}
+
+fn stop_active() -> Option<Recorded> {
+    let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    active.stop.store(true, Ordering::SeqCst);
+    let _ = active.capture.join();
+    active.process.join().ok()
+}
+
+#[tauri::command]
+pub async fn native_audio_start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || start(app, opts))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
+    let _ = stop_active(); // never two at once
+    let model = vad_model_path(&app);
+    let (device, fallback_from) = pick_device(opts.device.as_deref())?;
+    let name = device_name(&device);
+
+    // The stream lives on its own thread (it is not Send on every platform) until `stop`.
+    let stop = Arc::new(AtomicBool::new(false));
+    let (tx, rx): (SyncSender<Msg>, Receiver<Msg>) = mpsc::sync_channel(512);
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<usize, String>>();
+    let stop_c = stop.clone();
+    let capture = std::thread::Builder::new()
+        .name("native-audio-capture".into())
+        .spawn(move || match build_stream(&device, tx) {
+            Ok((stream, rate)) => {
+                let _ = ready_tx.send(Ok(rate));
+                while !stop_c.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                drop(stream);
+            }
+            Err(e) => {
+                let _ = ready_tx.send(Err(e));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let rate = match ready_rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(rate)) => rate,
+        Ok(Err(e)) => {
+            stop.store(true, Ordering::SeqCst);
+            let _ = capture.join();
+            return Err(e);
+        }
+        Err(_) => {
+            stop.store(true, Ordering::SeqCst);
+            return Err("Could not access microphone: it did not start".into());
+        }
+    };
+
+    let silence = opts.silence_ms.filter(|s| *s >= 500).unwrap_or(DEFAULT_SILENCE_MS);
+    let (vad_end, vad_trim) = match &model {
+        Ok(m) => (
+            if opts.auto_stop {
+                vad(m, (silence.saturating_sub(SHERPA_PAUSE_LAG_MS)).max(300) as f32 / 1000.0, 0.4)
+            } else {
+                None
+            },
+            vad(m, 0.7, 0.1),
+        ),
+        Err(e) => {
+            crate::diag::log("audio", &format!("silero unavailable ({e}): no auto-stop, no trim"));
+            (None, None)
+        }
+    };
+    let proc = Proc::new(overlay_sink(app.clone()), rate, opts, vad_end, vad_trim);
+    let stop_p = stop.clone();
+    let app_p = app.clone();
+    let process = std::thread::Builder::new()
+        .name("native-audio-process".into())
+        .spawn(move || {
+            let mut p = proc;
+            let mut gone = false;
+            loop {
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Msg::Data(d)) => p.feed(&d),
+                    Ok(Msg::Gone(e)) => {
+                        // Unplugged / switched off mid-recording: finish with what we have,
+                        // like the web recorder's track 'ended' handler.
+                        if !gone {
+                            gone = true;
+                            crate::diag::log("audio", &format!("microphone stream ended: {}", e.chars().take(60).collect::<String>()));
+                            let _ = app_p.emit_to("recording", "native-audio-stop", "maxed");
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+                if stop_p.load(Ordering::SeqCst) {
+                    while let Ok(Msg::Data(d)) = rx.try_recv() {
+                        p.feed(&d);
+                    }
+                    break;
+                }
+            }
+            p.finish()
+        })
+        .map_err(|e| e.to_string())?;
+
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Active { stop, capture, process });
+    crate::diag::log("audio", &format!("native capture {rate}Hz"));
+    Ok(StartInfo { built_in: is_built_in(&name), device: name, fallback_from })
+}
+
+impl Proc {
+    fn new(
+        sink: Sink,
+        rate: usize,
+        opts: StartOpts,
+        vad_end: Option<VoiceActivityDetector>,
+        vad_trim: Option<VoiceActivityDetector>,
+    ) -> Self {
+    let resampler = || if rate == SR { None } else { LinearResampler::create(rate as i32, SR as i32) };
+    Proc {
+        sink,
+        rate,
+        hp: HighPass::new(rate as f32, 200.0, 0.707),
+        meter: Meter::new(),
+        boost: if opts.auto_gain { Some(Boost::new(rate as f32)) } else { None },
+        rs_raw: resampler(),
+        rs_rec: resampler(),
+        vad_end,
+        vad_trim,
+        pcm: Vec::with_capacity(SR * 30),
+        live_carry: Vec::new(),
+        trim_ranges: Vec::new(),
+        blk: 0,
+        blk_sum: 0.0,
+        peak: 0.0,
+        frames: 0,
+        loud_ms: 0.0,
+        elapsed: 0,
+        has_spoken: false,
+        voiced_ms: 0.0,
+        had_speech: false,
+        fired: false,
+        maxed: false,
+        opts,
+    }
+    }
+}
+
+#[tauri::command]
+pub async fn native_audio_stop() -> Result<StopInfo, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let rec = stop_active().ok_or("No active recording")?;
+        let full = wav16(&rec.pcm);
+        let trim = trimmed(&rec.pcm, &rec.trim_ranges).map(|t| wav16(&t));
+        let mut info = rec.info;
+        info.bytes = full.len();
+        info.trimmed = trim.is_some();
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((full, trim));
+        Ok(info)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The last recording's WAV ("full" or "trimmed"), as raw bytes (no JSON/base64 on the way).
+#[tauri::command]
+pub fn native_audio_take(which: String) -> Result<tauri::ipc::Response, String> {
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let (full, trim) = last.as_mut().ok_or("no recording")?;
+    let bytes = match which.as_str() {
+        "trimmed" => trim.take().ok_or("not trimmed")?,
+        _ => std::mem::take(full),
+    };
+    if full.is_empty() && trim.is_none() {
+        *last = None;
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn native_audio_cancel() {
+    let _ = tauri::async_runtime::spawn_blocking(|| {
+        let _ = stop_active();
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    })
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    //! Run with a clip: NATIVE_AUDIO_CLIP=<48k mono s16le> NATIVE_AUDIO_OUT=<dir>
+    //!   cargo test native_audio -- --ignored --nocapture
+    use super::*;
+
+    fn run(name: &str, gain: f32, auto_gain: bool) {
+        let Ok(path) = std::env::var("NATIVE_AUDIO_CLIP") else { return };
+        let bytes = std::fs::read(path).unwrap();
+        let raw: Vec<f32> = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0 * gain).collect();
+        let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../public/silero_vad_v5.onnx");
+        let events: Arc<Mutex<Vec<(f64, String)>>> = Arc::default();
+        let fed = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (ev, fd) = (events.clone(), fed.clone());
+        let sink: Sink = Box::new(move |e| {
+            let t = fd.load(Ordering::SeqCst) as f64 / 48000.0;
+            let s = match e {
+                Event::Level(l) => format!("level {:.2}", l.bars.iter().cloned().fold(0.0, f32::max)),
+                Event::Pcm(p) => format!("pcm {}", p.len()),
+                Event::Stop(r) => format!("stop {r}"),
+            };
+            ev.lock().unwrap().push((t, s));
+        });
+        let opts = StartOpts { device: None, auto_gain, auto_stop: true, silence_ms: Some(1500), max_ms: None, live: true };
+        let mut p = Proc::new(sink, 48000, opts, vad(model, 1.4, 0.4), vad(model, 0.7, 0.1));
+        for c in raw.chunks(480) {
+            fed.fetch_add(c.len() as u64, Ordering::SeqCst);
+            p.feed(c);
+        }
+        let rec = p.finish();
+        let ev = events.lock().unwrap();
+        let stops: Vec<_> = ev.iter().filter(|(_, s)| s.starts_with("stop")).collect();
+        let levels: Vec<f32> = ev.iter().filter_map(|(_, s)| s.strip_prefix("level ").and_then(|v| v.parse().ok())).collect();
+        let pcm = ev.iter().filter(|(_, s)| s.starts_with("pcm")).count();
+        let peak_out = rec.pcm.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let tr = trimmed(&rec.pcm, &rec.trim_ranges);
+        println!(
+            "[{name}] in {:.2}s -> recorded {:.2}s @16k, out peak {peak_out:.2}; stops {:?}; bars max {:.2} (n={}); live chunks {pcm}; voiced {:.0}ms speech {}; boost-min {}; loud {}ms; trimmed {}",
+            raw.len() as f64 / 48000.0,
+            rec.pcm.len() as f64 / 16000.0,
+            stops.iter().map(|(t, s)| format!("{s} @{t:.2}s")).collect::<Vec<_>>(),
+            levels.iter().cloned().fold(0.0, f32::max),
+            levels.len(),
+            rec.info.voiced_ms,
+            rec.info.had_speech,
+            rec.info.boost_min,
+            rec.info.loud_ms,
+            tr.as_ref().map_or("no".to_string(), |t| format!("{:.2}s", t.len() as f64 / 16000.0)),
+        );
+        if let Ok(dir) = std::env::var("NATIVE_AUDIO_OUT") {
+            std::fs::write(format!("{dir}/{name}-full.wav"), wav16(&rec.pcm)).unwrap();
+            if let Some(t) = tr {
+                std::fs::write(format!("{dir}/{name}-trimmed.wav"), wav16(&t)).unwrap();
+            }
+        }
+    }
+
+    /// Lists the inputs and what each would be recorded as. Opens no stream.
+    #[test]
+    #[ignore]
+    fn native_audio_devices() {
+        for d in cpal::default_host().input_devices().unwrap() {
+            let n = device_name(&d);
+            let c = d.default_input_config().map(|c| format!("{}Hz x{} {:?}", c.sample_rate(), c.channels(), c.sample_format()));
+            println!("input: {n:?} virtual={} built_in={} {c:?}", is_virtual(&n), is_built_in(&n));
+        }
+        let (d, from) = pick_device(None).unwrap();
+        println!("default pick: {:?} (fallback from {from:?})", device_name(&d));
+    }
+
+    #[test]
+    #[ignore]
+    fn native_audio_clip() {
+        run("normal", 1.0, true);
+        run("quiet-20dB", 0.1, true);
+        run("hot+12dB", 4.0, true);
+        run("normal-noboost", 1.0, false);
+    }
+}

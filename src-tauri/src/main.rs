@@ -11,6 +11,7 @@ mod mouse_hook;
 mod stt;
 mod stt_stream;
 mod speech_worker;
+mod native_audio;
 mod mt;
 mod diag;
 mod history;
@@ -82,6 +83,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::show_settings_window,
+            native_audio::native_audio_start,
+            native_audio::native_audio_stop,
+            native_audio::native_audio_take,
+            native_audio::native_audio_cancel,
             commands::hide_settings_window,
             commands::quit_app,
             commands::dev_log,

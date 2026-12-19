@@ -5,7 +5,7 @@ import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import { VoiceStatus, VoiceMode } from '@/types';
 import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTODETECT_FALLBACK_LANG } from '@/utils/constants';
-import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput } from '@/services/audioRecorder';
+import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, usingNative } from '@/services/recorder';
 import { onLiveTranscript } from '@/services/sttStream';
 import { LiveSession } from '@/services/liveSession';
 import { LiveEditor } from '@/services/liveEditor';
@@ -371,7 +371,7 @@ export default function RecordingOverlay() {
       abortRef.current = controller;
       try {
         announce('transcribing');
-        const { blob, voicedMs, hadSpeech } = await stopRecording();
+        const { blob, voicedMs, hadSpeech, trimmed } = await stopRecording();
         if (sessionIdRef.current !== runId) return;
         const tStt = performance.now();
         const lvl = micLevelSummary();
@@ -419,7 +419,8 @@ export default function RecordingOverlay() {
         // Cut the silence out before Whisper hears it: silent stretches are where it invents
         // "Terima kasih telah menonton" and wrong-language gibberish. Only ever removes silence,
         // and falls back to the untouched recording on any doubt (see silenceTrim.ts).
-        const sttBlob = await trimSilence(blob);
+        // The native engine has already done it, with the same rules, while recording.
+        const sttBlob = usingNative() ? (trimmed ?? blob) : await trimSilence(blob);
         if (stale()) return;
         // Opt-in accuracy testing only (transcripts-debug.on): keep the exact audio.
         void transcriptDebugAudio('original', blob);
@@ -769,12 +770,15 @@ export default function RecordingOverlay() {
         // Same language value as the transcribe call, so the loaded model is the one it uses.
         void invoke('prewarm_stt', { modelId: payload.config.voiceSttEngine, language: payload.config.sourceLang || '' }).catch(() => {});
       }
-      warmSilenceTrim(); // load the silence-trim model while the user speaks (every engine)
+      const nativeAudio = !!payload.config.nativeAudio;
+      // Load the silence-trim model while the user speaks (every engine). The native audio
+      // engine trims by itself, so the web one is not loaded at all then.
+      if (!nativeAudio) warmSilenceTrim();
       // Live dictation. All the startup/queueing subtleties live in LiveSession — see the
       // header comment there before changing the ordering here.
       const wantLive = !!payload.config.voiceLiveMode;
       const tBegin = Date.now();
-      diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}`);
+      diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} audio=${nativeAudio ? 'native' : 'web'} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}`);
       // Pasting needs Accessibility. Say so NOW, not after the user has dictated for a minute:
       // the recording still works and the text ends up on the clipboard (see the paste catch).
       void invoke<{ accessibility: boolean }>('permission_status').then((p) => {
@@ -832,6 +836,8 @@ export default function RecordingOverlay() {
           maxMs: payload.config.voiceMaxMs,       // per-user recording cap from Settings
           silenceMs: payload.config.voiceSilenceMs, // auto-stop pause length from Settings
           deviceId: payload.config.micDeviceId,    // preferred microphone from Settings
+          native: nativeAudio,
+          deviceName: payload.config.micDeviceName,
           onDeviceLabel: (label, voiceProcessing) => {
             void emit('voice-mic-used', label);
             // Device names only ("MacBook Air Microphone", "BlackHole 2ch"): what the recording

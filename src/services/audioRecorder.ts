@@ -53,7 +53,7 @@ import { MicVAD } from '@ricky0123/vad-web';
 
 export type AutoStopReason = 'silence' | 'nospeech' | 'maxed';
 
-interface StartOptions {
+export interface StartOptions {
   /// Called with ~200ms of 16kHz mono PCM16 while recording, for live transcription. Tapped
   /// AFTER the gain/limiter so the live text hears exactly the audio the final recording
   /// contains — tapping the raw mic instead would make the preview disagree with the result.

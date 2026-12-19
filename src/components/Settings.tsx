@@ -251,6 +251,17 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     };
   }, []);
 
+  // The native audio engine picks the microphone by NAME: keep it in step with the chosen id
+  // (a choice made before that engine existed, or a device renamed by the system).
+  useEffect(() => {
+    if (!micDeviceId) {
+      if (prefs.micDeviceName) setPref('micDeviceName', '');
+      return;
+    }
+    const label = micList.find((m) => m.id === micDeviceId)?.label;
+    if (label && !/^Microphone \d+$/.test(label) && label !== prefs.micDeviceName) setPref('micDeviceName', label);
+  }, [micDeviceId, micList, prefs.micDeviceName, setPref]);
+
   // Voice-correction draft row (added to the dictionary on +).
   const [corrFrom, setCorrFrom] = useState('');
   const [dictQuery, setDictQuery] = useState('');
@@ -1496,6 +1507,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                     />
                   </div>
                 }
+              />
+              <Row
+                title={<span title={t('nativeAudioDesc')}>{t('nativeAudio')}</span>}
+                badge={<Badge>Beta</Badge>}
+                desc={t('nativeAudioDesc')}
+                aside={<Toggle enabled={prefs.nativeAudio} onChange={(on) => setPref('nativeAudio', on)} label={t('nativeAudio')} />}
               />
               <Row
                 title={<span title={t('micBoostDesc')}>{t('micBoost')}</span>}

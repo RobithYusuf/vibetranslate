@@ -65,6 +65,8 @@ export interface VoiceStartPayload {
     voiceSoundEnabled: boolean;
     voiceStartSound?: string;
     voiceEndPeriod?: 'asis' | 'add' | 'remove';
+    nativeAudio?: boolean;   // record with the app's own audio engine
+    micDeviceName?: string;  // the chosen microphone's name, for that engine
     voiceDoneSound?: string;
     micAutoGain: boolean;       // AGC: boost quiet mics (single mic knob)
     voiceSttEngine: string;     // 'auto' | 'omnilingual-300m' (offline, experimental)
@@ -189,7 +191,7 @@ export function useVoiceInput() {
       targetApp,
       targetPos,
       targetPid,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: useAppStore.getState().prefs.nativeAudio, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't

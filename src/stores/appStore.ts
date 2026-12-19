@@ -42,6 +42,10 @@ export interface Prefs {
   screenshotShortcut: string;
   /** The final full stop of a dictation: 'asis' as heard, 'add' always, 'remove' never. */
   voiceEndPeriod: 'asis' | 'add' | 'remove';
+  /** Record with the app's own audio engine (native_audio.rs) instead of the web view's. */
+  nativeAudio: boolean;
+  /** Name of the microphone chosen in Settings (the native engine selects by name). */
+  micDeviceName: string;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -54,6 +58,8 @@ export const DEFAULT_PREFS: Prefs = {
   screenshotEnabled: true,
   screenshotShortcut: 'CommandOrControl+Alt+O',
   voiceEndPeriod: 'asis',
+  nativeAudio: false,
+  micDeviceName: '',
 };
 
 /** Keep only known keys whose saved value has the default's type. */
