@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.80',
+    date: '2026-12-19',
+    changes: [
+      'Live dictation text keeps closer to your voice: each word now appears about 0.1 seconds sooner',
+    ],
+  },
+  {
     version: '1.0.79',
     date: '2026-12-19',
     changes: [

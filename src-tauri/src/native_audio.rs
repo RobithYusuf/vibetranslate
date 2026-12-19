@@ -35,7 +35,8 @@ const DEFAULT_SILENCE_MS: u32 = 1500;
 const DEFAULT_MAX_MS: u32 = 600_000;
 const BAR_COUNT: usize = 5;
 const FFT_N: usize = 1024;
-const PROC_FRAME: usize = 2048; // the web recorder's ScriptProcessor block: meter + stats rate
+const PROC_FRAME: usize = 2048;
+const LIVE_CHUNK: usize = SR / 10; // 100ms at 16 kHz // the web recorder's ScriptProcessor block: meter + stats rate
 /// sherpa's Silero decides a pause ~0.2s later than vad-web for the same setting (measured on
 /// the same clip: 8.00s vs 7.78s; with 0.1s less, 7.76s), so it is given that much less to wait.
 const SHERPA_PAUSE_LAG_MS: u32 = 100;
@@ -49,7 +50,7 @@ pub struct StartOpts {
     auto_stop: bool,
     silence_ms: Option<u32>,
     max_ms: Option<u32>,
-    /// Send ~200ms PCM chunks to the overlay for live dictation.
+    /// Send 100ms PCM chunks to the overlay for live dictation.
     live: bool,
 }
 
@@ -441,8 +442,11 @@ impl Proc {
 
         if self.opts.live {
             self.live_carry.extend_from_slice(&rec16);
-            while self.live_carry.len() >= 3200 {
-                let chunk: Vec<u8> = self.live_carry.drain(..3200)
+            // 100ms, not the web recorder's 200ms: the recogniser then sees each word up to
+            // 100ms sooner (measured: every word of the test clip appeared 0.1s earlier), for
+            // ~7ms of work per chunk.
+            while self.live_carry.len() >= LIVE_CHUNK {
+                let chunk: Vec<u8> = self.live_carry.drain(..LIVE_CHUNK)
                     .flat_map(|v| {
                         let v = v.clamp(-1.0, 1.0);
                         ((if v < 0.0 { v * 32768.0 } else { v * 32767.0 }) as i16).to_le_bytes()

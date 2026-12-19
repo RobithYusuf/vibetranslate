@@ -13,10 +13,13 @@ import { startLive, pushLive, finishLive, cancelLive, commitLive } from './sttSt
  *    model is ready; pushing a fresh chunk directly would let it overtake queued audio and
  *    scramble the transcript.
  * 3. The queue must be bounded. It also absorbs the model-load window, so a failed start
- *    would otherwise grow it for the whole dictation (~30s cap = 150 chunks of 200ms).
+ *    would otherwise grow it for the whole dictation (~30s cap, counted in samples since the
+ *    chunk length depends on the recorder).
  */
+const LIVE_QUEUE_MAX_SAMPLES = 30 * 16000;
 export class LiveSession {
   private queue: Int16Array[] = [];
+  private queuedSamples = 0;
   private drainPromise: Promise<void> | null = null;
   private active = false;
   private failed = false;
@@ -33,6 +36,7 @@ export class LiveSession {
   /** Begin bringing the model up. Never awaited by the caller — see note 1 above. */
   begin(onUnavailable?: (err: unknown) => void): void {
     this.queue = [];
+    this.queuedSamples = 0;
     this.failed = false;
     this.onUnavailable = onUnavailable;
     void startLive()
@@ -48,20 +52,23 @@ export class LiveSession {
         // rather than refusing to record. The user still gets their dictation.
         this.failed = true;
         this.queue = [];
+        this.queuedSamples = 0;
         onUnavailable?.(e);
       });
   }
 
-  /** Called from the audio tap with each ~200ms PCM chunk. */
+  /** Called from the audio tap with each PCM chunk (100ms native, 200ms web recorder). */
   feed(pcm: Int16Array): void {
     if (this.failed || this.cancelled || this.finished) return;
     this.queue.push(pcm);
-    if (this.queue.length > 150) {
+    this.queuedSamples += pcm.length;
+    if (this.queuedSamples > LIVE_QUEUE_MAX_SAMPLES) {
       // The cap is only ever hit while the model is still loading. Splicing chunks out of
       // the middle of a stateful stream garbles it — but the one-shot fallback still has
       // the COMPLETE recording blob, so failing over loses nothing at all.
       this.failed = true;
       this.queue = [];
+      this.queuedSamples = 0;
       this.onUnavailable?.(new Error('model load outlasted the audio queue'));
       return;
     }
@@ -76,7 +83,8 @@ export class LiveSession {
     await this.drain();
     this.active = false;
     this.finished = true;
-    this.queue = []; // nothing queued now can reach the recogniser any more
+    this.queue = [];
+    this.queuedSamples = 0; // nothing queued now can reach the recogniser any more
     return finishLive();
   }
 
@@ -96,6 +104,7 @@ export class LiveSession {
     this.cancelled = true;
     this.active = false;
     this.queue = [];
+    this.queuedSamples = 0;
     void cancelLive();
   }
 
@@ -111,6 +120,7 @@ export class LiveSession {
       while (this.active && this.queue.length) {
         const pcm = this.queue.shift();
         if (pcm) {
+          this.queuedSamples -= pcm.length;
           try {
             await pushLive(pcm);
           } catch {

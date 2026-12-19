@@ -73,8 +73,9 @@ static PUSH_ACCEPTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 static PUSH_DROPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 
-/// The overlay only needs to look alive. More than this is wasted IPC and wasted React renders.
-const MIN_EMIT_INTERVAL_MS: u128 = 200;
+/// At most one partial per 100ms, the native recorder's chunk length: a longer gap held back a
+/// word that was already decoded (with 200ms, up to 100ms of the gain from smaller chunks).
+const MIN_EMIT_INTERVAL_MS: u128 = 100;
 
 /// End the model's worker process after this long without a dictation.
 ///
