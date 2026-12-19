@@ -17,6 +17,8 @@ interface Shot {
   lang: string;
   /** The capture is available to the popup (`screenshot_preview`). */
   preview: boolean;
+  /** How it was taken: 'window' (one press) or 'region'. */
+  mode: string;
 }
 
 /**
@@ -38,7 +40,8 @@ export function screenshotDirection(detected: string, source: string, target: st
 export function useScreenshotTranslate() {
   const busyRef = useRef(false);
 
-  return useCallback(async () => {
+  /** `mode` 'window': take the window under the pointer at once; 'region': drag a region. */
+  return useCallback(async (mode: 'window' | 'region' = 'region') => {
     if (busyRef.current) return;
     busyRef.current = true;
     const st = useAppStore.getState();
@@ -48,7 +51,7 @@ export function useScreenshotTranslate() {
       const ctx = await foregroundContext();
       let shot: Shot | null;
       try {
-        shot = await invoke<Shot | null>('screenshot_text');
+        shot = await invoke<Shot | null>('screenshot_text', { mode });
       } catch (e) {
         if (String(e).includes('permission')) {
           diag('screenshot', 'screen recording not granted');
@@ -68,7 +71,7 @@ export function useScreenshotTranslate() {
         return;
       }
       const { from, to } = screenshotDirection(shot.lang, st.sourceLang, st.targetLang);
-      diag('screenshot', `read chars=${text.length} lang=${shot.lang || '?'} ${from}->${to}`);
+      diag('screenshot', `read chars=${text.length} lang=${shot.lang || '?'} ${from}->${to} by=${shot.mode}`);
 
       if (st.loadingEnabled) {
         try {

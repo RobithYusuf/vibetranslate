@@ -35,7 +35,7 @@ import {
 import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { formatModifierTap, sideModifierFromCode } from '@/utils/mouseShortcut';
+import { formatModifierTap, sideModifierFromCode, withShift } from '@/utils/mouseShortcut';
 import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
 
@@ -1751,6 +1751,29 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 </>
               }
             />
+            {prefs.screenshotEnabled && (
+              <Row
+                title={t('screenshotOnePress')}
+                desc={
+                  <>
+                    {t('screenshotOnePressDesc')}
+                    {prefs.screenshotOnePress && (
+                      <span className="mt-1.5 flex items-center gap-1.5">
+                        {withShift(prefs.screenshotShortcut) ? (
+                          <>
+                            {t('screenshotOnePressRegion')}
+                            <Keys shortcut={withShift(prefs.screenshotShortcut) ?? ''} />
+                          </>
+                        ) : (
+                          t('screenshotOnePressNoRegion')
+                        )}
+                      </span>
+                    )}
+                  </>
+                }
+                aside={<Toggle enabled={prefs.screenshotOnePress} onChange={(on) => setPref('screenshotOnePress', on)} label={t('screenshotOnePress')} />}
+              />
+            )}
             {prefs.screenshotEnabled && screenOk !== null && (
               <Row
                 title={t('screenshotPermission')}

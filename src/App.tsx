@@ -12,7 +12,7 @@ import { useVoiceInput } from './hooks/useVoiceInput';
 import { useAppStatus } from './hooks/useAppStatus';
 import { useUpdater } from './hooks/useUpdater';
 import { fontStackFor, scaleValueFor } from './utils/constants';
-import { encodeMouseShortcut } from './utils/mouseShortcut';
+import { encodeMouseShortcut, withShift } from './utils/mouseShortcut';
 import Settings from './components/Settings';
 import TranslationPopup from './components/TranslationPopup';
 import LoadingOverlay from './components/LoadingOverlay';
@@ -29,6 +29,9 @@ function App() {
     voiceLiveMode, prefs } = useAppStore();
   const translateScreenshot = useScreenshotTranslate();
   const screenshotOn = isMac() && prefs.screenshotEnabled;
+  // One press: the shortcut takes the window under the pointer; Shift + it drags a region.
+  const screenshotMode: 'window' | 'region' = prefs.screenshotOnePress ? 'window' : 'region';
+  const screenshotRegionShortcut = prefs.screenshotOnePress ? withShift(prefs.screenshotShortcut) : null;
   const { translate, translatePopup, translateTerminal, enhance, enhancePopup, enhanceTerminal } = useTranslation();
   const { voiceTranslate, voiceOriginal, startVoice, stopVoice } = useVoiceInput();
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
@@ -114,7 +117,7 @@ function App() {
       [enhanceShortcut, enhance, true],
       [voiceShortcut, voiceHoldToTalk ? () => { void startVoice('translate'); } : voiceTranslate, voiceEnabled],
       [voiceOriginalShortcut, voiceHoldToTalk ? () => { void startVoice('original'); } : voiceOriginal, voiceEnabled],
-      [prefs.screenshotShortcut, () => { void translateScreenshot(); }, screenshotOn],
+      [prefs.screenshotShortcut, () => { void translateScreenshot(screenshotMode); }, screenshotOn],
     ];
     for (const [sc, action, enabled] of bindings) {
       if (enabled && encodeMouseShortcut(sc) === key) {
@@ -231,8 +234,13 @@ function App() {
   // Screenshot → translate (macOS): drag a region, its text is read and translated in the popup.
   useGlobalShortcut({
     shortcut: prefs.screenshotShortcut,
-    onTrigger: () => { void translateScreenshot(); },
+    onTrigger: () => { void translateScreenshot(screenshotMode); },
     enabled: isMainWindow && appEnabled && screenshotOn,
+  });
+  useGlobalShortcut({
+    shortcut: screenshotRegionShortcut ?? '',
+    onTrigger: () => { void translateScreenshot('region'); },
+    enabled: isMainWindow && appEnabled && screenshotOn && screenshotRegionShortcut !== null,
   });
 
   // Voice → Translate: tap to toggle, or hold while speaking when enabled in Settings.

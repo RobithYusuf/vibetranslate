@@ -40,6 +40,9 @@ export interface Prefs {
   /** Translate the text in a screenshot region (macOS). */
   screenshotEnabled: boolean;
   screenshotShortcut: string;
+  /** One press: the shortcut takes the window under the pointer at once (no region to drag);
+   *  Shift + the shortcut still drags a region. Off unless chosen: the whole window is read. */
+  screenshotOnePress: boolean;
   /** The final full stop of a dictation: 'asis' as heard, 'add' always, 'remove' never. */
   voiceEndPeriod: 'asis' | 'add' | 'remove';
   /** Name of the microphone chosen in Settings (the native audio engine selects by name). */
@@ -55,6 +58,7 @@ export const DEFAULT_PREFS: Prefs = {
   historyView: 'cards',
   screenshotEnabled: true,
   screenshotShortcut: 'CommandOrControl+Alt+O',
+  screenshotOnePress: false,
   voiceEndPeriod: 'asis',
   micDeviceName: '',
 };

@@ -18,6 +18,8 @@ pub struct Shot {
     pub lang: String,
     /// Whether the capture was kept for the popup (`screenshot_preview`).
     pub preview: bool,
+    /// How it was taken: "window" (one press, the window under the pointer) or "region".
+    pub mode: String,
 }
 
 /// One piece of text Vision read: a line, or part of one. Box normalised to the image, origin
@@ -346,23 +348,34 @@ mod tests {
         let text = super::assemble(lines, w, h);
         println!("---\n{text}\n--- lang={}", super::detect_language(&text));
     }
+
+    /// cargo test window_under_pointer_lookup -- --ignored --nocapture (looks only; takes nothing)
+    #[test]
+    #[ignore]
+    fn window_under_pointer_lookup() {
+        let t0 = std::time::Instant::now();
+        println!("window under pointer: {:?} in {:?}", super::mac::window_under_pointer(), t0.elapsed());
+    }
 }
 
 /// Ok(None) = the user cancelled the selection. An empty text = the region held none.
 /// Err("permission") = Screen Recording is not granted yet; macOS has been asked.
 #[tauri::command]
-pub async fn screenshot_text(app: tauri::AppHandle) -> Result<Option<Shot>, String> {
+/// `mode` "window": no crosshair, the window under the mouse pointer is taken at once (falls
+/// back to the region picker when there is none). Anything else: drag a region.
+pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>) -> Result<Option<Shot>, String> {
     #[cfg(target_os = "macos")]
     {
         let keep = crate::history::image_dir_if_enabled(&app);
         let preview = preview_path(&app);
-        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep, preview))
+        let one_press = mode.as_deref() == Some("window");
+        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep, preview, one_press))
             .await
             .map_err(|e| e.to_string())?
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
+        let _ = (app, mode);
         Err("unsupported".into())
     }
 }
@@ -413,6 +426,75 @@ mod mac {
     extern "C" {}
     #[link(name = "NaturalLanguage", kind = "framework")]
     extern "C" {}
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    extern "C" {
+        fn CGEventCreate(source: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn CGEventGetLocation(event: *mut std::ffi::c_void) -> CGPoint;
+        fn CFRelease(cf: *const std::ffi::c_void);
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> id;
+    }
+
+    unsafe fn dict_f64(d: id, key: &str) -> Option<f64> {
+        let k = NSString::alloc(nil).init_str(key);
+        let v: id = msg_send![d, objectForKey: k];
+        let _: () = msg_send![k, release];
+        (v != nil).then(|| msg_send![v, doubleValue])
+    }
+
+    /// The id of the topmost ordinary window under the mouse pointer, not ours: what a one
+    /// press screenshot takes. Menus, the Dock and the menu bar (window levels 20 and up),
+    /// see-through and tiny windows are passed over.
+    pub(super) fn window_under_pointer() -> Option<u32> {
+        autoreleasepool(|| unsafe {
+            let ev = CGEventCreate(std::ptr::null());
+            if ev.is_null() {
+                return None;
+            }
+            // Global display coordinates, origin at the top left of the main display: the
+            // same space as the windows' bounds.
+            let at = CGEventGetLocation(ev);
+            CFRelease(ev as *const _);
+            // On screen only (1), without the desktop's own windows (16); front to back.
+            let list = CGWindowListCopyWindowInfo(1 | 16, 0);
+            if list == nil {
+                return None;
+            }
+            let me = std::process::id() as f64;
+            let n: usize = msg_send![list, count];
+            let mut found = None;
+            for i in 0..n {
+                let w: id = msg_send![list, objectAtIndex: i];
+                let layer = dict_f64(w, "kCGWindowLayer").unwrap_or(99.0);
+                let alpha = dict_f64(w, "kCGWindowAlpha").unwrap_or(1.0);
+                if layer >= 20.0 || alpha < 0.1 || dict_f64(w, "kCGWindowOwnerPID") == Some(me) {
+                    continue;
+                }
+                let k = NSString::alloc(nil).init_str("kCGWindowBounds");
+                let b: id = msg_send![w, objectForKey: k];
+                let _: () = msg_send![k, release];
+                if b == nil {
+                    continue;
+                }
+                let (x, y) = (dict_f64(b, "X").unwrap_or(0.0), dict_f64(b, "Y").unwrap_or(0.0));
+                let (bw, bh) = (dict_f64(b, "Width").unwrap_or(0.0), dict_f64(b, "Height").unwrap_or(0.0));
+                if bw < 60.0 || bh < 30.0 {
+                    continue;
+                }
+                if at.x >= x && at.x < x + bw && at.y >= y && at.y < y + bh {
+                    found = dict_f64(w, "kCGWindowNumber").map(|v| v as u32);
+                    break;
+                }
+            }
+            CFRelease(list as *const _);
+            found
+        })
+    }
 
     #[repr(C)]
     struct CGAffineTransform {
@@ -474,6 +556,7 @@ mod mac {
     pub fn capture_and_read(
         keep: Option<std::path::PathBuf>,
         preview: Option<std::path::PathBuf>,
+        one_press: bool,
     ) -> Result<Option<super::Shot>, String> {
         unsafe {
             if !CGPreflightScreenCaptureAccess() {
@@ -488,15 +571,21 @@ mod mac {
             .map(|d| d.as_millis())
             .unwrap_or(0);
         let path = std::env::temp_dir().join(format!("vt-shot-{}-{}.png", std::process::id(), ms));
-        // -i interactive region (Space toggles window mode), -x no shutter sound,
-        // -o no window shadow in window mode.
-        let status = std::process::Command::new("/usr/sbin/screencapture")
-            .args(["-i", "-x", "-o"])
-            .arg(&path)
-            .status()
-            .map_err(|e| format!("screencapture: {e}"))?;
+        // One press: -l <id> takes that window as it is, even partly covered. Otherwise -i,
+        // the interactive region (Space toggles window mode). -x no shutter sound, -o no
+        // window shadow.
+        let window = if one_press { window_under_pointer() } else { None };
+        let mut cmd = std::process::Command::new("/usr/sbin/screencapture");
+        match window {
+            Some(id) => cmd.args(["-x", "-o"]).arg(format!("-l{id}")),
+            None => cmd.args(["-i", "-x", "-o"]),
+        };
+        let status = cmd.arg(&path).status().map_err(|e| format!("screencapture: {e}"))?;
         if !status.success() || !path.exists() {
             let _ = std::fs::remove_file(&path);
+            if window.is_some() {
+                return Err("the window could not be captured".into());
+            }
             return Ok(None); // Esc
         }
         let text = recognize(path.to_string_lossy().as_ref()).map(|(l, w, h)| super::assemble(l, w, h));
@@ -527,6 +616,7 @@ mod mac {
             image,
             lang,
             preview: shown,
+            mode: if window.is_some() { "window" } else { "region" }.into(),
         }))
     }
 

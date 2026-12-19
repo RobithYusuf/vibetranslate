@@ -33,6 +33,18 @@ export function formatModifierTap(shortcut: string, mac: boolean): string | null
   return `2× ${m[1]} ${names[m[2]]}`;
 }
 
+/**
+ * The shortcut with Shift added before its key ("CommandOrControl+Alt+O" becomes
+ * "CommandOrControl+Alt+Shift+O"), for a second action on the same keys. Null for a mouse
+ * shortcut, or one that already holds Shift.
+ */
+export function withShift(shortcut: string): string | null {
+  if (!shortcut || encodeMouseShortcut(shortcut) !== null) return null;
+  const parts = shortcut.split('+');
+  if (parts.length < 2 || parts.some((p) => p.toLowerCase() === 'shift')) return null;
+  return [...parts.slice(0, -1), 'Shift', parts[parts.length - 1]].join('+');
+}
+
 export function encodeMouseShortcut(shortcut: string): number | null {
   if (!shortcut) return null;
   const tap = MOD_TAP_RE.exec(shortcut);

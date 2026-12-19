@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.85',
+    date: '2026-12-20',
+    changes: [
+      'Screenshot translation can work in one press (Settings › Shortcuts, off unless you turn it on): the shortcut takes the window under the pointer at once, and Shift + the shortcut still lets you drag a region',
+    ],
+  },
+  {
     version: '1.0.84',
     date: '2026-12-19',
     changes: [
