@@ -7,6 +7,7 @@ import { VoiceStatus, VoiceMode } from '@/types';
 import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTODETECT_FALLBACK_LANG } from '@/utils/constants';
 import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, usingNative } from '@/services/recorder';
 import { onLiveTranscript } from '@/services/sttStream';
+import { dropForeignGuess, latinOnlySource } from '@/utils/liveScript';
 import { LiveSession } from '@/services/liveSession';
 import { LiveEditor } from '@/services/liveEditor';
 import { transcribe, prewarmTranscription } from '@/services/transcription';
@@ -973,8 +974,14 @@ export default function RecordingOverlay() {
     const v = editorRef.current.view();
     // The live model is English-leaning and spells an Indonesian "hai" as "high". Display only:
     // what is pasted comes from the whole-recording pass.
-    const shown = (t: string) => configRef.current?.sourceLang === 'id' ? t.replace(/\bhigh\b/gi, (m) => (m === m.toUpperCase() ? 'HAI' : 'hai')) : t;
-    setLiveText(v.full);
+    // It is also multilingual and now and then hears Indonesian as Vietnamese: such a guess is
+    // left off the screen (utils/liveScript.ts).
+    const lang = configRef.current?.sourceLang;
+    const shown = (t: string) => {
+      const kept = latinOnlySource(lang) ? dropForeignGuess(t) : t;
+      return lang === 'id' ? kept.replace(/\bhigh\b/gi, (m) => (m === m.toUpperCase() ? 'HAI' : 'hai')) : kept;
+    };
+    setLiveText(shown(v.full));
     void emitTo('transcript', 'transcript-view', {
       committed: shown(v.committed),
       live: shown(v.live),

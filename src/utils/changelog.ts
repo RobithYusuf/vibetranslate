@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.88',
+    date: '2026-12-20',
+    changes: [
+      'Live dictation no longer shows a short Indonesian phrase as Vietnamese-looking text while you speak. The pasted text was always right; now the live preview leaves such a wrong-language guess out',
+    ],
+  },
+  {
     version: '1.0.87',
     date: '2026-12-20',
     changes: [
