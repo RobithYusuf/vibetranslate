@@ -4,9 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
-import { LANGUAGES } from '@/utils/constants';
 import { VoiceBloom } from '@/components/VoiceBloom';
-import { isMac } from '@/utils/helpers';
+import { isMac, languageName } from '@/utils/helpers';
 
 type Status = 'loading' | 'done' | 'error';
 
@@ -21,7 +20,7 @@ const CAPSULE: Layout = { notch: false, notchWidth: 0, notchHeight: 0, wing: 0 }
  * page paints the capsule and its hairline edge.
  */
 export default function LoadingOverlay() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const targetLang = useAppStore((st) => st.targetLang);
   const [status, setStatus] = useState<Status>('loading');
   const [errorHint, setErrorHint] = useState('');
@@ -98,7 +97,7 @@ export default function LoadingOverlay() {
 
   const isLoading = status === 'loading';
   const isError = status === 'error';
-  const targetName = LANGUAGES.find((l) => l.code === targetLang)?.name ?? '';
+  const targetName = targetLang ? languageName(targetLang, language) : '';
   const secs = `${elapsed.toFixed(1)}s`;
 
   const title = isError

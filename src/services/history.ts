@@ -7,7 +7,7 @@ import { useAppStore } from '@/stores/appStore';
  * cloud sync replaces nothing in the UI.
  */
 
-export type HistoryKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voice-original' | 'screenshot';
+export type HistoryKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voice-original' | 'voice-edit' | 'screenshot';
 
 export interface HistoryEntry {
   id: string;

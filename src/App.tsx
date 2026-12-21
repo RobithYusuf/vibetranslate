@@ -33,7 +33,7 @@ function App() {
   const translateScreenshot = useScreenshotTranslate();
   const screenshotOn = isMac() && prefs.screenshotEnabled;
   const { translate, translatePopup, translateTerminal, enhance, enhancePopup, enhanceTerminal } = useTranslation();
-  const { voiceTranslate, voiceOriginal, startVoice, stopVoice } = useVoiceInput();
+  const { voiceTranslate, voiceOriginal, voiceEdit, startVoice, stopVoice } = useVoiceInput();
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
   const [paywallDismissed, setPaywallDismissed] = useState(false);
 
@@ -85,6 +85,11 @@ function App() {
       case 'voiceOriginal':
         if (s.voiceEnabled) { if (hold) void startVoice('original'); else void voiceOriginal(); }
         break;
+      // Always press to start, press to finish: the text is copied first, so there is no moment
+      // at which holding the key could mean "I am speaking".
+      case 'voiceEdit':
+        if (s.voiceEnabled) void voiceEdit();
+        break;
       case 'screenshot':
         if (isMac() && s.prefs.screenshotEnabled) void translateScreenshot(s.prefs.screenshotOnePress ? 'window' : 'region');
         break;
@@ -125,12 +130,12 @@ function App() {
     if (!(isMainWindow || isBrain) || !settingsLoaded) return;
     const bindings = buildBindings({
       appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, enhanceEnabled,
-      voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn,
+      voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, screenshotOn,
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
       autoUpdateCheck, skippedUpdateVersion,
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, enhanceEnabled, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, autoUpdateCheck, skippedUpdateVersion]);
+  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, enhanceEnabled, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, autoUpdateCheck, skippedUpdateVersion]);
 
   // While Settings records a shortcut, no mouse button is swallowed, so the press reaches the
   // recorder instead of firing its action.

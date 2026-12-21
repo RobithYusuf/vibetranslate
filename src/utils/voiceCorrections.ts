@@ -4,7 +4,7 @@
 // post-processing replace is reliable. Applies to voice input only — never to normal translate.
 
 export interface VoiceCorrection {
-  from: string; // what the STT typically (mis)hears
+  from: string; // what the STT typically (mis)hears; '' = just a term the AI tidy should know
   to: string;   // what it should become
 }
 
@@ -20,7 +20,7 @@ export function sanitizeCorrections(value: unknown): VoiceCorrection[] {
     if (!item || typeof item !== 'object') continue;
     const from = String((item as VoiceCorrection).from ?? '').trim().slice(0, MAX_CORRECTION_LEN);
     const to = String((item as VoiceCorrection).to ?? '').trim().slice(0, MAX_CORRECTION_LEN);
-    if (from) out.push({ from, to });
+    if (from || to) out.push({ from, to });
   }
   return out;
 }

@@ -15,7 +15,7 @@ import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
 import { setClipboardText } from '@/services/clipboard';
 import { simulatePasteToApp } from '@/services/keyboard';
-import { cleanupTranscript } from '@/services/openai';
+import { cleanupTranscript, editText, withTimeout } from '@/services/openai';
 import { blobToPcm16kBase64 } from '@/utils/pcm';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
 import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
@@ -53,6 +53,12 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   'Allow the mic, then retry': 'veMicAllow',
   'Offline model failed — sending online': 'veOfflineFallback',
   'Copied — press ⌘V to paste': 'veCopiedPaste',
+  'Say what to change': 'vsSayChange',
+  'Editing…': 'vsEditing',
+  'Select some text first': 'veNoSelection',
+  'Too much text selected': 'veSelectionLong',
+  'Not available in a terminal': 'veTerminalEdit',
+  'Nothing to change': 'veNoChange',
 };
 
 const EMPTY_BARS = new Array(VOICE_BAR_COUNT).fill(0);
@@ -172,6 +178,9 @@ async function noSpeechReason(): Promise<string> {
   return 'No speech detected';
 }
 
+// Edit by voice without a usable selection: said before the microphone opens.
+const EDIT_PROBLEMS = { none: 'Select some text first', long: 'Too much text selected', terminal: 'Not available in a terminal' } as const;
+
 type RunConfig = VoiceStartPayload['config'];
 
 /**
@@ -214,6 +223,7 @@ export default function RecordingOverlay() {
   // (registered once) always see the latest values.
   const configRef = useRef<RunConfig | null>(null);
   const modeRef = useRef<VoiceMode>('translate');
+  const editTextRef = useRef('');                 // mode 'edit': the text that was selected
   const targetAppRef = useRef<string>('');
   // The app and window it was started in, for the history entry.
   const contextRef = useRef<Promise<ForegroundContext> | null>(null);
@@ -457,6 +467,8 @@ export default function RecordingOverlay() {
         // path on ANY local failure — with a console warning, never silently worse
         // than before the feature existed.
         let rawTranscript: string;
+        // Whisper was refused (limits) and the rough live text is all there is: see the tidy step.
+        let liveOnly = false;
         // Which path produced the text, for the diagnostics log.
         let sttPath = ['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(config.voiceSttEngine) ? 'offline' : 'online';
         // Detach the live session on EVERY branch, not just the active one. A session whose
@@ -519,6 +531,7 @@ export default function RecordingOverlay() {
               console.warn('[Voice] live: whole-recording pass failed, keeping live text:', e);
               if (e instanceof QuotaExceededError) warnQuota(e.quota, true);
               diag('stt', `live: whole-recording pass skipped (${errorKind(String(e))}), kept live text`);
+              liveOnly = e instanceof QuotaExceededError || /429|busy|too many|rate limit/i.test(String(e));
             } finally {
               clearTimeout(timer);
               controller.signal.removeEventListener('abort', onAbort);
@@ -572,7 +585,10 @@ export default function RecordingOverlay() {
         // voice worse than having the feature off. Before translating too: a translator handed
         // "info IC" translates "info IC", while the proofreader restores "invoice" (measured on
         // Indonesian dictation, 2026-12-17). Costs one extra AI call, only for users who opted in.
-        if (config.voiceCleanup && transcript.trim()) {
+        const editing = modeRef.current === 'edit';
+        // Also, unasked, for live text that Whisper could not redo because of a limit: it has no
+        // punctuation and the most mishearings, and the text goes where the audio would have gone.
+        if (!editing && (config.voiceCleanup || liveOnly) && transcript.trim()) {
           announce('cleaning');
           try {
             out = await cleanupTranscript({
@@ -580,9 +596,11 @@ export default function RecordingOverlay() {
               language: config.sourceLang && config.sourceLang !== 'auto' ? config.sourceLang : VOICE_AUTODETECT_FALLBACK_LANG,
               apiKeys: config.apiKeys,
               provider: config.provider,
-              model: config.model,
+              model: config.provider === 'custom' ? config.customModel : config.model,
               baseURL: config.customBaseURL,
-              signal: controller.signal,
+              // It usually takes about a second. Past this the text as heard is worth more.
+              signal: withTimeout(controller.signal, liveOnly ? 4_000 : 10_000),
+              terms: (config.voiceCorrections ?? []).map((c) => c.to),
             });
           } catch (e) {
             console.warn('[Voice] AI tidy failed, pasting raw transcript:', e);
@@ -618,8 +636,39 @@ export default function RecordingOverlay() {
           out = r.translatedText;
         }
 
+        if (editing && transcript.trim()) {
+          announce('translating', 'Editing…'); // this status has the timer and the cancel button
+          const isCustom = config.provider === 'custom';
+          const tEdit = performance.now();
+          const timer = setTimeout(() => controller.abort(new Error('Server unreachable (edit timed out)')), 30_000);
+          try {
+            out = await editText({
+              text: editTextRef.current,
+              instruction: transcript,
+              apiKeys: config.apiKeys,
+              provider: config.provider,
+              model: isCustom ? config.customModel : config.model,
+              baseURL: isCustom ? config.customBaseURL : undefined,
+              signal: controller.signal,
+            });
+          } catch (e) {
+            // A timeout aborts too; without this it would end quietly, like a cancel.
+            if (!cancelledRef.current && controller.signal.aborted) throw new Error('Server unreachable');
+            throw e;
+          } finally {
+            clearTimeout(timer);
+          }
+          if (stale()) return;
+          diag('voice', `edit: done in ${Math.round(performance.now() - tEdit)}ms chars=${editTextRef.current.length}->${out.length}`);
+          if (out.trim() === editTextRef.current.trim()) {
+            announce('error', 'Nothing to change');
+            finishSession('error');
+            return;
+          }
+        }
+
         if (stale()) return; // cancelled during the pipeline -> paste nothing
-        out = applyEndPeriod(out, config.voiceEndPeriod ?? 'asis');
+        if (!editing) out = applyEndPeriod(out, config.voiceEndPeriod ?? 'asis');
 
         // Nothing to paste is an outcome, not a success: without this, a silent dictation
         // wrote '' to the clipboard (destroying whatever the user had there), pasted
@@ -646,11 +695,11 @@ export default function RecordingOverlay() {
           const mode = modeRef.current;
           const app = targetAppRef.current;
           void (contextRef.current ?? foregroundContext()).then((ctx) => recordHistory({
-            kind: mode === 'original' ? 'voice-original' : 'voice',
-            source: transcript,
+            kind: mode === 'original' ? 'voice-original' : mode === 'edit' ? 'voice-edit' : 'voice',
+            source: mode === 'edit' ? editTextRef.current : transcript,
             result: out,
-            sourceLang: config.sourceLang,
-            targetLang: mode === 'original' ? '' : config.targetLang,
+            sourceLang: mode === 'edit' ? '' : config.sourceLang,
+            targetLang: mode === 'translate' ? config.targetLang : '',
             app: app || ctx.app,
             window: ctx.window,
           }));
@@ -775,6 +824,12 @@ export default function RecordingOverlay() {
       // before this run's microphone request has even returned.
       const mySession = payload.sessionId;
       const gone = () => cancelledRef.current || finishedRef.current || sessionIdRef.current !== mySession;
+      editTextRef.current = payload.edit?.text ?? '';
+      if (payload.mode === 'edit' && !editTextRef.current) {
+        announce('error', EDIT_PROBLEMS[payload.edit?.problem ?? 'none']);
+        finishSession('error');
+        return;
+      }
       // Play the start chime BEFORE muting: it goes through the system output, so a chime
       // started after the mute was never heard. play_sound(wait) returns once the chime has
       // played for ~0.4s (NSSound, in-process), and the mute that follows is a CoreAudio call,
@@ -919,7 +974,7 @@ export default function RecordingOverlay() {
         captureLiveRef.current = true;
         captureLiveAtRef.current = performance.now();
         diag('voice', `capturing after ${Date.now() - tBegin}ms`);
-        announce('recording');
+        announce('recording', payload.mode === 'edit' ? 'Say what to change' : undefined);
         recStartedAtRef.current = Date.now();
         setRecStartedAt(recStartedAtRef.current); // fresh ticker for THIS session (see the ticker effect below)
         if (pendingStopRef.current) { pendingStopRef.current = false; void process(); }

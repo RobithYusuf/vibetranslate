@@ -9,6 +9,7 @@ import type { VoiceCorrection } from '@/utils/voiceCorrections';
 import { formatShortcut } from '@/utils/helpers';
 import { diag } from '@/services/diag';
 import { warmLiveAtPress } from '@/services/sttStream';
+import { readSelection, type Selection } from '@/services/selection';
 
 /** Build the overlay if it is not there; true = just built (and its page is ready, or 3s passed). */
 async function prepareOverlay(): Promise<boolean> {
@@ -70,6 +71,7 @@ export interface VoiceStartPayload {
   targetApp: string;
   targetPos: [number, number] | null; // target window pos snapshotted at capture (see paste)
   targetPid: number | null; // target process id (macOS): app names are not unique
+  edit?: Selection; // mode 'edit': the selected text, or why there is none
   config: {
     apiKeys: Record<AIProvider, string | null>;
     provider: AIProvider;
@@ -131,7 +133,7 @@ export function useVoiceInput() {
   const toggleVoice = useCallback(async (mode: VoiceMode) => {
     const { isRecording, apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voicePopupPosition, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, customBaseURL, customModel, voiceShortcut, voiceOriginalShortcut, voiceHoldToTalk } =
       useAppStore.getState();
-    const finishKey = formatShortcut(mode === 'translate' ? voiceShortcut : voiceOriginalShortcut);
+    const finishKey = formatShortcut(mode === 'translate' ? voiceShortcut : mode === 'edit' ? useAppStore.getState().prefs.voiceEditShortcut : voiceOriginalShortcut);
     // Per-user cap from Settings (minutes -> ms); falls back to the built-in default.
     const voiceMaxMs = (voiceMaxMinutes && voiceMaxMinutes >= 1 ? voiceMaxMinutes : DEFAULT_VOICE_MAX_MINUTES) * 60_000;
     const voiceSilenceMs = Math.round((voiceSilenceSec && voiceSilenceSec >= 0.5 ? voiceSilenceSec : DEFAULT_VOICE_SILENCE_SEC) * 1000);
@@ -181,6 +183,11 @@ export function useVoiceInput() {
     ]);
     const targetPos: [number, number] | null = posR.status === 'fulfilled' ? posR.value ?? null : null;
     const targetPid: number | null = pidR.status === 'fulfilled' ? pidR.value ?? null : null;
+    // Before the overlay shows: it takes the keyboard, and the copy goes to whoever has it.
+    const edit = mode === 'edit'
+      ? await readSelection(targetApp).catch((): Selection => ({ text: '', problem: 'none' }))
+      : undefined;
+    if (edit) diag('voice', `edit: selection ${edit.problem ?? `chars=${edit.text.length}`}`);
     const tTarget = performance.now();
 
     const built = await overlay;
@@ -218,7 +225,8 @@ export function useVoiceInput() {
       targetApp,
       targetPos,
       targetPid,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk },
+      edit,
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't
@@ -262,6 +270,7 @@ export function useVoiceInput() {
   }, [toggleVoice, startVoice]);
   const voiceTranslate = useCallback(() => pressVoice('translate'), [pressVoice]);
   const voiceOriginal = useCallback(() => pressVoice('original'), [pressVoice]);
+  const voiceEdit = useCallback(() => pressVoice('edit'), [pressVoice]);
 
   const stopVoice = useCallback(() => {
     if (startingRef.current) {
@@ -278,5 +287,5 @@ export function useVoiceInput() {
     endSession();
   }, [endSession]);
 
-  return { toggleVoice, voiceTranslate, voiceOriginal, startVoice, stopVoice, cancelVoice };
+  return { toggleVoice, voiceTranslate, voiceOriginal, voiceEdit, startVoice, stopVoice, cancelVoice };
 }

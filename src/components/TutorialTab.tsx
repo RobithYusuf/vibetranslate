@@ -1,15 +1,14 @@
 import { Check, AlertTriangle } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/i18n';
-import { LANGUAGES } from '@/utils/constants';
-import { isMac } from '@/utils/helpers';
+import { isMac, languageName } from '@/utils/helpers';
 import { Section, Group, Row, Badge, Keys, btnLink, btnSecondary, btnPrimary } from './settings/ui';
 
 interface Props {
   /** Something the app needs is not granted (Accessibility off, mic blocked). */
   permsNeedAttention: boolean;
-  /** Jump to another Settings tab ('general', 'shortcuts', 'feedback'). */
-  onOpenTab: (tab: 'general' | 'shortcuts' | 'feedback') => void;
+  /** Jump to another Settings tab. */
+  onOpenTab: (tab: 'general' | 'shortcuts' | 'about') => void;
 }
 
 /** Step marker: a filled check once done, a warning while it needs action, else the step number. */
@@ -32,19 +31,22 @@ export default function TutorialTab({ permsNeedAttention, onOpenTab }: Props) {
   const { t } = useI18n();
   const s = useAppStore();
   const MOD = isMac() ? '⌘' : 'Ctrl';
-  const targetName = LANGUAGES.find((l) => l.code === s.targetLang)?.name ?? s.targetLang;
-  const voiceHow = s.voiceHoldToTalk ? t('tutVoiceHold') : t('tutVoiceToggle');
+  const targetName = languageName(s.targetLang, s.uiLanguage);
 
   const shortcuts: { title: string; desc: string; keys: string }[] = [
-    { title: t('tutReplace'), desc: t('tutReplaceDesc'), keys: s.shortcut },
-    { title: t('tutPopup'), desc: t('tutPopupDesc'), keys: s.popupShortcut },
-    { title: t('tutCli'), desc: t('tutCliDesc'), keys: s.terminalShortcut },
+    { title: t('translateReplace'), desc: t('translateReplaceDesc'), keys: s.shortcut },
+    { title: t('translatePopup'), desc: t('translatePopupDesc'), keys: s.popupShortcut },
+    { title: t('terminalMode'), desc: t('terminalModeDesc'), keys: s.terminalShortcut },
   ];
   if (s.voiceEnabled) {
     shortcuts.push(
-      { title: t('tutVoiceTranslate'), desc: `${t('tutVoiceTranslateDesc')} · ${voiceHow}`, keys: s.voiceShortcut },
-      { title: t('tutVoiceText'), desc: `${t('tutVoiceTextDesc')} · ${voiceHow}`, keys: s.voiceOriginalShortcut },
+      { title: t('voiceTranslateLabel'), desc: t('voiceTranslateRowDesc'), keys: s.voiceShortcut },
+      { title: t('voiceOriginalLabel'), desc: t('voiceOriginalRowDesc'), keys: s.voiceOriginalShortcut },
+      { title: t('voiceEditLabel'), desc: t('voiceEditRowDesc'), keys: s.prefs.voiceEditShortcut },
     );
+  }
+  if (isMac() && s.prefs.screenshotEnabled) {
+    shortcuts.push({ title: t('screenshotTranslate'), desc: t('screenshotTranslateDesc'), keys: s.prefs.screenshotShortcut });
   }
 
   const recKeys: { keys: string[]; label: string; live?: boolean }[] = [
@@ -99,7 +101,7 @@ export default function TutorialTab({ permsNeedAttention, onOpenTab }: Props) {
 
         {/* 2. Keys while recording (voice only) */}
         {s.voiceEnabled && (
-          <Section title={t('tutRecordingTitle')} footnote={t('tutRecordingNote')}>
+          <Section title={t('tutRecordingTitle')} footnote={`${t(s.voiceHoldToTalk ? 'voiceHoldHint' : 'voiceTapHint')} ${t('tutRecordingNote')}`}>
             <Group>
               {recKeys.map((k) => (
                 <div key={k.label} className="flex items-center gap-3 px-3.5 h-[40px]">
@@ -146,9 +148,9 @@ export default function TutorialTab({ permsNeedAttention, onOpenTab }: Props) {
         <Section title={t('tutHelpTitle')}>
           <Group>
             <Row
-              title={<span className="font-medium">{t('diagTitle')}</span>}
+              title={<span className="font-medium">{t('reportProblem')}</span>}
               desc={t('tutHelpDiag')}
-              aside={<button onClick={() => onOpenTab('feedback')} className={btnSecondary}>{t('tutOpen')}</button>}
+              aside={<button onClick={() => onOpenTab('about')} className={btnSecondary}>{t('tutOpen')}</button>}
             />
             {s.voiceEnabled && <Row title={<span className="font-medium">{t('tutHelpMicTitle')}</span>} desc={t('tutHelpMic')} />}
           </Group>

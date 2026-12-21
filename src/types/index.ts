@@ -13,8 +13,8 @@ export interface TranslateResult {
 export type TranslationMode = 'replace' | 'popup';
 
 // Voice-to-Text: 'translate' transcribes then translates to targetLang,
-// 'original' pastes the raw transcription as-is.
-export type VoiceMode = 'translate' | 'original';
+// 'original' pastes the raw transcription as-is, 'edit' applies it to the selected text.
+export type VoiceMode = 'translate' | 'original' | 'edit';
 
 export type VoiceStatus =
   | 'idle'

@@ -145,7 +145,7 @@ const TERMINAL_PATTERNS = ['powershell', 'cmd', 'terminal', 'command prompt', 'c
  */
 // macOS terminal apps (by frontmost-process name).
 const MAC_TERMINAL_PATTERNS = ['terminal', 'iterm', 'warp', 'alacritty', 'kitty', 'wezterm', 'hyper', 'tabby', 'ghostty', 'orca'];
-function isMacTerminalApp(capturedApp: string): boolean {
+export function isMacTerminalApp(capturedApp: string): boolean {
   const appLower = capturedApp.toLowerCase();
   return MAC_TERMINAL_PATTERNS.some(pattern => appLower.includes(pattern));
 }

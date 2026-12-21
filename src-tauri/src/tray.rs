@@ -23,6 +23,9 @@ struct TrayShortcuts {
     voice: String,
     #[serde(rename = "voiceOriginal")]
     voice_original: String,
+    // Labels saved by an older version do not have it.
+    #[serde(rename = "voiceEdit", default)]
+    voice_edit: String,
     #[serde(rename = "voiceEnabled")]
     voice_enabled: bool,
     #[serde(rename = "enhanceEnabled")]
@@ -38,6 +41,7 @@ impl Default for TrayShortcuts {
             enhance: "CommandOrControl+Alt+E".into(),
             voice: "CommandOrControl+Alt+V".into(),
             voice_original: "CommandOrControl+Alt+Shift+V".into(),
+            voice_edit: "CommandOrControl+Alt+Shift+E".into(),
             voice_enabled: true,
             enhance_enabled: false,
         }
@@ -73,6 +77,7 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     let f_enhance = MenuItem::with_id(app, "f_enhance", "Enhance", false, acc(&s.enhance))?;
     let f_voice = MenuItem::with_id(app, "f_voice", "Voice → Translate", false, acc(&s.voice))?;
     let f_voice_orig = MenuItem::with_id(app, "f_voice_orig", "Voice → Dictation", false, acc(&s.voice_original))?;
+    let f_voice_edit = MenuItem::with_id(app, "f_voice_edit", "Voice → Edit Selection", false, acc(&s.voice_edit))?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     // "Check for Updates…", or, once a newer version is known, an offer to install it: the
     // update dialog lives in Settings, which is usually closed, so this is where it is seen.
@@ -91,6 +96,7 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     if s.voice_enabled {
         items.push(&f_voice);
         items.push(&f_voice_orig);
+        items.push(&f_voice_edit);
     }
     items.push(&sep2);
     items.push(&updates);

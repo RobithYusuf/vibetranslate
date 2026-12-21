@@ -1,4 +1,5 @@
 import { formatModifierTap } from './mouseShortcut';
+import { LANGUAGE_MAP } from './constants';
 
 // Mouse buttons by their DOM number (see utils/mouseShortcut.ts).
 const MOUSE_NAMES: Record<string, string> = { '0': 'Left', '1': 'Middle', '2': 'Right', '3': 'Back', '4': 'Forward' };
@@ -32,6 +33,15 @@ export function sleep(ms: number): Promise<void> {
 }
 
 /** A clock time in the app's language: "07.00" in Indonesian, the system's own style in English. */
+/** A language's name in the interface language ("Inggris" for a person reading Indonesian). */
+export function languageName(code: string, uiLanguage: string): string {
+  try {
+    const name = new Intl.DisplayNames([uiLanguage], { type: 'language' }).of(code);
+    if (name && name !== code) return name;
+  } catch { /* not supported: the English name below */ }
+  return LANGUAGE_MAP[code] ?? code;
+}
+
 export function clockTime(unixSeconds: number, language: string): string {
   return new Date(unixSeconds * 1000).toLocaleTimeString(language === 'id' ? 'id-ID' : [], { hour: '2-digit', minute: '2-digit' });
 }

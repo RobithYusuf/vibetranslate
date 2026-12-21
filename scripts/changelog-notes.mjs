@@ -28,8 +28,8 @@ const changesStart = src.indexOf('changes: [', entryStart);
 const changesEnd = src.indexOf(']', changesStart);
 const block = src.slice(changesStart, changesEnd);
 
-// Single-quoted TS strings, tolerant of escaped quotes.
-const items = [...block.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((m) =>
+// The English text of each { en: '…', id: '…' }, tolerant of escaped quotes.
+const items = [...block.matchAll(/\ben: '((?:[^'\\]|\\.)*)'/g)].map((m) =>
   m[1].replace(/\\'/g, "'").replace(/\\\\/g, '\\')
 );
 if (items.length === 0) {

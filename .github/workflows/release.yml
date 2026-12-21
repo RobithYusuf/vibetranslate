@@ -409,21 +409,14 @@ jobs:
           }
           EOF
           echo "--- latest.json ---"; cat downloads/latest.json
+          node scripts/changelog-notes.mjs "$VERSION" | sed 's/^• /- /' > release-notes.md
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           files: downloads/*
-          body: |
-            VibeTranslate 1.0.49 adds first-class Linux desktop support alongside macOS and Windows.
-
-            Highlights:
-            - Linux AppImage for portable installation
-            - Debian/Ubuntu .deb package for desktop integration
-            - Linux keyboard shortcut and clipboard workflows use the native desktop input path
-            - The download page and updater manifest now list all three desktop platforms
-
-            The generated changelog below contains the complete commit range for this release.
+          # This version's entry in src/utils/changelog.ts, the same text the updater shows.
+          body_path: release-notes.md
           generate_release_notes: true
 
       # Optional mirror for the legacy manifest host. Skipped cleanly when the secrets are

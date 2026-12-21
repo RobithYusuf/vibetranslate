@@ -3,8 +3,8 @@ import { warmLive, releaseLive } from '@/services/sttStream';
 import {
   KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal, ArrowRight, ScanSearch,
-  Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon, SquareTerminal, Trash2, Globe, Info, ExternalLink, Power,
+  Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
+  History as HistoryIcon, SquareTerminal, Globe, Info, ExternalLink, Power,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -12,7 +12,7 @@ import { useSettings } from '@/hooks/useSettings';
 import { useAppStatus } from '@/hooks/useAppStatus';
 import { useServerModels } from '@/hooks/useServerModels';
 import toast, { Toaster } from 'react-hot-toast';
-import { LANGUAGES, AI_PROVIDERS, FONT_OPTIONS, UI_SCALE_OPTIONS, fontStackFor } from '@/utils/constants';
+import { MAX_TRANSLATE_CHARS, LANGUAGES, AI_PROVIDERS, FONT_OPTIONS, UI_SCALE_OPTIONS } from '@/utils/constants';
 import { CHANGELOG } from '@/utils/changelog';
 import { AIProvider } from '@/types';
 import { invoke } from '@tauri-apps/api/core';
@@ -37,13 +37,13 @@ import {
 import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { clockTime } from '@/utils/helpers';
+import { clockTime, languageName } from '@/utils/helpers';
 import { formatModifierTap, sideModifierFromCode, withShift } from '@/utils/mouseShortcut';
 import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
 
 
-type TabType = 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'feedback' | 'tutorial';
+type TabType = 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -227,7 +227,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const panelScrollRef = useRef<HTMLDivElement>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'screenshot' | null>(null);
+  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'screenshot' | null>(null);
 
   // Microphone list for the voice-input device picker. Labels only appear once the app has mic
   // permission (a granted recording session); before that we fall back to a generic name.
@@ -621,6 +621,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     else if (which === 'enhance') setEnhanceShortcut(newShortcut);
     else if (which === 'voice') setVoiceShortcut(newShortcut);
     else if (which === 'voiceOriginal') setVoiceOriginalShortcut(newShortcut);
+    else if (which === 'voiceEdit') setPref('voiceEditShortcut', newShortcut);
     else if (which === 'screenshot') setPref('screenshotShortcut', newShortcut);
     setIsRecording(null);
     setRecordedKeys([]);
@@ -631,7 +632,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const others = ([
       ['translate', shortcut], ['popup', popupShortcut], ['terminal', terminalShortcut],
       ['enhance', enhanceShortcut], ['voice', voiceShortcut], ['voiceOriginal', voiceOriginalShortcut],
-      ['screenshot', prefs.screenshotShortcut],
+      ['voiceEdit', prefs.voiceEditShortcut], ['screenshot', prefs.screenshotShortcut],
     ] as const).filter(([k]) => k !== which).map(([, v]) => v);
     const reserved = macNow
       ? ['CommandOrControl+Space', 'CommandOrControl+Tab', 'CommandOrControl+Q', 'CommandOrControl+W', 'CommandOrControl+H', 'CommandOrControl+M', 'CommandOrControl+C', 'CommandOrControl+V', 'CommandOrControl+X', 'CommandOrControl+Z', 'CommandOrControl+A']
@@ -652,17 +653,17 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       window.setTimeout(() => {
         void invoke<boolean>('mouse_hook_active').then((active) => {
           if (active) {
-            toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
+            toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut)));
           } else {
             void invoke('restart_mouse_hook').catch(() => {});
             toast(t('mouseHookPermission'), { icon: '🖱️', duration: 9000 });
           }
-        }).catch(() => toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`));
+        }).catch(() => toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut))));
       }, 600);
     } else {
-      toast.success(`Shortcut set: ${formatShortcut(newShortcut)}`);
+      toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut)));
     }
-  }, [isRecording, setShortcut, setPopupShortcut, setTerminalShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, setPref, t]);
+  }, [isRecording, setShortcut, setPopupShortcut, setTerminalShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, prefs.voiceEditShortcut, setPref, t]);
 
   // Modifier tokens (used to tell whether the combo already has a "real" key).
   const MODIFIER_TOKENS = ['CommandOrControl', 'Control', 'Super', 'Alt', 'Shift'];
@@ -879,13 +880,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       case 'quit':
         await invoke('quit_app');
         break;
-      case 'clear-logs':
-        setLogs([]);
-        break;
-      case 'copy-logs':
-        navigator.clipboard.writeText(logs.join('\n'));
-        toast.success('Logs copied!');
-        break;
       case 'toggle-console':
         setShowConsole(!showConsole);
         break;
@@ -900,11 +894,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           console.warn('Could not open website:', e);
         }
         break;
-      case 'about':
-        toast(`VibeTranslate v${appVersion}\nAuto Translate with AI\n\nCreated by Robith Yusuf`, { 
-          duration: 4000,
-          icon: <img src={logo} alt="" className="w-5 h-5 rounded" />
-        });
+      case 'whats-new':
+        setShowChangelog(true);
+        break;
+      case 'report':
+        setActiveTab('about');
         break;
     }
   };
@@ -1083,27 +1077,31 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     if (on) void askScreen();
   };
 
-  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'screenshot';
+  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'screenshot';
   const stopRecordingShortcut = () => { setIsRecording(null); setRecordedKeys([]); };
   // The shortcut as key caps in a well, and Rekam; while recording, the well turns into the
   // "press keys" target and the button into Batal.
   const shortcutControl = (which: RecKind, value: string) => (
     isRecording === which ? (
       <>
-        <div className="w-[150px] h-[30px] rounded-control border-2 border-accent bg-accent-soft flex items-center justify-center gap-1.5 px-1.5 text-[12.5px] font-medium text-accent-ink">
+        <div className="min-w-[150px] h-[30px] rounded-control border-2 border-accent bg-accent-soft flex items-center justify-center gap-1.5 px-1.5 text-[12.5px] font-medium text-accent-ink">
           {recordedKeys.length > 0
             ? <Keys keys={shortcutKeys(recordedKeys.join('+'))} />
             : <><Keyboard size={14} /> {t('pressKeys')}</>}
         </div>
-        <button onClick={stopRecordingShortcut} className={`${btnLink} w-[72px] justify-center`}>{t('cancel')}</button>
+        <button onClick={stopRecordingShortcut} className={btnLink}>{t('cancel')}</button>
       </>
     ) : (
       <>
-        <div className="w-[150px] h-[30px] rounded-control bg-group-2 border border-line flex items-center justify-center px-1.5 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => { setIsRecording(which); setRecordedKeys([]); }}
+          title={t('shortcutChange')}
+          className="group flex h-[30px] items-center gap-2 rounded-control px-2 hover:bg-group-2 vt-press"
+        >
+          <Pencil size={12} className="shrink-0 text-ink-3 transition-colors group-hover:text-ink" aria-hidden="true" />
           <Keys shortcut={value} />
-        </div>
-        <button onClick={() => { setIsRecording(which); setRecordedKeys([]); }} className={`${btnSecondary} w-[72px]`}>
-          {t('record')}
+          <span className="sr-only">{t('shortcutChange')}</span>
         </button>
       </>
     )
@@ -1165,10 +1163,10 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
     { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'red' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
-    { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
-    { id: 'feedback', label: t('tabFeedback'), icon: MessageSquare, tint: 'pink' },
+    { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'tutorial', label: t('tabTutorial'), icon: BookOpen, tint: 'indigo' },
+    { id: 'about', label: t('tabAbout'), icon: Info, tint: 'green' },
   ];
   const activeLabel = NAV.find((n) => n.id === activeTab)?.label ?? '';
 
@@ -1361,7 +1359,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
         <Section
           title={t('languages')}
-          footnote={`${t('maxCharsInfo').replace('{max}', '5000')}. ${t('tipAutoDetectDesc')}`}
+          footnote={`${t('tipAutoDetectDesc')} ${t('maxCharsInfo').replace('{max}', MAX_TRANSLATE_CHARS.toLocaleString(uiLanguage))}`}
         >
           <Group>
             <div className="p-3.5 grid grid-cols-[1fr_auto_1fr] items-end gap-2.5">
@@ -1372,7 +1370,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   onChange={(value) => { console.log('[Settings] Source Lang:', value); setSourceLang(value); }}
                   options={LANGUAGES.map((lang) => ({
                     value: lang.code,
-                    label: lang.code === 'auto' ? t('autoDetect') : lang.name,
+                    label: lang.code === 'auto' ? t('autoDetect') : languageName(lang.code, uiLanguage),
                     icon: lang.code === 'auto' ? <ScanSearch size={14} /> : <Languages size={14} />,
                   }))}
                   maxHeight={220}
@@ -1393,7 +1391,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 <Select
                   value={targetLang}
                   onChange={(value) => { console.log('[Settings] Target Lang:', value); setTargetLang(value); }}
-                  options={LANGUAGES.filter((l) => l.code !== 'auto').map((lang) => ({ value: lang.code, label: lang.name, icon: <Languages size={14} /> }))}
+                  options={LANGUAGES.filter((l) => l.code !== 'auto').map((lang) => ({ value: lang.code, label: languageName(lang.code, uiLanguage), icon: <Languages size={14} /> }))}
                   maxHeight={220}
                   minWidth={140}
                 />
@@ -1402,32 +1400,15 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           </Group>
         </Section>
 
+        <Section title={t('sectionApp')}>
         <Group>
-          <Row
-            title={t('activeShortcuts')}
-            badge={enhanceEnabled ? <Badge tone="neutral">{t('enhanceMode')}</Badge> : undefined}
-            desc={t('activeShortcutsDesc')}
-            aside={<button onClick={() => setActiveTab('shortcuts')} className={btnLink}>{t('editShortcuts')}</button>}
-          />
-          <div className={`grid divide-x divide-line ${voiceEnabled ? 'grid-cols-4' : 'grid-cols-3'}`}>
-            {[
-              { label: enhanceEnabled ? 'Enhance & replace' : t('translateReplace'), sc: shortcut },
-              { label: enhanceEnabled ? 'Enhance in a popup' : t('shortPopup'), sc: popupShortcut },
-              { label: enhanceEnabled ? 'CLI enhance (replace)' : t('shortCli'), sc: terminalShortcut },
-              ...(voiceEnabled ? [{ label: t('tabVoice'), sc: voiceShortcut }] : []),
-            ].map((c) => (
-              <div key={c.label} className="px-3.5 py-2 min-w-0">
-                <div className="text-[11.5px] text-ink-2 mb-1 truncate">{c.label}</div>
-                <Keys shortcut={c.sc} className="flex-wrap" />
-              </div>
-            ))}
-          </div>
           <Row
             title={t('startAtLogin')}
             desc={t('startAtLoginDesc')}
             aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} label={t('startAtLogin')} />}
           />
         </Group>
+        </Section>
 
         {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
         {!permsNeedAttention && permissionsSection}
@@ -1501,6 +1482,45 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               />
             );
           })()}
+          {voiceEnabled && (
+            <>
+              {/* Live dictation (Beta). The toggle only arms once its model is on disk: 340MB is
+                  not something to fetch silently on a toggle flip. */}
+              <Row
+                title={<span title={t('voiceLiveHint')}>{t('voiceLiveShort')}</span>}
+                badge={<Badge>Beta</Badge>}
+                desc={t('voiceLiveShortDesc')}
+                aside={
+                  sttReady['streaming-multi'] !== true ? (
+                    sttDl['streaming-multi'] ? (
+                      <span className="text-[12px] text-ink-2 tabular-nums">
+                        {t('sttDownloading')} {Math.round((sttDl['streaming-multi'].received / Math.max(1, sttDl['streaming-multi'].total)) * 100)}%
+                      </span>
+                    ) : sttReady['streaming-multi'] === undefined ? (
+                      // Status check still in flight: a Toggle here would arm live mode with no model.
+                      <Loader2 size={14} className="text-ink-3 animate-spin" />
+                    ) : (
+                      <button type="button" onClick={() => downloadStt('streaming-multi')} className={btnSecondary}>
+                        <Download size={14} /> {t('voiceLiveDownload')}
+                      </button>
+                    )
+                  ) : (
+                    <Toggle
+                      enabled={voiceLiveMode}
+                      label={t('voiceLiveShort')}
+                      onChange={(on) => {
+                        setVoiceLiveMode(on);
+                        // Load now, while the user is still in Settings, rather than on the
+                        // first shortcut press when they are already talking.
+                        if (on) void warmLive().catch(() => { /* first use will load it */ });
+                        else void releaseLive().catch(() => { /* */ });
+                      }}
+                    />
+                  )
+                }
+              />
+            </>
+          )}
         </Group>
       </Section>
 
@@ -1517,8 +1537,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                     value={voiceHoldToTalk ? 'hold' : 'tap'}
                     onChange={(v) => setVoiceHoldToTalk(v === 'hold')}
                     options={[
-                      { value: 'tap', label: t('voiceTapLabel'), icon: <Pointer size={13} />, title: t('voiceTapDesc') },
-                      { value: 'hold', label: t('voiceHoldLabel'), icon: <Hand size={13} />, title: t('voiceHoldDesc') },
+                      { value: 'tap', label: t('voiceTapLabel'), icon: <Pointer size={13} /> },
+                      { value: 'hold', label: t('voiceHoldLabel'), icon: <Hand size={13} /> },
                     ]}
                   />
                 }
@@ -1567,7 +1587,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                         const n = parseInt(v, 10);
                         if (Number.isFinite(n)) setVoiceMaxMinutes(Math.min(15, Math.max(1, n)));
                       }}
-                      options={Array.from({ length: 15 }, (_, i) => i + 1).map((m) => ({ value: String(m), label: `${m} ${t('voiceMaxMinutes')}` }))}
+                      options={[...new Set([1, 2, 3, 5, 10, 15, voiceMaxMinutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: `${m} ${t('voiceMaxMinutes')}` }))}
                       className="w-[120px]"
                       minWidth={120}
                       maxHeight={220}
@@ -1578,7 +1598,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             </Group>
           </Section>
 
-          <Section title={t('sectionMicResult')}>
+          <Section title={t('macMicrophone')}>
             <Group>
               <Row
                 title={t('micDeviceLabel')}
@@ -1626,6 +1646,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 desc={t('micBoostShortDesc')}
                 aside={<Toggle enabled={micAutoGain} onChange={setMicAutoGain} label={t('micBoost')} />}
               />
+            </Group>
+          </Section>
+
+          <Section title={t('sectionResult')}>
+            <Group>
               <Row
                 title={<span title={t('voiceCleanupDesc')}>{t('voiceCleanupShort')}</span>}
                 badge={<Badge>Beta</Badge>}
@@ -1648,53 +1673,20 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   />
                 }
               />
-              {/* Live dictation (Beta). The toggle only arms once its model is on disk: 340MB is
-                  not something to fetch silently on a toggle flip. */}
-              <Row
-                title={<span title={t('voiceLiveHint')}>{t('voiceLiveShort')}</span>}
-                badge={<Badge>Beta</Badge>}
-                desc={t('voiceLiveShortDesc')}
-                aside={
-                  sttReady['streaming-multi'] !== true ? (
-                    sttDl['streaming-multi'] ? (
-                      <span className="text-[12px] text-ink-2 tabular-nums">
-                        {t('sttDownloading')} {Math.round((sttDl['streaming-multi'].received / Math.max(1, sttDl['streaming-multi'].total)) * 100)}%
-                      </span>
-                    ) : sttReady['streaming-multi'] === undefined ? (
-                      // Status check still in flight: a Toggle here would arm live mode with no model.
-                      <Loader2 size={14} className="text-ink-3 animate-spin" />
-                    ) : (
-                      <button type="button" onClick={() => downloadStt('streaming-multi')} className={btnSecondary}>
-                        <Download size={14} /> {t('voiceLiveDownload')}
-                      </button>
-                    )
-                  ) : (
-                    <Toggle
-                      enabled={voiceLiveMode}
-                      label={t('voiceLiveShort')}
-                      onChange={(on) => {
-                        setVoiceLiveMode(on);
-                        // Load now, while the user is still in Settings, rather than on the
-                        // first shortcut press when they are already talking.
-                        if (on) void warmLive().catch(() => { /* first use will load it */ });
-                        else void releaseLive().catch(() => { /* */ });
-                      }}
-                    />
-                  )
-                }
-              />
               {/* Correction dictionary — collapsible so it doesn't dominate the section */}
               <div>
                 <button
                   type="button"
                   onClick={() => setDictOpen((v) => !v)}
                   className="w-full flex items-center gap-3 px-3.5 py-2.5 min-h-[44px] text-left"
-                  title={t('voiceDictDesc')}
                   aria-expanded={dictOpen}
                 >
-                  <span className="flex-1 text-[13px] text-ink">
-                    {t('voiceDictLabel')}
-                    {voiceCorrections.length > 0 && <span className="text-ink-2"> ({voiceCorrections.length})</span>}
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[13px] leading-[1.35] text-ink">
+                      {t('voiceDictLabel')}
+                      {voiceCorrections.length > 0 && <span className="text-ink-2"> ({voiceCorrections.length})</span>}
+                    </span>
+                    {!dictOpen && <span className="mt-0.5 block text-[11.5px] leading-[1.45] text-ink-2">{t('voiceDictShort')}</span>}
                   </span>
                   <ChevronRight size={14} className={`text-ink-3 transition-transform ${dictOpen ? 'rotate-90' : ''}`} />
                 </button>
@@ -1717,7 +1709,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                         placeholder={t('voiceDictTo')}
                         maxLength={60}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && corrFrom.trim()) {
+                          if (e.key === 'Enter' && corrTo.trim()) {
                             setVoiceCorrections([{ from: corrFrom.trim(), to: corrTo.trim() }, ...voiceCorrections]);
                             setCorrFrom(''); setCorrTo('');
                           }
@@ -1726,12 +1718,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                       />
                       <button
                         type="button"
-                        disabled={!corrFrom.trim() || voiceCorrections.length >= 100}
+                        disabled={!corrTo.trim() || voiceCorrections.length >= 100}
                         onClick={() => {
                           setVoiceCorrections([{ from: corrFrom.trim(), to: corrTo.trim() }, ...voiceCorrections]);
                           setCorrFrom(''); setCorrTo('');
                         }}
-                        className={`${btnPrimary} w-7 px-0`}
+                        className={`${btnPrimary} w-7 !px-0`}
                         aria-label="+"
                       >
                         +
@@ -1758,8 +1750,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                               <input
                                 value={c.from}
                                 maxLength={60}
+                                placeholder={t('voiceDictHint')}
                                 onChange={(e) => setVoiceCorrections(voiceCorrections.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))}
-                                className="flex-1 min-w-0 h-6 px-2 bg-group-2 border border-transparent focus:border-accent rounded-[5px] text-ink outline-none"
+                                className="flex-1 min-w-0 h-6 px-2 bg-group-2 border border-transparent focus:border-accent rounded-[5px] text-ink placeholder:text-ink-3 outline-none"
                               />
                               <span className="text-ink-3">→</span>
                               <input
@@ -1786,6 +1779,26 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               </div>
             </Group>
           </Section>
+
+          <Section title={t('sectionSounds')}>
+            <Group>
+              <Row title={t('voiceSound')} desc={t('voiceSoundDesc')} aside={<Toggle enabled={voiceSoundEnabled} onChange={setVoiceSoundEnabled} label={t('voiceSound')} />} />
+              {voiceSoundEnabled && (
+                <>
+                  <Row
+                    title={t('voiceStartSound')}
+                    desc={t('voiceStartSoundDesc')}
+                    aside={<SoundPicker value={prefs.voiceStartSound} onChange={(v) => setPref('voiceStartSound', v)} type="start" />}
+                  />
+                  <Row
+                    title={t('voiceDoneSound')}
+                    desc={t('voiceDoneSoundDesc')}
+                    aside={<SoundPicker value={prefs.voiceDoneSound} onChange={(v) => setPref('voiceDoneSound', v)} type="success" />}
+                  />
+                </>
+              )}
+            </Group>
+          </Section>
         </>
       )}
     </div>
@@ -1798,7 +1811,26 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           <Row title={t('translateReplace')} desc={t('translateReplaceDesc')} aside={shortcutControl('translate', shortcut)} />
           <Row title={t('translatePopup')} desc={t('translatePopupDesc')} aside={shortcutControl('popup', popupShortcut)} />
           <Row title={t('terminalMode')} desc={t('terminalModeDesc')} aside={shortcutControl('terminal', terminalShortcut)} />
+          <Row title={t('enhanceMode')} desc={t('enhanceModeOff')} aside={shortcutControl('enhance', enhanceShortcut)} />
+          <Row title={t('enhanceAlways')} desc={t('enhanceModeOn')} aside={<Toggle enabled={enhanceEnabled} onChange={setEnhanceEnabled} label={t('enhanceAlways')} />} />
         </Group>
+      </Section>
+
+      <Section title={t('tabVoice')} footnote={voiceEnabled ? t('voiceShortcutsNote') : undefined}>
+        {voiceEnabled ? (
+          <Group>
+            <Row title={t('voiceTranslateLabel')} desc={t('voiceTranslateRowDesc')} aside={shortcutControl('voice', voiceShortcut)} />
+            <Row title={t('voiceOriginalLabel')} desc={t('voiceOriginalRowDesc')} aside={shortcutControl('voiceOriginal', voiceOriginalShortcut)} />
+            <Row title={t('voiceEditLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('voiceEditRowDesc')} aside={shortcutControl('voiceEdit', prefs.voiceEditShortcut)} />
+          </Group>
+        ) : (
+          <Group>
+            <Row
+              title={t('voiceEnableInGeneral')}
+              aside={<button onClick={() => setActiveTab('voice')} className={btnLink}>{t('tabVoice')} →</button>}
+            />
+          </Group>
+        )}
       </Section>
 
       {isMac && (
@@ -1837,57 +1869,24 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 aside={<Toggle enabled={prefs.screenshotOnePress} onChange={(on) => setPref('screenshotOnePress', on)} label={t('screenshotOnePress')} />}
               />
             )}
-            {prefs.screenshotEnabled && screenOk !== null && (
+            {prefs.screenshotEnabled && screenOk === false && (
               <Row
                 title={t('screenshotPermission')}
-                desc={screenOk ? t('screenshotPermissionOk') : t('screenshotPermissionNeeded')}
-                badge={screenOk ? <Badge tone="accent" dot>{t('permGranted')}</Badge> : <Badge tone="warn" dot>{t('permMissing')}</Badge>}
-                aside={screenOk ? undefined : <button type="button" className={btnPrimary} onClick={() => void askScreen()}>{t('screenshotAllow')}</button>}
+                desc={t('screenshotPermissionNeeded')}
+                badge={<Badge tone="warn" dot>{t('permMissing')}</Badge>}
+                aside={<button type="button" className={btnPrimary} onClick={() => void askScreen()}>{t('screenshotAllow')}</button>}
               />
             )}
           </Group>
         </Section>
       )}
 
-      <Group>
-        <Row
-          title={t('enhanceMode')}
-          desc={enhanceEnabled ? t('enhanceModeOn') : t('enhanceModeOff')}
-          aside={
-            <>
-              <div className="w-[150px] h-[30px] rounded-control bg-group-2 border border-line flex items-center justify-center px-1.5 overflow-hidden">
-                <Keys shortcut={enhanceShortcut} />
-              </div>
-              <Toggle enabled={enhanceEnabled} onChange={setEnhanceEnabled} label={t('enhanceMode')} />
-            </>
-          }
-        />
-      </Group>
-
-      <Section title={t('tabVoice')} footnote={voiceEnabled ? t('voiceShortcutsNote') : undefined}>
-        {voiceEnabled ? (
-          <Group>
-            <Row title={t('voiceTranslateLabel')} desc={t('voiceTranslateRowDesc')} aside={shortcutControl('voice', voiceShortcut)} />
-            <Row title={t('voiceOriginalLabel')} desc={t('voiceOriginalRowDesc')} aside={shortcutControl('voiceOriginal', voiceOriginalShortcut)} />
-          </Group>
-        ) : (
-          <Group>
-            <Row
-              title={t('voiceEnableInGeneral')}
-              aside={<button onClick={() => setActiveTab('voice')} className={btnLink}>{t('tabVoice')} →</button>}
-            />
-          </Group>
-        )}
+      <Section title={t('shortcutTipTitle')}>
+        <ul className="space-y-1.5 px-px text-[12px] leading-[1.5] text-ink-2">
+          <li className="flex gap-2"><Mouse size={13} className="mt-[2.5px] shrink-0" />{t('mouseTipDesc')}</li>
+          <li className="flex gap-2"><Keyboard size={13} className="mt-[2.5px] shrink-0" />{t('modTapTipDesc')}</li>
+        </ul>
       </Section>
-
-      <div className="flex items-start gap-3 rounded-group bg-accent-soft px-3.5 py-3">
-        <Keyboard size={16} className="text-accent shrink-0 mt-0.5" />
-        <div className="min-w-0 space-y-1">
-          <div className="text-[13px] font-semibold text-ink">{t('shortcutTipTitle')}</div>
-          <p className="flex gap-1.5 text-[12px] leading-[1.45] text-ink-2"><Mouse size={13} className="shrink-0 mt-[2px]" />{t('mouseTipDesc')}</p>
-          <p className="flex gap-1.5 text-[12px] leading-[1.45] text-ink-2"><Keyboard size={13} className="shrink-0 mt-[2px]" />{t('modTapTipDesc')}</p>
-        </div>
-      </div>
     </div>
   );
 
@@ -1935,22 +1934,17 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             />
           }
         />
-        <div className="px-3.5 py-2.5 flex items-center gap-4">
-          <div className="flex-1 min-w-0">
-            <div className="text-[13px] text-ink">{t('font')}</div>
-            <div className="text-[11.5px] text-ink-2 mt-0.5">{t('fontDesc')}</div>
-            <div className="mt-2 rounded-[8px] bg-group-2 px-3 py-2" style={{ fontFamily: fontStackFor(uiFont) }}>
-              <div className="text-[11px] font-semibold text-ink-2">{t('sampleText')}</div>
-              <div className="text-[14.5px] text-ink leading-snug">{t('fontSample')}</div>
-            </div>
-          </div>
-          <Select
-            value={uiFont}
-            onChange={setUiFont}
-            options={FONT_OPTIONS.map((f) => ({ value: f.id, label: f.id === 'system' ? t('fontSystem') : f.name }))}
-            className="w-[220px] shrink-0"
-          />
-        </div>
+        <Row
+          title={t('font')}
+          aside={
+            <Select
+              value={uiFont}
+              onChange={setUiFont}
+              options={FONT_OPTIONS.map((f) => ({ value: f.id, label: f.id === 'system' ? t('fontSystem') : f.name }))}
+              className="w-[220px]"
+            />
+          }
+        />
         <Row
           title={t('textSize')}
           desc={t('textSizeDesc')}
@@ -1976,7 +1970,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
       <Section
         title={t('voicePopupPosition')}
-        footnote={voicePopupPosition === 'notch' ? t('positionNotchHint') : t('voicePopupPositionDesc')}
+        footnote={voicePopupPosition === 'notch' ? t('positionNotchHint') : undefined}
       >
         <Group>
           <div className="p-2.5 grid gap-2" style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
@@ -2020,81 +2014,55 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         </Group>
       </Section>
 
-      <Section title={t('loadingPositionTitle')} footnote={t('loadingPositionDesc')}>
+      <Section title={t('sectionWhileTranslating')} footnote={loadingEnabled ? t('loadingWarning') : undefined}>
         <Group>
-          <Row
-            title={t('loadingPositionRow')}
-            aside={
-              <Segmented
-                value={prefs.loadingPosition}
-                onChange={(v) => setPref('loadingPosition', v)}
-                options={[
-                  { value: 'center', label: t('loadingPosCenter') },
-                  { value: 'voice', label: t('loadingPosVoice') },
-                ]}
-              />
-            }
-          />
+          <Row title={t('loadingIndicator')} desc={t('loadingIndicatorDesc')} aside={<Toggle enabled={loadingEnabled} onChange={setLoadingEnabled} label={t('loadingIndicator')} />} />
+          {loadingEnabled && (
+            <Row
+              title={t('loadingPositionRow')}
+              aside={
+                <Segmented
+                  className="w-[340px]"
+                  value={prefs.loadingPosition}
+                  onChange={(v) => setPref('loadingPosition', v)}
+                  options={[
+                    { value: 'center', label: t('loadingPosCenter') },
+                    { value: 'voice', label: t('loadingPosVoice') },
+                  ]}
+                />
+              }
+            />
+          )}
+          <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />
         </Group>
       </Section>
     </div>
   );
 
-  const feedbackTab = (
+  const aboutTab = (
     <div className="space-y-6">
-      <Section
-        title={t('feedbackWhileWorking')}
-        footnote={`${t('recommendation')} ${t('soundOn')} — ${t('soundOnDesc').toLowerCase()}. ${t('loadingOn')} — ${t('loadingOnDesc').toLowerCase()}.`}
-      >
+      <Section>
         <Group>
-          <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />
-          <Row title={t('voiceSound')} desc={t('voiceSoundDesc')} aside={<Toggle enabled={voiceSoundEnabled} onChange={setVoiceSoundEnabled} label={t('voiceSound')} />} />
-          {voiceSoundEnabled && (
-            <>
-              <Row
-                title={t('voiceStartSound')}
-                desc={t('voiceStartSoundDesc')}
-                aside={<SoundPicker value={prefs.voiceStartSound} onChange={(v) => setPref('voiceStartSound', v)} type="start" />}
-              />
-              <Row
-                title={t('voiceDoneSound')}
-                desc={t('voiceDoneSoundDesc')}
-                aside={<SoundPicker value={prefs.voiceDoneSound} onChange={(v) => setPref('voiceDoneSound', v)} type="success" />}
-              />
-            </>
-          )}
-          <Row
-            title={t('loadingIndicator')}
-            desc={<>{t('loadingIndicatorDesc')}<span className="block text-warn">{t('loadingWarning')}</span></>}
-            aside={<Toggle enabled={loadingEnabled} onChange={setLoadingEnabled} label={t('loadingIndicator')} />}
-          />
-        </Group>
-      </Section>
-
-      <Section title={t('sectionUpdate')}>
-        <Group>
+          <div className="flex items-center gap-3.5 px-3.5 py-3.5">
+            <img src={logo} alt="" className="h-11 w-11 shrink-0 rounded-[11px]" draggable={false} />
+            <div className="min-w-0 flex-1">
+              <div className="font-brand text-[15px] font-bold leading-tight text-ink">VibeTranslate</div>
+              <div className="mt-0.5 text-[12px] text-ink-2">{t('versionLabel').replace('{v}', appVersion)}</div>
+            </div>
+            <button onClick={() => setShowChangelog(true)} className={btnSecondary}>{t('whatsNew')}</button>
+            <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
+              <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
+              {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
+            </button>
+          </div>
           <Row title={t('autoUpdateLabel')} desc={t('autoUpdateDesc')} aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />} />
-          <Row
-            title={t('versionLabel').replace('{v}', appVersion)}
-            desc={t('versionDesc')}
-            aside={
-              <>
-                <button onClick={() => setShowChangelog(true)} className={`${btnLink} mr-2`}>{t('whatsNew')}</button>
-                <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
-                  <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
-                  {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
-                </button>
-              </>
-            }
-          />
         </Group>
       </Section>
 
       {/* Diagnostics: report a problem with the safe event log. */}
-      <Section title={t('diagTitle')}>
+      <Section title={t('reportProblem')} footnote={t('diagDesc')}>
         <Group>
           <div className="p-3.5 space-y-3">
-            <p className="text-[12px] leading-[1.5] text-ink-2">{t('diagDesc')}</p>
             <textarea
               value={diagNote}
               onChange={(e) => setDiagNote(e.target.value.slice(0, 2000))}
@@ -2158,13 +2126,13 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     | { type?: 'item'; label: string; action: string; icon: LucideIcon; keys?: string; checked?: boolean; external?: boolean; busy?: boolean; danger?: boolean };
   const keyGlyph = (k: string) => (menuKey === 'Cmd' ? `⌘${k}` : `Ctrl+${k}`);
   const moreItems: MoreItem[] = [
-    { label: t('console'), action: 'toggle-console', icon: SquareTerminal, checked: showConsole },
-    { label: t('copyLogs'), action: 'copy-logs', icon: Copy },
-    { label: t('clearLogs'), action: 'clear-logs', icon: Trash2 },
-    { type: 'separator' },
     { label: t('checkForUpdates'), action: 'check-updates', icon: RefreshCw, busy: checkingUpdate },
+    { label: t('whatsNew'), action: 'whats-new', icon: Sparkles },
+    { type: 'separator' },
+    { label: t('reportProblem'), action: 'report', icon: MessageSquare },
     { label: t('visitWebsite'), action: 'website', icon: Globe, external: true },
-    { label: t('about'), action: 'about', icon: Info },
+    // The raw console is a developer's tool: people report a problem from About instead.
+    ...(import.meta.env.DEV ? [{ label: t('console'), action: 'toggle-console', icon: SquareTerminal, checked: showConsole }] : []),
     { type: 'separator' },
     { label: t('hideWindow'), action: 'hide', icon: EyeOff, keys: keyGlyph('H') },
     { label: t('quit'), action: 'quit', icon: Power, keys: keyGlyph('Q'), danger: true },
@@ -2192,10 +2160,10 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     green: 'text-tile-green', indigo: 'text-tile-indigo', orange: 'text-tile-orange', red: 'text-tile-red',
     gray: 'text-ink', purple: 'text-tile-purple', blue: 'text-tile-blue', pink: 'text-tile-pink',
   };
-  // Settings, then help: Tutorial and Feedback are not settings, so they sit apart.
+  // Settings, then help: the guide and About are not settings, so they sit apart.
   const NAV_GROUPS = [
-    { id: 'settings', label: t('navGroupSettings'), items: NAV.filter((n) => n.id !== 'feedback' && n.id !== 'tutorial') },
-    { id: 'help', label: t('navGroupHelp'), items: NAV.filter((n) => n.id === 'feedback' || n.id === 'tutorial') },
+    { id: 'settings', label: t('navGroupSettings'), items: NAV.filter((n) => n.id !== 'about' && n.id !== 'tutorial') },
+    { id: 'help', label: t('navGroupHelp'), items: NAV.filter((n) => n.id === 'about' || n.id === 'tutorial') },
   ];
   // A narrow window keeps the content readable: the sidebar folds to an icon rail.
   const [railMode, setRailMode] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760);
@@ -2492,7 +2460,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           {activeTab === 'shortcuts' && shortcutsTab}
           {activeTab === 'history' && <HistoryTab />}
           {activeTab === 'appearance' && appearanceTab}
-          {activeTab === 'feedback' && feedbackTab}
+          {activeTab === 'about' && aboutTab}
           {activeTab === 'tutorial' && (
             <TutorialTab
               permsNeedAttention={permsNeedAttention}
@@ -2538,7 +2506,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         </div>
       )}
 
-      {/* What's New / Changelog (sidebar version, or Umpan Balik → Yang baru) */}
+      {/* What's New / Changelog (sidebar version, ⋯ menu, or About) */}
       {showChangelog && (
         <div className="vt-fade fixed inset-0 z-50 flex justify-center bg-[var(--scrim)] px-6" onClick={() => setShowChangelog(false)}>
           <div
@@ -2553,7 +2521,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 <Sparkles size={15} className="text-accent" />
                 <span className="text-[14px] font-semibold text-ink">{t('whatsNew')}</span>
               </div>
-              <button onClick={() => setShowChangelog(false)} className={`${btnGhost} w-7 px-0`} aria-label={t('updateClose')}>
+              <button onClick={() => setShowChangelog(false)} className={`${btnGhost} w-7 !px-0`} aria-label={t('updateClose')}>
                 <X size={15} />
               </button>
             </div>
@@ -2561,15 +2529,17 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               {CHANGELOG.map((entry, i) => (
                 <div key={entry.version} className="space-y-1.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-ink">v{entry.version}</span>
+                    <span className="text-[13px] font-semibold text-ink">{entry.version}</span>
                     {i === 0 && <Badge tone="accent">{t('latest')}</Badge>}
-                    {entry.date && <span className="text-[11px] text-ink-3">{entry.date}</span>}
+                    <span className="text-[11px] text-ink-3">
+                      {new Date(`${entry.date}T00:00:00`).toLocaleDateString(uiLanguage, { day: 'numeric', month: 'long', year: 'numeric' })}
+                    </span>
                   </div>
                   <ul className="space-y-1 text-[12.5px] leading-[1.5] text-ink-2">
                     {entry.changes.map((c, j) => (
                       <li key={j} className="flex gap-2">
                         <span className="text-accent mt-[7px] w-1 h-1 rounded-full bg-accent shrink-0" />
-                        <span>{c}</span>
+                        <span>{c[uiLanguage]}</span>
                       </li>
                     ))}
                   </ul>

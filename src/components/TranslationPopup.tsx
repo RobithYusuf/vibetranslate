@@ -3,14 +3,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { Copy, Check, ArrowRight, Loader2, ChevronDown, ChevronRight, Maximize2, ScanText, X } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { LANGUAGES, LANGUAGE_MAP } from '@/utils/constants';
+import { LANGUAGES } from '@/utils/constants';
 import { translateText } from '@/services/openai';
 import { useAppStore } from '@/stores/appStore';
 import { loadSettings } from '@/services/storage';
 import { loadAllApiKeys } from '@/services/secrets';
 import type { AIProvider } from '@/types';
 import { useI18n } from '@/i18n';
-import { isMac } from '@/utils/helpers';
+import { isMac, languageName } from '@/utils/helpers';
 
 interface TranslationData {
   original: string;
@@ -88,7 +88,7 @@ function cacheTranslation(key: string, value: string) {
 }
 
 export default function TranslationPopup() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [translation, setTranslation] = useState<TranslationData | null>(null);
   const [selectedTargetLang, setSelectedTargetLang] = useState<string>('en');
   const [isRetranslating, setIsRetranslating] = useState(false);
@@ -264,9 +264,9 @@ export default function TranslationPopup() {
   };
 
   const sourceLangName = translation
-    ? LANGUAGE_MAP[translation.sourceLang] || translation.sourceLang
+    ? languageName(translation.sourceLang, language)
     : 'Auto';
-  const targetLangName = LANGUAGE_MAP[selectedTargetLang] || selectedTargetLang;
+  const targetLangName = languageName(selectedTargetLang, language);
 
   // Result-led: the translation is the first thing you read; the original sits under it.
   return (
@@ -304,7 +304,7 @@ export default function TranslationPopup() {
                       on ? 'bg-accent text-accent-on' : 'text-ink hover:bg-accent hover:text-accent-on'
                     }`}
                   >
-                    {lang.name}
+                    {languageName(lang.code, language)}
                     {on && <Check size={13} />}
                   </button>
                 );

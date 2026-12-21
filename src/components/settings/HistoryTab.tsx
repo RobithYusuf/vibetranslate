@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import {
   Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, Sparkles, AppWindow, X,
-  History as HistoryIcon, LayoutGrid, List, Maximize2,
+  History as HistoryIcon, LayoutGrid, List, Maximize2, Settings2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Toggle from '../Toggle';
@@ -12,7 +12,7 @@ import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fiel
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
-import { LANGUAGE_MAP } from '@/utils/constants';
+import { languageName } from '@/utils/helpers';
 import {
   listHistory, deleteHistory, setHistoryPinned, clearHistory, historyImage, openHistoryImage,
   type HistoryEntry, type HistoryKind,
@@ -31,6 +31,7 @@ const KIND: Record<HistoryKind, { icon: typeof Languages; label: TranslationKey;
   enhance: { icon: Sparkles, label: 'histKindEnhance', chip: 'bg-tile-purple/[0.14] text-tile-purple' },
   voice: { icon: Mic, label: 'histKindVoice', chip: 'bg-tile-orange/[0.16] text-tile-orange' },
   'voice-original': { icon: Mic, label: 'histKindVoiceOriginal', chip: 'bg-tile-orange/[0.16] text-tile-orange' },
+  'voice-edit': { icon: Mic, label: 'histKindVoiceEdit', chip: 'bg-tile-purple/[0.14] text-tile-purple' },
   screenshot: { icon: ScanText, label: 'histKindScreenshot', chip: 'bg-tile-blue/[0.14] text-tile-blue' },
 };
 const kindOf = (k: string) => KIND[k as HistoryKind] ?? KIND.translate;
@@ -41,8 +42,9 @@ function dayKey(ms: number): string {
 }
 
 function langPair(e: HistoryEntry): string {
-  const from = e.sourceLang && e.sourceLang !== 'auto' ? LANGUAGE_MAP[e.sourceLang] || e.sourceLang : '';
-  const to = e.targetLang ? LANGUAGE_MAP[e.targetLang] || e.targetLang : '';
+  const ui = useAppStore.getState().uiLanguage;
+  const from = e.sourceLang && e.sourceLang !== 'auto' ? languageName(e.sourceLang, ui) : '';
+  const to = e.targetLang ? languageName(e.targetLang, ui) : '';
   if (!to) return from;
   return from ? `${from} → ${to}` : `→ ${to}`;
 }
@@ -268,6 +270,7 @@ export default function HistoryTab() {
   const [loaded, setLoaded] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const shownRef = useRef(PAGE);
   const view = prefs.historyView;
 
@@ -338,6 +341,52 @@ export default function HistoryTab() {
 
   return (
     <div className="space-y-6">
+      {showSettings && (
+        <Section title={t('histSettings')} footnote={t('histPrivacyNote')}>
+          <Group>
+            <Row
+              title={t('histKeep')}
+              desc={t('histKeepDesc')}
+              aside={<Toggle enabled={prefs.historyEnabled} onChange={(v) => setPref('historyEnabled', v)} label={t('histKeep')} />}
+            />
+            <Row
+              title={t('histRetention')}
+              aside={
+                <Select
+                  value={String(prefs.historyDays)}
+                  onChange={(v) => setPref('historyDays', Number(v))}
+                  options={retention.some((r) => r.value === String(prefs.historyDays))
+                    ? retention
+                    : [...retention, { value: String(prefs.historyDays), label: t('histDays').replace('{n}', String(prefs.historyDays)) }]}
+                  minWidth={120}
+                />
+              }
+            />
+            {total > 0 && (
+              <Row
+                title={t('histClear')}
+                desc={confirmClear ? t('histClearConfirm') : t('histClearDesc')}
+                aside={confirmClear ? (
+                  <>
+                    <button type="button" className={btnSecondary} onClick={() => setConfirmClear(false)}>{t('cancel')}</button>
+                    <button
+                      type="button"
+                      className={btnDanger}
+                      onClick={() => { setConfirmClear(false); void clearHistory().then(() => toast.success(t('histCleared'))); }}
+                    >
+                      {t('histClear')}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className={`${btnSecondary} hover:text-danger`} onClick={() => setConfirmClear(true)}>
+                    <Trash2 size={13} /> {t('histClear')}
+                  </button>
+                )}
+              />
+            )}
+          </Group>
+        </Section>
+      )}
       <section className="vt-section space-y-3">
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
@@ -359,6 +408,16 @@ export default function HistoryTab() {
               { value: 'list', label: <List size={14} />, title: t('histViewList') },
             ]}
           />
+          <button
+            type="button"
+            onClick={() => setShowSettings((v) => !v)}
+            aria-expanded={showSettings}
+            aria-label={t('histSettings')}
+            title={t('histSettings')}
+            className={`${btnSecondary} w-8 shrink-0 !px-0 ${showSettings ? '!bg-selected' : ''}`}
+          >
+            <Settings2 size={14} className="shrink-0" />
+          </button>
         </div>
         <Segmented<Filter>
           value={filter}
@@ -391,7 +450,7 @@ export default function HistoryTab() {
                   ))}
                 </Group>
               ) : (
-                <div className="grid grid-cols-2 items-start gap-2.5">
+                <div className="grid grid-cols-2 items-start gap-2.5 [&>:last-child:nth-child(odd)]:col-span-2">
                   {g.items.map((e) => (
                     <Card key={e.id} e={e} t={t} time={timeFmt.format(new Date(e.createdAt))} onOpen={() => setDetailId(e.id)} />
                   ))}
@@ -409,51 +468,6 @@ export default function HistoryTab() {
           </div>
         )}
       </section>
-
-      <Section title={t('histSettings')} footnote={t('histPrivacyNote')}>
-        <Group>
-          <Row
-            title={t('histKeep')}
-            desc={t('histKeepDesc')}
-            aside={<Toggle enabled={prefs.historyEnabled} onChange={(v) => setPref('historyEnabled', v)} label={t('histKeep')} />}
-          />
-          <Row
-            title={t('histRetention')}
-            aside={
-              <Select
-                value={String(prefs.historyDays)}
-                onChange={(v) => setPref('historyDays', Number(v))}
-                options={retention.some((r) => r.value === String(prefs.historyDays))
-                  ? retention
-                  : [...retention, { value: String(prefs.historyDays), label: t('histDays').replace('{n}', String(prefs.historyDays)) }]}
-                minWidth={120}
-              />
-            }
-          />
-          {total > 0 && (
-            <Row
-              title={t('histClear')}
-              desc={confirmClear ? t('histClearConfirm') : t('histClearDesc')}
-              aside={confirmClear ? (
-                <>
-                  <button type="button" className={btnSecondary} onClick={() => setConfirmClear(false)}>{t('cancel')}</button>
-                  <button
-                    type="button"
-                    className={btnDanger}
-                    onClick={() => { setConfirmClear(false); void clearHistory().then(() => toast.success(t('histCleared'))); }}
-                  >
-                    {t('histClear')}
-                  </button>
-                </>
-              ) : (
-                <button type="button" className={`${btnSecondary} hover:text-danger`} onClick={() => setConfirmClear(true)}>
-                  <Trash2 size={13} /> {t('histClear')}
-                </button>
-              )}
-            />
-          )}
-        </Group>
-      </Section>
 
       {detail && <Detail e={detail} t={t} when={fullFmt.format(new Date(detail.createdAt))} onClose={() => setDetailId(null)} />}
     </div>

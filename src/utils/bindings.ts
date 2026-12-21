@@ -8,6 +8,7 @@ export type BrainActionName =
   | 'enhance'
   | 'voice'
   | 'voiceOriginal'
+  | 'voiceEdit'
   | 'screenshot'
   | 'screenshotRegion';
 
@@ -27,6 +28,7 @@ export interface BindingsSpec {
     enhance: string;
     voice: string;
     voiceOriginal: string;
+    voiceEdit: string;
     voiceEnabled: boolean;
     enhanceEnabled: boolean;
   };
@@ -44,6 +46,7 @@ export interface BindingsInput {
   voiceEnabled: boolean;
   voiceShortcut: string;
   voiceOriginalShortcut: string;
+  voiceEditShortcut: string;
   screenshotOn: boolean;
   screenshotShortcut: string;
   screenshotOnePress: boolean;
@@ -76,7 +79,7 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       [s.terminalShortcut, 'terminal'],
       [s.enhanceShortcut, 'enhance'],
     );
-    if (s.voiceEnabled) active.push([s.voiceShortcut, 'voice'], [s.voiceOriginalShortcut, 'voiceOriginal']);
+    if (s.voiceEnabled) active.push([s.voiceShortcut, 'voice'], [s.voiceOriginalShortcut, 'voiceOriginal'], [s.voiceEditShortcut, 'voiceEdit']);
     if (s.screenshotOn) {
       active.push([s.screenshotShortcut, 'screenshot']);
       // One press takes the window under the pointer; Shift + the shortcut still drags a region.
@@ -86,7 +89,10 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
   }
   const keys: BindingsSpec['keys'] = [];
   const mouse: BindingsSpec['mouse'] = [];
+  // Edit by voice came later, with a default some people already gave to something else: theirs wins.
+  const taken = active.some(([shortcut, action]) => action !== 'voiceEdit' && shortcut === s.voiceEditShortcut);
   for (const [shortcut, action] of active) {
+    if (taken && action === 'voiceEdit') continue;
     const key = encodeMouseShortcut(shortcut);
     if (key !== null) mouse.push({ key, action });
     else if (isKeyboardShortcut(shortcut)) keys.push({ shortcut, action });
@@ -101,6 +107,7 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       enhance: s.enhanceShortcut,
       voice: s.voiceShortcut,
       voiceOriginal: s.voiceOriginalShortcut,
+      voiceEdit: s.voiceEditShortcut,
       voiceEnabled: s.voiceEnabled,
       enhanceEnabled: s.enhanceEnabled,
     },
