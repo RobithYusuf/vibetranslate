@@ -103,7 +103,8 @@ function App() {
   }, [isBrain, settingsLoaded]);
 
   // A brain page too busy to run a press logs it (with Rust's "main thread busy", this tells
-  // which side holds a slow overlay up).
+  // which side holds a slow overlay up). A hidden page's timers run about once a second, so
+  // ~750 ms of lag is normal here: only a stall past 2 s is logged.
   useEffect(() => {
     if (!isBrain) return;
     let last = performance.now();
@@ -112,7 +113,7 @@ function App() {
       const now = performance.now();
       const lag = now - last - 250;
       last = now;
-      if (lag >= 400 && now - lastLog > 2000) { lastLog = now; diag('app', `brain page busy ${Math.round(lag)}ms`); }
+      if (lag >= 2000 && now - lastLog > 5000) { lastLog = now; diag('app', `brain page busy ${Math.round(lag)}ms`); }
     }, 250);
     return () => clearInterval(id);
   }, [isBrain]);

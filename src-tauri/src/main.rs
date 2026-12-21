@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// A function that can only call itself spins or overflows forever (1.0.89 shipped one): fail the build.
+#![deny(unconditional_recursion)]
 
 #[macro_use]
 mod dlog;

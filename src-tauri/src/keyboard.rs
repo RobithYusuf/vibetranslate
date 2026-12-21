@@ -492,7 +492,7 @@ mod pid_focus {
 
     /// The process's accessibility element, with AX_TIMEOUT_SECS on every query made through it.
     unsafe fn app_element(pid: i32) -> CFTypeRef {
-        let ax = app_element(pid);
+        let ax = AXUIElementCreateApplication(pid);
         if !ax.is_null() {
             AXUIElementSetMessagingTimeout(ax, AX_TIMEOUT_SECS);
         }
@@ -2780,4 +2780,21 @@ pub async fn foreground_context() -> ForegroundContext {
     }
     #[allow(unreachable_code)]
     ForegroundContext::default()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod pid_focus_tests {
+    /// 1.0.89 shipped app_element calling itself: every query about the window in front spun
+    /// forever and no shortcut got past its start. Each query must come back, whatever it finds.
+    #[test]
+    fn window_queries_return() {
+        let pid = std::process::id() as i32;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = super::pid_focus::front_window_pos(pid);
+            let _ = super::pid_focus::front_window_title(pid);
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "an accessibility query never returned");
+    }
 }

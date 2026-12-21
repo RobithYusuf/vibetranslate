@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.91',
+    date: '2026-12-22',
+    changes: [
+      'Fixes shortcuts doing nothing in 1.0.89 and 1.0.90: asking macOS for the window in front never returned, so translate and voice stopped before they started, and the app used several CPU cores while idle',
+    ],
+  },
+  {
     version: '1.0.90',
     date: '2026-12-21',
     changes: [
