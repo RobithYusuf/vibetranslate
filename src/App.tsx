@@ -5,6 +5,7 @@ import { useAppStore } from './stores/appStore';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
 import { configureHistory } from './services/history';
+import { diag } from './services/diag';
 import { isMac } from './utils/helpers';
 import { useTranslation } from './hooks/useTranslation';
 import { useVoiceInput } from './hooks/useVoiceInput';
@@ -100,6 +101,21 @@ function App() {
     void un.then(() => { if (!gone) void emit('brain-ready'); });
     return () => { gone = true; un.then((f) => f()); };
   }, [isBrain, settingsLoaded]);
+
+  // A brain page too busy to run a press logs it (with Rust's "main thread busy", this tells
+  // which side holds a slow overlay up).
+  useEffect(() => {
+    if (!isBrain) return;
+    let last = performance.now();
+    let lastLog = 0;
+    const id = setInterval(() => {
+      const now = performance.now();
+      const lag = now - last - 250;
+      last = now;
+      if (lag >= 400 && now - lastLog > 2000) { lastLog = now; diag('app', `brain page busy ${Math.round(lag)}ms`); }
+    }, 250);
+    return () => clearInterval(id);
+  }, [isBrain]);
 
   // Tell Rust which shortcuts to register (and which mouse buttons the native hook swallows),
   // plus the tray menu's labels. Rust keeps them for the next launch. Never before the saved

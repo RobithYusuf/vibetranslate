@@ -174,6 +174,9 @@ type RunConfig = VoiceStartPayload['config'];
  * it did in the main window — and crucially keeps working while the main window is
  * hidden, because this window is always on-screen during a recording.
  */
+/** A toggle press this soon after the microphone opened is a repeat of the start, not a stop. */
+const TOO_SOON_TO_STOP_MS = 800;
+
 export default function RecordingOverlay() {
   const { t } = useI18n();
   const [status, setStatus] = useState<VoiceStatus>('starting');
@@ -207,6 +210,7 @@ export default function RecordingOverlay() {
   const recStartedAtRef = useRef(0);
   const livePartialsRef = useRef(0);               // partial results received this dictation (diagnostics)              // capture start, for the diagnostics duration
   const captureLiveRef = useRef(false);           // the recorder is actually capturing (set after startRecording)
+  const captureLiveAtRef = useRef(0);             // when it started capturing (performance.now)
   const pendingStopRef = useRef(false);
   const listenersReadyRef = useRef<Promise<void>>(Promise.resolve()); // the lifecycle listeners are registered           // a stop arrived during 'starting'; run it once capture is live
 
@@ -344,6 +348,14 @@ export default function RecordingOverlay() {
           return;
         }
         pendingStopRef.current = true;
+        return;
+      }
+      // Toggle mode, the same "did it register?" press landing just after the mic opened (the
+      // overlay can show late, and the second press then comes right after it): it stopped a
+      // half-second recording into "No speech detected" and the overlay blinked away. Nothing
+      // useful is said in that time; the next press finishes it (Esc still cancels).
+      if (!config.holdToTalk && !auto && performance.now() - captureLiveAtRef.current < TOO_SOON_TO_STOP_MS) {
+        diag('voice', 'second press right after the mic opened: ignored');
         return;
       }
       // Every ref below is shared by all sessions, and begin() resets them for the next one. A
@@ -870,6 +882,7 @@ export default function RecordingOverlay() {
         // Capture is genuinely running now — this is the honest moment to invite speech, and
         // the elapsed timer should count from here rather than from the keypress.
         captureLiveRef.current = true;
+        captureLiveAtRef.current = performance.now();
         diag('voice', `capturing after ${Date.now() - tBegin}ms`);
         announce('recording');
         recStartedAtRef.current = Date.now();

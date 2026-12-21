@@ -178,7 +178,7 @@ fn image_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
 }
 
 /// A screenshot entry's crop as a data URL, for its thumbnail.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_image(app: AppHandle, id: String) -> Option<String> {
     use base64::Engine;
     let bytes = std::fs::read(image_path(&app, &id)?).ok()?;
@@ -258,7 +258,7 @@ fn changed(app: &AppHandle) {
 
 /// The switch and retention from Settings. Turning history off keeps what is stored; the
 /// user clears it with "Clear history".
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_configure(app: AppHandle, enabled: bool, days: i64) {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     st.enabled = enabled;
@@ -271,7 +271,7 @@ pub fn history_configure(app: AppHandle, enabled: bool, days: i64) {
     save(&st);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_add(app: AppHandle, entry: NewEntry) -> Option<String> {
     if entry.source.trim().is_empty() && entry.result.trim().is_empty() {
         return None;
@@ -319,7 +319,7 @@ pub struct Page {
 
 /// Newest first. `query` matches the texts, the app and the window title, case-insensitively.
 /// `kind` filters by kind; "pinned" lists pinned entries.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>, offset: Option<usize>, limit: Option<usize>) -> Page {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     load(&app, &mut st);
@@ -351,7 +351,7 @@ pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>,
     Page { items: matches.into_iter().skip(offset).take(limit).cloned().collect(), total }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_delete(app: AppHandle, id: String) {
     {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -365,7 +365,7 @@ pub fn history_delete(app: AppHandle, id: String) {
     changed(&app);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_set_pinned(app: AppHandle, id: String, pinned: bool) {
     {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -381,7 +381,7 @@ pub fn history_set_pinned(app: AppHandle, id: String, pinned: bool) {
 }
 
 /// Delete everything (pinned too): every entry becomes a content-free tombstone.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_clear(app: AppHandle) {
     {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());

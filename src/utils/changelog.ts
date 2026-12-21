@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.89',
+    date: '2026-12-21',
+    changes: [
+      'Shortcuts pressed quickly in a row no longer make the voice overlay show seconds late, freeze or blink away. Asking the app in front for its window title could hold up every window of ours for up to 6 seconds when that app was busy; it now runs aside and gives up after half a second',
+      'A second voice press right after the microphone opens is taken as a repeat, not a stop, so the recording no longer ends at once with "No speech detected"',
+      'A shortcut key that bounces or repeats counts as one press',
+    ],
+  },
+  {
     version: '1.0.88',
     date: '2026-12-20',
     changes: [

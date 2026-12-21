@@ -482,6 +482,21 @@ mod pid_focus {
         fn AXUIElementSetAttributeValue(el: CFTypeRef, attr: CFStringRef, value: CFTypeRef) -> i32;
         fn AXUIElementPerformAction(el: CFTypeRef, action: CFStringRef) -> i32;
         fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> u8;
+        fn AXUIElementSetMessagingTimeout(el: CFTypeRef, timeout: f32) -> i32;
+    }
+
+    /// The longest any question to another app may take. macOS waits about 6 s by default, and
+    /// an app busy redrawing (an editor streaming output) answers that slowly: every overlay and
+    /// popup of ours waited with it (a voice overlay shown 6 s late, 2026-12-21).
+    const AX_TIMEOUT_SECS: f32 = 0.5;
+
+    /// The process's accessibility element, with AX_TIMEOUT_SECS on every query made through it.
+    unsafe fn app_element(pid: i32) -> CFTypeRef {
+        let ax = app_element(pid);
+        if !ax.is_null() {
+            AXUIElementSetMessagingTimeout(ax, AX_TIMEOUT_SECS);
+        }
+        ax
     }
 
     /// Pid of the frontmost application (NSWorkspace: exact, unlike System Events).
@@ -515,7 +530,7 @@ mod pid_focus {
     /// System Events reports, so it compares against positions read either way.
     pub fn front_window_pos(pid: i32) -> Option<(i32, i32)> {
         unsafe {
-            let ax = AXUIElementCreateApplication(pid);
+            let ax = app_element(pid);
             if ax.is_null() {
                 return None;
             }
@@ -534,7 +549,7 @@ mod pid_focus {
     /// title. Needs the Accessibility grant the app already has; None without it.
     pub fn front_window_title(pid: i32) -> Option<String> {
         unsafe {
-            let ax = AXUIElementCreateApplication(pid);
+            let ax = app_element(pid);
             if ax.is_null() {
                 return None;
             }
@@ -570,7 +585,7 @@ mod pid_focus {
         if let Some((x, y)) = pos {
             let mut matched = false;
             unsafe {
-                let ax = AXUIElementCreateApplication(pid);
+                let ax = app_element(pid);
                 if !ax.is_null() {
                     if let Some(wins) = copy_attr(ax, "AXWindows") {
                         let n = CFArrayGetCount(wins as CFArrayRef);
@@ -2749,7 +2764,7 @@ pub struct ForegroundContext {
 }
 
 #[tauri::command]
-pub fn foreground_context() -> ForegroundContext {
+pub async fn foreground_context() -> ForegroundContext {
     #[cfg(target_os = "macos")]
     {
         let app = frontmost_name_fast().unwrap_or_default();

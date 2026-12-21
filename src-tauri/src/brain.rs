@@ -76,6 +76,8 @@ static BUILDING: AtomicBool = AtomicBool::new(false);
 /// Settings is recording a shortcut: no mouse binding is swallowed, so the press reaches it.
 static MOUSE_SUSPENDED: AtomicBool = AtomicBool::new(false);
 static LAST_MOUSE_FIRE: Mutex<Option<Instant>> = Mutex::new(None);
+/// The last keyboard press per action: a key bouncing (or held, repeating) is one press.
+static LAST_KEY_PRESS: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 /// The microphone the last dictation used, for Settings, which is usually closed meanwhile.
 static LAST_MIC: Mutex<String> = Mutex::new(String::new());
 
@@ -137,6 +139,30 @@ pub fn init(app: &AppHandle) {
 
     start_reaper(app.clone());
     start_update_checks(app.clone());
+    watch_main_thread(app.clone());
+}
+
+/// Every page talks to Rust through the main thread, so while it is blocked a shortcut's
+/// overlay shows seconds late ("popup 3353" in a voice line of 2026-12-21). Log each stall
+/// with its length, to find what holds it.
+fn watch_main_thread(app: AppHandle) {
+    let _ = std::thread::Builder::new().name("main-watch".into()).spawn(move || {
+        let mut last_log: Option<Instant> = None;
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let t0 = Instant::now();
+            if app.run_on_main_thread(move || { let _ = tx.send(()); }).is_err() {
+                return;
+            }
+            let _ = rx.recv_timeout(Duration::from_secs(30));
+            let ms = t0.elapsed().as_millis();
+            if ms >= 400 && !last_log.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                last_log = Some(Instant::now());
+                crate::diag::log("app", &format!("main thread busy {ms}ms"));
+            }
+        }
+    });
 }
 
 fn mouse_action(key: u32) -> Option<String> {
@@ -262,7 +288,15 @@ fn apply(app: &AppHandle, b: &Bindings) {
         }
         let action = kb.action.clone();
         let res = gs.on_shortcut(kb.shortcut.as_str(), move |app, _sc, ev| {
-            dispatch(app, &action, ev.state == ShortcutState::Pressed);
+            let pressed = ev.state == ShortcutState::Pressed;
+            if pressed {
+                let mut last = lock(&LAST_KEY_PRESS);
+                if last.as_ref().is_some_and(|(a, t)| *a == action && t.elapsed() < MOUSE_DEBOUNCE) {
+                    return;
+                }
+                *last = Some((action.clone(), Instant::now()));
+            }
+            dispatch(app, &action, pressed);
         });
         if let Err(e) = res {
             crate::diag::log("shortcut", &format!("{} not registered: {e}", kb.action));
