@@ -65,8 +65,8 @@ export default {
         },
       },
       borderRadius: {
-        control: '6px',
-        group: '10px',
+        control: '7px',
+        group: '12px',
         window: '12px',
         hud: '16px',
       },

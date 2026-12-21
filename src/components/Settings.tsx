@@ -4,8 +4,9 @@ import {
   KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal, ArrowRight, ScanSearch,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon,
+  History as HistoryIcon, SquareTerminal, Trash2, Globe, Info, ExternalLink, Power,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useSettings } from '@/hooks/useSettings';
 import { useAppStatus } from '@/hooks/useAppStatus';
@@ -2102,24 +2103,51 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // ---------------------------------------------------------------- overflow menu (was the File/Edit/View/Help bar)
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!moreOpen) return;
     const close = () => setMoreOpen(false);
     document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
+    window.addEventListener('blur', close);
+    // Keyboard users land on the first item, as in a native menu.
+    moreMenuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+    return () => {
+      document.removeEventListener('click', close);
+      window.removeEventListener('blur', close);
+    };
   }, [moreOpen]);
-  const moreItems: ({ type: 'separator' } | { label: string; shortcut?: string; action: string })[] = [
-    { label: `${showConsole ? '✓ ' : ''}${t('console')}`, action: 'toggle-console' },
-    { label: t('copyLogs'), action: 'copy-logs' },
-    { label: t('clearLogs'), action: 'clear-logs' },
+  type MoreItem =
+    | { type: 'separator' }
+    | { type?: 'item'; label: string; action: string; icon: LucideIcon; keys?: string; checked?: boolean; external?: boolean; busy?: boolean; danger?: boolean };
+  const keyGlyph = (k: string) => (menuKey === 'Cmd' ? `⌘${k}` : `Ctrl+${k}`);
+  const moreItems: MoreItem[] = [
+    { label: t('console'), action: 'toggle-console', icon: SquareTerminal, checked: showConsole },
+    { label: t('copyLogs'), action: 'copy-logs', icon: Copy },
+    { label: t('clearLogs'), action: 'clear-logs', icon: Trash2 },
     { type: 'separator' },
-    { label: t('checkForUpdates'), action: 'check-updates' },
-    { label: t('visitWebsite'), action: 'website' },
-    { label: t('about'), action: 'about' },
+    { label: t('checkForUpdates'), action: 'check-updates', icon: RefreshCw, busy: checkingUpdate },
+    { label: t('visitWebsite'), action: 'website', icon: Globe, external: true },
+    { label: t('about'), action: 'about', icon: Info },
     { type: 'separator' },
-    { label: t('hideWindow'), shortcut: `${menuKey}+H`, action: 'hide' },
-    { label: t('quit'), shortcut: `${menuKey}+Q`, action: 'quit' },
+    { label: t('hideWindow'), action: 'hide', icon: EyeOff, keys: keyGlyph('H') },
+    { label: t('quit'), action: 'quit', icon: Power, keys: keyGlyph('Q'), danger: true },
   ];
+  // Arrows move between items, Home/End jump, Esc closes and gives focus back to the button.
+  const onMoreKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(moreMenuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const go = (i: number) => { e.preventDefault(); items[(i + items.length) % items.length]?.focus(); };
+    if (e.key === 'ArrowDown') go(at + 1);
+    else if (e.key === 'ArrowUp') go(at < 0 ? items.length - 1 : at - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(items.length - 1);
+    else if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault();
+      setMoreOpen(false);
+      moreButtonRef.current?.focus();
+    }
+  };
 
   // ---------------------------------------------------------------- sidebar
 
@@ -2165,7 +2193,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // ---------------------------------------------------------------- window
 
   return (
-    <div className="h-full flex bg-window text-ink overflow-hidden">
+    <div className="h-full flex bg-canvas text-ink overflow-hidden">
       <Toaster
         position="top-center"
         toastOptions={{
@@ -2181,9 +2209,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         }}
       />
 
-      {/* Sidebar: brand, sections, and the master switch for every shortcut. */}
-      <aside className={`${railMode ? 'w-[60px]' : 'w-[220px]'} shrink-0 flex flex-col bg-sidebar border-r border-line select-none transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]`}>
-        <div className={`flex items-center gap-2.5 pt-4 pb-4 ${railMode ? 'px-0 justify-center' : 'px-4'}`}>
+      {/* Sidebar: brand, sections, and the master switch for every shortcut. A panel floating
+          inside the window, as in macOS 26; on macOS the window buttons sit in its top row
+          (the window has no title bar of its own). */}
+      <aside className={`${railMode ? (isMac ? 'w-[72px]' : 'w-[60px]') : 'w-[220px]'} shrink-0 flex flex-col my-2 ml-2 rounded-[14px] bg-sidebar border border-line shadow-[0_1px_3px_rgba(0,0,0,0.06)] select-none transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]`}>
+        {isMac && <div data-tauri-drag-region className="h-[34px] shrink-0" />}
+        <div data-tauri-drag-region className={`flex items-center gap-2.5 ${isMac ? 'pt-1' : 'pt-4'} pb-4 ${railMode ? 'px-0 justify-center' : 'px-4'}`}>
           <span className="w-[30px] h-[30px] rounded-[7px] bg-group-2 border border-line grid place-items-center shrink-0">
             <img src={logoMark} alt="" className="w-[20px] h-[20px] object-contain" draggable={false} />
           </span>
@@ -2200,26 +2231,49 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           </div>}
           {!railMode && <div className="relative">
             <button
+              ref={moreButtonRef}
               onClick={(e) => { e.stopPropagation(); setMoreOpen((v) => !v); }}
               title={t('moreMenu')}
               aria-label={t('moreMenu')}
+              aria-haspopup="menu"
               aria-expanded={moreOpen}
-              className="w-6 h-6 grid place-items-center rounded-[5px] text-ink-2 hover:text-ink hover:bg-selected/70 transition-colors"
+              className={`w-6 h-6 grid place-items-center rounded-[5px] transition-colors ${moreOpen ? 'text-ink bg-selected' : 'text-ink-2 hover:text-ink hover:bg-selected/70'}`}
             >
               <MoreHorizontal size={15} />
             </button>
             {moreOpen && (
-              <div className="absolute left-0 top-full mt-1 w-[200px] bg-field rounded-[8px] shadow-pop p-1 z-50" onClick={(e) => e.stopPropagation()}>
-                {moreItems.map((item, idx) => 'type' in item ? (
-                  <div key={idx} className="h-px bg-line my-1 mx-1" />
+              <div
+                ref={moreMenuRef}
+                role="menu"
+                aria-label={t('moreMenu')}
+                onKeyDown={onMoreKey}
+                onClick={(e) => e.stopPropagation()}
+                className="vt-pop-corner absolute left-0 top-full mt-1.5 w-[232px] p-1 z-50 rounded-[12px] bg-field/85 backdrop-blur-xl backdrop-saturate-150 border border-line shadow-pop"
+              >
+                {moreItems.map((item, idx) => item.type === 'separator' ? (
+                  <div key={idx} role="separator" className="h-px bg-line my-1 mx-2" />
                 ) : (
                   <button
                     key={idx}
+                    role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                    aria-checked={item.checked}
+                    tabIndex={-1}
                     onClick={() => { setMoreOpen(false); void handleMenuAction(item.action); }}
-                    className="w-full flex items-center justify-between px-2.5 py-1 rounded-[5px] text-[13px] text-ink text-left hover:bg-accent hover:text-accent-on transition-colors"
+                    className={`group w-full h-[30px] flex items-center gap-2.5 px-2 rounded-[8px] text-[13px] text-ink text-left outline-none transition-colors duration-100 ${
+                      item.danger ? 'hover:bg-danger-soft hover:text-danger focus-visible:bg-danger-soft focus-visible:text-danger' : 'hover:bg-selected focus-visible:bg-selected'
+                    }`}
                   >
-                    <span>{item.label}</span>
-                    {item.shortcut && <span className="text-[11px] opacity-60">{item.shortcut}</span>}
+                    <item.icon
+                      size={15}
+                      strokeWidth={1.8}
+                      className={`shrink-0 transition-colors duration-100 ${item.busy ? 'animate-spin' : ''} ${
+                        item.danger ? 'text-ink-2 group-hover:text-danger group-focus-visible:text-danger' : 'text-ink-2 group-hover:text-ink group-focus-visible:text-ink'
+                      }`}
+                    />
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {item.checked && <Check size={14} strokeWidth={2.4} className="shrink-0 text-accent" />}
+                    {item.external && <ExternalLink size={12} strokeWidth={1.9} className="shrink-0 text-ink-3" />}
+                    {item.keys && <kbd className="shrink-0 font-sans text-[11.5px] tracking-[0.06em] text-ink-3">{item.keys}</kbd>}
                   </button>
                 ))}
               </div>

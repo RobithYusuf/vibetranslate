@@ -90,8 +90,10 @@ export function Row({ title, desc, badge, aside, children, className = '', align
 /** Page header: the tab title, with an optional status pill on the right. */
 export function PageHeader({ title, status }: { title: ReactNode; status?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 h-[52px] shrink-0">
-      <h1 className="text-[20px] font-semibold tracking-[-0.01em] text-ink">{title}</h1>
+    // On macOS the window has no title bar of its own: this row is where it is dragged from,
+    // level with the window buttons in the sidebar.
+    <div data-tauri-drag-region className="flex items-center justify-between gap-3 h-[52px] shrink-0">
+      <h1 data-tauri-drag-region className="text-[20px] font-semibold tracking-[-0.01em] text-ink">{title}</h1>
       {status}
     </div>
   );

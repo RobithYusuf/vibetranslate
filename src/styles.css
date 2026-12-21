@@ -187,6 +187,8 @@ html, body, #root { height: 100%; }
 .vt-pop  { animation: vt-pop var(--vt-std) var(--vt-ease) both; }
 .vt-pop-up { animation: vt-pop var(--vt-std) var(--vt-ease) both; transform-origin: bottom center; }
 .vt-pop-down { animation: vt-pop var(--vt-std) var(--vt-ease) both; transform-origin: top center; }
+/* A menu opening from the button at its top-left corner. */
+.vt-pop-corner { animation: vt-pop var(--vt-std) var(--vt-ease) both; transform-origin: top left; }
 .vt-fade { animation: vt-fade var(--vt-std) var(--vt-ease) backwards; }
 .vt-grow { animation: vt-grow var(--vt-slow) var(--vt-ease) backwards; transform-origin: top center; }
 .vt-badge { animation: vt-badge var(--vt-slow) var(--vt-ease) both; }
@@ -283,7 +285,7 @@ html, body, #root { height: 100%; }
   .vt-spin, .animate-spin, .animate-pulse { animation: none; }
   .vt-boot-mark, .vt-boot-late { animation-duration: 1ms !important; }
   .vt-boot-bar { animation: none; transform: translateX(75%); }
-  .vt-tab, .vt-tab .vt-section, .vt-rise, .vt-drop, .vt-pop, .vt-pop-up, .vt-pop-down, .vt-fade, .vt-grow, .vt-badge, .vt-hud-in, .vt-inner > *, .vt-swap, .vt-word {
+  .vt-tab, .vt-tab .vt-section, .vt-rise, .vt-drop, .vt-pop, .vt-pop-up, .vt-pop-down, .vt-pop-corner, .vt-fade, .vt-grow, .vt-badge, .vt-hud-in, .vt-inner > *, .vt-swap, .vt-word {
     animation-duration: 1ms !important; animation-delay: 0ms !important;
   }
   .vt-press:active:not(:disabled) { transform: none; }

@@ -276,7 +276,8 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
             let _ = window.show();
             let _ = window.set_focus();
         } else {
-            let _ = WebviewWindowBuilder::new(&handle, "settings", WebviewUrl::App("index.html".into()))
+            #[allow(unused_mut)]
+            let mut builder = WebviewWindowBuilder::new(&handle, "settings", WebviewUrl::App("index.html".into()))
                 // An update download keeps going with the window closed (hidden, until reaped).
                 .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .title("VibeTranslate")
@@ -285,8 +286,17 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
                 // Below ~720px the settings grid collapses into overlapping columns.
                 .min_inner_size(720.0, 480.0)
                 .center()
-                .focused(true)
-                .build();
+                .focused(true);
+            // macOS 26 look: no title bar strip; the window buttons sit inside the floating
+            // sidebar's top row, and the page header is the drag area.
+            #[cfg(target_os = "macos")]
+            {
+                builder = builder
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .traffic_light_position(tauri::LogicalPosition::new(22.0, 26.0));
+            }
+            let _ = builder.build();
         }
     });
 }

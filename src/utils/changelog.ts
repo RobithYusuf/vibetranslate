@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.90',
+    date: '2026-12-21',
+    changes: [
+      'Settings has a fresh look: the sidebar floats inside the window with the window buttons in it, as in macOS 26, and cards and controls are a little rounder',
+      'The ⋯ menu was redesigned: an icon for every item, a check mark when Console is on, ⌘ shortcuts, and it can be used with the arrow keys and Esc',
+    ],
+  },
+  {
     version: '1.0.89',
     date: '2026-12-21',
     changes: [
