@@ -95,6 +95,7 @@ function fileExtensionFor(mime: string): string {
   if (mime.includes('ogg')) return 'ogg';
   if (mime.includes('mp4') || mime.includes('m4a')) return 'mp4';
   if (mime.includes('wav')) return 'wav';
+  if (mime.includes('flac')) return 'flac';
   if (mime.includes('mpeg') || mime.includes('mp3')) return 'mp3';
   return 'webm';
 }
@@ -155,9 +156,10 @@ async function hedgedFetch(
 
 // ~6KB per second of 48kbps Opus. The server answers ~1s per minute of audio, plus its own
 // hedge against a slow model; this waits a little past that before opening a second connection.
-// A silence-trimmed recording is 16 kHz 16-bit WAV, ~32KB per second rather than Opus's ~6KB.
+// A silence-trimmed recording is 16 kHz 16-bit WAV, ~32KB per second rather than Opus's ~6KB,
+// and the native engine's FLAC of the same audio ~20KB.
 function clientHedgeDelay(blob: Blob): number {
-  const bytesPerSecond = blob.type.includes('wav') ? 32000 : 6000;
+  const bytesPerSecond = blob.type.includes('wav') ? 32000 : blob.type.includes('flac') ? 20000 : 6000;
   return Math.round(3500 + (blob.size / bytesPerSecond) * 60); // 18s clip ≈ 4.6s, 60s clip ≈ 7.1s
 }
 

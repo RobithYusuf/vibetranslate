@@ -10,6 +10,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.92',
+    date: '2026-12-22',
+    changes: [
+      'On a Mac, shortcuts respond sooner: the app in front is now read directly from macOS instead of through a helper program that took about a quarter of a second. The microphone opens that much earlier too',
+      'That helper no longer runs every few seconds in the background, which saves battery',
+      'Voice recordings are compressed without any loss before they are sent, about a third smaller, so long dictations come back a little faster',
+      'Every window loads half as much code',
+      'The old vibetranslate.id address is no longer used for updates',
+    ],
+  },
+  {
     version: '1.0.91',
     date: '2026-12-22',
     changes: [

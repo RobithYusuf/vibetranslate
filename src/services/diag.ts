@@ -56,7 +56,7 @@ export async function transcriptDebugAudio(name: string, blob: Blob): Promise<vo
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+    const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('flac') ? 'flac' : blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
     await invoke('transcript_debug_audio', { name, ext, dataB64: btoa(bin) });
   } catch { /* testing aid only */ }
 }

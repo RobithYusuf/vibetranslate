@@ -16,6 +16,7 @@ mod speech_worker;
 mod native_audio;
 mod mt;
 mod diag;
+mod flac;
 mod history;
 mod ocr;
 mod brain;

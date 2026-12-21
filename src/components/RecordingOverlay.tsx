@@ -5,7 +5,7 @@ import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import { VoiceStatus, VoiceMode } from '@/types';
 import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTODETECT_FALLBACK_LANG } from '@/utils/constants';
-import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, usingNative } from '@/services/recorder';
+import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, loadWebRecorder, usingNative } from '@/services/recorder';
 import { onLiveTranscript } from '@/services/sttStream';
 import { dropForeignGuess, latinOnlySource } from '@/utils/liveScript';
 import { LiveSession } from '@/services/liveSession';
@@ -16,7 +16,6 @@ import { setClipboardText } from '@/services/clipboard';
 import { simulatePasteToApp } from '@/services/keyboard';
 import { cleanupTranscript } from '@/services/openai';
 import { blobToPcm16kBase64 } from '@/utils/pcm';
-import { trimSilence, warmSilenceTrim } from '@/services/silenceTrim';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
 import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
 import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voiceCorrections';
@@ -370,7 +369,11 @@ export default function RecordingOverlay() {
       abortRef.current = controller;
       try {
         announce('transcribing');
-        const { blob, voicedMs, hadSpeech, trimmed } = await stopRecording();
+        // An online engine gets the audio losslessly compressed: the same samples in about a
+        // third fewer bytes. The offline ones read it on this machine, so WAV is simplest.
+        const offline = ['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(config.voiceSttEngine);
+        const { blob, voicedMs, hadSpeech, trimmed, bytes } = await stopRecording(!offline);
+        const audioBytes = bytes ?? blob.size;
         if (sessionIdRef.current !== runId) return;
         const tStt = performance.now();
         const lvl = micLevelSummary();
@@ -378,7 +381,7 @@ export default function RecordingOverlay() {
         // press): nothing was said, and an error saying "No speech detected" only told the user
         // they did something wrong. End it quietly, like a cancel.
         const recMs = recStartedAtRef.current ? Date.now() - recStartedAtRef.current : 0;
-        if (!auto && recMs < 700 && blob.size < 8 * 1024) {
+        if (!auto && recMs < 700 && audioBytes < 8 * 1024) {
           diag('voice', `stopped ${recMs}ms after the mic went live: ended quietly`);
           void restoreAudio();
           setLiveText('');
@@ -387,7 +390,7 @@ export default function RecordingOverlay() {
           finishSession('cancel');
           return;
         }
-        diag('voice', `stop ${auto ? 'auto' : 'manual'} rec=${recStartedAtRef.current ? ((Date.now() - recStartedAtRef.current) / 1000).toFixed(1) : '?'}s audio=${Math.round(blob.size / 1024)}KB voiced=${Math.round(voicedMs)}ms level loud=${lvl.loudMs}ms/${lvl.heardMs}ms peak=${lvl.peak} boost-min=${lvl.boostMin}`);
+        diag('voice', `stop ${auto ? 'auto' : 'manual'} rec=${recStartedAtRef.current ? ((Date.now() - recStartedAtRef.current) / 1000).toFixed(1) : '?'}s audio=${Math.round(audioBytes / 1024)}KB voiced=${Math.round(voicedMs)}ms level loud=${lvl.loudMs}ms/${lvl.heardMs}ms peak=${lvl.peak} boost-min=${lvl.boostMin}`);
         // Even when something gets transcribed, a near-silent input usually means garbage text
         // from the start chime or the room: tell the user where to look.
         if (micHearsNothing()) {
@@ -419,7 +422,10 @@ export default function RecordingOverlay() {
         // "Terima kasih telah menonton" and wrong-language gibberish. Only ever removes silence,
         // and falls back to the untouched recording on any doubt (see silenceTrim.ts).
         // The native engine has already done it, with the same rules, while recording.
-        const sttBlob = usingNative() ? (trimmed ?? blob) : await trimSilence(blob);
+        // The web one loads its trimmer only now: it brings onnxruntime-web along.
+        const sttBlob = usingNative()
+          ? (trimmed ?? blob)
+          : await import('@/services/silenceTrim').then((m) => m.trimSilence(blob)).catch(() => blob);
         if (stale()) return;
         // Opt-in accuracy testing only (transcripts-debug.on): keep the exact audio.
         void transcriptDebugAudio('original', blob);
@@ -531,7 +537,7 @@ export default function RecordingOverlay() {
           });
         }
         if (stale()) return;
-        diag('stt', `${sttPath} ok ${Math.round(performance.now() - tStt)}ms chars=${rawTranscript.length}`);
+        diag('stt', `${sttPath} ok ${Math.round(performance.now() - tStt)}ms chars=${rawTranscript.length} sent=${Math.round(sttBlob.size / 1024)}KB ${sttBlob.type.replace('audio/', '').split(';')[0]}`);
         transcriptDebug(`stt ${sttPath}`, rawTranscript);
         // User correction dictionary: deterministic fixes for habitual mis-hearings, applied to
         // the transcript BEFORE translation/pasting (voice only).
@@ -772,7 +778,10 @@ export default function RecordingOverlay() {
       const nativeAudio = !!payload.config.nativeAudio;
       // Load the silence-trim model while the user speaks (every engine). The native audio
       // engine trims by itself, so the web one is not loaded at all then.
-      if (!nativeAudio) warmSilenceTrim();
+      if (!nativeAudio) {
+        void loadWebRecorder().catch(() => { /* startRecording reports it */ });
+        void import('@/services/silenceTrim').then((m) => m.warmSilenceTrim()).catch(() => { /* sent untrimmed */ });
+      }
       // Live dictation. All the startup/queueing subtleties live in LiveSession — see the
       // header comment there before changing the ordering here.
       const wantLive = !!payload.config.voiceLiveMode;

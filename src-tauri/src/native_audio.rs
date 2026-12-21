@@ -590,7 +590,16 @@ fn trimmed(pcm: &[f32], vad_ranges: &[(usize, usize)]) -> Option<Vec<f32>> {
     Some(out)
 }
 
-fn wav16(pcm: &[f32]) -> Vec<u8> {
+fn to_i16(pcm: &[f32]) -> Vec<i16> {
+    pcm.iter()
+        .map(|v| {
+            let v = v.clamp(-1.0, 1.0);
+            (if v < 0.0 { v * 32768.0 } else { v * 32767.0 }) as i16
+        })
+        .collect()
+}
+
+fn wav16(pcm: &[i16]) -> Vec<u8> {
     let data = pcm.len() * 2;
     let mut w = Vec::with_capacity(44 + data);
     w.extend_from_slice(b"RIFF");
@@ -605,9 +614,8 @@ fn wav16(pcm: &[f32]) -> Vec<u8> {
     w.extend_from_slice(&16u16.to_le_bytes());
     w.extend_from_slice(b"data");
     w.extend_from_slice(&(data as u32).to_le_bytes());
-    for &v in pcm {
-        let v = v.clamp(-1.0, 1.0);
-        w.extend_from_slice(&((if v < 0.0 { v * 32768.0 } else { v * 32767.0 }) as i16).to_le_bytes());
+    for v in pcm {
+        w.extend_from_slice(&v.to_le_bytes());
     }
     w
 }
@@ -622,7 +630,7 @@ struct Active {
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 /// The last recording's audio: full, and silence-trimmed when that helped.
-static LAST: Mutex<Option<(Vec<u8>, Option<Vec<u8>>)>> = Mutex::new(None);
+static LAST: Mutex<Option<(Vec<i16>, Option<Vec<i16>>)>> = Mutex::new(None);
 
 /// The Silero model as a file (sherpa loads from a path): the copy bundled with the web assets.
 fn vad_model_path(app: &tauri::AppHandle) -> Result<String, String> {
@@ -881,10 +889,10 @@ impl Proc {
 pub async fn native_audio_stop() -> Result<StopInfo, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let rec = stop_active().ok_or("No active recording")?;
-        let full = wav16(&rec.pcm);
-        let trim = trimmed(&rec.pcm, &rec.trim_ranges).map(|t| wav16(&t));
+        let full = to_i16(&rec.pcm);
+        let trim = trimmed(&rec.pcm, &rec.trim_ranges).map(|t| to_i16(&t));
         let mut info = rec.info;
-        info.bytes = full.len();
+        info.bytes = 44 + full.len() * 2; // as WAV
         info.trimmed = trim.is_some();
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((full, trim));
         Ok(info)
@@ -893,19 +901,24 @@ pub async fn native_audio_stop() -> Result<StopInfo, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// The last recording's WAV ("full" or "trimmed"), as raw bytes (no JSON/base64 on the way).
-#[tauri::command]
-pub fn native_audio_take(which: String) -> Result<tauri::ipc::Response, String> {
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let (full, trim) = last.as_mut().ok_or("no recording")?;
-    let bytes = match which.as_str() {
-        "trimmed" => trim.take().ok_or("not trimmed")?,
-        _ => std::mem::take(full),
+/// The last recording ("full" or "trimmed"), as raw bytes (no JSON/base64 on the way): WAV, or
+/// with `flac` the same samples as FLAC. The caller tells them apart by the first four bytes.
+#[tauri::command(async)]
+pub fn native_audio_take(which: String, flac: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    let pcm = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let (full, trim) = last.as_mut().ok_or("no recording")?;
+        let pcm = match which.as_str() {
+            "trimmed" => trim.take().ok_or("not trimmed")?,
+            _ => std::mem::take(full),
+        };
+        if full.is_empty() && trim.is_none() {
+            *last = None;
+        }
+        pcm
     };
-    if full.is_empty() && trim.is_none() {
-        *last = None;
-    }
-    Ok(tauri::ipc::Response::new(bytes))
+    let packed = if flac.unwrap_or(false) { crate::flac::encode(&pcm) } else { None };
+    Ok(tauri::ipc::Response::new(packed.unwrap_or_else(|| wav16(&pcm))))
 }
 
 #[tauri::command]
@@ -967,9 +980,9 @@ mod tests {
             tr.as_ref().map_or("no".to_string(), |t| format!("{:.2}s", t.len() as f64 / 16000.0)),
         );
         if let Ok(dir) = std::env::var("NATIVE_AUDIO_OUT") {
-            std::fs::write(format!("{dir}/{name}-full.wav"), wav16(&rec.pcm)).unwrap();
+            std::fs::write(format!("{dir}/{name}-full.wav"), wav16(&to_i16(&rec.pcm))).unwrap();
             if let Some(t) = tr {
-                std::fs::write(format!("{dir}/{name}-trimmed.wav"), wav16(&t)).unwrap();
+                std::fs::write(format!("{dir}/{name}-trimmed.wav"), wav16(&to_i16(&t))).unwrap();
             }
         }
     }

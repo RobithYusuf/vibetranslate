@@ -18,6 +18,8 @@ export interface NativeStartOptions extends StartOptions {
 export interface NativeRecordingResult extends RecordingResult {
   /** The recording with its pauses shortened, when that removed at least a second. */
   trimmed: Blob | null;
+  /** The recording's size as WAV, whatever format `blob` is in. */
+  bytes: number;
 }
 
 interface StartInfo { device: string; builtIn: boolean; fallbackFrom: string | null }
@@ -116,21 +118,24 @@ export async function startRecording(opts: NativeStartOptions = {}): Promise<voi
   }
 }
 
-async function take(which: 'full' | 'trimmed'): Promise<Blob> {
-  const buf = await invoke<ArrayBuffer>('native_audio_take', { which });
-  return new Blob([buf], { type: 'audio/wav' });
+async function take(which: 'full' | 'trimmed', flac: boolean): Promise<Blob> {
+  const buf = await invoke<ArrayBuffer>('native_audio_take', { which, flac });
+  // The engine falls back to WAV when it cannot compress, so go by the content ("fLaC").
+  const isFlac = buf.byteLength > 4 && new DataView(buf).getUint32(0) === 0x664c6143;
+  return new Blob([buf], { type: isFlac ? 'audio/flac' : 'audio/wav' });
 }
 
-export async function stopRecording(): Promise<NativeRecordingResult> {
+/** `flac`: losslessly compressed, the same samples in about a third fewer bytes. */
+export async function stopRecording(flac = false): Promise<NativeRecordingResult> {
   if (!active) throw new Error('No active recording');
   active = false;
   dropListeners();
   const info = await invoke<StopInfo>('native_audio_stop');
   last = info;
-  const blob = await take('full');
-  const trimmed = info.trimmed ? await take('trimmed').catch(() => null) : null;
+  const blob = await take('full', flac);
+  const trimmed = info.trimmed ? await take('trimmed', flac).catch(() => null) : null;
   console.log(`[Voice] Recording stopped (native, ${blob.size} bytes, voiced ${Math.round(info.voicedMs)}ms, hadSpeech ${info.hadSpeech})`);
-  return { blob, voicedMs: info.voicedMs, hadSpeech: info.hadSpeech, trimmed };
+  return { blob, voicedMs: info.voicedMs, hadSpeech: info.hadSpeech, trimmed, bytes: info.bytes };
 }
 
 export function cancelRecording(): void {

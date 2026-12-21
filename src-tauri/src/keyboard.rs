@@ -304,6 +304,43 @@ fn frontmost_pid_fast() -> Option<i32> {
     })
 }
 
+/// The frontmost application's name and process id, in-process.
+///
+/// The name is the executable's file name because that is what System Events calls a process
+/// (checked on 245 running processes, 2026-12-22: all equal, while localizedName matched 63).
+/// Everything that compares or focuses by name was written against the System Events names.
+#[cfg(target_os = "macos")]
+fn frontmost_process() -> Option<(String, i32)> {
+    use cocoa::base::{id, nil};
+    use objc::rc::autoreleasepool;
+    use objc::{class, msg_send, sel, sel_impl};
+    autoreleasepool(|| unsafe {
+        let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+        if ws == nil {
+            return None;
+        }
+        let app: id = msg_send![ws, frontmostApplication];
+        if app == nil {
+            return None;
+        }
+        let pid: i32 = msg_send![app, processIdentifier];
+        let url: id = msg_send![app, executableURL];
+        if url == nil {
+            return None;
+        }
+        let name: id = msg_send![url, lastPathComponent];
+        if name == nil {
+            return None;
+        }
+        let c: *const std::os::raw::c_char = msg_send![name, UTF8String];
+        if c.is_null() {
+            return None;
+        }
+        let name = std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned();
+        (!name.trim().is_empty()).then_some((name, pid))
+    })
+}
+
 #[cfg(target_os = "macos")]
 fn frontmost_name_fast() -> Option<String> {
     use cocoa::base::{id, nil};
@@ -335,15 +372,27 @@ fn frontmost_name_fast() -> Option<String> {
     })
 }
 
-// Frontmost app AND its front window's screen position (one osascript round-trip).
+// Frontmost app AND its front window's screen position.
 #[cfg(target_os = "macos")]
 fn get_frontmost_app_and_window() -> Result<(String, Option<(i32, i32)>), String> {
     get_frontmost_target().map(|(app, pos, _)| (app, pos))
 }
 
-// Frontmost app, its front window's position, and its process id (one osascript round-trip).
+// Frontmost app, its front window's position, and its process id.
+//
+// Asked in-process. This ran `osascript` until 1.0.92: ~240 of the ~310 ms between a shortcut
+// and its overlay were spent waiting for that answer.
 #[cfg(target_os = "macos")]
 fn get_frontmost_target() -> Result<(String, Option<(i32, i32)>, Option<i32>), String> {
+    match frontmost_process() {
+        Some((app, pid)) => Ok((app, pid_focus::front_window_pos(pid), Some(pid))),
+        None => get_frontmost_target_script(),
+    }
+}
+
+// The same through System Events, for the rare process macOS gives no executable for.
+#[cfg(target_os = "macos")]
+fn get_frontmost_target_script() -> Result<(String, Option<(i32, i32)>, Option<i32>), String> {
     let script = r#"tell application "System Events"
         set p to first application process whose frontmost is true
         set out to name of p
@@ -526,8 +575,8 @@ mod pid_focus {
         }
     }
 
-    /// Top-left of the process's focused (else main) window, in the same global coordinates
-    /// System Events reports, so it compares against positions read either way.
+    /// Top-left of the process's focused (else main, else first) window, in the same global
+    /// coordinates System Events reports, so it compares against positions read either way.
     pub fn front_window_pos(pid: i32) -> Option<(i32, i32)> {
         unsafe {
             let ax = app_element(pid);
@@ -535,11 +584,22 @@ mod pid_focus {
                 return None;
             }
             let w = copy_attr(ax, "AXFocusedWindow").or_else(|| copy_attr(ax, "AXMainWindow"));
-            let pos = w.and_then(|w| {
-                let p = window_pos(w);
-                CFRelease(w);
-                p
-            });
+            let pos = match w {
+                Some(w) => {
+                    let p = window_pos(w);
+                    CFRelease(w);
+                    p
+                }
+                None => copy_attr(ax, "AXWindows").and_then(|wins| {
+                    let p = if CFArrayGetCount(wins as CFArrayRef) > 0 {
+                        window_pos(CFArrayGetValueAtIndex(wins as CFArrayRef, 0) as CFTypeRef)
+                    } else {
+                        None
+                    };
+                    CFRelease(wins);
+                    p
+                }),
+            };
             CFRelease(ax);
             pos
         }
@@ -616,7 +676,6 @@ mod pid_focus {
 // Get active app without saving (just query) - macOS only
 #[cfg(target_os = "macos")]
 fn get_frontmost_app() -> Result<String, String> {
-    // Shares the transient-"osascript" retry with the full query.
     get_frontmost_app_and_window().map(|(app, _)| app)
 }
 
@@ -712,9 +771,8 @@ pub fn start_app_tracker() {
             {
                 // Cheap check first: the in-process name tells us whether anything changed at
                 // all. When it has not — which is almost always, since this loops several times
-                // a second while the user works in one window — we skip the AppleScript round
-                // trip entirely. That call was the whole cost of this tracker: a fork+exec and
-                // ~180ms, twice a second, forever.
+                // a second while the user works in one window — we do not ask the other app for
+                // its window position.
                 let cheap_name = frontmost_name_fast();
 
                 // Our own window being frontmost is not a change worth chasing: LAST_ACTIVE_APP
@@ -744,8 +802,7 @@ pub fn start_app_tracker() {
                     continue;
                 }
                 ticks_since_reading = 0;
-                // Something moved, or we have no position yet: pay for the authoritative
-                // reading, whose coordinates match what the rest of the code compares against.
+                // Something moved, or we have no position yet: take the full reading.
                 if let Ok((app, pos, pid)) = get_frontmost_target() {
                     if !is_our_app(&app) {
                         last_cheap = cheap_name.clone();
@@ -1457,9 +1514,7 @@ pub async fn capture_foreground_hwnd(live: bool, long_pin: Option<bool>) -> Resu
     #[cfg(target_os = "macos")]
     {
         // live=true (translate): query the LIVE frontmost app so a Cmd-Tab right before the
-        // shortcut is respected. live=false (voice): read the ≤300ms tracker cache instead — it's
-        // instant, keeping the ~100-150ms osascript round-trip OFF the critical path to opening the
-        // mic (voice start latency), and the cache is plenty accurate for a paste target.
+        // shortcut is respected. live=false: read the ≤300ms tracker cache instead.
         if live {
             if let Ok((app, pos, pid)) = get_frontmost_target() {
                 if !is_our_app(&app) {
@@ -2784,6 +2839,22 @@ pub async fn foreground_context() -> ForegroundContext {
 
 #[cfg(all(test, target_os = "macos"))]
 mod pid_focus_tests {
+    /// Prints the native and the System Events answer for whatever is in front, and their cost.
+    /// Needs a desktop session: cargo test frontmost_matches -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn frontmost_matches_system_events() {
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            let native = super::get_frontmost_target().unwrap();
+            let fast = t.elapsed();
+            let t = std::time::Instant::now();
+            let script = super::get_frontmost_target_script().unwrap();
+            println!("native {native:?} in {fast:?}; System Events {script:?} in {:?}", t.elapsed());
+            assert_eq!(native, script);
+        }
+    }
+
     /// 1.0.89 shipped app_element calling itself: every query about the window in front spun
     /// forever and no shortcut got past its start. Each query must come back, whatever it finds.
     #[test]
