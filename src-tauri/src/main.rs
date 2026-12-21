@@ -10,6 +10,8 @@ mod keyboard;
 mod tray;
 mod plugins;
 mod mouse_hook;
+#[cfg(target_os = "macos")]
+mod mac_keys;
 mod stt;
 mod stt_stream;
 mod speech_worker;
@@ -50,6 +52,8 @@ fn main() {
             }
             diag::log("app", &format!("start v{}", app.package_info().version));
             tray::setup_tray(app)?;
+            #[cfg(target_os = "macos")]
+            mac_keys::init(app.handle());
             // Start background app tracker
             keyboard::start_app_tracker();
             // Start the global mouse-button hook (macOS): lets an extra mouse button (back/

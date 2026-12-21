@@ -10,7 +10,8 @@ import { onLiveTranscript } from '@/services/sttStream';
 import { dropForeignGuess, latinOnlySource } from '@/utils/liveScript';
 import { LiveSession } from '@/services/liveSession';
 import { LiveEditor } from '@/services/liveEditor';
-import { transcribe, prewarmTranscription } from '@/services/transcription';
+import { transcribe, prewarmTranscription, QuotaExceededError, type DictationQuota } from '@/services/transcription';
+import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
 import { setClipboardText } from '@/services/clipboard';
 import { simulatePasteToApp } from '@/services/keyboard';
@@ -22,9 +23,9 @@ import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voi
 import { notify } from '@/services/notify';
 import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
 import logoMark from '@/assets/logo-mark.png';
-import { useI18n } from '@/i18n';
+import { translations, useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { isMac } from '@/utils/helpers';
+import { clockTime, isMac } from '@/utils/helpers';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
 // it is translated only for display, by exact string.
@@ -41,6 +42,7 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   'No audio captured': 'veNoAudio',
   'Recording too long': 'veTooLong',
   'Server busy — try again': 'veBusy',
+  'Daily limit reached': 'veQuota',
   'Server unreachable': 'veUnreachable',
   'Mic permission needed': 'vePermission',
   'No microphone found': 'veNoMic',
@@ -83,7 +85,8 @@ function shortVoiceError(msg: string): string {
   if (/no speech/i.test(msg)) return 'No speech detected';
   if (/no audio/i.test(msg)) return 'No audio captured';
   if (/too large|too long/i.test(msg)) return 'Recording too long';
-  if (/busy|429|rate/i.test(msg)) return 'Server busy — try again';
+  if (/daily free quota/i.test(msg)) return 'Daily limit reached';
+  if (/busy|too many|429|rate/i.test(msg)) return 'Server busy — try again';
   if (/unreachable|fetch|network|load failed/i.test(msg)) return 'Server unreachable';
   if (/accessibility/i.test(msg)) return 'Copied — press ⌘V to paste';
   if (/permission|denied/i.test(msg)) return 'Mic permission needed';
@@ -114,6 +117,23 @@ function reportVoiceError(msg: string): string {
 function micHearsNothing(): boolean {
   const m = micLevelSummary();
   return m.heardMs >= 3000 && m.loudMs < 250;
+}
+
+/**
+ * The free server's daily allowance ran out. Said once a day: before 1.0.93 the less accurate
+ * live text was pasted without a word, 48 times in three days for one user.
+ */
+function warnQuota(quota: DictationQuota, liveTextUsed: boolean): void {
+  const KEY = 'quotaNoticeFor';
+  if (localStorage.getItem(KEY) === String(quota.resetAt)) return;
+  localStorage.setItem(KEY, String(quota.resetAt));
+  const { uiLanguage } = useAppStore.getState();
+  const t = translations[uiLanguage] ?? translations.en;
+  const time = clockTime(quota.resetAt, uiLanguage);
+  void notify(
+    t.quotaNoticeTitle,
+    (liveTextUsed ? t.quotaNoticeLive : t.quotaNoticeStop).replace('{limit}', String(quota.limit)).replace('{time}', time),
+  );
 }
 
 let quietMicWarnedAt = 0;
@@ -497,6 +517,7 @@ export default function RecordingOverlay() {
             } catch (e) {
               if (controller.signal.aborted) throw e; // user cancelled: not a fallback case
               console.warn('[Voice] live: whole-recording pass failed, keeping live text:', e);
+              if (e instanceof QuotaExceededError) warnQuota(e.quota, true);
               diag('stt', `live: whole-recording pass skipped (${errorKind(String(e))}), kept live text`);
             } finally {
               clearTimeout(timer);
@@ -677,7 +698,12 @@ export default function RecordingOverlay() {
           console.error('[Voice] Failed:', msg);
           diag('voice', `failed: ${errorKind(msg)}`);
           cancelRecording();
-          announce('error', reportVoiceError(msg));
+          if (err instanceof QuotaExceededError) {
+            warnQuota(err.quota, false);
+            announce('error', shortVoiceError(msg));
+          } else {
+            announce('error', reportVoiceError(msg));
+          }
           finishSession('error');
         }
       } finally {

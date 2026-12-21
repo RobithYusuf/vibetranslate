@@ -502,6 +502,18 @@ fn activate_target_prelude_at(app: &str, pos: Option<(i32, i32)>, pid: Option<i3
     }
 }
 
+/// Paste right away when the target window is already in front, which is the usual case: our
+/// overlay never takes the focus. Activating it anyway costs a 150 ms settle. False when that
+/// is not certain (another app or window in front, a window of ours holding the keyboard), and
+/// the caller focuses the target first.
+#[cfg(target_os = "macos")]
+fn paste_in_place(pid: Option<i32>, pos: Option<(i32, i32)>) -> bool {
+    let (Some(pid), Some(pos)) = (pid, pos) else { return false };
+    frontmost_pid_fast() == Some(pid)
+        && pid_focus::front_window_pos(pid) == Some(pos)
+        && crate::mac_keys::command_outside('v')
+}
+
 /// Native window targeting by process id (NSRunningApplication + the Accessibility API).
 #[cfg(target_os = "macos")]
 mod pid_focus {
@@ -2029,7 +2041,17 @@ pub async fn simulate_copy() -> Result<(), String> {
             (Some(a), Some(b)) => a == b,
             _ => true,
         };
-        let keystroke = if (front == target && win_matches && pid_matches) || front == "osascript" {
+        let in_front = (front == target && win_matches && pid_matches) || front == "osascript";
+        let prelude = if in_front { String::new() } else { activate_target_prelude(&target) };
+        // An empty prelude means the target is in front now: press the keys ourselves.
+        if prelude.is_empty() {
+            let before = crate::mac_keys::clipboard_count();
+            if crate::mac_keys::command('c') {
+                crate::mac_keys::wait_clipboard(before, std::time::Duration::from_millis(150));
+                return Ok(());
+            }
+        }
+        let keystroke = if in_front {
             r#"
             tell application "System Events"
                 key code 8 using command down
@@ -2044,7 +2066,7 @@ pub async fn simulate_copy() -> Result<(), String> {
                 key code 8 using command down
             end tell
         "#,
-                prelude = activate_target_prelude(&target)
+                prelude = prelude
             )
         };
 
@@ -2473,10 +2495,12 @@ pub async fn simulate_paste_to_app(app: String, win_x: Option<i32>, win_y: Optio
     resume_tracker(); // uses the explicit target, so the pin (from capture) can lift now
     #[cfg(target_os = "macos")]
     {
+        let t = std::time::Instant::now();
         wait_modifiers_released(800); // see simulate_terminal_replace
+        let done = |how: &str| crate::diag::log("keys", &format!("paste {how} {}ms", t.elapsed().as_millis()));
         let trimmed = app.trim();
-        let script = if trimmed.is_empty() {
-            r#"tell application "System Events" to keystroke "v" using command down"#.to_string()
+        let prelude = if trimmed.is_empty() {
+            String::new()
         } else {
             // Window-precise: raise the exact window captured at OPERATION START. The caller
             // passes the position snapshotted then — the global slot may have been clobbered
@@ -2485,9 +2509,18 @@ pub async fn simulate_paste_to_app(app: String, win_x: Option<i32>, win_y: Optio
                 (Some(x), Some(y)) => Some((x, y)),
                 _ => LAST_ACTIVE_WIN_POS.lock().ok().and_then(|g| *g),
             };
-            format!("{}tell application \"System Events\" to keystroke \"v\" using command down",
-                activate_target_prelude_at(trimmed, pos, pid.or_else(last_target_pid)))
+            let pid = pid.or_else(last_target_pid);
+            if paste_in_place(pid, pos) {
+                done("in place");
+                return Ok(());
+            }
+            activate_target_prelude_at(trimmed, pos, pid)
         };
+        if prelude.is_empty() && crate::mac_keys::command('v') {
+            done("after focus");
+            return Ok(());
+        }
+        let script = format!("{prelude}tell application \"System Events\" to keystroke \"v\" using command down");
 
         let output = Command::new("osascript")
             .arg("-e")
@@ -2505,6 +2538,7 @@ pub async fn simulate_paste_to_app(app: String, win_x: Option<i32>, win_y: Optio
             }
             return Err(format!("Paste failed: {}", stderr));
         }
+        done("by script");
         Ok(())
     }
 
@@ -2533,7 +2567,9 @@ pub async fn restore_focus_to_app(app: String, pid: Option<i32>) -> Result<(), S
             // of a multi-instance app (a second Chrome profile), so a cancelled dictation
             // handed focus to a different browser window than the one the user was in.
             let script = activate_target_prelude_at(trimmed, None, pid.or_else(last_target_pid));
-            let _ = Command::new("osascript").arg("-e").arg(&script).output();
+            if !script.is_empty() {
+                let _ = Command::new("osascript").arg("-e").arg(&script).output();
+            }
         }
         Ok(())
     }
@@ -2561,20 +2597,22 @@ pub async fn simulate_paste() -> Result<(), String> {
         // The pinned target has been read for pasting — let the tracker resume.
         resume_tracker();
 
-        let script = if let Some(app) = app_name {
-            // Focus the EXACT captured window (AXRaise by position), then Cmd+V. App-level
-            // activate alone lets macOS pick any window of the app — wrong one on multi-monitor.
-            format!("{}tell application \"System Events\" to keystroke \"v\" using command down",
-                activate_target_prelude(&app))
-        } else {
-            // Just send Cmd+V to current app
-            r#"
-                tell application "System Events"
-                    keystroke "v" using command down
-                end tell
-            "#.to_string()
+        let prelude = match app_name {
+            Some(app) => {
+                if paste_in_place(last_target_pid(), LAST_ACTIVE_WIN_POS.lock().ok().and_then(|g| *g)) {
+                    return Ok(());
+                }
+                // Focus the EXACT captured window (AXRaise by position), then Cmd+V. App-level
+                // activate alone lets macOS pick any window of the app — wrong one on multi-monitor.
+                activate_target_prelude(&app)
+            }
+            None => String::new(), // just send Cmd+V to the current app
         };
-        
+        if prelude.is_empty() && crate::mac_keys::command('v') {
+            return Ok(());
+        }
+        let script = format!("{prelude}tell application \"System Events\" to keystroke \"v\" using command down");
+
         let output = Command::new("osascript")
             .arg("-e")
             .arg(&script)

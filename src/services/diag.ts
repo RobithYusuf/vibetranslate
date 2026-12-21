@@ -33,6 +33,7 @@ export function errorKind(msg: string): string {
   if (/timed? ?out|timeout/.test(m)) return 'timeout';
   if (/no speech/.test(m)) return 'no-speech';
   if (/permission|denied|not allowed/.test(m)) return 'permission';
+  if (/daily free quota/.test(m)) return 'daily-quota';
   if (/quota|rate limit|too many|429/.test(m)) return 'rate-limit';
   if (/api key|401|unauthor/.test(m)) return 'auth';
   if (/network|fetch|unreachable|load failed|could not reach/.test(m)) return 'network';

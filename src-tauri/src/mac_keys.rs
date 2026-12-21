@@ -1,0 +1,176 @@
+//! ⌘C and ⌘V on macOS without starting a helper program.
+//!
+//! Copy and paste went through `osascript` (System Events): about 90 ms per keystroke, and an
+//! Automation permission of its own. CGEvent posts the same keystroke from this process with
+//! the Accessibility grant the app already needs.
+//!
+//! `osascript` stays as the way out: every function here reports false when it did not post,
+//! and an empty file `keys-applescript.on` in the log folder turns this route off altogether.
+
+use cocoa::base::{id, nil};
+use core_foundation::base::{CFRelease, CFTypeRef};
+use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
+use core_foundation::string::CFStringRef;
+use objc::rc::autoreleasepool;
+use objc::{class, msg_send, sel, sel_impl};
+use std::ffi::c_void;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+const FLAG_COMMAND: u64 = 0x0010_0000;
+/// "The LEFT command key", as a real press carries it: some apps look at this bit.
+const FLAG_LEFT_COMMAND: u64 = 0x8;
+const SESSION_STATE: i32 = 0; // kCGEventSourceStateCombinedSessionState
+const HID_TAP: u32 = 0; // kCGHIDEventTap
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceCreate(state: i32) -> CFTypeRef;
+    fn CGEventSourceSetLocalEventsSuppressionInterval(source: CFTypeRef, seconds: f64);
+    fn CGEventCreateKeyboardEvent(source: CFTypeRef, code: u16, down: bool) -> CFTypeRef;
+    fn CGEventSetFlags(event: CFTypeRef, flags: u64);
+    fn CGEventPost(tap: u32, event: CFTypeRef);
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+}
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    static kTISPropertyUnicodeKeyLayoutData: CFStringRef;
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> CFTypeRef;
+    fn TISGetInputSourceProperty(source: CFTypeRef, key: CFStringRef) -> *const c_void;
+    fn LMGetKbdType() -> u8;
+    fn UCKeyTranslate(
+        layout: *const u8,
+        code: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard: u32,
+        options: u32,
+        dead_keys: *mut u32,
+        max: usize,
+        len: *mut usize,
+        out: *mut u16,
+    ) -> i32;
+}
+
+pub fn init(app: &tauri::AppHandle) {
+    let _ = APP.set(app.clone());
+}
+
+/// The key that types `ch` while ⌘ is held, in this layout. Looked up instead of assumed: on
+/// Dvorak the QWERTY position of V is another letter. Asking WITH ⌘ is what makes Cyrillic,
+/// Greek or Arabic layouts answer with their Latin shortcut letters.
+unsafe fn code_in_layout(source: CFTypeRef, ch: char) -> Option<u16> {
+    const DISPLAY: u16 = 3;
+    const COMMAND_HELD: u32 = 1; // cmdKey >> 8
+    const NO_DEAD_KEYS: u32 = 1;
+    let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) as CFDataRef;
+    if data.is_null() {
+        return None;
+    }
+    let layout = CFDataGetBytePtr(data);
+    let keyboard = LMGetKbdType() as u32;
+    (0..=50u16).find(|code| {
+        let (mut dead, mut len, mut out) = (0u32, 0usize, [0u16; 4]);
+        let err = UCKeyTranslate(layout, *code, DISPLAY, COMMAND_HELD, keyboard, NO_DEAD_KEYS, &mut dead, 4, &mut len, out.as_mut_ptr());
+        err == 0 && len == 1 && char::from_u32(out[0] as u32) == Some(ch)
+    })
+}
+
+struct OnMain {
+    code: Option<u16>,
+    /// A window of ours has the keyboard, so a keystroke would land there.
+    we_have_keyboard: bool,
+}
+
+/// What only the main thread may ask macOS. None when it does not answer in time.
+fn ask_main(ch: char) -> Option<OnMain> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    APP.get()?
+        .run_on_main_thread(move || {
+            let answer = autoreleasepool(|| unsafe {
+                let source = TISCopyCurrentKeyboardLayoutInputSource();
+                let code = if source.is_null() { None } else { code_in_layout(source, ch) };
+                if !source.is_null() {
+                    CFRelease(source);
+                }
+                let app: id = msg_send![class!(NSApplication), sharedApplication];
+                let key: id = msg_send![app, keyWindow];
+                OnMain { code, we_have_keyboard: key != nil }
+            });
+            let _ = tx.send(answer);
+        })
+        .ok()?;
+    rx.recv_timeout(Duration::from_millis(200)).ok()
+}
+
+unsafe fn key_event(source: CFTypeRef, code: u16, down: bool) -> CFTypeRef {
+    let event = CGEventCreateKeyboardEvent(source, code, down);
+    if !event.is_null() {
+        CGEventSetFlags(event, FLAG_COMMAND | FLAG_LEFT_COMMAND);
+    }
+    event
+}
+
+fn post_command(code: u16) -> bool {
+    unsafe {
+        let source = CGEventSourceCreate(SESSION_STATE);
+        if source.is_null() {
+            return false;
+        }
+        // Do not swallow what the user types right after this.
+        CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+        let (down, up) = (key_event(source, code, true), key_event(source, code, false));
+        let ok = !down.is_null() && !up.is_null();
+        if ok {
+            CGEventPost(HID_TAP, down);
+            std::thread::sleep(Duration::from_millis(8));
+            CGEventPost(HID_TAP, up);
+        }
+        for e in [down, up, source] {
+            if !e.is_null() {
+                CFRelease(e);
+            }
+        }
+        ok
+    }
+}
+
+fn enabled() -> bool {
+    // Without the grant macOS drops posted events silently; osascript reports it as an error.
+    unsafe { AXIsProcessTrusted() != 0 && !crate::diag::flag("keys-applescript.on") }
+}
+
+/// Press ⌘ + `ch` for whatever has the keyboard. False when nothing was sent.
+pub fn command(ch: char) -> bool {
+    enabled() && ask_main(ch).and_then(|m| m.code).map_or(false, post_command)
+}
+
+/// Press ⌘ + `ch` only when no window of ours would receive it. False when nothing was sent.
+pub fn command_outside(ch: char) -> bool {
+    enabled() && ask_main(ch).filter(|m| !m.we_have_keyboard).and_then(|m| m.code).map_or(false, post_command)
+}
+
+pub fn clipboard_count() -> isize {
+    autoreleasepool(|| unsafe {
+        let board: id = msg_send![class!(NSPasteboard), generalPasteboard];
+        if board == nil {
+            return 0;
+        }
+        msg_send![board, changeCount]
+    })
+}
+
+/// Wait until the clipboard is no longer at `before`, at most `max`.
+pub fn wait_clipboard(before: isize, max: Duration) {
+    let end = Instant::now() + max;
+    while clipboard_count() == before && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

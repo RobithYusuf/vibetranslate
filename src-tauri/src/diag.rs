@@ -175,6 +175,11 @@ pub fn folder() -> Option<PathBuf> {
 
 // ---------- transcript debug log (opt-in, local only) ----------
 //
+/// Whether an empty file `name` was put in the log folder by hand (test and rescue switches).
+pub fn flag(name: &str) -> bool {
+    folder().map(|d| d.join(name).exists()).unwrap_or(false)
+}
+
 // The diagnostics log above must never hold dictated text: users copy and send it. Testing
 // recognition accuracy needs exactly that text, though: what the live model heard while the
 // user spoke, what Whisper returned, what was pasted. So it goes to a SEPARATE file, written

@@ -261,9 +261,43 @@ function cleanTranscript(data: { text?: string; segments?: WhisperSegment[] }): 
   return stripHallucinatedTail(text);
 }
 
+export interface DictationQuota {
+  used: number;
+  /** 0 = no limit. */
+  limit: number;
+  /** When it starts again, in unix seconds. */
+  resetAt: number;
+}
+
+/** The built-in server's daily allowance is used up. Not an outage, and waiting a moment does not help. */
+export class QuotaExceededError extends Error {
+  constructor(readonly quota: DictationQuota) {
+    super(`Daily free quota reached (${quota.limit} dictations). Add your own free Groq API key in Settings, or wait until it resets.`);
+    this.name = 'QuotaExceededError';
+  }
+}
+
+/** How much of today's free dictations this install has used. Null when the server does not say. */
+export async function fetchDictationQuota(signal?: AbortSignal): Promise<DictationQuota | null> {
+  try {
+    const res = await fetch(`${APP_CONFIG.API_URL}/api/transcribe/status`, {
+      cache: 'no-store',
+      headers: { 'X-Device-Id': getDeviceId() },
+      signal,
+    });
+    const quota = (await res.json())?.quota as DictationQuota | undefined;
+    return quota && typeof quota.used === 'number' && quota.limit > 0 ? quota : null;
+  } catch {
+    return null;
+  }
+}
+
 // Server-side transcription via the built-in free server (uses the server's Groq key).
+// `requestId` is the same for every upload of one dictation (a second connection, a second pass
+// with the language forced), so the daily allowance counts it once.
 async function transcribeViaServer(
   blob: Blob,
+  requestId: string,
   language?: string,
   prompt?: string,
   signal?: AbortSignal
@@ -281,7 +315,7 @@ async function transcribeViaServer(
       (s) => fetch(`${APP_CONFIG.API_URL}/api/transcribe`, {
         method: 'POST',
         // Same per-install quota id as the translate calls (see utils/deviceId.ts).
-        headers: { 'X-Device-Id': getDeviceId() },
+        headers: { 'X-Device-Id': getDeviceId(), 'X-Request-Id': requestId },
         body: form,
         signal: s,
       }),
@@ -301,8 +335,12 @@ async function transcribeViaServer(
     let detail = '';
     try {
       const body = await response.json();
+      if (body?.quotaExceeded) {
+        throw new QuotaExceededError({ used: Number(body.used) || 0, limit: Number(body.limit) || 0, resetAt: Number(body.resetAt) || 0 });
+      }
       detail = body?.error || JSON.stringify(body);
-    } catch {
+    } catch (err) {
+      if (err instanceof QuotaExceededError) throw err;
       detail = await response.text().catch(() => '');
     }
     // Clear, to-the-point messages per status (the overlay shows these directly).
@@ -403,8 +441,9 @@ export async function transcribe(options: TranscribeOptions): Promise<string> {
   const hasOwnKey = explicit
     ? !!(apiKeys[preferProvider as AIProvider] || '').trim()
     : !!(apiKeys.groq || apiKeys.openai);
+  const requestId = crypto.randomUUID();
   const runOnce = (lang?: string) =>
-    hasOwnKey ? transcribeDirect(blob, apiKeys, lang, prompt, signal, preferProvider) : transcribeViaServer(blob, lang, prompt, signal);
+    hasOwnKey ? transcribeDirect(blob, apiKeys, lang, prompt, signal, preferProvider) : transcribeViaServer(blob, requestId, lang, prompt, signal);
   const finish = (r: SttResult) => {
     const t = stripHallucinatedTail(r.text, witness);
     if (!t) throw new Error('No speech detected. Please try again.');

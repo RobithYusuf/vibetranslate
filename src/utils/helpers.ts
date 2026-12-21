@@ -30,3 +30,8 @@ export function truncate(text: string, maxLength: number): string {
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+/** A clock time in the app's language: "07.00" in Indonesian, the system's own style in English. */
+export function clockTime(unixSeconds: number, language: string): string {
+  return new Date(unixSeconds * 1000).toLocaleTimeString(language === 'id' ? 'id-ID' : [], { hour: '2-digit', minute: '2-digit' });
+}

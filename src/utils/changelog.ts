@@ -10,6 +10,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.93',
+    date: '2026-12-22',
+    changes: [
+      'You are told once when the free dictations of the day are used up. Until now the less accurate live text was pasted without a word',
+      'Settings › Voice shows how many free dictations you have used today, and when the count starts again',
+      'A recording that is sent twice because of a slow connection counts as one dictation',
+      'On a Mac, copying and pasting no longer start a helper program, so text lands a little sooner',
+      '“Server busy” is now shown in your language',
+    ],
+  },
+  {
     version: '1.0.92',
     date: '2026-12-22',
     changes: [
