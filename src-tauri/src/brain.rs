@@ -238,7 +238,8 @@ fn start_reaper(app: AppHandle) {
         let Some(w) = app.get_webview_window(LABEL) else { continue };
         let busy = ["recording", "popup", "loading"]
             .iter()
-            .any(|l| app.get_webview_window(l).is_some_and(|w| w.is_visible().unwrap_or(true)));
+            .any(|l| app.get_webview_window(l).is_some_and(|w| w.is_visible().unwrap_or(true)))
+            || crate::ocr::choosing();
         let mut st = lock(&STATE);
         if busy {
             st.last_used = Some(Instant::now());

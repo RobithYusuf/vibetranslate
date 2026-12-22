@@ -41,6 +41,24 @@ pub fn promise(_: &tauri::AppHandle, text: String) -> bool {
     })
 }
 
+/// The program whose window is in front.
+pub fn app_in_front() -> Option<std::path::PathBuf> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        named.ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]).into())
+    }
+}
+
 /// The same text again, as an ordinary one. Not when somebody copied since.
 pub fn settle(_: &tauri::AppHandle, which: u64) {
     on_its_thread(move |owner| unsafe {

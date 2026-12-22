@@ -6,6 +6,7 @@ import { getDeviceId } from '@/utils/deviceId';
 import { STT_PROVIDERS } from '@/utils/constants';
 import APP_CONFIG from '@/config';
 import { diag } from '@/services/diag';
+import { hedgedFetch } from '@/services/hedge';
 
 interface TranscribeOptions {
   blob: Blob;
@@ -100,60 +101,10 @@ function fileExtensionFor(mime: string): string {
   return 'webm';
 }
 
-// Send the same request again on a FRESH connection when the first is slow, and take whichever
-// answers first. Measured from a real user's Mac (2026-09-27): the server answers an 18s clip
-// in ~0.6s, yet 2-3 in 10 requests took 5-22s, and static pages on the same network showed the
-// same stalls, so it is a connection that hangs (slow TLS, lost packets), not the server. A
-// second connection rarely stalls at the same moment. `make` builds a new request each time
-// (a body is single-use); an early network failure retries at once instead of waiting.
-async function hedgedFetch(
-  make: (signal: AbortSignal) => Promise<Response>,
-  hedgeAfterMs: number,
-  outer?: AbortSignal,
-): Promise<Response> {
-  return new Promise<Response>((resolve, reject) => {
-    const ctrls: AbortController[] = [];
-    let settled = false;
-    let running = 0;
-    let hedged = false;
-    let lastErr: unknown = null;
-    const finish = (winner: AbortController | null, fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      outer?.removeEventListener('abort', onOuterAbort);
-      for (const c of ctrls) if (c !== winner) c.abort(); // the winner's body is still unread
-      fn();
-    };
-    const attempt = () => {
-      const ctrl = new AbortController();
-      ctrls.push(ctrl);
-      running++;
-      make(ctrl.signal).then(
-        (res) => finish(ctrl, () => resolve(res)),
-        (err) => {
-          running--;
-          lastErr = err;
-          if (settled) return;
-          if (!hedged) hedge();
-          else if (running === 0) finish(null, () => reject(lastErr));
-        },
-      );
-    };
-    const hedge = () => {
-      if (hedged || settled) return;
-      hedged = true;
-      diag('stt', 'slow or failed connection, retrying on a fresh one');
-      attempt();
-    };
-    const onOuterAbort = () => finish(null, () => reject(new DOMException('Aborted', 'AbortError')));
-    if (outer?.aborted) { onOuterAbort(); return; }
-    outer?.addEventListener('abort', onOuterAbort, { once: true });
-    const timer = setTimeout(hedge, hedgeAfterMs);
-    attempt();
-  });
-}
-
+// When a request is slow it is sent again over another connection (hedge.ts), and whichever
+// answers first is taken. Measured from a real user's Mac (2026-09-27): the server answers an 18s
+// clip in ~0.6s, yet 2-3 in 10 requests took 5-22s, and static pages on the same network showed
+// the same stalls, so it is a connection that hangs (slow TLS, lost packets), not the server.
 // ~6KB per second of 48kbps Opus. The server answers ~1s per minute of audio, plus its own
 // hedge against a slow model; this waits a little past that before opening a second connection.
 // A silence-trimmed recording is 16 kHz 16-bit WAV, ~32KB per second rather than Opus's ~6KB,
@@ -317,17 +268,12 @@ async function transcribeViaServer(
   const t0 = performance.now();
   let response: Response;
   try {
-    response = await hedgedFetch(
-      (s) => fetch(`${APP_CONFIG.API_URL}/api/transcribe`, {
-        method: 'POST',
-        // Same per-install quota id as the translate calls (see utils/deviceId.ts).
-        headers: { 'X-Device-Id': getDeviceId(), 'X-Request-Id': requestId },
-        body: form,
-        signal: s,
-      }),
-      clientHedgeDelay(blob),
-      signal,
-    );
+    response = await hedgedFetch(`${APP_CONFIG.API_URL}/api/transcribe`, {
+      method: 'POST',
+      // Same per-install quota id as the translate calls (see utils/deviceId.ts).
+      headers: { 'X-Device-Id': getDeviceId(), 'X-Request-Id': requestId },
+      body: form,
+    }, { hedgeAfterMs: clientHedgeDelay(blob), signal, area: 'stt' });
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw new Error('Transcription cancelled');
     diag('stt', `server unreachable after ${Math.round(performance.now() - t0)}ms`);
@@ -397,16 +343,11 @@ async function transcribeDirect(
 
   let response: Response;
   try {
-    response = await hedgedFetch(
-      (s) => fetch(`${cfg.baseURL}/audio/transcriptions`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}` },
-        body: form,
-        signal: s,
-      }),
-      clientHedgeDelay(blob),
-      signal,
-    );
+    response = await hedgedFetch(`${cfg.baseURL}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+    }, { hedgeAfterMs: clientHedgeDelay(blob), signal, area: 'stt' });
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw new Error('Transcription cancelled');
     throw new Error(`Network error contacting ${cfg.provider}: ${err instanceof Error ? err.message : String(err)}`);

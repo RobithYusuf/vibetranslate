@@ -33,6 +33,21 @@ fn on_main(app: &tauri::AppHandle, f: impl FnOnce() -> bool + Send + 'static) ->
     in_time(|job| app.run_on_main_thread(job).is_ok(), move || autoreleasepool(f))
 }
 
+/// The bundle of the app in front ("/Applications/Safari.app").
+pub fn app_in_front() -> Option<std::path::PathBuf> {
+    autoreleasepool(|| unsafe {
+        let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let app: id = msg_send![ws, frontmostApplication];
+        let url: id = msg_send![app, bundleURL];
+        let path: id = msg_send![url, path];
+        if path == nil {
+            return None;
+        }
+        let c: *const std::os::raw::c_char = msg_send![path, UTF8String];
+        (!c.is_null()).then(|| std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned().into())
+    })
+}
+
 unsafe fn general() -> id {
     msg_send![class!(NSPasteboard), generalPasteboard]
 }

@@ -35,8 +35,9 @@ export function errorKind(msg: string): string {
   if (/permission|denied|not allowed/.test(m)) return 'permission';
   if (/daily free quota/.test(m)) return 'daily-quota';
   if (/quota|rate limit|too many|429/.test(m)) return 'rate-limit';
+  // Before 'auth': "server unavailable … or use your own API key" was logged as a bad key.
+  if (/network|fetch|unreachable|server unavailable|load failed|could not reach/.test(m)) return 'network';
   if (/api key|401|unauthor/.test(m)) return 'auth';
-  if (/network|fetch|unreachable|load failed|could not reach/.test(m)) return 'network';
   if (code) return `http-${code}`;
   return msg.slice(0, 80);
 }

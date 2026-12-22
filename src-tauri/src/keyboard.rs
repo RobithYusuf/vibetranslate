@@ -2796,9 +2796,11 @@ pub async fn simulate_terminal_copy() -> Result<(), String> {
 // the result always lands where the user started.
 //
 // `text` is what is on the clipboard, and `left` says that the user went elsewhere since the
-// start: then the text goes back to the very field (see origin.rs). Returns "terminal" when it
-// was written into a terminal that may not be on the screen, so nothing shows it arrived;
-// "untaken" when nothing took it, so there is no text field in front (see handover.rs); "gone"
+// start: then the text goes back to the very field (see origin.rs). Returns "shown" when it was
+// written into a terminal that is on the screen now, "terminal" when it may not be, so nothing
+// shows it arrived;
+// "untaken" when nothing took it, so there is no text field in front, and "unsure" when a browser
+// does not let us know (see handover.rs); "gone"
 // when the field it started in is no longer there, and nothing was pressed.
 #[tauri::command]
 pub async fn simulate_paste_to_app(handle: tauri::AppHandle, app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>) -> Result<Option<String>, String> {
@@ -2806,8 +2808,7 @@ pub async fn simulate_paste_to_app(handle: tauri::AppHandle, app: String, win_x:
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         match landed.as_ref().map(|to| to.as_deref()) {
-            Ok(None) if crate::handover::left_untaken(&handle) => return Ok(Some("untaken".to_string())),
-            Ok(None) => {}
+            Ok(None) => return Ok(crate::handover::what_became(&handle).map(Into::into)),
             Ok(Some("gone")) => crate::handover::watch_on(&handle),
             _ => crate::handover::make_ordinary(&handle),
         }
@@ -2842,8 +2843,13 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
                         if frontmost_pid_fast() != Some(pid) || crate::mac_keys::we_have_keyboard() {
                             pid_focus::focus(pid, pos);
                         }
+                        frontmost_pid_fast() == Some(pid)
                     };
                     match crate::origin::go_back(pid, text, show) {
+                        crate::origin::Outcome::Shown => {
+                            done("to the terminal it started in, now on the screen");
+                            return Ok(Some("shown".to_string()));
+                        }
                         crate::origin::Outcome::Sent => {
                             done("to the terminal it started in");
                             return Ok(Some("terminal".to_string()));
@@ -2891,7 +2897,7 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, win_x, win_y, pid, text, left); // Windows uses HWND-based restore in simulate_paste
-        simulate_paste().await.map(|_| None)
+        paste_here().await.map(|_| None)
     }
 }
 
@@ -2933,7 +2939,23 @@ pub async fn restore_focus_to_app(app: String, pid: Option<i32>) -> Result<(), S
 }
 
 #[tauri::command]
-pub async fn simulate_paste() -> Result<(), String> {
+pub async fn simulate_paste(handle: tauri::AppHandle) -> Result<Option<String>, String> {
+    let pasted = paste_here().await;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        if pasted.is_err() {
+            crate::handover::make_ordinary(&handle);
+        }
+        pasted.map(|_| crate::handover::what_became(&handle).map(Into::into))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = handle;
+        pasted.map(|_| None)
+    }
+}
+
+async fn paste_here() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         wait_modifiers_released(800); // see simulate_terminal_replace

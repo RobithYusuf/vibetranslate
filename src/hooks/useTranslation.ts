@@ -1,17 +1,19 @@
 import { useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { diag, errorKind } from '@/services/diag';
-import { emit } from '@tauri-apps/api/event';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import { useAppStore } from '@/stores/appStore';
 import { useClipboard } from './useClipboard';
 import { useKeyboard } from './useKeyboard';
 import { translateText, enhanceText } from '@/services/openai';
 import { AI_PROVIDERS, MAX_TRANSLATE_CHARS } from '@/utils/constants';
-import { foregroundContext, recordHistory, loadingPosition } from '@/services/history';
+import { engineInUse } from '@/services/engine';
+import { foregroundContext, recordHistory } from '@/services/history';
+import { endLoading, hideLoading, setLoading, showLoading, type LoadingState } from '@/services/loading';
 import { copySelection, copyTerminalSelection } from '@/services/selection';
 import { detectAppType, isMacTerminalApp, isTerminalApp, sanitizeForTerminal, type AppType } from '@/utils/targetApp';
-import { captureForegroundHwnd, debugTerminalInfo } from '@/services/keyboard';
+import { captureForegroundHwnd, debugTerminalInfo, offerText, type Landed } from '@/services/keyboard';
+import type { TranslationKey } from '@/i18n';
 
 // Debug mode - set to false in production to hide sensitive logs
 const DEBUG_MODE = import.meta.env.DEV;
@@ -37,16 +39,16 @@ function sleep(ms: number) {
 // For missing Accessibility permission, also open the exact System Settings pane (once per
 // session) so the user lands where the fix is.
 let accessibilityPaneOpened = false;
-async function reportFailure(context: 'Translation' | 'Enhance', msg: string): Promise<string> {
+async function reportFailure(context: 'Translation' | 'Enhance', msg: string): Promise<TranslationKey> {
   const st = useAppStore.getState();
   diag('translate', `${context.toLowerCase()} failed: ${errorKind(msg)} provider=${st.provider} model=${st.provider === 'custom' ? 'custom' : st.model}`);
   let title = `${context} Failed`;
   let body = msg.substring(0, 120);
-  let hint = 'Failed';
+  let hint: TranslationKey = 'leOther';
   if (/accessibility permission|not allowed assistive/i.test(msg)) {
     title = 'Permission Required';
     body = 'Enable VibeTranslate in System Settings › Privacy & Security › Accessibility, then try again.';
-    hint = 'Accessibility permission needed';
+    hint = 'leAccess';
     if (!accessibilityPaneOpened) {
       accessibilityPaneOpened = true;
       try { await invoke('open_accessibility_settings'); } catch { /* */ }
@@ -54,24 +56,28 @@ async function reportFailure(context: 'Translation' | 'Enhance', msg: string): P
   } else if (/daily free quota/i.test(msg)) {
     title = 'Daily Free Limit Reached';
     body = msg.substring(0, 200);
-    hint = 'Daily limit reached';
-  } else if (/server busy|too many requests/i.test(msg)) {
+    hint = 'leQuota';
+  } else if (/server busy|too many requests|rate limit/i.test(msg)) {
     title = 'Server Busy';
     body = msg.substring(0, 160);
-    hint = 'Server busy — retry';
-  } else if (/server unavailable|unreachable|failed to fetch|load failed|network error|timed? ?out/i.test(msg)) {
+    hint = 'leBusy';
+  } else if (/server unavailable|unreachable|failed to fetch|load failed|network error|connection error|timed? ?out/i.test(msg)) {
     title = 'Server Unreachable';
     body = "The translation server can't be reached. Check your connection, or set your own API key in Settings.";
-    hint = 'Server unreachable';
+    hint = 'leUnreachable';
+  } else if (/invalid api key/i.test(msg)) {
+    hint = 'leBadKey';
   } else if (/text too long/i.test(msg)) {
     title = 'Text Too Long';
-    hint = 'Text too long';
+    hint = 'leTooLong';
+  } else if (/no text selected/i.test(msg)) {
+    return 'leNoSelection'; // said by a notification already
   } else if (/terminal replace failed|paste failed/i.test(msg)) {
     title = 'Paste Failed';
-    hint = 'Paste failed';
+    hint = 'lePaste';
   } else if (/copy failed/i.test(msg)) {
     title = 'Copy Failed';
-    hint = 'Copy failed';
+    hint = 'leCopy';
   }
   await notify(title, body);
   return hint;
@@ -88,12 +94,10 @@ async function reportMissingEngine(loadingEnabled: boolean): Promise<void> {
     'Open Settings and choose Free (built-in), or add your own API key.',
   );
   if (!loadingEnabled) return;
-  try {
-    await invoke('show_loading', { x: null, y: null, position: loadingPosition() });
-    await emit('loading-status', { status: 'error', message: 'No engine — open Settings' });
-    await sleep(2200);
-    await invoke('hide_loading');
-  } catch { /* */ }
+  const state: LoadingState = { status: 'error', note: 'leNoEngine' };
+  await showLoading(state);
+  await endLoading(state);
+  await hideLoading();
 }
 
 // Send system notification for errors/warnings
@@ -149,7 +153,8 @@ export function useTranslation() {
   } = useAppStore();
   
   const apiKey = apiKeys[provider];
-  const isServerProvider = AI_PROVIDERS[provider]?.isServer;
+  // Not simply the chosen one: without a key the free server does the work (engineInUse).
+  const isServerProvider = AI_PROVIDERS[engineInUse(provider, apiKey)]?.isServer;
   const hasValidKey = !!apiKey || isServerProvider;
 
   // Test API Key
@@ -348,11 +353,7 @@ export function useTranslation() {
       // copies (long selection, busy terminal) the user used to stare at nothing for 1-2s
       // and assume the shortcut was dead.
       if (loadingEnabled) {
-        try {
-          await invoke('show_loading', { x: null, y: null, position: loadingPosition() });
-        } catch (e) {
-          console.warn('[Translate] Could not show loading:', e);
-        }
+        await showLoading({ status: 'loading', what: 'translate' });
       }
       
       // Detect app type for smart handling
@@ -487,7 +488,11 @@ export function useTranslation() {
       // Step 4: Write to clipboard. For terminal mode, sanitize first so a newline in the
       // (untrusted) translation can't execute as a command when pasted into a shell.
       console.log('▶️ [Translate] Step 4: Write translated text to clipboard...');
-      await writeClipboard(isTerminal ? sanitizeForTerminal(result.translatedText) : result.translatedText);
+      // For a paste into an app it is offered, so that it is known whether a text field took it.
+      if (isTerminal) await writeClipboard(sanitizeForTerminal(result.translatedText));
+      else if (effectiveMode === 'replace') await offerText(result.translatedText);
+      else await writeClipboard(result.translatedText);
+      let landed: Landed = null;
       console.log('✅ [Translate] Clipboard updated with translation');
 
       if (effectiveMode === 'replace') {
@@ -500,11 +505,7 @@ export function useTranslation() {
           // Otherwise Escape key gets captured by loading overlay's cancel handler
           if (loadingEnabled) {
             console.log('[Translate] Hiding loading before terminal replace...');
-            try {
-              await invoke('hide_loading');
-            } catch (e) {
-              console.warn('[Translate] Could not hide loading:', e);
-            }
+            await hideLoading();
           }
           
           await sleep(150);
@@ -524,12 +525,28 @@ export function useTranslation() {
           setTranslationStatus('pasting');
           await sleep(150);
           try {
-            await simulatePaste();
+            landed = await simulatePaste();
             console.log('✅ [Translate] Paste OK');
+            // Text on a page that is only for reading: nothing took the translation, so show it.
+            if (landed === 'untaken') {
+              await invoke('show_popup', { result: {
+                original: textToTranslate,
+                translated: result.translatedText,
+                sourceLang: result.detectedLang || sourceLang,
+                targetLang,
+              } });
+              setTranslationStatus('done');
+              setTranslating(false);
+              return;
+            }
             
             // FALLBACK CHECK - verify paste worked for apps that may lose selection
             // Verify for: read-only browser pages and messaging apps
-            const needsVerification = (isBrowser && appDetection.type === 'browser_readonly') || appDetection.type === 'messaging_app';
+            // And for any other browser built on Chromium: it took the text, but not surely into a field.
+            const needsVerification = (isBrowser && appDetection.type === 'browser_readonly') || appDetection.type === 'messaging_app'
+              || (landed === 'unsure' && appDetection.type !== 'browser_editable');
+            // The text is on the page by now: say so before looking a second time.
+            if (loadingEnabled) void setLoading({ status: 'done', what: 'translate', note: landed === 'unsure' && !needsVerification ? 'lnUnsure' : undefined });
             if (needsVerification) {
               console.log('[Translate] Verifying paste (may lose selection)...');
               await sleep(400);
@@ -555,6 +572,7 @@ export function useTranslation() {
                 return;
               } else {
                 console.log('[Translate] Paste verification OK');
+                landed = null; // the text that was selected is gone, so it was replaced
               }
             } else if (isBrowser) {
               console.log('[Translate] Editable browser field - skipping verification');
@@ -590,6 +608,12 @@ export function useTranslation() {
           console.warn('[Translate] Could not play sound:', e);
         }
       }
+      // Say that it worked. (In popup mode the window with the result does.)
+      if (loadingEnabled && effectiveMode === 'replace') {
+        const done: LoadingState = { status: 'done', what: 'translate', note: landed === 'unsure' ? 'lnUnsure' : undefined };
+        if (isTerminal) await showLoading(done); // it was put away before the keys were pressed
+        await endLoading(done);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const isCancelled = msg.includes('cancelled') || msg.includes('Cancelled') || abortController.signal.aborted;
@@ -604,12 +628,6 @@ export function useTranslation() {
         // Actionable notification + short reason on the loading overlay (linger so it's readable
         // before finally{} hides it — the overlay needs no OS notification permission).
         const hint = await reportFailure('Translation', msg);
-        if (loadingEnabled) {
-          try {
-            await emit('loading-status', { status: 'error', message: hint });
-            await sleep(2200);
-          } catch { /* */ }
-        }
         // Play error sound only for real errors
         if (soundEnabled) {
           try {
@@ -618,22 +636,22 @@ export function useTranslation() {
             console.warn('[Translate] Could not play sound:', e);
           }
         }
+        reset(); // before the message, so that trying again need not wait for it to go
+        if (loadingEnabled) await endLoading({ status: 'error', note: hint });
+        return;
       }
       reset();
     } finally {
-      // Clear abort controller
-      setAbortController(null);
+      // Clear abort controller, unless the shortcut was pressed again while the message was read
+      const latest = useAppStore.getState().abortController === abortController;
+      if (latest) setAbortController(null);
       
       // Hide loading indicator if enabled
       if (loadingEnabled) {
-        try {
-          await invoke('hide_loading');
-        } catch (e) {
-          console.warn('[Translate] Could not hide loading:', e);
-        }
+        await hideLoading();
       }
       
-      if (effectiveMode !== 'replace') {
+      if (latest && effectiveMode !== 'replace') {
         setTranslating(false);
       }
     }
@@ -733,11 +751,7 @@ export function useTranslation() {
       // copies (long selection, busy terminal) the user used to stare at nothing for 1-2s
       // and assume the shortcut was dead.
       if (loadingEnabled) {
-        try {
-          await invoke('show_loading', { x: null, y: null, position: loadingPosition() });
-        } catch (e) {
-          console.warn('[Enhance] Could not show loading:', e);
-        }
+        await showLoading({ status: 'loading', what: 'enhance' });
       }
       
       // Detect if target is a terminal app - use terminal methods even for replace/popup mode
@@ -856,7 +870,11 @@ export function useTranslation() {
       // Step 4: Write to clipboard. Terminal mode → sanitize so an embedded newline can't
       // execute as a command when pasted into a shell.
       console.log('▶️ [Enhance] Step 4: Write enhanced text to clipboard...');
-      await writeClipboard(isTerminal ? sanitizeForTerminal(result.translatedText) : result.translatedText);
+      // For a paste into an app it is offered, so that it is known whether a text field took it.
+      if (isTerminal) await writeClipboard(sanitizeForTerminal(result.translatedText));
+      else if (effectiveMode === 'replace') await offerText(result.translatedText);
+      else await writeClipboard(result.translatedText);
+      let landed: Landed = null;
       console.log('✅ [Enhance] Clipboard updated with enhanced text');
 
       // Step 5: Popup or Replace
@@ -879,11 +897,7 @@ export function useTranslation() {
         console.log('▶️ [Enhance] Step 5: Terminal mode - Ctrl+A then paste...');
         // IMPORTANT: Hide loading BEFORE terminal replace!
         if (loadingEnabled) {
-          try {
-            await invoke('hide_loading');
-          } catch (e) {
-            console.warn('[Enhance] Could not hide loading:', e);
-          }
+          await hideLoading();
         }
         setTranslationStatus('pasting');
         await sleep(150);
@@ -902,12 +916,28 @@ export function useTranslation() {
         setTranslationStatus('pasting');
         await sleep(150);
         try {
-          await simulatePaste();
+          landed = await simulatePaste();
           console.log('✅ [Enhance] Paste OK');
+          // See translate: nothing took it, so show it.
+          if (landed === 'untaken') {
+            await invoke('show_popup', { result: {
+              original: textToEnhance,
+              translated: result.translatedText,
+              sourceLang: 'auto',
+              targetLang,
+            } });
+            setTranslationStatus('done');
+            setTranslating(false);
+            return;
+          }
           
           // FALLBACK CHECK - verify paste worked for apps that may lose selection
           // Verify for: read-only browser pages and messaging apps
-          const needsVerification_enhance = (isBrowser_enhance && appDetection.type === 'browser_readonly') || appDetection.type === 'messaging_app';
+          // And for any other browser built on Chromium: it took the text, but not surely into a field.
+          const needsVerification_enhance = (isBrowser_enhance && appDetection.type === 'browser_readonly') || appDetection.type === 'messaging_app'
+            || (landed === 'unsure' && appDetection.type !== 'browser_editable');
+          // The text is on the page by now: say so before looking a second time.
+          if (loadingEnabled) void setLoading({ status: 'done', what: 'enhance', note: landed === 'unsure' && !needsVerification_enhance ? 'lnUnsure' : undefined });
           if (needsVerification_enhance) {
             console.log('[Enhance] Verifying paste (may lose selection)...');
             await sleep(400);
@@ -933,6 +963,7 @@ export function useTranslation() {
               return;
             } else {
               console.log('[Enhance] Paste verification OK');
+              landed = null; // the text that was selected is gone, so it was replaced
             }
           } else if (isBrowser_enhance) {
             console.log('[Enhance] Editable browser field - skipping verification');
@@ -955,6 +986,12 @@ export function useTranslation() {
           console.warn('[Enhance] Could not play sound:', e);
         }
       }
+      // Say that it worked. (In popup mode the window with the result does.)
+      if (loadingEnabled && effectiveMode === 'replace') {
+        const done: LoadingState = { status: 'done', what: 'enhance', note: landed === 'unsure' ? 'lnUnsure' : undefined };
+        if (isTerminal) await showLoading(done); // it was put away before the keys were pressed
+        await endLoading(done);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const isCancelled = msg.includes('cancelled') || msg.includes('Cancelled') || abortController.signal.aborted;
@@ -968,12 +1005,6 @@ export function useTranslation() {
         setError(msg);
         // Actionable notification + short reason on the loading overlay (see the Translate catch).
         const hint = await reportFailure('Enhance', msg);
-        if (loadingEnabled) {
-          try {
-            await emit('loading-status', { status: 'error', message: hint });
-            await sleep(2200);
-          } catch { /* */ }
-        }
         // Play error sound only for real errors
         if (soundEnabled) {
           try {
@@ -982,19 +1013,19 @@ export function useTranslation() {
             console.warn('[Enhance] Could not play sound:', e);
           }
         }
+        reset(); // before the message, so that trying again need not wait for it to go
+        if (loadingEnabled) await endLoading({ status: 'error', note: hint });
+        return;
       }
       reset();
     } finally {
-      // Clear abort controller
-      setAbortController(null);
+      // Clear abort controller, unless the shortcut was pressed again while the message was read
+      const latest = useAppStore.getState().abortController === abortController;
+      if (latest) setAbortController(null);
       
       // Hide loading indicator if enabled
       if (loadingEnabled) {
-        try {
-          await invoke('hide_loading');
-        } catch (e) {
-          console.warn('[Enhance] Could not hide loading:', e);
-        }
+        await hideLoading();
       }
       
       // Note: setTranslating(false) is handled by reset() after success/error

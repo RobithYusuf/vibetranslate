@@ -6,26 +6,28 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import { NotchShape, NO_NOTCH, type NotchLayout } from '@/components/NotchShape';
+import type { LoadingState } from '@/services/loading';
 import { isMac, languageName } from '@/utils/helpers';
 
-type Status = 'loading' | 'done' | 'error';
+const AT_WORK: LoadingState = { status: 'loading' };
 
 /**
- * The "translating" HUD: a small capsule in the middle of the active screen while a shortcut
- * translation (or enhance) runs. It shares the voice popup's mark (VoiceBloom), so working and
+ * The "translating" HUD: a capsule in the middle of the active screen while a shortcut
+ * translation (or enhance, or a screenshot) runs, and for a moment after it: done, or what went
+ * wrong. It shares the voice popup's mark (VoiceBloom), so working and
  * finished read the same in both. The window itself is rounded natively (show_loading); the
  * page paints the capsule and its hairline edge.
  */
 export default function LoadingOverlay() {
   const { t, language } = useI18n();
   const targetLang = useAppStore((st) => st.targetLang);
-  const [status, setStatus] = useState<Status>('loading');
-  const [errorHint, setErrorHint] = useState('');
-  const [isEnhancing, setIsEnhancing] = useState(false);
+  const [state, setState] = useState<LoadingState>(AT_WORK);
+  const { status, what = 'translate' } = state;
   const [elapsed, setElapsed] = useState(0);
   // Bumped on every show: re-keys the capsule so its entrance plays each time (the window is reused).
   const [showKey, setShowKey] = useState(0);
   const startRef = useRef<number>(Date.now());
+  const endedRef = useRef(false);
   // What show_loading made of the window: the capsule, or a shape in the notch.
   const [layout, setLayout] = useState<NotchLayout | null>(null); // null: not told yet, nothing is drawn
   // In the notch: open while it is shown, folded back in before the window hides.
@@ -56,13 +58,6 @@ export default function LoadingOverlay() {
     return () => cancelAnimationFrame(id);
   }, [showKey, known]);
 
-  const reset = useCallback(() => {
-    startRef.current = Date.now();
-    setElapsed(0);
-    setStatus('loading');
-    setErrorHint('');
-  }, []);
-
   // Tenths of a second while working.
   useEffect(() => {
     if (status !== 'loading') return;
@@ -73,24 +68,22 @@ export default function LoadingOverlay() {
   }, [status]);
 
   useEffect(() => {
-    const unStatus = listen<{ status: string; isEnhancing?: boolean; message?: string }>('loading-status', (event) => {
-      const p = event.payload;
-      if (p.status === 'done') {
-        setElapsed(Math.floor((Date.now() - startRef.current) / 100) / 10);
-        setStatus('done');
-      } else if (p.status === 'error') {
-        setStatus('error');
-        setErrorHint(p.message || '');
-      } else {
-        reset();
-      }
-      if (p.isEnhancing !== undefined) setIsEnhancing(p.isEnhancing);
-    });
-    const unShow = listen('loading-show', () => {
+    const apply = (next: LoadingState | null, start = false) => {
+      if (!next?.status) return;
+      if (start) { startRef.current = Date.now(); endedRef.current = false; setElapsed(0); }
+      // Only the first time: said again a moment later, it did not take longer.
+      if (next.status === 'done' && !endedRef.current) setElapsed(Math.floor((Date.now() - startRef.current) / 100) / 10);
+      endedRef.current = next.status !== 'loading';
+      setState(next);
+    };
+    const unStatus = listen<LoadingState>('loading-status', (e) => apply(e.payload));
+    const unShow = listen<LoadingState>('loading-show', (e) => {
       hideIdRef.current = null;
-      reset();
+      apply(e.payload ?? AT_WORK, true);
       setShowKey((k) => k + 1);
     });
+    // What was said while this page was still loading.
+    void unStatus.then(() => invoke<LoadingState | null>('loading_state')).then((now) => apply(now)).catch(() => {});
     // Only sent in the notch: fold in, then say so (the capsule fades natively).
     const unHide = listen<number>('loading-hide', (e) => {
       hideIdRef.current = e.payload;
@@ -101,7 +94,7 @@ export default function LoadingOverlay() {
       unShow.then((fn) => fn());
       unHide.then((fn) => fn());
     };
-  }, [reset]);
+  }, []);
 
   const handleCancel = useCallback(async () => {
     await emit('translation-cancel');
@@ -120,16 +113,19 @@ export default function LoadingOverlay() {
   const targetName = targetLang ? languageName(targetLang, language) : '';
   const secs = `${elapsed.toFixed(1)}s`;
 
-  const title = isError
-    ? t('loadingFailed')
-    : status === 'done'
-      ? t('loadingDone').replace(/!$/, '')
-      : isEnhancing ? t('loadingEnhancing') : t('loadingTranslating');
+  const title = isError ? t('loadingFailed')
+    : status === 'done' ? t(what === 'enhance' ? 'loadingDoneEnhance' : 'loadingDone')
+    : t(what === 'enhance' ? 'loadingEnhancing' : what === 'read' ? 'loadingReading' : 'loadingTranslating');
 
-  // Second line: where it is going and how long it took. An error shows its short reason.
-  const detail = isError
-    ? errorHint
-    : [isEnhancing ? '' : targetName, isLoading && elapsed < 0.3 ? '' : secs].filter(Boolean).join(' · ');
+  // Second line: what to do or what went wrong; otherwise where it is going and how long it took.
+  const note = state.note ? (isMac() ? t(state.note) : t(state.note).replace('⌘V', 'Ctrl+V')) : '';
+  const detail = note || (isError ? '' : [what === 'translate' ? targetName : '', elapsed < 0.3 ? '' : secs].filter(Boolean).join(' · '));
+
+  // The notch's wings hold a word; a sentence gets a row of its own underneath.
+  const notchRow = !!layout?.notch && !!note;
+  useEffect(() => {
+    if (layout?.notch) void invoke('set_loading_expanded', { expanded: notchRow }).catch(() => { /* cosmetic */ });
+  }, [layout?.notch, notchRow]);
 
   if (!layout) return null;
   if (layout.notch) {
@@ -138,6 +134,8 @@ export default function LoadingOverlay() {
       <NotchShape
         layout={layout}
         open={open}
+        message={notchRow ? note : null}
+        failed={isError}
         onFolded={() => {
           if (hideIdRef.current === null) return;
           void invoke('hide_loading', { folded: hideIdRef.current }).catch(() => {});
@@ -151,12 +149,12 @@ export default function LoadingOverlay() {
           ) : (
             <span className="flex shrink-0"><VoiceBloom done={status === 'done'} size={22} checkClassName="text-white" /></span>
           )}
-          <span key={status} className="vt-swap min-w-0 text-[11.5px] font-medium tracking-[-0.01em] text-[#F5F5F7]" title={isError ? errorHint : undefined}>
+          <span key={status} className="vt-swap min-w-0 text-[11.5px] font-medium tracking-[-0.01em] text-[#F5F5F7]">
             <span className={`block truncate ${isError ? 'text-[#FF6B6B]' : isLoading ? 'vt-shimmer' : ''}`}>{title}</span>
           </span>
         </>}
         right={<>
-          {!isError && (!isLoading || elapsed >= 0.3) && <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{secs}</span>}
+          {!isError && elapsed >= 0.3 && <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{secs}</span>}
           {/* Cancel makes its own room when it comes (and gives it back), so the time sits at the
               edge for the usual short translation and never jumps. */}
           {!isError && (
@@ -178,24 +176,24 @@ export default function LoadingOverlay() {
   }
 
   return (
-    <div className={`h-screen w-screen select-none overflow-hidden bg-hud-solid text-hud-ink ${isMac() ? 'rounded-[16px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
-      <div key={showKey} className="vt-hud-in flex h-full w-full items-center gap-3 pl-3 pr-2.5">
-        <span className="relative grid h-8 w-8 shrink-0 place-items-center">
+    <div className={`h-screen w-screen select-none overflow-hidden bg-hud-solid text-hud-ink ${isMac() ? 'rounded-[20px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
+      <div key={showKey} className="vt-hud-in flex h-full w-full items-center gap-3.5 pl-4 pr-3">
+        <span className="relative grid h-10 w-10 shrink-0 place-items-center">
           {isError ? (
-            <span className="vt-badge grid h-7 w-7 place-items-center rounded-full bg-danger text-white">
-              <X size={15} strokeWidth={2.75} />
+            <span className="vt-badge grid h-9 w-9 place-items-center rounded-full bg-danger text-white">
+              <X size={18} strokeWidth={2.75} />
             </span>
           ) : (
-            <VoiceBloom done={status === 'done'} size={32} checkClassName="text-hud-ink" />
+            <VoiceBloom done={status === 'done'} size={40} checkClassName="text-hud-ink" />
           )}
         </span>
 
         <span className="flex min-w-0 flex-1 flex-col leading-tight">
-          <span key={status} className={`vt-swap truncate text-[13px] font-semibold tracking-[-0.01em] ${isError ? 'text-danger' : ''}`}>
+          <span key={status} className={`vt-swap truncate text-[15px] font-semibold tracking-[-0.01em] ${isError ? 'text-danger' : ''}`}>
             {title}
           </span>
           {detail && (
-            <span className="mt-[3px] truncate text-[11.5px] tabular-nums text-hud-2" title={isError ? errorHint : undefined}>
+            <span className="mt-1 truncate text-[12.5px] tabular-nums text-hud-2" title={note || undefined}>
               {detail}
             </span>
           )}
@@ -206,11 +204,11 @@ export default function LoadingOverlay() {
             onClick={handleCancel}
             title={`${t('cancel')} (Esc)`}
             aria-label={t('cancel')}
-            className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-hud-2 transition-[opacity,background-color,color] duration-200 hover:bg-hud-ink/[0.08] hover:text-hud-ink ${
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-hud-2 transition-[opacity,background-color,color] duration-200 hover:bg-hud-ink/[0.08] hover:text-hud-ink ${
               elapsed >= 1.5 ? 'opacity-100' : 'pointer-events-none opacity-0'
             }`}
           >
-            <X size={14} strokeWidth={2.25} />
+            <X size={15} strokeWidth={2.25} />
           </button>
         )}
       </div>

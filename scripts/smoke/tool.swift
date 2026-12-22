@@ -55,7 +55,7 @@ func menu() -> NSMenu {
   return bar
 }
 
-let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "end": 119, "esc": 53]
+let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "end": 119, "esc": 53]
 let mods: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "alt": (58, .maskAlternate), "shift": (56, .maskShift), "ctrl": (59, .maskControl)]
 
 switch a[1] {
@@ -78,6 +78,16 @@ case "clip": board.clearContents(); board.setString(a[2], forType: .string)
 case "getclip": print(board.string(forType: .string) ?? "", terminator: "")
 case "kinds": print((board.types ?? []).map(\.rawValue).joined(separator: " "))
 case "go": DistributedNotificationCenter.default().postNotificationName(.init("smoke.go"), object: a[2], userInfo: nil, deliverImmediately: true)
+// From one place to another with the button held; y counts from the bottom, as for the editor.
+case "drag":
+  let n = a[2...5].map { Double($0)! }, h = Double(CGDisplayBounds(CGMainDisplayID()).height)
+  func mouse(_ t: CGEventType, _ f: Double) {
+    let p = CGPoint(x: n[0] + (n[2] - n[0]) * f, y: h - (n[1] + (n[3] - n[1]) * f))
+    CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(30_000)
+  }
+  mouse(.mouseMoved, 0); usleep(200_000); mouse(.leftMouseDown, 0)
+  for i in 1...12 { mouse(.leftMouseDragged, Double(i) / 12) }
+  usleep(200_000); mouse(.leftMouseUp, 1)
 case "trusted": print(AXIsProcessTrusted())
 default: exit(2)
 }

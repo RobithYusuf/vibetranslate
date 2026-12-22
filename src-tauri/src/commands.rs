@@ -463,6 +463,18 @@ pub fn popup_result() -> Option<serde_json::Value> {
     POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Room for a few paragraphs without scrolling, and still whole on a small laptop whose display
+/// is scaled up (768 px at 125 % leaves about 570 above the taskbar).
+fn popup_height(app: &AppHandle) -> f64 {
+    let lowest = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| m.size().height as f64 / m.scale_factor().max(0.5))
+        .fold(f64::INFINITY, f64::min);
+    (lowest - 130.0).clamp(400.0, 620.0)
+}
+
 #[tauri::command]
 pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(), String> {
     *POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
@@ -503,7 +515,7 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
             // WebKit freezes a hidden page after ~30 s by default (see keep_page_awake).
             .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .title("Translation")
-            .inner_size(480.0, 520.0)
+            .inner_size(560.0, popup_height(&app))
             .resizable(true)
             // Enough for a short paragraph plus the action buttons; anything narrower wraps
             // the buttons out of reach.
@@ -661,8 +673,10 @@ pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, position: Option<String>) -> Result<(), String> {
+pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, position: Option<String>, state: Option<serde_json::Value>) -> Result<(), String> {
     let position = position.unwrap_or_else(|| "center".into());
+    let state = state.unwrap_or_else(|| serde_json::json!({ "status": "loading" }));
+    keep_loading_state(&state);
     mark_hidden(&LOADING_HIDDEN_AT, false);
     #[cfg(target_os = "windows")]
     win_notch::fit(&app, "loading", position == "notch").await;
@@ -683,8 +697,8 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
         appear(&app, &window, !loading_in_notch())?;
         #[cfg(target_os = "macos")]
         refresh_shadow(&window);
-        // Emit event to reset timer
-        let _ = window.emit("loading-show", ());
+        // Resets its timer.
+        let _ = app.emit_to("loading", "loading-show", state);
     } else {
         let base_builder = WebviewWindowBuilder::new(&app, "loading", WebviewUrl::App("index.html#/loading".into()))
             // WebKit freezes a hidden page after ~30 s by default (see keep_page_awake).
@@ -786,6 +800,8 @@ fn refresh_shadow(window: &tauri::WebviewWindow) {
 const LOADING_WING: f64 = 150.0;
 static LOADING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
 static LOADING_IN_NOTCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+static LOADING_FRAME: std::sync::Mutex<Option<(f64, f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
 
 fn loading_in_notch() -> bool {
     LOADING_IN_NOTCH.load(std::sync::atomic::Ordering::Relaxed)
@@ -820,6 +836,7 @@ fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str)
                         let w = s.notch_w + 2.0 * LOADING_WING;
                         let x = s.x + (s.w - w) / 2.0;
                         notch_native::enter(ns as cocoa::base::id, x, s.y, w, s.notch_h, primary_h);
+                        *LOADING_FRAME.lock().unwrap_or_else(|e| e.into_inner()) = Some((x, s.y, w, s.notch_h, primary_h));
                         Some((s.notch_w, s.notch_h, s.drawn))
                     }
                     None => {
@@ -855,16 +872,64 @@ fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str)
     let _ = app.emit_to("loading", "loading-layout", layout);
 }
 
+/// What the indicator says. Kept for a page that is still being built when it is told: it missed
+/// the event, and went on saying "Translating" while a text was improved, or after a failure.
+static LOADING_STATE: std::sync::Mutex<serde_json::Value> = std::sync::Mutex::new(serde_json::Value::Null);
+
+fn keep_loading_state(state: &serde_json::Value) {
+    *LOADING_STATE.lock().unwrap_or_else(|e| e.into_inner()) = state.clone();
+}
+
+#[tauri::command]
+pub fn loading_state() -> serde_json::Value {
+    LOADING_STATE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Say something else in the indicator that is on screen (see services/loading.ts).
+#[tauri::command]
+pub fn set_loading_state(app: AppHandle, state: serde_json::Value) {
+    keep_loading_state(&state);
+    let _ = app.emit_to("loading", "loading-status", state);
+}
+
+/// In the notch, a row of its own for a sentence (see set_recording_expanded).
+#[tauri::command]
+pub async fn set_loading_expanded(app: AppHandle, expanded: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let frame = LOADING_FRAME.lock().ok().and_then(|g| *g);
+        if let (true, Some((x, y, w, h, primary_h)), Some(win)) = (loading_in_notch(), frame, app.get_webview_window("loading")) {
+            let ns = win.ns_window().map_err(|e| e.to_string())? as usize;
+            let h = if expanded { h + NOTCH_MESSAGE_ROW } else { h };
+            on_main(&app, move || unsafe {
+                notch_native::set_frame_tl(ns as cocoa::base::id, x, y, w, h, primary_h)
+            });
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let l = loading_layout();
+        if let (true, Some(win)) = (l.notch, app.get_webview_window("loading")) {
+            let height = l.notch_height + if expanded { NOTCH_MESSAGE_ROW } else { 0.0 };
+            win.set_size(tauri::Size::Logical(tauri::LogicalSize { width: l.notch_width + 2.0 * l.wing, height }))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let _ = (app, expanded);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn loading_layout() -> RecordingLayout {
     LOADING_LAYOUT.lock().map(|g| *g).unwrap_or(PILL_LAYOUT)
 }
 
 /// The translating HUD: a capsule, not a square box.
-const LOADING_W: f64 = 248.0;
-const LOADING_H: f64 = 56.0;
+const LOADING_W: f64 = 312.0;
+const LOADING_H: f64 = 70.0;
 #[cfg(target_os = "macos")]
-const LOADING_RADIUS: f64 = 16.0;
+const LOADING_RADIUS: f64 = 20.0;
 
 /// The same care for the small windows on Windows and Linux. Their fill before the page has painted
 /// (white until then: a flash on a dark desktop), and on Windows 11 the system's own rounded corners
@@ -1025,6 +1090,17 @@ fn set_window_pos(window: &tauri::WebviewWindow, x: f64, y: f64) {
 
 // The window's own size in our math space.
 fn window_size_in_space(window: &tauri::WebviewWindow) -> (f64, f64) {
+    // GTK knows the size of a window only while it is on screen (1x1, or some default, before):
+    // the small popups started at the middle of the screen instead of being centred there.
+    #[cfg(target_os = "linux")]
+    if let Some((w, h)) = match window.label() {
+        "loading" => Some((LOADING_W, LOADING_H)),
+        "recording" => Some(PILL_SIZE),
+        _ => None,
+    } {
+        let s = window.scale_factor().unwrap_or(1.0).max(0.5);
+        return (w * s, h * s);
+    }
     let size = window.outer_size().unwrap_or(tauri::PhysicalSize {
         width: 0,
         height: 0,
@@ -1127,7 +1203,6 @@ const NOTCH_WING: f64 = 128.0;
 /// Extra height below the notch for an error message (the wings have no room for one).
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 const NOTCH_MESSAGE_ROW: f64 = 26.0;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PILL_SIZE: (f64, f64) = (286.0, 46.0);
 
 /// What the overlay should draw. Sent on every show (event "recording-layout") and readable
@@ -2004,7 +2079,7 @@ pub fn ensure_recording_window(app: &AppHandle) {
         // 'voice-start' then waited for it to wake. See the settings window in tauri.conf.json.
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .title("")
-        .inner_size(286.0, 46.0)
+        .inner_size(PILL_SIZE.0, PILL_SIZE.1)
         .resizable(false)
         .decorations(false)
         .always_on_top(true)
@@ -2021,7 +2096,7 @@ pub fn ensure_recording_window(app: &AppHandle) {
     }
     #[cfg(target_os = "linux")]
     {
-        builder = fixed_size(builder, 286.0, 46.0);
+        builder = fixed_size(builder, PILL_SIZE.0, PILL_SIZE.1);
     }
     #[cfg(target_os = "windows")]
     {

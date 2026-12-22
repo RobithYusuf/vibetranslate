@@ -21,6 +21,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
 import { translateText, fetchModels } from '@/services/openai';
+import { engineInUse } from '@/services/engine';
 import { fetchDictationQuota, type DictationQuota } from '@/services/transcription';
 import APP_CONFIG from '@/config';
 import { diag, diagReport, diagClear, diagOpenFolder } from '@/services/diag';
@@ -1170,6 +1171,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
   const dimmed = appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none';
   const isServer = provider === 'server';
+  // Also with "My own API key" chosen, for as long as the field is empty.
+  const onFreeServer = engineInUse(provider, apiKey) === 'server';
 
   const NAV: { id: TabType; label: string; icon: typeof Mic; tint: Tint }[] = [
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
@@ -1187,7 +1190,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       if (!appEnabled) return <Badge tone="neutral" dot size="md">{t('off')}</Badge>;
       return (
         <Badge tone="accent" dot size="md">
-          {isServer ? t('statusFreeBuiltin') : t('statusOwnKey').replace('{provider}', AI_PROVIDERS[provider].name.split(' ')[0])}
+          {onFreeServer ? t('statusFreeBuiltin') : t('statusOwnKey').replace('{provider}', AI_PROVIDERS[provider].name.split(' ')[0])}
         </Badge>
       );
     }
@@ -1261,6 +1264,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 title={t('apiKeyLabel')}
                 desc={
                   <>
+                    {onFreeServer && <span className="mb-1 block font-medium text-ink">{t('apiKeyEmpty')}</span>}
                     {isMac ? t('apiKeyDescMac') : t('apiKeyDescOther')}
                     {provider !== 'custom' && (
                       <>

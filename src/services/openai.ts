@@ -8,6 +8,9 @@ import { TranslateResult, AIProvider } from '@/types';
 import { AI_PROVIDERS, LANGUAGE_MAP } from '@/utils/constants';
 import APP_CONFIG from '@/config';
 import { getDeviceId } from '@/utils/deviceId';
+import { hedgedFetch } from '@/services/hedge';
+import { engineInUse } from '@/services/engine';
+import { diag } from '@/services/diag';
 
 interface TranslateOptions {
   text: string;
@@ -211,6 +214,31 @@ export async function fetchModels(baseURL: string, apiKey: string, signal?: Abor
   }
 }
 
+/**
+ * One request to the free server's translate endpoint (translate, improve, fix a transcript,
+ * edit). A connection that stalls is tried again over another one; it used to be waited for until
+ * the 30 seconds were over ("Translating 17.5s"), for an answer that takes 1 to 2 s.
+ */
+async function askServer(body: { text: string } & Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
+  const t0 = performance.now();
+  const took = () => `${Math.round(performance.now() - t0)}ms chars=${body.text.length}`;
+  try {
+    const res = await hedgedFetch(`${APP_CONFIG.API_URL}/api/translate`, {
+      method: 'POST',
+      // The per-install id the free-tier quota keys on: an anonymous random UUID, not hardware.
+      // Without it the worker falls back to per-IP, which lumps a whole office behind one NAT
+      // into a single allowance. The request id makes both tries count once.
+      headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId(), 'X-Request-Id': crypto.randomUUID() },
+      body: JSON.stringify(body),
+    }, { hedgeAfterMs: 5_000 + body.text.length, signal, area: 'translate' });
+    diag('translate', `server ${res.status} ${took()}`);
+    return res;
+  } catch (err) {
+    if (!signal?.aborted || signal.reason?.name === 'TimeoutError') diag('translate', `server unreachable after ${took()}`);
+    throw err;
+  }
+}
+
 // Server-side translation (returns null if server unavailable)
 async function tryServerTranslate(
   text: string,
@@ -224,17 +252,12 @@ async function tryServerTranslate(
   // Thrown after the try block: its catch turns every error into "fall back".
   let limitError: Error | null = null;
   try {
-    const response = await fetch(`${APP_CONFIG.API_URL}/api/translate`, {
-      method: 'POST',
-      // The per-install id the free-tier quota keys on — an anonymous random UUID,
-      // not hardware. Without it the worker falls back to per-IP, which lumps a whole
-      // office behind one NAT into a single allowance.
-      headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId() },
-      body: JSON.stringify({ text, sourceLang, targetLang, enhance, model, ...(fromSpeech ? { fromSpeech: true } : {}) }),
+    const response = await askServer(
+      { text, sourceLang, targetLang, enhance, model, ...(fromSpeech ? { fromSpeech: true } : {}) },
       // No timeout of its own before: a stalled connection (captive portal, Wi-Fi hand-off)
       // kept the translation "running" until the OS gave up, often minutes later.
-      signal: withTimeout(signal, 30_000),
-    });
+      withTimeout(signal, 30_000),
+    );
 
     // Rate limits are an answer, not an outage. Reporting the daily quota as "server
     // unreachable, check your connection" sent users debugging a network that was fine.
@@ -284,10 +307,18 @@ export function withTimeout(signal: AbortSignal | undefined, ms: number): AbortS
   return ctrl.signal;
 }
 
+/** The engine that does the work, and its model: another engine's model means nothing to it. */
+function inUse(chosen: { provider: AIProvider; model?: string }, key: string | null | undefined) {
+  const provider = engineInUse(chosen.provider, key);
+  const keep = provider === chosen.provider || chosen.model === 'offline-nllb';
+  return { provider, model: keep ? chosen.model : undefined };
+}
+
 export async function translateText(
   options: TranslateOptions
 ): Promise<TranslateResult> {
-  const { text, sourceLang, targetLang, apiKey, provider, model, baseURL, signal, fromSpeech = false } = options;
+  const { text, sourceLang, targetLang, apiKey, baseURL, signal, fromSpeech = false } = options;
+  const { provider, model } = inUse(options, apiKey);
 
   if (!text.trim()) {
     throw new Error('No text to translate');
@@ -391,7 +422,8 @@ export async function translateText(
 export async function enhanceText(
   options: EnhanceOptions
 ): Promise<TranslateResult> {
-  const { text, targetLang, apiKey, provider, model, baseURL, signal } = options;
+  const { text, targetLang, apiKey, baseURL, signal } = options;
+  const { provider, model } = inUse(options, apiKey);
   // The offline pseudo-model can't enhance (needs an LLM) — use the server default.
   const effModel = model === 'offline-nllb' ? undefined : model;
 
@@ -588,28 +620,21 @@ export async function cleanupTranscript(options: {
   /** Names and terms this person uses: the right-hand side of their correction dictionary. */
   terms?: string[];
 }): Promise<string> {
-  const { text, language, apiKeys, provider, model, baseURL, signal } = options;
+  const { text, language, apiKeys, baseURL, signal } = options;
+  const { provider, model } = inUse(options, apiKeys[options.provider]);
   const terms = [...new Set((options.terms ?? []).map((x) => x.replace(/[<>\r\n]/g, ' ').trim()).filter(Boolean))].slice(0, 60);
   const config = AI_PROVIDERS[provider];
 
   if (config.isServer) {
-    const res = await fetch(`${APP_CONFIG.API_URL}/api/translate`, {
-      method: 'POST',
-      // The per-install id the free-tier quota keys on — an anonymous random UUID,
-      // not hardware. Without it the worker falls back to per-IP, which lumps a whole
-      // office behind one NAT into a single allowance.
-      headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId() },
+    const res = await askServer({
+      text,
+      targetLang: language,
+      sourceLang: language,
+      cleanup: true,
+      terms: terms.length ? terms : undefined,
       // Follow the user's chosen server model too (pseudo/auto ids resolve server-side)
-      body: JSON.stringify({
-        text,
-        targetLang: language,
-        sourceLang: language,
-        cleanup: true,
-        terms: terms.length ? terms : undefined,
-        model: model && model !== 'auto' && model !== 'offline-nllb' ? model : undefined,
-      }),
-      signal,
-    });
+      model: model && model !== 'auto' && model !== 'offline-nllb' ? model : undefined,
+    }, signal);
     if (!res.ok) throw new Error(`cleanup server ${res.status}`);
     const data = await res.json();
     const out = (data.translatedText || '').trim();
@@ -657,21 +682,17 @@ export async function editText(options: {
   baseURL?: string;
   signal?: AbortSignal;
 }): Promise<string> {
-  const { text, instruction, apiKeys, provider, model, baseURL, signal } = options;
+  const { text, instruction, apiKeys, baseURL, signal } = options;
+  const { provider, model } = inUse(options, apiKeys[options.provider]);
   const config = AI_PROVIDERS[provider];
   let out: string;
   if (config.isServer) {
-    const res = await fetch(`${APP_CONFIG.API_URL}/api/translate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId() },
-      body: JSON.stringify({
-        text,
-        instruction: instruction.slice(0, 1000),
-        targetLang: 'en', // required by the endpoint; the edit keeps the text's own language
-        model: model && model !== 'auto' && model !== 'offline-nllb' ? model : undefined,
-      }),
-      signal,
-    });
+    const res = await askServer({
+      text,
+      instruction: instruction.slice(0, 1000),
+      targetLang: 'en', // required by the endpoint; the edit keeps the text's own language
+      model: model && model !== 'auto' && model !== 'offline-nllb' ? model : undefined,
+    }, signal);
     if (!res.ok) throw new Error(res.status === 413 ? TOO_LONG : res.status === 429 ? 'Server busy (429)' : `Server unreachable (${res.status})`);
     out = (await res.json()).translatedText || '';
   } else {

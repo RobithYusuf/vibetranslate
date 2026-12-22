@@ -9,6 +9,7 @@ import toast from 'react-hot-toast';
 import Toggle from '../Toggle';
 import Select from '../Select';
 import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass } from './ui';
+import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
@@ -179,7 +180,7 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
         role="dialog"
         aria-modal="true"
         aria-label={t(k.label)}
-        className="vt-pop flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-[14px] border border-line bg-window shadow-pop"
+        className="vt-pop flex max-h-full w-full max-w-[640px] flex-col overflow-hidden rounded-[14px] border border-line bg-window shadow-pop"
         onMouseDown={(ev) => ev.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
@@ -221,7 +222,7 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
               </span>
               <CopyButton text={e.result} t={t} />
             </div>
-            <p className="whitespace-pre-wrap text-[15px] leading-[1.6] text-ink select-text">{e.result}</p>
+            <ReadableText text={e.result} className="text-[15px] leading-[1.6] text-ink" />
           </div>
           {e.source && e.source !== e.result && (
             <div className="rounded-[10px] bg-group-2/70 px-3 py-2.5">
@@ -229,7 +230,7 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
                 <span className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-ink-3">{t('histOriginal')}</span>
                 <CopyButton text={e.source} t={t} />
               </div>
-              <p className="whitespace-pre-wrap text-[13px] leading-[1.6] text-ink-2 select-text">{e.source}</p>
+              <ReadableText text={e.source} className="text-[13px] leading-[1.6] text-ink-2" />
             </div>
           )}
           {where && (

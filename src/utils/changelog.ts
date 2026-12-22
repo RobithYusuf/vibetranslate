@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.102',
+    date: '2026-12-23',
+    changes: [
+      { en: 'Larger popups: one says how it ended, the other shows long translations in easy paragraphs, lists and tables', id: 'Popup lebih besar: memberi tahu hasil akhirnya, dan terjemahan panjang tampil dalam paragraf, daftar, dan tabel yang enak dibaca' },
+      { en: 'Much shorter waits when the internet connection gets stuck', id: 'Tidak lagi menunggu lama saat koneksi internet tersendat' },
+      { en: 'Mac: a translated screenshot now shows its picture and always says what it is doing; after a dictation Orca returns to your terminal', id: 'Mac: hasil terjemah screenshot kini menampilkan gambarnya dan prosesnya selalu terlihat; selesai dikte Orca kembali ke terminal Anda' },
+    ],
+  },
+  {
     version: '1.0.101',
     date: '2026-12-23',
     changes: [

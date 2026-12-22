@@ -8,7 +8,8 @@
 //! Two ways back, both noted when the dictation starts:
 //! - the field itself, for apps that tell the system which one has the keyboard;
 //! - for Orca, whose terminals leave the screen when another page opens and which reports no
-//!   field, the terminal's own handle: its command line tool writes there without showing it.
+//!   field, the terminal's own handle: its command line tool writes there, then shows it, so
+//!   that the user sees where the text went.
 
 use crate::keyboard::pid_focus::{self, Field};
 use serde_json::Value;
@@ -33,7 +34,9 @@ static ORIGIN: Mutex<Option<Arc<Origin>>> = Mutex::new(None);
 
 /// What became of the text.
 pub enum Outcome {
-    /// It is in the terminal already.
+    /// It is in the terminal already, and the terminal is on the screen.
+    Shown,
+    /// It is in the terminal already, but the user may be looking at something else.
     Sent,
     /// Press ⌘V: the keyboard is in the right field, or nothing better is known.
     Paste,
@@ -60,15 +63,22 @@ pub fn remember(pid: i32) {
 }
 
 /// Bring `text` back to where the dictation in `pid` started. Only for a user who has been
-/// elsewhere since: otherwise the keyboard never left the field.
-pub fn go_back(pid: i32, text: &str, show: impl Fn()) -> Outcome {
+/// elsewhere since: otherwise the keyboard never left the field. `show` brings the window to the
+/// front and says whether it is there.
+pub fn go_back(pid: i32, text: &str, show: impl Fn() -> bool) -> Outcome {
     let Some(origin) = ORIGIN.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|o| o.pid == pid) else {
         return Outcome::Paste;
     };
     if let Some(t) = origin.terminal.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let typed = for_terminal(text);
         match orca(&t.cli, &["terminal", "send", "--terminal", &t.handle, "--text", &typed, "--json"]) {
-            Reply::Json(v) if v["ok"] == true && v["result"]["send"]["accepted"] != false => return Outcome::Sent,
+            Reply::Json(v) if v["ok"] == true && v["result"]["send"]["accepted"] != false => {
+                // The text first: it must not depend on the page. The page before the window, so
+                // that Orca does not come up with another page and then change it.
+                let page = orca(&t.cli, &["terminal", "switch", "--terminal", &t.handle, "--json"]);
+                let page = matches!(page, Reply::Json(v) if v["result"]["focus"]["navigated"] == true);
+                return if show() && page { Outcome::Shown } else { Outcome::Sent };
+            }
             // It may have arrived: pasting as well could type it twice.
             Reply::None => return Outcome::Gone,
             Reply::Json(v) => crate::diag::log("voice", &format!("the Orca terminal did not take it: {}", v["error"]["code"].as_str().unwrap_or("?"))),
@@ -230,6 +240,33 @@ mod tests {
         assert_eq!(for_terminal("satu dua\n"), "satu dua");
         assert_eq!(for_terminal("satu\r\ndua"), "\x1b[200~satu\rdua\x1b[201~");
         assert_eq!(for_terminal("a\x1b[201~b\x03c\td"), "a[201~bc d");
+    }
+
+    /// With a stand-in for Orca's tool, that notes what it is asked.
+    #[test]
+    fn the_text_is_sent_and_then_shown() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("vt-orca-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let back = |answer: &str, in_front: bool| {
+            let (cli, asked) = (dir.join("orca"), dir.join("asked"));
+            let _ = std::fs::remove_file(&asked);
+            std::fs::write(&cli, format!("#!/bin/sh\necho \"$2 $4\" >> '{}'\n[ \"$2\" = send ] && echo '{{\"ok\":true,\"result\":{{\"send\":{{\"accepted\":true}}}}}}' || echo '{answer}'\n", asked.display())).unwrap();
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let terminal = Some(Terminal { cli, handle: "term_x".into() });
+            *ORIGIN.lock().unwrap() = Some(Arc::new(Origin { pid: 7, field: Mutex::new(None), terminal: Mutex::new(terminal) }));
+            let brought = std::cell::Cell::new(0);
+            let outcome = go_back(7, "halo", || { brought.set(brought.get() + 1); in_front });
+            assert_eq!(std::fs::read_to_string(&asked).unwrap(), "send term_x\nswitch term_x\n");
+            assert_eq!(brought.get(), 1, "the window comes to the front");
+            outcome
+        };
+        let shown = r#"{"ok":true,"result":{"focus":{"navigated":true}}}"#;
+        assert!(matches!(back(shown, true), Outcome::Shown));
+        assert!(matches!(back(shown, false), Outcome::Sent), "macOS kept the window back");
+        assert!(matches!(back(r#"{"ok":true,"result":{"focus":{"navigated":false}}}"#, true), Outcome::Sent));
+        assert!(matches!(back(r#"{"ok":false,"error":{"code":"x"}}"#, true), Outcome::Sent), "an Orca without the command");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Against the Orca on this Mac: cargo test orca_answers -- --ignored --nocapture

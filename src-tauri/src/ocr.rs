@@ -349,6 +349,22 @@ mod tests {
         println!("---\n{text}\n--- lang={}", super::detect_language(&text));
     }
 
+    /// The shortcut pressed again while a selection is open ends that one and starts anew.
+    #[test]
+    fn a_second_screenshot_replaces_an_open_one() {
+        let wait = |secs: &str| super::mac::run_alone(std::process::Command::new("/bin/sleep").arg(secs)).unwrap();
+        let first = std::thread::spawn(move || wait("20"));
+        while !super::choosing() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let t0 = std::time::Instant::now();
+        let second = wait("0.2");
+        assert!(second.success());
+        assert!(!first.join().unwrap().success(), "the first one was ended");
+        assert!(t0.elapsed().as_secs() < 5);
+        assert!(!super::choosing());
+    }
+
     /// cargo test window_under_pointer_lookup -- --ignored --nocapture (looks only; takes nothing)
     #[test]
     #[ignore]
@@ -358,8 +374,10 @@ mod tests {
     }
 }
 
-/// Ok(None) = the user cancelled the selection. An empty text = the region held none.
-/// Err("permission") = Screen Recording is not granted yet; macOS has been asked.
+/// Ok(None) = the user cancelled the selection, or pressed the shortcut again for a new one. An
+/// empty text = the region held none. Err("permission") = Screen Recording is not granted yet;
+/// macOS has been asked. The event `screenshot-taken` says that there is a picture and reading it
+/// begins: from there on the app shows that it is busy (before, that would be in the picture).
 #[tauri::command]
 /// `mode` "window": no crosshair, the window under the mouse pointer is taken at once (falls
 /// back to the region picker when there is none). Anything else: drag a region.
@@ -369,7 +387,10 @@ pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>) -> Res
         let keep = crate::history::image_dir_if_enabled(&app);
         let preview = preview_path(&app);
         let one_press = mode.as_deref() == Some("window");
-        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep, preview, one_press))
+        let taken = move || {
+            let _ = tauri::Emitter::emit(&app, "screenshot-taken", ());
+        };
+        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep, preview, one_press, taken))
             .await
             .map_err(|e| e.to_string())?
     }
@@ -378,6 +399,14 @@ pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>) -> Res
         let _ = (app, mode);
         Err("unsupported".into())
     }
+}
+
+/// The user is choosing a region now: the page that waits for it must stay.
+pub fn choosing() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::SELECTING.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Whether Screen Recording is granted (always true off macOS: nothing to ask).
@@ -553,10 +582,48 @@ mod mac {
         })
     }
 
+    extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+
+    /// The selection that is open, as the process id of the system's tool.
+    pub(super) static SELECTING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+    /// Run the system's screenshot tool, and end the one that is still open. A selection left
+    /// open (its crosshair is easily missed on a second display) kept the shortcut from doing
+    /// anything at all.
+    pub(super) fn run_alone(cmd: &mut std::process::Command) -> Result<std::process::ExitStatus, String> {
+        let selecting = || SELECTING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut child = {
+            let mut open = selecting();
+            if let Some(old) = open.take() {
+                // Still running: it is taken out below in the same step that sees it end.
+                unsafe { kill(old as i32, 15) }; // SIGTERM
+            }
+            let child = cmd.spawn().map_err(|e| format!("screencapture: {e}"))?;
+            *open = Some(child.id());
+            child
+        };
+        loop {
+            {
+                let mut open = selecting();
+                // Looked at under the lock, so that no other call ends a process that is gone.
+                if let Some(status) = child.try_wait().map_err(|e| format!("screencapture: {e}"))? {
+                    if *open == Some(child.id()) {
+                        *open = None;
+                    }
+                    return Ok(status);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     pub fn capture_and_read(
         keep: Option<std::path::PathBuf>,
         preview: Option<std::path::PathBuf>,
         one_press: bool,
+        taken: impl Fn(),
     ) -> Result<Option<super::Shot>, String> {
         unsafe {
             if !CGPreflightScreenCaptureAccess() {
@@ -575,20 +642,32 @@ mod mac {
         // the interactive region (Space toggles window mode). -x no shutter sound, -o no
         // window shadow.
         let window = if one_press { window_under_pointer() } else { None };
+        let started = std::time::Instant::now();
         let mut cmd = std::process::Command::new("/usr/sbin/screencapture");
         match window {
-            Some(id) => cmd.args(["-x", "-o"]).arg(format!("-l{id}")),
+            Some(id) => {
+                taken(); // only that window is in the picture, so nothing of ours can be
+                cmd.args(["-x", "-o"]).arg(format!("-l{id}"))
+            }
             None => cmd.args(["-i", "-x", "-o"]),
         };
-        let status = cmd.arg(&path).status().map_err(|e| format!("screencapture: {e}"))?;
+        let status = run_alone(cmd.arg(&path))?;
         if !status.success() || !path.exists() {
             let _ = std::fs::remove_file(&path);
             if window.is_some() {
                 return Err("the window could not be captured".into());
             }
-            return Ok(None); // Esc
+            crate::diag::log("screenshot", "nothing selected (Esc, or the shortcut again)");
+            return Ok(None);
         }
+        if window.is_none() {
+            taken();
+        }
+        let took = started.elapsed().as_millis();
+        let reading = std::time::Instant::now();
         let text = recognize(path.to_string_lossy().as_ref()).map(|(l, w, h)| super::assemble(l, w, h));
+        let how = if window.is_some() { "window taken in" } else { "region chosen in" };
+        crate::diag::log("screenshot", &format!("{how} {took}ms, read in {}ms", reading.elapsed().as_millis()));
         let found = matches!(&text, Ok(t) if !t.trim().is_empty());
         // A copy for the history entry, when history is on.
         let mut image = String::new();

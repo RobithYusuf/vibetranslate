@@ -39,6 +39,7 @@ const check = (name, ok, more = '') => {
 
 // ---- the server the app talks to
 const asked = [];
+let typed = ''; // what the page to write in holds
 let refuse = false; // answer translations with "busy", as the free server does when it is full
 http.createServer((req, res) => {
   const parts = [];
@@ -47,6 +48,14 @@ http.createServer((req, res) => {
     const body = Buffer.concat(parts);
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-private-network': 'true' };
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    // Two pages for the browser: one to write in, one only to read.
+    if (req.url === '/write' || req.url === '/read') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<title>Smoke page</title><body style="font:24px sans-serif">${req.url === '/write'
+        ? `<textarea rows="3" cols="30" autofocus oninput="fetch('/typed',{method:'POST',body:this.value})">selamat malam</textarea><script>document.querySelector('textarea').select()</script>`
+        : `<p>selamat malam</p><script>getSelection().selectAllChildren(document.querySelector('p'))</script>`}`);
+    }
+    if (req.url === '/typed') { typed = body.toString(); res.writeHead(204); return res.end(); }
     let reply = { success: true };
     let code = 200;
     if (req.url.includes('/status')) {
@@ -156,6 +165,14 @@ try {
   }
 
   // 1. Selected text is replaced.
+  // Linux: how far a small window of the app is from the middle of the screen.
+  const middle = (width) => {
+    const x = (...a) => run('xdotool', a).stdout;
+    const all = x('search', '--onlyvisible', '--class', path.basename(app)).trim().split('\n').map((id) => x('getwindowgeometry', '--shell', id));
+    const g = all.find((w) => w.includes(`WIDTH=${width}\n`)) ?? '';
+    const off = Number(g.match(/X=(-?\d+)/)?.[1]) + width / 2 - parseInt(x('getdisplaygeometry')) / 2;
+    return [Math.abs(off) < 3, `off by ${off} px`];
+  };
   const ed = editor('halo dunia');
   await until(10_000, () => read(text) === 'halo dunia'); await sleep(1200);
   setClip('OLD CLIPBOARD'); await sleep(300);
@@ -167,9 +184,11 @@ try {
   await until(8000, () => { if (!win && !mac) seen.add(active()); return asked.length > 0; });
   for (let i = 0; i < 7; i++) { await sleep(100); if (!win && !mac) seen.add(active()); }
   shot('2-translating');
+  const centred = win || mac ? null : middle(312);
   const kept = win || mac ? !existsSync(`${text}.blur`) : [...seen].join() === 'Smoke editor';
   const replaced = await until(12_000, () => read(text) === '[HALO DUNIA]');
   check('the selected text is replaced by its translation', replaced, `asked ${JSON.stringify(asked)}, text "${read(text)}"`);
+  if (centred) check('the indicator is in the middle', ...centred);
   check('the indicator leaves the editor active', kept, [...seen].join(' | ') || read(`${text}.blur`));
   await sleep(2500);
   shot('3-translated');
@@ -189,6 +208,7 @@ try {
   keys(`${ctrl}+a`); await sleep(200);
   keys(`${ctrl}+alt+shift+v`); await sleep(2500);
   shot('5-listening');
+  if (!win && !mac) check('the popup is in the middle', ...middle(286));
   if (process.env.SMOKE_MICROPHONE) {
     keys(`${ctrl}+alt+shift+v`);
     const spoken = await until(15_000, () => read(text).includes('this was spoken'));
@@ -270,8 +290,13 @@ try {
   // which it can only be from the start: switching the position builds it again.
   if (win && process.env.SMOKE_MICROPHONE) {
     const press = (name) => run(tool, ['press', name], { timeout: 40_000 }).stdout;
-    press('^(Skip|Lewati)$'); await sleep(1500);
-    press('^(Appearance|Tampilan)$'); await sleep(1200);
+    // The first press by a tool that has only just found the page is sometimes lost on the way.
+    for (let i = 1; i <= 3; i++) {
+      const skip = press('^(Skip|Lewati)$'); await sleep(1500);
+      const there = press('^(Appearance|Tampilan)$'); await sleep(1200);
+      if (there === 'pressed') break;
+      console.log(`     past the welcome, try ${i}: ${skip}, then ${there}`);
+    }
     const middle = Number(run(tool, ['size']).stdout);
     const film = (name) => spawn(tool, ['film', path.join(out, `${name}.png`), '14', '45', String(middle - 260), '0', '520', '70']);
     // The middle of the notch, and just outside its rounded corner.
@@ -390,6 +415,77 @@ try {
   check('shows it', read(logs).includes('popup filled chars=14'));
   check('and leaves the text alone', read(text) === 'selamat pagi', read(text));
   ed2.kill();
+
+  // A browser takes what is pasted whether there is a text field or not, so there the app says
+  // what to do if the text is not there.
+  if (win || mac) {
+    const program = win ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    const told = () => read(logs).split('a browser took the text').length - 1;
+    for (const page of ['write', 'read']) {
+      const b = spawn(program, [`--user-data-dir=${path.join(out, `browser-${page}`)}`, '--no-first-run', '--no-default-browser-check', '--window-size=900,500', `--app=http://localhost:3000/${page}`], { stdio: 'ignore' });
+      b.on('error', (e) => console.log(`     no browser: ${e.message}`));
+      await sleep(win ? 9000 : 7000);
+      asked.length = 0; typed = '';
+      const before = told();
+      const filled = () => read(logs).split('popup filled').length;
+      const shown = filled();
+      keys(TRANSLATE); await until(8000, () => asked.length > 0);
+      await until(8000, () => told() > before); await sleep(500);
+      shot(`10-browser-${page}`);
+      check(`browser, page to ${page}: the selected text is translated`, asked[0]?.text === 'selamat malam', JSON.stringify(asked));
+      if (page === 'write') check('and replaced', typed === '[SELAMAT MALAM]', typed);
+      else {
+        await until(6000, () => filled() > shown);
+        check('and shown in its own window, for lack of a text field', filled() > shown);
+      }
+      check('and the app knows that a browser does not tell', told() === before + 1);
+      await sleep(2500);
+      if (win) run('taskkill', ['/f', '/t', '/pid', String(b.pid)]); else b.kill();
+      await sleep(1500);
+    }
+  }
+
+  // Mac: text in a picture. Esc, pressed twice, a region, and then the whole window at once.
+  if (mac) {
+    const SHOT = 'cmd+alt+o';
+    const count = (t) => read(logs).split(t).length - 1;
+    const ed4 = editor('selamat malam semua');
+    await until(10_000, () => read(text) === 'selamat malam semua'); await sleep(1200);
+    asked.length = 0;
+    keys(SHOT); await sleep(2000);
+    shot('11-choosing');
+    keys('esc'); await sleep(1500);
+    check('screenshot: Esc ends it', count('nothing selected') === 1 && asked.length === 0, `asked ${JSON.stringify(asked)}`);
+    keys(SHOT); await sleep(2000);
+    keys(SHOT); await sleep(2000);
+    run(tool, ['drag', '50', '420', '690', '130']);
+    await until(15_000, () => count('chars=') && asked.length > 0); await sleep(300);
+    shot('11-translating');
+    await until(8000, () => count('translated in') === 1); await sleep(1500);
+    shot('11-translated');
+    check('pressed again while choosing, it starts anew', count('pressed (region)') === 3 && count('nothing selected') === 2);
+    check('the text in the picture is translated', /selamat malam semua/i.test(asked[0]?.text ?? ''), JSON.stringify(asked));
+    check('and shown', count('translated in') === 1);
+    check('with the picture', count('popup picture shown') === 1);
+
+    child.kill(); await sleep(1500);
+    const file = path.join(data, 'settings.json');
+    const saved = JSON.parse(read(file) || '{}');
+    saved.settings = { ...saved.settings, prefs: { ...saved.settings?.prefs, screenshotOnePress: true } };
+    writeFileSync(file, JSON.stringify(saved));
+    start(); await sleep(9000);
+    keys('esc');
+    ed4.kill(); await sleep(500);
+    const ed5 = editor('selamat malam lagi');
+    await until(10_000, () => read(text) === 'selamat malam lagi'); await sleep(1200);
+    asked.length = 0;
+    keys(SHOT); await sleep(700);
+    shot('11-window-reading');
+    await until(15_000, () => count('translated in') === 2); await sleep(1500);
+    shot('11-window-translated');
+    check('one press takes the window', /selamat malam lagi/i.test(asked[0]?.text ?? '') && count('translated in') === 2, JSON.stringify(asked).slice(0, 300));
+    ed5.kill();
+  }
 
   // 6. Opening it again does not start a second one.
   // (macOS does that for an app in a bundle, not for this bare program.)

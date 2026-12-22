@@ -42,17 +42,19 @@ export async function simulateTerminalCopy(): Promise<void> {
   await invoke('simulate_terminal_copy');
 }
 
-export async function simulatePaste(): Promise<void> {
-  await invoke('simulate_paste');
+// Resolves to 'untaken' when no text field took what offerText put on the clipboard, and to
+// 'unsure' in a browser that does not let us know.
+export async function simulatePaste(): Promise<Landed> {
+  return await invoke('simulate_paste');
 }
 
 // Paste into a specific app (captured at voice first-press), bypassing the
 // live foreground tracker so it lands where the user started.
 // text = what is on the clipboard; left = the user has been elsewhere since the start, so on
-// macOS the field itself is brought back too. Resolves to 'terminal' when the text was written
-// into a terminal that may not be on the screen; to 'untaken' when no text field took it and to
-// 'gone' when the field it started in is no longer there (the text is still on the clipboard).
-export type Landed = 'terminal' | 'untaken' | 'gone' | null;
+// macOS the field itself is brought back too. Resolves to 'shown' when the text was written into
+// a terminal that is on the screen now, to 'terminal' when it may not be; to 'untaken' when no text
+// field took it, to 'unsure' when a browser does not let us know, and to 'gone' when the field it started in is no longer there (the text is still on the clipboard).
+export type Landed = 'shown' | 'terminal' | 'untaken' | 'unsure' | 'gone' | null;
 export async function simulatePasteToApp(app: string, pos: [number, number] | null, pid: number | null, text: string, left: boolean): Promise<Landed> {
   // pos = the target window's position snapshotted at operation START (voice) — without it
   // the Rust side falls back to the live-tracked slot, which another operation may have

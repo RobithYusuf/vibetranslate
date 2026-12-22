@@ -7,8 +7,9 @@
 //! The clipboard does. A text can be put there as a promise, and the system asks for it at the
 //! moment an app fetches it. Tried on real computers with and without a text field: Safari,
 //! Electron, Finder, System Settings, Terminal and TextEdit, and on Windows Explorer, Paint,
-//! Notepad and the console fetch only to paste. Chrome and Edge fetch on every ⌘V, so there a
-//! paste always counts as taken, as before.
+//! Notepad and the console fetch only to paste. Browsers built on Chromium fetch on every ⌘V, and
+//! look the same with and without a field in every other way we tried (the Edit menu, the kinds
+//! fetched, accessibility). There the popup says that the text was pasted and what to do if not.
 //!
 //! Clipboard managers read whatever is new, which would count too. Both systems have a mark that
 //! asks them to wait; once it is known what became of the text it is written again as an ordinary
@@ -124,16 +125,42 @@ fn taken_within(which: u64, max: Duration) -> Option<bool> {
     }
 }
 
-/// After ⌘V. True when nothing fetched the text: there is no text field in front. The clipboard
-/// gets its ordinary text back in the background.
-pub fn left_untaken(app: &tauri::AppHandle) -> bool {
+/// After ⌘V: "untaken" when nothing fetched the text, so there is no text field in front;
+/// "unsure" when a browser did that fetches it either way; None when it was pasted, or when there
+/// is no telling. The clipboard gets its ordinary text back in the background.
+pub fn what_became(app: &tauri::AppHandle) -> Option<&'static str> {
     let t = Instant::now();
-    let Some(which) = current() else { return false };
-    let Some(taken) = taken_within(which, SOON) else { return false };
-    crate::diag::log("keys", &if taken { format!("the text was taken after {}ms", t.elapsed().as_millis()) } else { "nobody took the text".to_string() });
+    let which = offer_now(|o| o.as_ref().filter(|o| !o.settled).map(|o| o.id))?;
+    let taken = taken_within(which, SOON)?;
+    let anyway = taken && system::app_in_front().is_some_and(|p| is_chromium(&p));
+    crate::diag::log("keys", &match (taken, anyway) {
+        (false, _) => "nobody took the text".to_string(),
+        (_, true) => format!("a browser took the text after {}ms, field or not", t.elapsed().as_millis()),
+        _ => format!("the text was taken after {}ms", t.elapsed().as_millis()),
+    });
     let app = app.clone();
     std::thread::spawn(move || finish(&app, which, if taken { Duration::ZERO } else { LATER }));
-    !taken
+    if anyway { Some("unsure") } else if taken { None } else { Some("untaken") }
+}
+
+/// A browser built on Chromium, by its files: they are many, and new ones keep coming. Electron
+/// apps carry the same engine but fetch the text only to paste it; some give it another name, and
+/// then their app.asar tells.
+///
+/// `app` is the bundle on macOS ("<Name> Framework.framework" is the engine) and the program on
+/// Windows (the engine sits in a folder named after its version, with a "…_elf.dll").
+fn is_chromium(app: &std::path::Path) -> bool {
+    let names = |dir: &std::path::Path| -> Vec<String> {
+        std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
+    };
+    if cfg!(target_os = "macos") {
+        return !app.join("Contents/Resources/app.asar").exists() && names(&app.join("Contents/Frameworks")).iter().any(|n| n.ends_with(" Framework.framework") && n != "Electron Framework.framework");
+    }
+    let Some(dir) = app.parent() else { return false };
+    names(dir)
+        .iter()
+        .filter(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+        .any(|version| names(&dir.join(version)).iter().any(|n| n.to_lowercase().ends_with("_elf.dll")))
 }
 
 /// Nothing was pasted: the user may still do it by hand.
@@ -164,4 +191,55 @@ pub fn make_ordinary(app: &tauri::AppHandle) {
 pub async fn text_taken_later() -> bool {
     let Some(which) = current() else { return false };
     tauri::async_runtime::spawn_blocking(move || taken_within(which, LATER + SOON) == Some(true)).await.unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Chromium browsers and nothing else, judged by files alone.
+    #[test]
+    fn a_chromium_browser_is_known_by_its_files() {
+        let root = std::env::temp_dir().join(format!("vt-apps-{}", std::process::id()));
+        let app = |name: &str, file: &str| {
+            let app = root.join(name);
+            let file = app.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            app
+        };
+        app("Chat.app", "Contents/Frameworks/Chat Framework.framework/x");
+        let (yes, no) = if cfg!(target_os = "macos") {
+            (
+                vec![app("New Browser.app", "Contents/Frameworks/New Browser Framework.framework/x")],
+                vec![
+                    app("Notes App.app", "Contents/Frameworks/Electron Framework.framework/x"),
+                    app("Plain.app", "Contents/Frameworks/Sparkle.framework/x"),
+                    app("Bare.app", "Contents/MacOS/Bare"),
+                    app("Chat.app", "Contents/Resources/app.asar"),
+                ],
+            )
+        } else {
+            (
+                vec![app("Browser", "Application/154.0.1/msedge_elf.dll").join("Application/msedge.exe")],
+                vec![
+                    app("Notes App", "resources/app.asar").join("notes.exe"),
+                    app("Editor", "1.2.3/plugin.dll").join("editor.exe"),
+                    root.join("nowhere/gone.exe"),
+                ],
+            )
+        };
+        let wrong: Vec<_> = yes.iter().filter(|p| !super::is_chromium(p)).chain(no.iter().filter(|p| super::is_chromium(p))).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// cargo test installed_browsers -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "macos")]
+    fn installed_browsers() {
+        for e in std::fs::read_dir("/Applications").unwrap().flatten().filter(|e| super::is_chromium(&e.path())) {
+            println!("{}", e.path().display());
+        }
+        println!("in front: {:?}", super::system::app_in_front());
+    }
 }

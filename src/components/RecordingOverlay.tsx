@@ -39,6 +39,7 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   'Pasting…': 'vsPasting',
   'Done': 'vsDone',
   'Sent to the terminal you started in': 'vsSentTerminal',
+  'Pasted, unless this is no text field': 'vsUnsure',
   'Error': 'vsError',
   'No speech detected': 'veNoSpeech',
   'No audio captured': 'veNoAudio',
@@ -204,6 +205,8 @@ const TOO_SOON_TO_STOP_MS = 800;
 /** The text found no field. Shown until it is pasted by hand, at most this long. */
 const COPIED = 'Copied — press ⌘V to paste';
 const COPIED_LINGER_MS = 8000;
+/** Pasted into a browser, which takes it whether there is a text field or not. */
+const UNSURE = 'Pasted, unless this is no text field';
 
 export default function RecordingOverlay() {
   const { t } = useI18n();
@@ -754,11 +757,13 @@ export default function RecordingOverlay() {
           return;
         }
         // The text appearing IS the confirmation: hide the pill at once (finishSession 'done'
-        // has no linger) and let the chime play on its own instead of waiting for it. Only a
-        // terminal the user is not looking at needs a word about where it went.
-        const unseen = landed === 'terminal';
-        announce('done', unseen ? 'Sent to the terminal you started in' : undefined);
-        finishSession('done', unseen ? 1900 : 0);
+        // has no linger) and let the chime play on its own instead of waiting for it. A terminal
+        // the user is not looking at needs a word about where it went.
+        // In a browser there is no telling whether the text appeared at all: say what to do if not.
+        const word = landed === 'terminal' ? 'Sent to the terminal you started in'
+          : landed === 'unsure' ? UNSURE : undefined;
+        announce('done', word);
+        finishSession('done', word ? 1900 : 0);
         if (config.voiceSoundEnabled) void invoke('play_sound', { soundType: 'success', name: config.voiceDoneSound ?? null }).catch(() => { /* */ });
       } catch (err) {
         // A newer session owns the recorder and the overlay now: touching either would end it.
@@ -1215,7 +1220,8 @@ export default function RecordingOverlay() {
   const busy = recording || processing; // cancel (Esc) is available the whole time
   const copied = status === 'done' && message === COPIED;
   // The notch has a row of its own for it, so there is room to say what to do.
-  const words = copied && layout.notch ? t('vsNoField') : VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
+  const inRow = layout.notch && (copied ? 'vsNoField' : message === UNSURE ? 'lnUnsure' : null);
+  const words = inRow ? t(inRow) : VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
   const shownMessage = isMac() ? words : words.replace('⌘V', 'Ctrl+V');
 
   // The notch is hardware-black in both themes, so it always uses the dark palette.

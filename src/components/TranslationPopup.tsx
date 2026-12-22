@@ -6,6 +6,7 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { LANGUAGES } from '@/utils/constants';
 import { diag } from '@/services/diag';
 import { translateText } from '@/services/openai';
+import ReadableText from '@/components/ReadableText';
 import { useAppStore } from '@/stores/appStore';
 import { loadSettings } from '@/services/storage';
 import { loadAllApiKeys } from '@/services/secrets';
@@ -29,50 +30,16 @@ interface TranslationData {
   };
 }
 
-/** Paragraphs as the text has them (blank lines), each keeping its own line breaks. */
-function paragraphs(text: string): string[] {
-  return text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-}
-
-/**
- * A paragraph that is a table: every line has the same number of cells split by "|" (how a
- * screenshot's table is read, see ocr.rs; a translation may add Markdown's outer pipes and
- * a ---- row, both tolerated). Null when it is ordinary text.
- */
-function asTable(p: string): string[][] | null {
-  const rows = p
-    .split('\n')
-    .map((l) => l.trim().replace(/^\|/, '').replace(/\|$/, ''))
-    .filter((l) => l && !/^[\s|:-]+$/.test(l))
-    .map((l) => l.split('|').map((c) => c.trim()));
-  if (rows.length < 2 || rows[0].length < 2 || rows.some((r) => r.length !== rows[0].length)) return null;
-  return rows;
-}
-
-function Paragraph({ text }: { text: string }) {
-  const table = asTable(text);
-  if (!table) return <p className="whitespace-pre-line">{text}</p>;
-  return (
-    <table className="w-full border-collapse text-[14px] leading-[1.45] font-normal">
-      <tbody>
-        {table.map((row, r) => (
-          <tr key={r} className={r === 0 ? 'font-semibold' : ''}>
-            {row.map((cell, c) => (
-              <td key={c} className="border border-line px-2.5 py-1.5 align-top">{cell}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
 /** Large for a phrase, calmer for a page of text, so neither feels wrong in the same window. */
-function translationSize(len: number): string {
-  if (len <= 140) return 'text-[18px] leading-[1.45] font-medium';
-  if (len <= 480) return 'text-[16px] leading-[1.55] font-medium';
-  return 'text-[15px] leading-[1.6]';
+function translationSize(text: string): string {
+  const len = text.length;
+  if (len <= 140 && !text.includes('\n')) return 'text-[18px] leading-[1.45] font-medium';
+  if (len <= 480) return 'text-[16px] leading-[1.6]';
+  return 'text-[15.5px] leading-[1.65]';
 }
+
+/** A longer original is folded away: the translation is what was asked for. */
+const isLong = (original: string) => original.length > 240 || original.split('\n').length > 4;
 
 // Cache for translations: key = `${original}_${targetLang}`. This window lives as long as the
 // app, so the cache is capped: it only needs to cover switching languages on recent popups.
@@ -103,6 +70,7 @@ export default function TranslationPopup() {
   // it is (the result is sent twice; the picture is fetched once).
   const [shotUrl, setShotUrl] = useState<string | null>(null);
   const shotIdRef = useRef(0);
+  const pageRef = useRef<HTMLDivElement>(null);
   const [zoomed, setZoomed] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
 
@@ -126,11 +94,11 @@ export default function TranslationPopup() {
       setCopied(false);
       setIsLoading(false);
 
+      setShowOriginal(false);
       const shot = result.shot;
       if (shot?.id !== shotIdRef.current) {
         shotIdRef.current = shot?.id ?? 0;
         setZoomed(false);
-        setShowOriginal(false);
         setShotUrl(null);
         if (shot?.preview) {
           const id = shot.id;
@@ -168,6 +136,9 @@ export default function TranslationPopup() {
       clearTimeout(timeout);
     };
   }, []);
+
+  // A new text is read from its beginning, not from where the last one was left.
+  useEffect(() => { pageRef.current?.scrollTo(0, 0); }, [translation?.translated]);
 
   // Each picture's object URL is released when the next one (or none) replaces it.
   useEffect(() => () => { if (shotUrl) URL.revokeObjectURL(shotUrl); }, [shotUrl]);
@@ -351,14 +322,15 @@ export default function TranslationPopup() {
           </div>
         </div>
       )}
-      <div className="flex-1 min-h-0 overflow-auto px-5 py-5">
+      <div ref={pageRef} className="flex-1 min-h-0 overflow-auto px-6 py-5">
         {isLoading ? (
           <div className="flex items-center justify-center h-full gap-2 text-ink-2 text-[13px]">
             <Loader2 size={15} className="animate-spin text-accent" />
             <span>{t('loadingTranslating')}…</span>
           </div>
         ) : translation ? (
-          <>
+          // Lines no longer than the eye follows, however wide the window is made.
+          <div className="mx-auto max-w-[660px]">
             {failedLang && (
               <p role="alert" className="vt-fade mb-3 rounded-[8px] bg-danger/10 px-3 py-2 text-[12px] leading-[1.45] text-danger">
                 {t('popupLangFailed').replace('{lang}', languageName(failedLang, language))}
@@ -370,9 +342,18 @@ export default function TranslationPopup() {
                   <button
                     onClick={() => setZoomed(true)}
                     title={t('popupZoomHint')}
-                    className="group relative block w-full h-[112px] rounded-[8px] border border-line bg-field overflow-hidden cursor-zoom-in hover:border-accent transition-colors"
+                    className="group relative block w-full h-[176px] rounded-[8px] border border-line bg-field overflow-hidden cursor-zoom-in hover:border-accent transition-colors"
                   >
-                    <img src={shotUrl} alt="" className="h-full w-full object-contain p-1.5" />
+                    <img
+                      src={shotUrl}
+                      alt=""
+                      onLoad={() => diag('ui', 'popup picture shown')}
+                      onError={() => {
+                        diag('ui', 'popup picture could not be shown');
+                        setShotUrl(null); // no empty box
+                      }}
+                      className="h-full w-full object-contain p-1.5"
+                    />
                     <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-[5px] bg-black/65 text-white text-[11px] px-1.5 py-0.5 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
                       <Maximize2 size={11} /> {t('popupZoom')}
                     </span>
@@ -393,11 +374,11 @@ export default function TranslationPopup() {
             <div
               key={translation.translated}
               aria-live="polite"
-              className={`vt-swap ${translationSize(translation.translated.length)} text-ink select-text transition-opacity space-y-3 ${isRetranslating ? 'opacity-45' : ''}`}
+              className={`vt-swap text-ink transition-opacity ${isRetranslating ? 'opacity-45' : ''}`}
             >
-              {paragraphs(translation.translated).map((p, i) => <Paragraph key={i} text={p} />)}
+              <ReadableText text={translation.translated} className={translationSize(translation.translated)} />
             </div>
-            {translation.shot ? (
+            {translation.shot || isLong(translation.original) ? (
               <div className="vt-fade mt-4 pt-3 border-t border-line" style={{ animationDelay: '60ms' }}>
                 <button
                   onClick={() => setShowOriginal((v) => !v)}
@@ -405,21 +386,23 @@ export default function TranslationPopup() {
                   className="flex items-center gap-1 text-[12px] font-semibold text-ink-2 hover:text-ink transition-colors"
                 >
                   <ChevronRight size={13} className={`transition-transform ${showOriginal ? 'rotate-90' : ''}`} />
-                  {showOriginal ? t('popupHideOriginal') : t('popupShowOriginal')}
+                  {translation.shot
+                    ? t(showOriginal ? 'popupHideOriginal' : 'popupShowOriginal')
+                    : t(showOriginal ? 'popupHideSource' : 'popupShowSource')}
                 </button>
                 {showOriginal && (
-                  <div className="vt-fade mt-2 space-y-2 text-[13px] leading-[1.5] text-ink-2 select-text">
-                    {paragraphs(translation.original).map((p, i) => <Paragraph key={i} text={p} />)}
+                  <div className="vt-fade mt-2.5">
+                    <ReadableText text={translation.original} className="text-[13.5px] leading-[1.6] text-ink-2" />
                   </div>
                 )}
               </div>
             ) : (
               <div className="vt-fade mt-4 pt-3.5 border-t border-line flex gap-3" style={{ animationDelay: '60ms' }}>
                 <span className="shrink-0 text-[12px] font-semibold text-ink-2 pt-[1px]">{t('popupOriginal')}</span>
-                <p className="text-[13px] leading-[1.5] text-ink-2 select-text whitespace-pre-line">{translation.original}</p>
+                <ReadableText text={translation.original} className="min-w-0 text-[13px] leading-[1.55] text-ink-2" />
               </div>
             )}
-          </>
+          </div>
         ) : (
           <div className="flex items-center justify-center h-full text-ink-3 text-[13px]">
             {t('popupNoData')}
