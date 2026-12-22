@@ -86,6 +86,14 @@ fn main() {
                 }
             }
             // Intercept close event on settings window - hide instead of close
+            // Hidden or behind another app: the page also says so itself (blur), but a shortcut must
+            // never stay with a page nobody sees.
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::Focused(false) = event {
+                if window.label() == "settings" {
+                    brain::practice_shortcuts(false);
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label();
                 if label == "settings" || label == "main" {
@@ -106,6 +114,7 @@ fn main() {
             commands::take_update_check,
             brain::set_bindings,
             brain::suspend_mouse_bindings,
+            brain::practice_shortcuts,
             brain::last_mic_used,
             native_audio::native_audio_start,
             native_audio::native_audio_devices,

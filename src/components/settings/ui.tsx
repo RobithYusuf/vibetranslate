@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { isMac } from '@/utils/helpers';
+import { formatModifierTap } from '@/utils/mouseShortcut';
 
 // Shared building blocks of the macOS grouped-form Settings window (design: vibetranslate-claude.pen).
 // Plain markup, no state: each tab's JSX says WHAT it shows; these say how it looks.
@@ -230,6 +231,8 @@ const MOUSE_NAMES: Record<string, string> = { '0': 'Left', '1': 'Middle', '2': '
 export function shortcutKeys(shortcut: string): string[] {
   const mac = isMac();
   if (!shortcut) return [];
+  const tap = formatModifierTap(shortcut, mac);
+  if (tap) return [tap];
   return shortcut.split('+').filter(Boolean).map((k) => {
     let m: RegExpExecArray | null;
     if ((m = /^Hold(\d+)$/.exec(k))) return `Hold ${MOUSE_NAMES[m[1]] ?? m[1]}`;

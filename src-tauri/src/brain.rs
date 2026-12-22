@@ -75,6 +75,8 @@ static BINDINGS: Mutex<Option<Bindings>> = Mutex::new(None);
 static BUILDING: AtomicBool = AtomicBool::new(false);
 /// Settings is recording a shortcut: no mouse binding is swallowed, so the press reaches it.
 static MOUSE_SUSPENDED: AtomicBool = AtomicBool::new(false);
+/// The welcome page is in front, waiting for the translate shortcut on its own practice text.
+static PRACTICE: AtomicBool = AtomicBool::new(false);
 static LAST_MOUSE_FIRE: Mutex<Option<Instant>> = Mutex::new(None);
 /// The last keyboard press per action: a key bouncing (or held, repeating) is one press.
 static LAST_KEY_PRESS: Mutex<Option<(String, Instant)>> = Mutex::new(None);
@@ -172,6 +174,10 @@ fn mouse_action(key: u32) -> Option<String> {
 /// A shortcut was pressed or let go: hand it to the brain, building it first if needed.
 fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
     let a = Action { action: action.to_string(), pressed };
+    if PRACTICE.load(Ordering::SeqCst) && matches!(action, "translate" | "popup") {
+        let _ = app.emit_to("settings", "practice-action", a);
+        return;
+    }
     let mut st = lock(&STATE);
     st.last_used = Some(Instant::now());
     if st.ready && app.get_webview_window(LABEL).is_some() {
@@ -265,8 +271,17 @@ pub fn suspend_mouse_bindings(suspended: bool) {
     apply_mouse();
 }
 
+/// The welcome page is in front with its practice text (true), or not any more. A shortcut
+/// pressed there is meant for that text: our own windows are never a target, so the brain would
+/// have translated whatever is selected in the app behind.
+#[tauri::command]
+pub fn practice_shortcuts(on: bool) {
+    PRACTICE.store(on, Ordering::SeqCst);
+}
+
 /// Settings closed, maybe mid-recording: never leave the mouse bindings off.
 pub fn settings_closed() {
+    PRACTICE.store(false, Ordering::SeqCst);
     if MOUSE_SUSPENDED.swap(false, Ordering::SeqCst) {
         apply_mouse();
     }

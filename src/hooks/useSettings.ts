@@ -280,7 +280,11 @@ export function useSettings() {
             console.warn(`[Settings] Invalid voiceOriginalShortcut "${savedVoiceOriginalShortcut}", resetting to default`);
             setVoiceOriginalShortcut(DEFAULT_VOICE_ORIGINAL_SHORTCUT);
           }
-          useAppStore.setState({ prefs: sanitizePrefs((settings as { prefs?: unknown }).prefs) });
+          {
+            const raw = (settings as { prefs?: { welcomeDone?: unknown } }).prefs;
+            // Settings saved before the welcome existed: that person already knows the app.
+            useAppStore.setState({ prefs: { ...sanitizePrefs(raw), welcomeDone: raw?.welcomeDone !== false } });
+          }
           if (settings.soundEnabled !== undefined) setSoundEnabled(settings.soundEnabled);
           if (settings.loadingEnabled !== undefined) setLoadingEnabled(settings.loadingEnabled);
           if ((settings as { autoUpdateCheck?: boolean }).autoUpdateCheck !== undefined) {
@@ -304,6 +308,8 @@ export function useSettings() {
           }
         } else {
           console.log('[Settings] No saved settings found');
+          // First run: greet people in their own language when we speak it.
+          if (/^(id|in)\b/i.test(navigator.language)) setUiLanguage('id');
         }
       } catch (err) {
         console.error('[Settings] Failed to load:', err);

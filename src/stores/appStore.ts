@@ -47,6 +47,8 @@ export interface Prefs {
   voiceEditShortcut: string;
   /** The final full stop of a dictation: 'asis' as heard, 'add' always, 'remove' never. */
   voiceEndPeriod: 'asis' | 'add' | 'remove';
+  /** The first-run welcome was finished or skipped. */
+  welcomeDone: boolean;
   /** Name of the microphone chosen in Settings (the native audio engine selects by name). */
   micDeviceName: string;
 }
@@ -63,6 +65,7 @@ export const DEFAULT_PREFS: Prefs = {
   screenshotOnePress: false,
   voiceEditShortcut: 'CommandOrControl+Alt+Shift+E',
   voiceEndPeriod: 'asis',
+  welcomeDone: false,
   micDeviceName: '',
 };
 

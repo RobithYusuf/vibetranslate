@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.95',
+    date: '2026-12-22',
+    changes: [
+      { en: 'First steps for new users: select a sentence, press the shortcut and see it translated', id: 'Langkah awal untuk pengguna baru: blok satu kalimat, tekan pintasannya, lalu lihat hasilnya' },
+      { en: 'Open it again from the Guide with “Try it here”', id: 'Bisa dibuka lagi dari Panduan lewat “Latihan di sini”' },
+    ],
+  },
+  {
     version: '1.0.94',
     date: '2026-12-22',
     changes: [

@@ -28,6 +28,7 @@ import { getDeviceId } from '@/utils/deviceId';
 import Toggle from './Toggle';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
+import { Welcome } from './Welcome';
 import SoundPicker from './settings/SoundPicker';
 import HistoryTab from './settings/HistoryTab';
 import {
@@ -2192,9 +2193,28 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+  // First run: one sentence translated with the real shortcut says more than a page of settings.
+  // "Try it here" in the guide brings it back.
+  const [practising, setPractising] = useState(false);
   const statusDot = !appEnabled ? 'bg-ink-3' : permsNeedAttention ? 'bg-warn' : 'bg-accent';
 
   // ---------------------------------------------------------------- window
+
+  if (settingsLoaded && (practising || !prefs.welcomeDone)) {
+    return (
+      <Welcome
+        permissions={permissionsSection}
+        accessibility={isMac && perms ? perms.accessibility : null}
+        permsOk={!permsNeedAttention}
+        onAllow={() => { void invoke('request_accessibility').catch(() => {}); }}
+        onDone={(tab) => {
+          setPractising(false);
+          setPref('welcomeDone', true);
+          if (tab) setActiveTab(tab);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="h-full flex bg-canvas text-ink overflow-hidden">
@@ -2468,6 +2488,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 setActiveTab(tab);
                 requestAnimationFrame(() => panelScrollRef.current?.scrollTo({ top: 0 }));
               }}
+              onPractise={() => setPractising(true)}
             />
           )}
           </div>

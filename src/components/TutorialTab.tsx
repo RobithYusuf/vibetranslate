@@ -9,6 +9,8 @@ interface Props {
   permsNeedAttention: boolean;
   /** Jump to another Settings tab. */
   onOpenTab: (tab: 'general' | 'shortcuts' | 'about') => void;
+  /** Open the first-run practice again. */
+  onPractise: () => void;
 }
 
 /** Step marker: a filled check once done, a warning while it needs action, else the step number. */
@@ -27,7 +29,7 @@ function StepMark({ state, n }: { state: 'done' | 'warn' | 'todo'; n: number }) 
  * shows a default the user has changed), the keys that work while recording, and where to go
  * when something breaks. Two columns, like the design: getting started | your shortcuts.
  */
-export default function TutorialTab({ permsNeedAttention, onOpenTab }: Props) {
+export default function TutorialTab({ permsNeedAttention, onOpenTab, onPractise }: Props) {
   const { t } = useI18n();
   const s = useAppStore();
   const MOD = isMac() ? '⌘' : 'Ctrl';
@@ -94,7 +96,10 @@ export default function TutorialTab({ permsNeedAttention, onOpenTab }: Props) {
             </div>
             <div className="flex items-start gap-3 px-3.5 py-3">
               <StepMark state="todo" n={isMac() ? 3 : 2} />
-              <div className="flex-1 text-[13px] leading-[1.45] text-ink">{t('tutStepUse')}</div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[13px] leading-[1.45] text-ink">{t('tutStepUse')}</div>
+                <button onClick={onPractise} className={`${btnSecondary} mt-2`}>{t('tutPractise')}</button>
+              </div>
             </div>
           </Group>
         </Section>
