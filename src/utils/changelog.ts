@@ -18,9 +18,10 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    version: '1.0.95',
+    version: '1.0.96',
     date: '2026-12-22',
     changes: [
+      { en: 'Shortcuts and the listening bar no longer open late when your Mac is busy', id: 'Pintasan dan bar suara tidak lagi terlambat terbuka saat Mac sedang sibuk' },
       { en: 'First steps for new users: select a sentence, press the shortcut and see it translated', id: 'Langkah awal untuk pengguna baru: blok satu kalimat, tekan pintasannya, lalu lihat hasilnya' },
       { en: 'Open it again from the Guide with “Try it here”', id: 'Bisa dibuka lagi dari Panduan lewat “Latihan di sini”' },
     ],

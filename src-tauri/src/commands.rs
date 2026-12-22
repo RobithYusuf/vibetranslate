@@ -462,8 +462,34 @@ pub async fn show_popup(app: AppHandle) -> Result<(), String> {
         center_on_active_monitor(&window); // .center() targets the primary display
         #[cfg(target_os = "macos")]
         set_popup_spaces(&window);
+        #[cfg(target_os = "macos")]
+        keep_page_awake(&window);
     }
     Ok(())
+}
+
+/// Keep a hidden page of ours at normal priority. About half a minute after a page is hidden
+/// WebKit lets macOS nap its process, which drops it to background priority (4 instead of 47).
+/// Unnoticeable on a quiet Mac; with the CPU full (a render, builds) such a page is served last:
+/// measured 4 s to answer against 75 ms, so a shortcut opened the listening bar seconds late.
+/// `background_throttling` does not cover this. The pages are closed after a few idle minutes
+/// anyway. Private WebKit setting, so it is only used where it exists.
+#[cfg(target_os = "macos")]
+pub fn keep_page_awake(window: &tauri::WebviewWindow) {
+    use cocoa::base::{id, nil, BOOL, NO};
+    use objc::{msg_send, sel, sel_impl};
+    let _ = window.with_webview(|webview| unsafe {
+        let wk = webview.inner() as id;
+        if wk == nil {
+            return;
+        }
+        let config: id = msg_send![wk, configuration];
+        let prefs: id = msg_send![config, preferences];
+        let known: BOOL = msg_send![prefs, respondsToSelector: sel!(_setPageVisibilityBasedProcessSuppressionEnabled:)];
+        if known != NO {
+            let _: () = msg_send![prefs, _setPageVisibilityBasedProcessSuppressionEnabled: NO];
+        }
+    });
 }
 
 // The popup is reused, and a normal macOS window belongs to the Space it was first shown on.
@@ -549,6 +575,8 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
         set_overlay_level(&window);
         #[cfg(target_os = "macos")]
         round_hud_window(&window, LOADING_RADIUS);
+        #[cfg(target_os = "macos")]
+        keep_page_awake(&window);
         if x.is_none() || y.is_none() {
             place_loading(&app, &window, &position);
         }
@@ -1554,6 +1582,8 @@ pub fn ensure_recording_window(app: &AppHandle) {
         // The pill's own shape; the notch path swaps it for a square top while it sits there.
         #[cfg(target_os = "macos")]
         round_hud_window(&window, 14.0);
+        #[cfg(target_os = "macos")]
+        keep_page_awake(&window);
         // Let the page be see-through where it draws nothing: in the notch the window is
         // clear and the page opens its black shape out of the camera housing (the pill paints
         // its whole window, so it looks the same as before).
@@ -1626,6 +1656,8 @@ pub fn ensure_transcript_window(app: &AppHandle) {
         set_overlay_level(&window);
         #[cfg(target_os = "macos")]
         round_hud_window(&window, 16.0);
+        #[cfg(target_os = "macos")]
+        keep_page_awake(&window);
     }
 }
 

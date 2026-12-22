@@ -219,8 +219,12 @@ fn ensure(app: &AppHandle) {
             .visible(false)
             .build();
         BUILDING.store(false, Ordering::SeqCst);
-        if let Err(e) = built {
-            crate::diag::log("app", &format!("brain could not be built: {e}"));
+        match built {
+            #[cfg(target_os = "macos")]
+            Ok(w) => crate::commands::keep_page_awake(&w),
+            #[cfg(not(target_os = "macos"))]
+            Ok(_) => {}
+            Err(e) => crate::diag::log("app", &format!("brain could not be built: {e}")),
         }
     });
 }
