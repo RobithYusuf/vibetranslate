@@ -13,6 +13,9 @@ on:
         description: One system only (empty = all three)
         type: choice
         options: ['', windows, macos, linux]
+      busy:
+        description: Windows, only time the popup while the machine is overloaded
+        type: boolean
 
 permissions:
   contents: read
@@ -50,6 +53,7 @@ jobs:
       - run: node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate.exe smoke-out
         env:
           SMOKE_MICROPHONE: 1
+          SMOKE_BUSY: ${{ inputs.busy && '1' || '' }}
           VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()

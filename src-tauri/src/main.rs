@@ -25,6 +25,8 @@ mod history;
 mod settings_file;
 mod ocr;
 mod brain;
+#[cfg(target_os = "windows")]
+mod priority;
 
 use tauri_plugin_autostart::MacosLauncher;
 use plugins::mac_rounded_corners;
@@ -83,6 +85,8 @@ fn main() {
             ocr::clear_preview(app.handle());
             #[cfg(target_os = "macos")]
             commands::watch_app_hide(&app.handle());
+            #[cfg(target_os = "windows")]
+            priority::init(app.handle());
             // Shortcuts (saved from the last run) and the page that runs them, built on demand.
             brain::init(app.handle());
             // Started at login: stay in the menu bar instead of opening Settings over whatever

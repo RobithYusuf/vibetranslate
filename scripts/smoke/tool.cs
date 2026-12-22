@@ -6,7 +6,10 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
+using System.Diagnostics;
+using System.Windows.Automation;
 using System.Windows.Forms;
 
 static class Tool {
@@ -26,6 +29,7 @@ static class Tool {
 
   [STAThread] static int Main(string[] a) {
     SetProcessDPIAware();
+    if (a[0] == "keys" || a[0] == "pixels" || a[0] == "time") Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; // the clock itself must not wait
     switch (a[0]) {
       case "edit": Application.Run(new Editor(a[1], a[2])); return 0;
       case "keys":
@@ -37,6 +41,52 @@ static class Tool {
       case "clip": Clipboard.SetDataObject(a[1], true, 10, 100); return 0;
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
+      case "size": Console.Out.Write(Screen.PrimaryScreen.WorkingArea.Left + Screen.PrimaryScreen.WorkingArea.Width / 2); return 0;
+      // press <regex>: the button of the app's window with this name, as a screen reader does it.
+      case "press": return Press(new Regex(a[1]));
+      // burn <threads> <seconds>: a computer with too much to do, all of it ordinary programs.
+      case "burn":
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal;
+        DateTime stop = DateTime.UtcNow.AddSeconds(int.Parse(a[2]));
+        for (int i = 0; i < int.Parse(a[1]); i++) new Thread(delegate() { double d = 1; while (DateTime.UtcNow < stop) for (int k = 0; k < 100000; k++) d = Math.Sqrt(d + k); }).Start();
+        return 0;
+      // time <keys> <x> <y> <limit>: ms from the last key going down until that place is black.
+      case "time": {
+        string[] keys = a[1].Split('+'); int px = int.Parse(a[2]), py = int.Parse(a[3]), limit = int.Parse(a[4]);
+        for (int i = 0; i < keys.Length - 1; i++) { keybd_event(Vk(keys[i]), 0, 0, UIntPtr.Zero); Thread.Sleep(25); }
+        Stopwatch clock = Stopwatch.StartNew();
+        keybd_event(Vk(keys[keys.Length - 1]), 0, 0, UIntPtr.Zero); Thread.Sleep(20);
+        Array.Reverse(keys);
+        foreach (string k in keys) keybd_event(Vk(k), 0, 2, UIntPtr.Zero);
+        using (Bitmap b = new Bitmap(1, 1)) using (Graphics g = Graphics.FromImage(b))
+          while (clock.ElapsedMilliseconds < limit) {
+            g.CopyFromScreen(px, py, 0, 0, new Size(1, 1));
+            if ((b.GetPixel(0, 0).ToArgb() & 0xffffff) == 0) { Console.Out.Write(clock.ElapsedMilliseconds); return 0; }
+            Thread.Sleep(3);
+          }
+        Console.Out.Write(-1); return 0;
+      }
+      // The colours at "x,y" places of the screen, one after the other.
+      case "pixels":
+        using (Bitmap b = new Bitmap(1, 1)) using (Graphics g = Graphics.FromImage(b))
+          for (int i = 1; i < a.Length; i++) {
+            string[] at = a[i].Split(',');
+            g.CopyFromScreen(int.Parse(at[0]), int.Parse(at[1]), 0, 0, new Size(1, 1));
+            Console.Out.Write((i > 1 ? " " : "") + b.GetPixel(0, 0).ToArgb().ToString("x8").Substring(2));
+          }
+        return 0;
+      // film <file> <pictures> <ms between> <x> <y> <w> <h>: under each other, in one file.
+      case "film":
+        int n = int.Parse(a[2]), ms = int.Parse(a[3]), w = int.Parse(a[6]), h = int.Parse(a[7]);
+        using (Bitmap b = new Bitmap(w, n * (h + 2))) {
+          using (Graphics g = Graphics.FromImage(b))
+            for (int i = 0; i < n; i++) {
+              g.CopyFromScreen(int.Parse(a[4]), int.Parse(a[5]), 0, i * (h + 2), new Size(w, h));
+              Thread.Sleep(ms);
+            }
+          b.Save(a[1], ImageFormat.Png);
+        }
+        return 0;
       case "shot":
         Rectangle r = Screen.PrimaryScreen.Bounds;
         using (Bitmap b = new Bitmap(r.Width, r.Height)) {
@@ -46,6 +96,30 @@ static class Tool {
         return 0;
     }
     return 2;
+  }
+
+  static int Press(Regex name) {
+    DateTime end = DateTime.UtcNow.AddSeconds(12);
+    StringBuilder seen = new StringBuilder();
+    while (DateTime.UtcNow < end) {
+      seen.Clear();
+      foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, "VibeTranslate")))
+        foreach (AutomationElement b in w.FindAll(TreeScope.Descendants, new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton)))) {
+          string n; object p;
+          try { n = b.Current.Name.Trim(); } catch (ElementNotAvailableException) { continue; }
+          seen.Append(n).Append('|');
+          if (!name.IsMatch(n)) continue;
+          if (b.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+          else if (b.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+          else if (b.TryGetCurrentPattern(TogglePattern.Pattern, out p)) ((TogglePattern)p).Toggle();
+          else { Console.Out.Write("cannot be pressed: " + n); return 1; }
+          Console.Out.Write("pressed"); return 0;
+        }
+      Thread.Sleep(400);
+    }
+    Console.Out.Write("not there, but: " + seen); return 1;
   }
 
   class Editor : Form {

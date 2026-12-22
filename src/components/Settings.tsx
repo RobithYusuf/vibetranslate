@@ -324,10 +324,10 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const un = listen('shortcut-problems', read);
     return () => { void un.then((f) => f()); };
   }, []);
-  // A display with a camera notch is connected: offer the "Notch" popup position.
+  // The popup can be a notch here (macOS and Windows): offer that position.
   const [notchAvailable, setNotchAvailable] = useState(false);
   useEffect(() => {
-    void invoke<boolean>('notch_available').then(setNotchAvailable).catch(() => { /* not macOS / no notch */ });
+    void invoke<boolean>('notch_available').then(setNotchAvailable).catch(() => { /* no notch here */ });
   }, []);
   useEffect(() => {
     if (navigator.platform.toUpperCase().indexOf('MAC') < 0) return;
@@ -1983,7 +1983,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
       <Section
         title={t('voicePopupPosition')}
-        footnote={voicePopupPosition === 'notch' ? t('positionNotchHint') : undefined}
+        footnote={voicePopupPosition === 'notch' ? t(isMac ? 'positionNotchHint' : 'positionNotchHintWin') : undefined}
       >
         <Group>
           <div className="p-2.5 grid gap-2" style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
@@ -2003,9 +2003,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 >
                   {/* A tiny screen showing where the pill appears. */}
                   <div className="relative aspect-[2] rounded-[5px] overflow-hidden bg-gradient-to-b from-[#2f5e50] to-[#8fbfaa]">
-                    <div className={`absolute left-1/2 top-0 -translate-x-1/2 bg-black rounded-b-[4px] ${notch ? 'w-[46%] h-[11%]' : 'w-[25%] h-[6%]'}`}>
-                      {notch && <span className="absolute left-[12%] top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-rec" />}
-                    </div>
+                    {(notch || isMac) && (
+                      <div className={`absolute left-1/2 top-0 -translate-x-1/2 bg-black rounded-b-[4px] ${notch ? 'w-[46%] h-[11%]' : 'w-[25%] h-[6%]'}`}>
+                        {notch && <span className="absolute left-[12%] top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-rec" />}
+                      </div>
+                    )}
                     {!notch && (
                       <div
                         className={`absolute left-1/2 -translate-x-1/2 w-[41%] h-[11%] rounded-full bg-[#1c1c1e]/90 flex items-center pl-[6%] ${

@@ -27,14 +27,14 @@ export default function LoadingOverlay() {
   const [showKey, setShowKey] = useState(0);
   const startRef = useRef<number>(Date.now());
   // What show_loading made of the window: the capsule, or a shape in the notch.
-  const [layout, setLayout] = useState<NotchLayout>(NO_NOTCH);
+  const [layout, setLayout] = useState<NotchLayout | null>(null); // null: not told yet, nothing is drawn
   // In the notch: open while it is shown, folded back in before the window hides.
   const [open, setOpen] = useState(false);
   const hideIdRef = useRef<number | null>(null); // the hide this fold belongs to
 
   // "Same as voice popup" can put the indicator in the notch (show_loading decides, per show).
   useEffect(() => {
-    void invoke<NotchLayout>('loading_layout').then(setLayout).catch(() => { /* capsule */ });
+    void invoke<NotchLayout>('loading_layout').then(setLayout).catch(() => setLayout(NO_NOTCH));
     const un = listen<NotchLayout>('loading-layout', (e) => setLayout(e.payload));
     return () => { un.then((fn) => fn()); };
   }, []);
@@ -42,17 +42,19 @@ export default function LoadingOverlay() {
   // The body's canvas colour would show at the rounded corners: paint it like the capsule. In the
   // notch the window is see-through, and only the shape is drawn.
   useEffect(() => {
-    const fill = layout.notch ? 'transparent' : 'rgb(var(--c-hud-solid))';
+    const fill = layout?.notch ? 'transparent' : 'rgb(var(--c-hud-solid))';
     document.documentElement.style.background = fill;
     document.body.style.background = fill;
-  }, [layout.notch]);
+  }, [layout?.notch]);
 
   // Two frames after each show, so the folded shape is painted first and the opening is seen from
   // its start. Frames only run while the window is on screen, so the first show waits for it too.
+  const known = layout !== null;
   useEffect(() => {
+    if (!known) return;
     let id = requestAnimationFrame(() => { id = requestAnimationFrame(() => setOpen(true)); });
     return () => cancelAnimationFrame(id);
-  }, [showKey]);
+  }, [showKey, known]);
 
   const reset = useCallback(() => {
     startRef.current = Date.now();
@@ -129,6 +131,7 @@ export default function LoadingOverlay() {
     ? errorHint
     : [isEnhancing ? '' : targetName, isLoading && elapsed < 0.3 ? '' : secs].filter(Boolean).join(' · ');
 
+  if (!layout) return null;
   if (layout.notch) {
     // The mark and what it is doing on the left wing; its time and cancel on the right.
     return (

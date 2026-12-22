@@ -12,12 +12,12 @@ import { warmLiveAtPress } from '@/services/sttStream';
 import { readSelection, type Selection } from '@/services/selection';
 
 /** Build the overlay if it is not there; true = just built (and its page is ready, or 3s passed). */
-async function prepareOverlay(): Promise<boolean> {
+async function prepareOverlay(position: string): Promise<boolean> {
   let ready = () => {};
   const readyP = new Promise<void>((r) => { ready = r; });
   const un = await listen('recording-ready', () => ready());
   try {
-    const created = await invoke<boolean>('prepare_recording_window');
+    const created = await invoke<boolean>('prepare_recording_window', { position });
     if (created) {
       const t0 = performance.now();
       const ok = await Promise.race([readyP.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]);
@@ -168,7 +168,7 @@ export function useVoiceInput() {
     // The overlay is built on demand (closed after a few idle minutes): build it now, alongside
     // the capture, and wait for its page to say its listeners are ready before showing it.
     // Built hidden and unfocused, so the capture still sees the user's own app in front.
-    const overlay = prepareOverlay();
+    const overlay = prepareOverlay(voicePopupPosition);
     try { targetApp = await capture; } catch (e) { console.warn('[Voice] capture foreground:', e); }
     const tCapture = performance.now();
     // Snapshot the captured window's position NOW: the recording can run for minutes, and a

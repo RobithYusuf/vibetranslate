@@ -173,6 +173,8 @@ fn mouse_action(key: u32) -> Option<String> {
 
 /// A shortcut was pressed or let go: hand it to the brain, building it first if needed.
 fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
+    #[cfg(target_os = "windows")]
+    crate::priority::hurry();
     let a = Action { action: action.to_string(), pressed };
     if PRACTICE.load(Ordering::SeqCst) && matches!(action, "translate" | "popup") {
         let _ = app.emit_to("settings", "practice-action", a);

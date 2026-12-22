@@ -664,6 +664,8 @@ pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
 pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, position: Option<String>) -> Result<(), String> {
     let position = position.unwrap_or_else(|| "center".into());
     mark_hidden(&LOADING_HIDDEN_AT, false);
+    #[cfg(target_os = "windows")]
+    win_notch::fit(&app, "loading", position == "notch").await;
     if let Some(window) = app.get_webview_window("loading") {
         if let (Some(px), Some(py)) = (x, y) {
             let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
@@ -708,6 +710,8 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
         let base_builder = base_builder.focusable(false);
         #[cfg(target_os = "linux")]
         let base_builder = fixed_size(base_builder, LOADING_W, LOADING_H);
+        #[cfg(target_os = "windows")]
+        let base_builder = win_notch::shape(base_builder, "loading");
 
         let builder = if let (Some(px), Some(py)) = (x, y) {
             base_builder.position(px, py)
@@ -778,7 +782,7 @@ fn refresh_shadow(window: &tauri::WebviewWindow) {
 
 /// Room beside the notch for the translating indicator: the mark on the left, the status,
 /// its time and the cancel button on the right.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 const LOADING_WING: f64 = 150.0;
 static LOADING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
 static LOADING_IN_NOTCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -831,6 +835,13 @@ fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str)
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        if position == "notch" {
+            layout = win_notch::place(window, LOADING_WING).unwrap_or(PILL_LAYOUT);
+        }
+        LOADING_IN_NOTCH.store(layout.notch, std::sync::atomic::Ordering::Relaxed);
+    }
     if !layout.notch {
         match position {
             "top" | "bottom" => position_recording_window(window, position),
@@ -861,6 +872,10 @@ const LOADING_RADIUS: f64 = 16.0;
 #[cfg(not(target_os = "macos"))]
 fn dress_window(window: &tauri::WebviewWindow) {
     use tauri::window::Color;
+    #[cfg(target_os = "windows")]
+    if win_notch::is_clear(window.label()) {
+        return win_notch::undress(window);
+    }
     let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
     let fill = if dark { Color(28, 28, 30, 255) } else { Color(255, 255, 255, 255) };
     let _ = window.set_background_color(Some(fill));
@@ -920,7 +935,7 @@ pub async fn hide_loading(app: AppHandle, folded: Option<u64>) -> Result<(), Str
         return if is_latest_fade("loading", n) { window.hide().map_err(|e| e.to_string()) } else { Ok(()) };
     }
     mark_hidden(&LOADING_HIDDEN_AT, true);
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     if loading_in_notch() {
         let n = next_fade("loading");
         let _ = app.emit_to("loading", "loading-hide", n);
@@ -1102,14 +1117,15 @@ fn position_recording_window(window: &tauri::WebviewWindow, position: &str) {
 // MacBook: a titled window asked for the notch strip was moved 830pt down, a borderless one
 // stayed put. So the pill's chrome is saved, swapped for a borderless one while in the notch,
 // and restored exactly when the popup goes back to being a pill.
+//
+// Windows has no camera housing: there the notch is always drawn, at the top edge (win_notch).
 
-// The constants below are only read by the macOS notch path.
 /// Space beside the notch on each side, in points. Fits the timer and both buttons, or a
 /// status word ("Transcribing…") and the cancel button.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 const NOTCH_WING: f64 = 128.0;
 /// Extra height below the notch for an error message (the wings have no room for one).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 const NOTCH_MESSAGE_ROW: f64 = 26.0;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PILL_SIZE: (f64, f64) = (286.0, 46.0);
@@ -1330,6 +1346,99 @@ mod notch_native {
     }
 }
 
+/// The notch on Windows: a black shape that comes down from the top edge of the screen, over
+/// whatever is there. Its window is see-through, so only the shape is seen.
+#[cfg(target_os = "windows")]
+mod win_notch {
+    use super::{active_monitor, tokio_sleep_ms, RecordingLayout};
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
+
+    /// The empty middle between the two wings, and the height: as on a Mac without a camera notch.
+    const MIDDLE: f64 = 180.0;
+    const HEIGHT: f64 = 34.0;
+
+    /// The windows that are (to be) built see-through.
+    static CLEAR: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+    pub fn is_clear(label: &str) -> bool {
+        CLEAR.lock().unwrap_or_else(|e| e.into_inner()).contains(label)
+    }
+
+    /// A window is see-through from its creation or never. So the pill keeps the solid window it
+    /// always had, and the window is built again when the position changes to or from the notch.
+    pub async fn fit(app: &AppHandle, label: &'static str, notch: bool) {
+        {
+            let mut clear = CLEAR.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = if notch { clear.insert(label) } else { clear.remove(label) };
+            if !changed {
+                return;
+            }
+        }
+        let Some(old) = app.get_webview_window(label) else { return };
+        let _ = old.destroy();
+        // Its name is free once the main thread has let go of it.
+        for _ in 0..100 {
+            if app.get_webview_window(label).is_none() {
+                return;
+            }
+            tokio_sleep_ms(10).await;
+        }
+        crate::diag::log("ui", &format!("{label} window did not close for the notch"));
+    }
+
+    pub fn shape<'a>(
+        builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
+        label: &str,
+    ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+        if is_clear(label) {
+            // The page is see-through from its very first frame: its own background, there before
+            // anything is drawn, showed as a white box for a moment, longer on a busy computer.
+            builder.transparent(true).no_redirection_bitmap(true).shadow(false).initialization_script(
+                "{ const s = new CSSStyleSheet(); s.replaceSync('html, body { background: transparent !important }'); document.adoptedStyleSheets = [s]; }",
+            )
+        } else {
+            builder
+        }
+    }
+
+    /// Nothing of the system's own around it: no round corners, no hairline, no opening animation
+    /// (the shape has its own). Windows 10 knows only the last one and says no to the others.
+    pub fn undress(window: &WebviewWindow) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
+        const NO_COLOR: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
+        let Ok(h) = window.hwnd() else { return };
+        for (what, value) in [
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
+            (DWMWA_BORDER_COLOR, NO_COLOR),
+            (DWMWA_TRANSITIONS_FORCEDISABLED, 1),
+        ] {
+            unsafe {
+                let _ = DwmSetWindowAttribute(HWND(h.0 as *mut std::ffi::c_void), what, &value as *const u32 as *const std::ffi::c_void, 4);
+            }
+        }
+    }
+
+    /// At the top edge of the screen being worked on (under a taskbar that sits up there).
+    pub fn place(window: &WebviewWindow, wing: f64) -> Option<RecordingLayout> {
+        let monitor = active_monitor(window)?;
+        let scale = monitor.scale_factor().max(0.5);
+        let area = monitor.work_area();
+        let w = ((MIDDLE + 2.0 * wing) * scale).round();
+        let x = area.position.x + ((area.size.width as f64 - w) / 2.0).round() as i32;
+        let at = tauri::Position::Physical(tauri::PhysicalPosition { x, y: area.position.y });
+        // Placed twice: arriving on a screen with another scale, Windows resizes the window.
+        let _ = window.set_position(at);
+        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize { width: w as u32, height: (HEIGHT * scale).round() as u32 }));
+        let _ = window.set_position(at);
+        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true })
+    }
+}
+
 /// Shape and place the recording popup for `position`, then tell its webview which layout
 /// it got. "notch" lands in the notch of the display being worked on when it has one, and is
 /// the "top" pill everywhere else.
@@ -1382,6 +1491,10 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
             crate::diag::log("voice", &format!("popup position={position} notch={}", layout.notch));
         }
     }
+    #[cfg(target_os = "windows")]
+    if position == "notch" {
+        layout = win_notch::place(window, NOTCH_WING).unwrap_or(PILL_LAYOUT);
+    }
     if !layout.notch {
         position_recording_window(window, if position == "notch" { "top" } else { position });
     }
@@ -1410,12 +1523,22 @@ pub async fn set_recording_expanded(app: AppHandle, expanded: bool) -> Result<()
             });
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let l = recording_layout();
+        if let (true, Some(win)) = (l.notch, app.get_webview_window("recording")) {
+            let height = l.notch_height + if expanded { NOTCH_MESSAGE_ROW } else { 0.0 };
+            win.set_size(tauri::Size::Logical(tauri::LogicalSize { width: l.notch_width + 2.0 * l.wing, height }))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(target_os = "linux")]
     let _ = (app, expanded);
     Ok(())
 }
 
-/// Whether any connected display has a notch (Settings only offers the position then).
+/// Whether the popup can be a notch here (Settings only offers the position then): on every
+/// Windows screen, and on macOS where a display is known.
 #[tauri::command]
 pub async fn notch_available(app: AppHandle) -> bool {
     #[cfg(target_os = "macos")]
@@ -1425,7 +1548,7 @@ pub async fn notch_available(app: AppHandle) -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = app;
-        false
+        cfg!(target_os = "windows")
     }
 }
 
@@ -1680,7 +1803,7 @@ fn disappear(app: &AppHandle, window: &tauri::WebviewWindow) -> Result<(), Strin
 }
 
 /// Hide `window` in `ms`, unless it has been shown (or hidden) again by then.
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn hide_later(window: &tauri::WebviewWindow, n: u64, ms: u64) {
     let w = window.clone();
     tauri::async_runtime::spawn(async move {
@@ -1843,8 +1966,12 @@ pub fn start_overlay_reaper(app: AppHandle) {
 /// true = it was just built: the caller waits for the page's 'recording-ready' before showing
 /// it and sending 'voice-start'. Also marks the overlay in use, so the reaper leaves it alone.
 #[tauri::command]
-pub async fn prepare_recording_window(app: AppHandle) -> Result<bool, String> {
+pub async fn prepare_recording_window(app: AppHandle, position: Option<String>) -> Result<bool, String> {
     *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    #[cfg(target_os = "windows")]
+    win_notch::fit(&app, "recording", position.as_deref() == Some("notch")).await;
+    #[cfg(not(target_os = "windows"))]
+    let _ = position;
     let created = app.get_webview_window("recording").is_none();
     ensure_recording_window(&app);
     if TRANSCRIPT_WANTED.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1895,6 +2022,10 @@ pub fn ensure_recording_window(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     {
         builder = fixed_size(builder, 286.0, 46.0);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        builder = win_notch::shape(builder, "recording");
     }
 
     if let Ok(window) = build_behind(|| builder.build()) {
@@ -2113,6 +2244,8 @@ pub async fn hide_transcript(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn show_recording(app: AppHandle, position: Option<String>) -> Result<(), String> {
     *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    #[cfg(target_os = "windows")]
+    win_notch::fit(&app, "recording", position.as_deref() == Some("notch")).await;
     ensure_recording_window(&app);
     if let Some(window) = app.get_webview_window("recording") {
         apply_recording_layout(&app, &window, position.as_deref().unwrap_or("top"));

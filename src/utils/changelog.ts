@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.100',
+    date: '2026-12-22',
+    changes: [
+      { en: 'Windows: the recording popup can be a notch at the top of the screen, like on a MacBook (Settings, Appearance)', id: 'Windows: popup rekaman bisa berbentuk notch di tepi atas layar, seperti di MacBook (Pengaturan, Tampilan)' },
+      { en: 'Windows: the popup comes up sooner while the computer is very busy', id: 'Windows: popup muncul lebih cepat saat laptop sedang berat' },
+    ],
+  },
+  {
     version: '1.0.99',
     date: '2026-12-22',
     changes: [

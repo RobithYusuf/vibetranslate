@@ -74,7 +74,7 @@ const tool = path.join(out, 'tool.exe');
 const run = (cmd, args, opt = {}) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 20_000, ...opt });
 if (win) {
   const csc = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
-  const r = run(csc, ['/nologo', `/out:${tool}`, path.join(here, 'tool.cs')]);
+  const r = run(csc, ['/nologo', `/lib:${path.join(path.dirname(csc), 'WPF')}`, '/r:UIAutomationClient.dll', '/r:UIAutomationTypes.dll', '/r:WindowsBase.dll', `/out:${tool}`, path.join(here, 'tool.cs')]);
   if (r.status !== 0) { console.error(r.stdout, r.stderr); process.exit(1); }
 }
 if (mac) {
@@ -96,9 +96,14 @@ const copies = () => (win
 
 // ---- the app
 const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests' };
-const child = spawn(app, [], { env, stdio: ['ignore', 'inherit', 'inherit'] });
 let gone = null;
-child.on('exit', (code) => { gone = code ?? 'signal'; });
+let child;
+const start = (more = {}, args = []) => {
+  gone = null;
+  const c = child = spawn(app, args, { env: { ...env, ...more }, stdio: ['ignore', 'inherit', 'inherit'] });
+  c.on('exit', (code) => { if (c === child) gone = code ?? 'signal'; });
+};
+start();
 const data = mac ? path.join(os.homedir(), 'Library/Application Support/id.vibetranslate.desktop') : win ? path.join(process.env.APPDATA, 'id.vibetranslate.desktop') : path.join(os.homedir(), '.local/share/id.vibetranslate.desktop');
 const logs = mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
 const TRANSLATE = mac ? 'cmd+alt+t' : win ? 'ctrl+alt+t' : 'ctrl+alt+r';
@@ -109,6 +114,46 @@ try {
   check('the app starts and registers its shortcuts', bound && gone === null, gone === null ? '' : `it ended: ${gone}`);
   await sleep(3000);
   shot('1-first-start');
+
+  // Only this: how long until the popup is there while every core is taken several times over, with
+  // the app stepping in front (priority.rs) and without.
+  if (win && process.env.SMOKE_BUSY) {
+    os.setPriority(os.constants.priority.PRIORITY_HIGH); // the ones who measure must not wait themselves
+    for (const name of ['^(Skip|Lewati)$', '^(Appearance|Tampilan)$', '^Notch$']) { run(tool, ['press', name], { timeout: 40_000 }); await sleep(1500); }
+    await sleep(2500);
+    editor('kata'); await sleep(2000);
+    const middle = Number(run(tool, ['size']).stdout);
+    const DICTATE = 'ctrl+alt+shift+v';
+    const showing = () => run(tool, ['pixels', `${middle},6`]).stdout.trim() === '000000';
+    const processes = () => run('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'msedgewebview2.exe','tool.exe','${path.basename(app)}' } | ForEach-Object { $t = if ($_.CommandLine -match '--type=([a-z-]+)') { $Matches[1] } else { 'main' }; "$($_.Name.Substring(0,4)):$($t):$($_.Priority)" }`], { timeout: 60_000 }).stdout.trim().split(/\s+/).join(' ');
+    const round = async (name, more, load, presses) => {
+      run('taskkill', ['/f', '/t', '/pid', String(child.pid)]); await sleep(1500);
+      // Without a window, the first press also has to build the page that does the work.
+      start(more, ['--minimized']); await sleep(4000);
+      const burn = load ? spawn(tool, ['burn', String(os.cpus().length * 6), '400']) : null; await sleep(load ? 2000 : 0);
+      const times = [];
+      let inUse = '';
+      for (let i = 0; i < presses; i++) {
+        const ms = run(tool, ['time', DICTATE, String(middle), '6', '15000'], { timeout: 30_000 }).stdout;
+        times.push(ms === '' ? '?' : ms === '-1' ? '>15000' : ms);
+        if (load && i === 1) inUse = processes();
+        // Put it away again, however late it came, so that the next press starts from nothing.
+        for (let k = 0; k < 5; k++) { await until(1500, showing); if (!showing()) break; keys(DICTATE); await until(6000, () => !showing()); }
+        await sleep(700);
+      }
+      const lasted = !burn || burn.exitCode === null;
+      burn?.kill();
+      const line = `${name}: first press ${times[0]}, then ${times.slice(1).join(' ')} ms${lasted ? '' : ' (THE LOAD ENDED EARLY)'}${load ? `\n        ${inUse}` : ''}`;
+      console.log(line); appendFileSync(path.join(out, 'result.txt'), line + '\n');
+    };
+    await round('calm', {}, false, 4);
+    for (let i = 0; i < 2; i++) {
+      await round('overloaded, as before', { VT_NO_PRIORITY: '1' }, true, 6);
+      await round('overloaded, in front', {}, true, 6);
+    }
+    run('taskkill', ['/f', '/t', '/pid', String(child.pid)]);
+    process.exit(0);
+  }
 
   // 1. Selected text is replaced.
   const ed = editor('halo dunia');
@@ -204,6 +249,71 @@ try {
     check('with the field gone, the words are on the clipboard', getClip().trim().startsWith('this was spoken'), getClip().slice(0, 60));
     check('and the app says so', read(logs).includes('left on the clipboard'));
     await sleep(2500);
+  }
+
+  // Windows: the notch, a black shape at the top edge of the screen. Its window is see-through,
+  // which it can only be from the start: switching the position builds it again.
+  if (win && process.env.SMOKE_MICROPHONE) {
+    const press = (name) => run(tool, ['press', name], { timeout: 40_000 }).stdout;
+    press('^(Skip|Lewati)$'); await sleep(1500);
+    press('^(Appearance|Tampilan)$'); await sleep(1200);
+    const middle = Number(run(tool, ['size']).stdout);
+    const film = (name) => spawn(tool, ['film', path.join(out, `${name}.png`), '14', '45', String(middle - 260), '0', '520', '70']);
+    // The middle of the notch, and just outside its rounded corner.
+    const look = () => run(tool, ['pixels', `${middle},6`, `${middle},30`, `${middle - 217},33`, `${middle + 217},33`]).stdout.trim().split(' ');
+    const speech = () => asked.filter((a) => a.kind === 'speech').length;
+    const DICTATE = 'ctrl+alt+shift+v';
+
+    const offered = press('^Notch$'); await sleep(1200);
+    check('Windows offers the notch', offered === 'pressed', offered);
+    shot('9-notch-in-settings');
+    const beside = press('^(With the recording popup|Ikut popup rekaman)$'); await sleep(1200);
+    console.log(`     indicator in the notch too: ${beside}`);
+    const before = look();
+
+    let n = speech();
+    let had = read(text).split('this was spoken').length;
+    keys(DICTATE); film('9-notch-opens'); await sleep(2800);
+    shot('9-notch-listening');
+    const during = look();
+    check('the notch is black, at the top edge', during[0] === '000000' && during[1] === '000000', `${before} -> ${during}`);
+    check('and see-through around its corners', during[2] === before[2] && during[3] === before[3], `${before} -> ${during}`);
+    keys(DICTATE); await until(10_000, () => speech() > n); await sleep(500);
+    film('9-notch-closes'); await sleep(3500);
+    check('dictation works from the notch', read(text).split('this was spoken').length === had + 1, `text "${read(text)}"`);
+    check('and the notch is gone afterwards', look()[0] === before[0], `${before} -> ${look()}`);
+
+    setClip('OLD CLIPBOARD'); await sleep(300);
+    refuse = true;
+    keys('ctrl+alt+v'); await sleep(2500);
+    keys('ctrl+alt+v'); await until(12_000, () => getClip().trim().toLowerCase().startsWith('this was spoken')); await sleep(500);
+    shot('9-notch-message');
+    refuse = false;
+    await sleep(6000); keys('esc'); await sleep(500);
+
+    // A fresh editor comes with its text selected.
+    ed.kill(); await sleep(500);
+    const ed3 = editor('halo lagi');
+    await until(10_000, () => read(text) === 'halo lagi'); await sleep(1200);
+    n = asked.length;
+    keys(TRANSLATE); film('9-notch-translating-opens');
+    await until(8000, () => asked.length > n); await sleep(600);
+    shot('9-notch-translating');
+    const working = look();
+    check('the translating notch is black, at the top edge', working[0] === '000000' && working[1] === '000000', `${before} -> ${working}`);
+    await sleep(5000);
+    check('and the text is translated', read(text) === '[HALO LAGI]', read(text));
+    check('the translating notch is gone afterwards', look()[0] === before[0], `${before} -> ${look()}`);
+
+    const back = press('^(Top|Atas)$'); await sleep(3500); // saved after a moment, then read again
+    n = speech();
+    had = read(text).toLowerCase().split('this was spoken').length;
+    keys(DICTATE); await sleep(2800);
+    shot('9-pill-again');
+    check('back to the pill', back === 'pressed' && look()[0] === before[0], `${back} ${before} -> ${look()}`);
+    keys(DICTATE); await until(10_000, () => speech() > n); await sleep(3500);
+    check('dictation works from the pill again', read(text).toLowerCase().split('this was spoken').length === had + 1, `text "${read(text)}"`);
+    ed3.kill();
   }
 
   // 4. In a terminal: no key that could interrupt the running program, and only what is selected.
