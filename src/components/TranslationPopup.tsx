@@ -93,6 +93,7 @@ export default function TranslationPopup() {
   const [translation, setTranslation] = useState<TranslationData | null>(null);
   const [selectedTargetLang, setSelectedTargetLang] = useState<string>('en');
   const [isRetranslating, setIsRetranslating] = useState(false);
+  const [failedLang, setFailedLang] = useState(''); // a language picked here that could not be translated to
   const [copied, setCopied] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [showLangDropdown, setShowLangDropdown] = useState(false);
@@ -121,6 +122,7 @@ export default function TranslationPopup() {
       setIsRetranslating(false);
       setTranslation(result);
       setSelectedTargetLang(result.targetLang);
+      setFailedLang('');
       setCopied(false);
       setIsLoading(false);
 
@@ -216,6 +218,7 @@ export default function TranslationPopup() {
 
     // Need to re-translate
     setIsRetranslating(true);
+    setFailedLang('');
     console.log('[Popup] Re-translating to', newLang);
     const requestId = ++retranslateIdRef.current;
 
@@ -254,7 +257,10 @@ export default function TranslationPopup() {
     } catch (err) {
       console.error('[Popup] Re-translate failed:', err);
       // Revert to previous language
-      if (requestId === retranslateIdRef.current) setSelectedTargetLang(translation.targetLang);
+      if (requestId === retranslateIdRef.current) {
+        setSelectedTargetLang(translation.targetLang);
+        setFailedLang(newLang); // the menu jumping back by itself looked like the click was ignored
+      }
     } finally {
       if (requestId === retranslateIdRef.current) setIsRetranslating(false);
     }
@@ -353,6 +359,11 @@ export default function TranslationPopup() {
           </div>
         ) : translation ? (
           <>
+            {failedLang && (
+              <p role="alert" className="vt-fade mb-3 rounded-[8px] bg-danger/10 px-3 py-2 text-[12px] leading-[1.45] text-danger">
+                {t('popupLangFailed').replace('{lang}', languageName(failedLang, language))}
+              </p>
+            )}
             {translation.shot && (
               <div className="vt-fade mb-4">
                 {shotUrl && (
