@@ -525,6 +525,8 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
 
         let window = build_behind(|| builder.build()).map_err(|e: tauri::Error| e.to_string())?;
         center_on_active_monitor(&window); // .center() targets the primary display
+        #[cfg(not(target_os = "macos"))]
+        dress_window(&window);
         #[cfg(target_os = "macos")]
         set_popup_spaces(&window);
         #[cfg(target_os = "macos")]
@@ -714,6 +716,8 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
         };
 
         let window = build_behind(|| builder.build()).map_err(|e: tauri::Error| e.to_string())?;
+        #[cfg(not(target_os = "macos"))]
+        dress_window(&window);
         // Same non-activating float treatment as the recording overlay.
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
@@ -850,6 +854,31 @@ const LOADING_W: f64 = 248.0;
 const LOADING_H: f64 = 56.0;
 #[cfg(target_os = "macos")]
 const LOADING_RADIUS: f64 = 16.0;
+
+/// The same care for the small windows on Windows and Linux. Their fill before the page has painted
+/// (white until then: a flash on a dark desktop), and on Windows 11 the system's own rounded corners
+/// and shadow, which a borderless window only gets by asking. Windows 10 has none and says no.
+#[cfg(not(target_os = "macos"))]
+fn dress_window(window: &tauri::WebviewWindow) {
+    use tauri::window::Color;
+    let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+    let fill = if dark { Color(28, 28, 30, 255) } else { Color(255, 255, 255, 255) };
+    let _ = window.set_background_color(Some(fill));
+    #[cfg(target_os = "windows")]
+    if let Ok(h) = window.hwnd() {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+        let round = DWMWCP_ROUND;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                HWND(h.0 as *mut std::ffi::c_void),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &round as *const _ as *const std::ffi::c_void,
+                std::mem::size_of_val(&round) as u32,
+            );
+        }
+    }
+}
 
 /// Round a borderless overlay window natively, with the system shadow following the curve.
 /// The page paints the fill and a hairline edge at the same radius. (The JS rounded-corners
@@ -1870,6 +1899,8 @@ pub fn ensure_recording_window(app: &AppHandle) {
 
     if let Ok(window) = build_behind(|| builder.build()) {
         position_recording_window(&window, "top"); // startup default; repositioned on show
+        #[cfg(not(target_os = "macos"))]
+        dress_window(&window);
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
         // The pill's own shape; the notch path swaps it for a square top while it sits there.
@@ -1962,6 +1993,8 @@ pub fn ensure_transcript_window(app: &AppHandle) {
     }
 
     if let Ok(_window) = build_behind(|| builder.build()) {
+        #[cfg(not(target_os = "macos"))]
+        dress_window(&_window);
         #[cfg(target_os = "macos")]
         set_overlay_level(&_window);
         #[cfg(target_os = "macos")]

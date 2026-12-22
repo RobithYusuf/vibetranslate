@@ -71,5 +71,9 @@ jobs:
       - run: pnpm build
       - run: cargo check --manifest-path src-tauri/Cargo.toml
       # Windows and Linux are compiled, started and used in smoke.yml.
+      # The cache keeps the note that the speech library was downloaded, not the library itself:
+      # the check above never needs it, linking the tests does. So that one is fetched again.
       - if: runner.os == 'macOS'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --bin vibetranslate
+        run: |
+          cargo clean --manifest-path src-tauri/Cargo.toml -p sherpa-onnx-sys
+          cargo test --manifest-path src-tauri/Cargo.toml --bin vibetranslate

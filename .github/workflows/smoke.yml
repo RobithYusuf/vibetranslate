@@ -8,6 +8,11 @@ on:
     branches: [main, 'try/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: One system only (empty = all three)
+        type: choice
+        options: ['', windows, macos, linux]
 
 permissions:
   contents: read
@@ -22,6 +27,7 @@ env:
 jobs:
   windows:
     name: Windows
+    if: ${{ !inputs.only || inputs.only == 'windows' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -56,6 +62,7 @@ jobs:
 
   macos:
     name: macOS
+    if: ${{ !inputs.only || inputs.only == 'macos' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -90,6 +97,7 @@ jobs:
 
   linux:
     name: Linux
+    if: ${{ !inputs.only || inputs.only == 'linux' }}
     # The oldest supported base: a build made on a newer one does not start on it.
     runs-on: ubuntu-22.04
     timeout-minutes: 45
