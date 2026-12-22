@@ -8,5 +8,7 @@ pub mod keyboard;
 pub mod mac_keys;
 #[cfg(target_os = "macos")]
 pub mod origin;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub mod handover;
 pub mod tray;
 pub mod mouse_hook;

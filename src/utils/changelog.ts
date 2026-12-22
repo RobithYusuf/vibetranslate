@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.101',
+    date: '2026-12-23',
+    changes: [
+      { en: 'Dictated with no text field in front? The popup now says so: your words are copied, click a field and paste (not yet in Chrome and Edge)', id: 'Selesai dikte tapi tidak ada kolom teks? Popup kini memberi tahu: teks sudah tersalin, tinggal klik kolomnya lalu tempel (belum di Chrome dan Edge)' },
+      { en: 'AI no longer changes your dictated words unless you switch on “Fix misheard words”', id: 'AI tidak lagi mengubah kata-kata hasil dikte, kecuali Anda menyalakan “Perbaiki salah dengar”' },
+    ],
+  },
+  {
     version: '1.0.100',
     date: '2026-12-22',
     changes: [

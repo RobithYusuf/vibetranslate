@@ -13,6 +13,7 @@ using System.Windows.Automation;
 using System.Windows.Forms;
 
 static class Tool {
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -39,6 +40,10 @@ static class Tool {
         foreach (string k in ks) { keybd_event(Vk(k), 0, 2, UIntPtr.Zero); Thread.Sleep(25); }
         return 0;
       case "clip": Clipboard.SetDataObject(a[1], true, 10, 100); return 0;
+      case "click":
+        Cursor.Position = new Point(int.Parse(a[1]), int.Parse(a[2]));
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); return 0;
+      case "kinds": Console.Out.Write(String.Join(" ", Clipboard.GetDataObject().GetFormats(false))); return 0;
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
       case "size": Console.Out.Write(Screen.PrimaryScreen.WorkingArea.Left + Screen.PrimaryScreen.WorkingArea.Width / 2); return 0;

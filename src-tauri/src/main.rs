@@ -14,6 +14,8 @@ mod mouse_hook;
 mod mac_keys;
 #[cfg(target_os = "macos")]
 mod origin;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod handover;
 mod stt;
 mod stt_stream;
 mod speech_worker;
@@ -222,6 +224,10 @@ fn main() {
             keyboard::simulate_terminal_copy,
             keyboard::simulate_paste,
             keyboard::simulate_paste_to_app,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            handover::offer_text,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            handover::text_taken_later,
             keyboard::restore_focus_to_app,
             keyboard::simulate_terminal_replace,
             keyboard::get_terminal_selection,

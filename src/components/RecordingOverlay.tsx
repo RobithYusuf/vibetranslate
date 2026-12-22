@@ -15,7 +15,7 @@ import { transcribe, prewarmTranscription, QuotaExceededError, type DictationQuo
 import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
 import { setClipboardText } from '@/services/clipboard';
-import { simulatePasteToApp } from '@/services/keyboard';
+import { offerText, simulatePasteToApp, textTakenLater } from '@/services/keyboard';
 import { cleanupTranscript, editText, withTimeout } from '@/services/openai';
 import { blobToPcm16kBase64 } from '@/utils/pcm';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
@@ -201,6 +201,9 @@ type RunConfig = VoiceStartPayload['config'];
  */
 /** A toggle press this soon after the microphone opened is a repeat of the start, not a stop. */
 const TOO_SOON_TO_STOP_MS = 800;
+/** The text found no field. Shown until it is pasted by hand, at most this long. */
+const COPIED = 'Copied — press ⌘V to paste';
+const COPIED_LINGER_MS = 8000;
 
 export default function RecordingOverlay() {
   const { t } = useI18n();
@@ -594,9 +597,9 @@ export default function RecordingOverlay() {
         // "info IC" translates "info IC", while the proofreader restores "invoice" (measured on
         // Indonesian dictation, 2026-12-17). Costs one extra AI call, only for users who opted in.
         const editing = modeRef.current === 'edit';
-        // Also, unasked, for live text that Whisper could not redo because of a limit: it has no
-        // punctuation and the most mishearings, and the text goes where the audio would have gone.
-        if (!editing && (config.voiceCleanup || liveOnly) && transcript.trim()) {
+        // Off is off, also for live text that Whisper could not redo because of a limit. That was
+        // tidied unasked for a while: it changed more than people wanted, with no way to stop it.
+        if (!editing && config.voiceCleanup && transcript.trim()) {
           announce('cleaning');
           try {
             out = await cleanupTranscript({
@@ -713,17 +716,12 @@ export default function RecordingOverlay() {
         // The live transcript panel has done its job: drop it before the paste so the text
         // lands in the target with nothing of ours sitting over it.
         void invoke('hide_transcript').catch(() => { /* cosmetic */ });
-        await setClipboardText(out);
+        await offerText(out);
         await sleep(50); // the clipboard write is synchronous; this only lets the pasteboard settle
-        let landed: string | null = null;
-        try {
-          landed = await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current, out, leftRef.current);
-        } catch (e) {
-          if (!/field is gone/i.test(String(e))) throw e;
-          landed = 'clipboard';
-        }
+        const landed = await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current, out, leftRef.current);
+        const nowhere = landed === 'untaken' || landed === 'gone';
 
-        diag('voice', `${landed === 'clipboard' ? 'left on the clipboard' : 'pasted'} chars=${out.length} mode=${modeRef.current}`);
+        diag('voice', `${nowhere ? `left on the clipboard (${landed})` : 'pasted'} chars=${out.length} mode=${modeRef.current}`);
         {
           const mode = modeRef.current;
           const app = targetAppRef.current;
@@ -739,9 +737,20 @@ export default function RecordingOverlay() {
         }
         transcriptDebug(`pasted ${modeRef.current}`, out);
         transcriptDebug('---', '');
-        if (landed === 'clipboard') {
-          announce('error', 'Copied — press ⌘V to paste');
-          finishSession('error');
+        // No text field in front. Not a failure: the words are safe and one ⌘V away, so say that,
+        // long enough to click the right place, and go as soon as they are pasted.
+        if (nowhere) {
+          if (landed === 'gone') void invoke('restore_focus_to_app', { app: targetAppRef.current || '', pid: targetPidRef.current }).catch(() => {});
+          announce('done', COPIED);
+          finishSession('done', COPIED_LINGER_MS);
+          const lingering = hideTimerRef.current;
+          void textTakenLater().then((pasted) => {
+            if (!pasted) return;
+            diag('voice', 'pasted by hand');
+            if (!lingering || hideTimerRef.current !== lingering) return;
+            clearTimeout(lingering);
+            leave();
+          });
           return;
         }
         // The text appearing IS the confirmation: hide the pill at once (finishSession 'done'
@@ -1204,7 +1213,10 @@ export default function RecordingOverlay() {
   }, [processing]);
   const procLabel = `${(procTenths / 10).toFixed(1)}s`;
   const busy = recording || processing; // cancel (Esc) is available the whole time
-  const shownMessage = VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
+  const copied = status === 'done' && message === COPIED;
+  // The notch has a row of its own for it, so there is room to say what to do.
+  const words = copied && layout.notch ? t('vsNoField') : VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
+  const shownMessage = isMac() ? words : words.replace('⌘V', 'Ctrl+V');
 
   // The notch is hardware-black in both themes, so it always uses the dark palette.
   // Working and done share one mark (VoiceBloom), so finishing reads as the same thing
@@ -1240,13 +1252,18 @@ export default function RecordingOverlay() {
   // Framed as a group in the pill; bare in the notch, where the black shape is the frame.
   // In the notch: round buttons, cancel then finish, the same language as the translating
   // capsule. In the pill: framed as a group of square buttons.
-  const notchActions = busy ? (
+  // A message that stays can be in the way of the field it talks about.
+  const dismiss = () => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    leave();
+  };
+  const notchActions = busy || copied ? (
     <div className="flex shrink-0 items-center gap-1.5">
       <button
         type="button"
-        onClick={() => cancelHandlerRef.current()}
-        title={t('voiceCancelTitle')}
-        aria-label={t('voiceCancelTitle')}
+        onClick={() => (copied ? dismiss() : cancelHandlerRef.current())}
+        title={copied ? t('updateClose') : t('voiceCancelTitle')}
+        aria-label={copied ? t('updateClose') : t('voiceCancelTitle')}
         className="grid h-6 w-6 cursor-pointer place-items-center rounded-full bg-white/[0.12] text-[#D4D4D8] transition-all duration-150 hover:bg-white/[0.2] hover:text-white active:scale-90"
       >
         <X size={13} strokeWidth={2.5} />
@@ -1264,7 +1281,7 @@ export default function RecordingOverlay() {
       )}
     </div>
   ) : null;
-  const actions = (onBlack: boolean) => busy ? (
+  const actions = (onBlack: boolean) => busy || copied ? (
     <div className={'flex shrink-0 items-center gap-[3px] ' + (onBlack ? '' : 'rounded-[8px] border border-hud-line bg-hud-ink/[0.04] p-[2px]')}>
       {recording && (
         <button
@@ -1281,12 +1298,12 @@ export default function RecordingOverlay() {
       )}
       <button
         type="button"
-        onClick={() => cancelHandlerRef.current()}
-        title={t('voiceCancelTitle')}
-        aria-label={t('voiceCancelTitle')}
+        onClick={() => (copied ? dismiss() : cancelHandlerRef.current())}
+        title={copied ? t('updateClose') : t('voiceCancelTitle')}
+        aria-label={copied ? t('updateClose') : t('voiceCancelTitle')}
         className={'flex h-[24px] w-[26px] cursor-pointer items-center justify-center rounded-[6px] transition-all duration-150 active:scale-90 ' + (onBlack
           ? 'bg-[#3B1D1D] text-[#F0565B] hover:brightness-125'
-          : 'bg-danger-soft text-danger hover:brightness-95')}
+          : copied ? 'text-hud-2 hover:bg-hud-ink/[0.06] hover:text-hud-ink' : 'bg-danger-soft text-danger hover:brightness-95')}
       >
         <X size={14} strokeWidth={2.5} />
       </button>
@@ -1302,7 +1319,7 @@ export default function RecordingOverlay() {
     if (!leaving) {
       heldWordsRef.current = recording ? null : (
         <span key={`msg-${status}`} className="vt-swap min-w-0 text-[11.5px] font-medium tracking-[-0.01em] text-[#F5F5F7]" title={shownMessage}>
-          <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : notchMessageRow ? t('vsDone') : shownMessage}</span>
+          <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : copied ? t('vsCopied') : notchMessageRow ? t('vsDone') : shownMessage}</span>
         </span>
       );
       heldRef.current = (
@@ -1320,6 +1337,7 @@ export default function RecordingOverlay() {
         open={notchOpen}
         onFolded={folded}
         message={notchMessageRow ? shownMessage : null}
+        failed={status === 'error'}
         // No logo tile here: on hardware black it read as a sticker. The red dot says
         // "recording", the bloom says "working".
         left={<>

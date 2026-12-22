@@ -22,6 +22,9 @@ final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindo
       case "page":
         view.removeFromSuperview(); search.removeFromSuperview(); page.addSubview(button)
         NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil); win.makeFirstResponder(nil)
+      case "text":
+        button.removeFromSuperview(); page.addSubview(view); page.addSubview(search)
+        NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil); win.makeFirstResponder(view)
       default: break
       }
       try? "\(n.object as? String ?? "") \(search.stringValue)".write(toFile: file + ".place", atomically: true, encoding: .utf8)
@@ -73,6 +76,7 @@ case "keys":
   for k in down.reversed() { press(k, false) }
 case "clip": board.clearContents(); board.setString(a[2], forType: .string)
 case "getclip": print(board.string(forType: .string) ?? "", terminator: "")
+case "kinds": print((board.types ?? []).map(\.rawValue).joined(separator: " "))
 case "go": DistributedNotificationCenter.default().postNotificationName(.init("smoke.go"), object: a[2], userInfo: nil, deliverImmediately: true)
 case "trusted": print(AXIsProcessTrusted())
 default: exit(2)

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { setClipboardText } from '@/services/clipboard';
 
 export async function saveActiveApp(): Promise<string> {
   return await invoke('save_active_app');
@@ -49,13 +50,25 @@ export async function simulatePaste(): Promise<void> {
 // live foreground tracker so it lands where the user started.
 // text = what is on the clipboard; left = the user has been elsewhere since the start, so on
 // macOS the field itself is brought back too. Resolves to 'terminal' when the text was written
-// into a terminal that may not be on the screen; rejects with "The field is gone" when there is
-// nowhere to paste (the text is still on the clipboard).
-export async function simulatePasteToApp(app: string, pos: [number, number] | null, pid: number | null, text: string, left: boolean): Promise<string | null> {
+// into a terminal that may not be on the screen; to 'untaken' when no text field took it and to
+// 'gone' when the field it started in is no longer there (the text is still on the clipboard).
+export type Landed = 'terminal' | 'untaken' | 'gone' | null;
+export async function simulatePasteToApp(app: string, pos: [number, number] | null, pid: number | null, text: string, left: boolean): Promise<Landed> {
   // pos = the target window's position snapshotted at operation START (voice) — without it
   // the Rust side falls back to the live-tracked slot, which another operation may have
   // overwritten while a long recording was in flight.
   return await invoke('simulate_paste_to_app', { app, winX: pos?.[0] ?? null, winY: pos?.[1] ?? null, pid, text, left });
+}
+
+// Put a text on the clipboard for the paste that follows, so that it is known whether anything
+// took it. Linux cannot tell; there, and when it does not work, it is written plainly.
+export async function offerText(text: string): Promise<void> {
+  if (!(await invoke<boolean>('offer_text', { text }).catch(() => false))) await setClipboardText(text);
+}
+
+// Resolves to true once a text that nothing took is pasted after all, by the user.
+export async function textTakenLater(): Promise<boolean> {
+  return await invoke<boolean>('text_taken_later').catch(() => false);
 }
 
 // Get terminal selection using Console APIs (AttachConsole + GetConsoleSelectionInfo)

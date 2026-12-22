@@ -247,8 +247,23 @@ try {
     await speak(async () => { go('page'); });
     shot('6-field-gone');
     check('with the field gone, the words are on the clipboard', getClip().trim().startsWith('this was spoken'), getClip().slice(0, 60));
-    check('and the app says so', read(logs).includes('left on the clipboard'));
-    await sleep(2500);
+    check('and the app says so', read(logs).includes('left on the clipboard (gone)'));
+    await sleep(9000);
+
+    // No text field from the start: ⌘V goes nowhere, and the app has to notice and say so.
+    const kinds = () => run(tool, ['kinds']).stdout;
+    go('page'); await sleep(300);
+    await speak(async () => {});
+    shot('6-no-field');
+    check('with no text field at all, the app notices', read(logs).includes('left on the clipboard (untaken)'));
+    check('clipboard managers are asked to wait', kinds().includes('TransientType'), kinds());
+    go('text'); await sleep(400);
+    had = count();
+    keys('cmd+v'); await sleep(1500);
+    shot('6-pasted-by-hand');
+    check('pasted by hand, the words arrive', count() === had + 1, `text "${read(text)}"`);
+    check('and the message leaves', read(logs).includes('pasted by hand'));
+    check('the clipboard holds an ordinary text again', !kinds().includes('TransientType') && getClip().trim().startsWith('this was spoken'), kinds());
   }
 
   // Windows: the notch, a black shape at the top edge of the screen. Its window is see-through,
@@ -304,6 +319,34 @@ try {
     await sleep(5000);
     check('and the text is translated', read(text) === '[HALO LAGI]', read(text));
     check('the translating notch is gone afterwards', look()[0] === before[0], `${before} -> ${look()}`);
+
+    // Paint in front: nowhere to put a text. Ctrl+V goes nowhere, and the app has to notice and
+    // say so, also with the clipboard history (Win+V) on, which reads every ordinary text.
+    const kinds = () => run(tool, ['kinds']).stdout;
+    const WAIT = 'ExcludeClipboardContentFromMonitorProcessing';
+    run('reg', ['add', 'HKCU\\Software\\Microsoft\\Clipboard', '/v', 'EnableClipboardHistory', '/t', 'REG_DWORD', '/d', '1', '/f']);
+    setClip('OLD CLIPBOARD');
+    spawn('mspaint', [], { detached: true, stdio: 'ignore' }).on('error', () => {}); await sleep(5000);
+    console.log(`     in front: ${run(tool, ['front']).stdout}`);
+    n = speech();
+    keys(DICTATE); await sleep(2800);
+    keys(DICTATE); await until(10_000, () => speech() > n); await sleep(2800);
+    shot('9-no-field');
+    check('with no text field in front, the app notices', read(logs).includes('left on the clipboard (untaken)'));
+    check('the clipboard history is asked to wait', kinds().includes(WAIT), kinds());
+    // The part of the editor that Paint leaves free.
+    const byHand = () => read(logs).includes('pasted by hand');
+    const looked = byHand();
+    run(tool, ['click', '300', '695']); await sleep(900);
+    check('the message stays until it is pasted', !byHand(), looked ? 'gone after looking at the kinds' : '');
+    had = read(text).toLowerCase().split('this was spoken').length;
+    console.log(`     in front: ${run(tool, ['front']).stdout}`);
+    keys('ctrl+v'); await sleep(1500);
+    shot('9-pasted-by-hand');
+    check('pasted by hand, the words arrive', read(text).toLowerCase().split('this was spoken').length === had + 1, `text "${read(text)}"`);
+    check('and the message leaves', read(logs).includes('pasted by hand'));
+    check('the clipboard holds an ordinary text again', !kinds().includes(WAIT) && getClip().trim().toLowerCase().startsWith('this was spoken'), kinds());
+    run('taskkill', ['/im', 'mspaint.exe', '/f']); await sleep(500);
 
     const back = press('^(Top|Atas)$'); await sleep(3500); // saved after a moment, then read again
     n = speech();

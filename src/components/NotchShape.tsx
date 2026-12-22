@@ -23,13 +23,14 @@ export const NOTCH_FOLD_LIMIT_MS = 900;
  * The window must stay until `onFolded`: hiding it on a timer cut the movement off whenever the
  * Mac was busy.
  */
-export function NotchShape({ layout, open, left, right, message, onFolded }: {
+export function NotchShape({ layout, open, left, right, message, failed, onFolded }: {
   layout: NotchLayout;
   open: boolean;
   left: ReactNode;
   right: ReactNode;
   /** A row of its own under the notch; the wings only have room for a word. */
   message?: string | null;
+  failed?: boolean;
   onFolded: () => void;
 }) {
   // The part that arrives last: a drawn notch also has to leave the screen.
@@ -55,7 +56,7 @@ export function NotchShape({ layout, open, left, right, message, onFolded }: {
       </div>
       {message && (
         <div className="vt-notch-drop" style={{ width: layout.notchWidth + 2 * layout.wing }}>
-          <div role="alert" className="vt-notch-row px-4 text-center text-[11.5px] font-medium leading-tight text-[#F0565B]">
+          <div role="alert" className={'vt-notch-row px-4 text-center text-[11.5px] font-medium leading-tight ' + (failed ? 'text-[#F0565B]' : 'text-[#D4D4D8]')}>
             {message}
           </div>
         </div>
