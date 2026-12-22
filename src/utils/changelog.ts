@@ -22,7 +22,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-22',
     changes: [
       { en: 'Long translations are never cut short, and the newest OpenAI models work with your own key', id: 'Terjemahan panjang tidak lagi terpotong, dan model OpenAI terbaru bisa dipakai dengan kunci sendiri' },
-      { en: 'Your settings and history survive a sudden shutdown', id: 'Pengaturan dan riwayat tetap aman walau komputer tiba-tiba mati' },
+      { en: 'What you dictate is never lost when its translation fails, and settings and history survive a sudden shutdown', id: 'Ucapan Anda tidak hilang walau terjemahannya gagal, dan pengaturan serta riwayat aman walau komputer tiba-tiba mati' },
       { en: 'Windows: a one-key shortcut keeps working after you lock the screen, and small windows get round corners on Windows 11', id: 'Windows: shortcut satu tombol tetap berfungsi setelah layar dikunci, dan jendela kecil bersudut bulat di Windows 11' },
     ],
   },

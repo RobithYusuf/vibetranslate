@@ -83,16 +83,19 @@ CRITICAL RULES:
  * `max_tokens` and any temperature of our choosing, so with one of them picked in Settings every
  * translation came back as "API error".
  *
- * The room for the answer grows with the text and includes the model's reasoning. It was 2000
- * for everything, less than a long text needs, and what came back was then only its beginning.
+ * The room for the answer grows with the text. It was 2000 for everything, less than a long text
+ * needs, and what came back was then only its beginning. A model's reasoning takes from the same
+ * room, so models that think at length get no limit where leaving it out is harmless. Groq counts
+ * the room against its per-minute limit, and OpenRouter reserves credit for it: always given.
  */
 function ask(provider: AIProvider, model: string, temperature: number, chars: number) {
-  const room = Math.min(16_384, 2048 + chars * 2);
-  return {
-    model,
-    ...(/(^|\/)(gpt-5|o\d)/i.test(model) ? {} : { temperature }),
-    ...(provider === 'openai' || provider === 'groq' ? { max_completion_tokens: room } : { max_tokens: room }),
-  };
+  const thinks = /(^|\/)(gpt-5|o\d)/i.test(model);
+  const room = Math.min(16_384, (provider === 'openrouter' ? 4096 : 2048) + chars * 2);
+  const limit =
+    provider === 'gemini' || (provider === 'openai' && thinks) ? {}
+    : provider === 'openai' || provider === 'groq' ? { max_completion_tokens: room }
+    : { max_tokens: room };
+  return { model, ...(thinks ? {} : { temperature }), ...limit };
 }
 
 const TOO_LONG = 'Text too long to translate in one go. Select a shorter part.';

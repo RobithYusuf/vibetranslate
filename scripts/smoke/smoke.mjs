@@ -39,6 +39,7 @@ const check = (name, ok, more = '') => {
 
 // ---- the server the app talks to
 const asked = [];
+let refuse = false; // answer translations with "busy", as the free server does when it is full
 http.createServer((req, res) => {
   const parts = [];
   req.on('data', (d) => parts.push(d));
@@ -47,13 +48,15 @@ http.createServer((req, res) => {
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-private-network': 'true' };
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
     let reply = { success: true };
+    let code = 200;
     if (req.url.includes('/status')) {
       reply = { success: true, fallbackEnabled: true, available: true, models: [], defaultModel: 'smoke' };
     } else if (req.url === '/api/translate' && req.method === 'POST') {
       const q = JSON.parse(body.toString());
       asked.push({ kind: 'translate', text: q.text });
-      await sleep(1500);
-      reply = { success: true, translatedText: `[${q.text.toUpperCase()}]`, provider: 'smoke' };
+      await sleep(refuse ? 200 : 1500);
+      if (refuse) code = 429;
+      reply = refuse ? { error: 'Server busy' } : { success: true, translatedText: `[${q.text.toUpperCase()}]`, provider: 'smoke' };
     } else if (req.url === '/api/transcribe' && req.method === 'POST') {
       // The recording sits after the form's own headers.
       const at = body.indexOf('\r\n\r\n') + 4;
@@ -61,7 +64,7 @@ http.createServer((req, res) => {
       await sleep(600);
       reply = { success: true, text: 'this was spoken', language: 'en' };
     }
-    res.writeHead(200, { ...cors, 'content-type': 'application/json' });
+    res.writeHead(code, { ...cors, 'content-type': 'application/json' });
     res.end(JSON.stringify(reply));
   });
 }).listen(3000);
@@ -151,6 +154,19 @@ try {
     // Blocked from its own address, the page gets the sound as a list of numbers: this is what
     // broke dictation on Windows.
     check('the sound takes the direct way to the page', !read(logs).includes('slow channel'));
+
+    // Spoken to be translated, and the server is full: the words must not be lost.
+    await sleep(3000);
+    const typed = read(text);
+    setClip('OLD CLIPBOARD'); await sleep(300);
+    refuse = true;
+    keys(`${ctrl}+alt+v`); await sleep(2500);
+    keys(`${ctrl}+alt+v`);
+    const kept = await until(15_000, () => getClip().trim().toLowerCase().startsWith('this was spoken'));
+    shot('6-not-translated');
+    refuse = false;
+    check('words that could not be translated stay on the clipboard', kept, getClip().slice(0, 60));
+    check('and nothing is typed', read(text) === typed, `text "${read(text)}"`);
   }
   await sleep(3500);
   keys('esc');

@@ -54,6 +54,7 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   'Allow the mic, then retry': 'veMicAllow',
   'Offline model failed — sending online': 'veOfflineFallback',
   'Copied — press ⌘V to paste': 'veCopiedPaste',
+  'Not translated — text copied': 'veNotTranslated',
   'Say what to change': 'vsSayChange',
   'Editing…': 'vsEditing',
   'Select some text first': 'veNoSelection',
@@ -80,6 +81,7 @@ function setSystemMute(mute: boolean): Promise<void> {
 function shortVoiceError(msg: string): string {
   if (/no speech/i.test(msg)) return 'No speech detected';
   if (/no audio/i.test(msg)) return 'No audio captured';
+  if (/^text too long/i.test(msg)) return 'Too much text selected'; // voice edit
   if (/too large|too long/i.test(msg)) return 'Recording too long';
   if (/daily free quota|used up for today/i.test(msg)) return 'Daily limit reached';
   if (/busy|too many|429|rate/i.test(msg)) return 'Server busy — try again';
@@ -626,6 +628,7 @@ export default function RecordingOverlay() {
           // Custom provider needs its own base URL + model (same as the main translate flow).
           const isCustom = config.provider === 'custom';
           const chosenModel = isCustom ? config.customModel : config.model;
+          const spoken = out;
           const r = await translateText({
             text: out,
             sourceLang: config.sourceLang,
@@ -636,7 +639,25 @@ export default function RecordingOverlay() {
             baseURL: isCustom ? config.customBaseURL : undefined,
             signal: controller.signal,
             fromSpeech: true,
+          }).catch((e: unknown) => {
+            if (stale() || controller.signal.aborted) throw e; // the user cancelled
+            return e instanceof Error ? e : new Error(String(e));
           });
+          if (r instanceof Error) {
+            // The words were heard, only their translation failed (free server busy or used up,
+            // no connection). They used to be thrown away, and had to be spoken all over again.
+            diag('voice', `not translated (${errorKind(r.message)}), text left on the clipboard chars=${spoken.length}`);
+            await setClipboardText(spoken);
+            const app = targetAppRef.current;
+            void (contextRef.current ?? foregroundContext()).then((ctx) => recordHistory({
+              kind: 'voice-original', source: transcript, result: spoken, sourceLang: config.sourceLang, app: app || ctx.app, window: ctx.window,
+            }));
+            void notify('Not translated, your words are copied', `${r.message} What you said is on the clipboard.`);
+            if (stale()) return;
+            announce('error', 'Not translated — text copied');
+            finishSession('error');
+            return;
+          }
           out = r.translatedText;
         }
 
