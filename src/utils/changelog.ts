@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.98',
+    date: '2026-12-22',
+    changes: [
+      { en: 'Long translations are never cut short, and the newest OpenAI models work with your own key', id: 'Terjemahan panjang tidak lagi terpotong, dan model OpenAI terbaru bisa dipakai dengan kunci sendiri' },
+      { en: 'Your settings and history survive a sudden shutdown', id: 'Pengaturan dan riwayat tetap aman walau komputer tiba-tiba mati' },
+      { en: 'Windows: a one-key shortcut keeps working after you lock the screen, and small windows get round corners on Windows 11', id: 'Windows: shortcut satu tombol tetap berfungsi setelah layar dikunci, dan jendela kecil bersudut bulat di Windows 11' },
+    ],
+  },
+  {
     version: '1.0.97',
     date: '2026-12-22',
     changes: [

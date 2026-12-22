@@ -20,6 +20,7 @@ mod mt;
 mod diag;
 mod flac;
 mod history;
+mod settings_file;
 mod ocr;
 mod brain;
 
@@ -61,6 +62,9 @@ fn main() {
                 diag::init(dir);
             }
             diag::log("app", &format!("start v{}", app.package_info().version));
+            if let Ok(dir) = app.path().app_data_dir() {
+                settings_file::keep_safe(&dir);
+            }
             tray::setup_tray(app)?;
             #[cfg(target_os = "macos")]
             mac_keys::init(app.handle());

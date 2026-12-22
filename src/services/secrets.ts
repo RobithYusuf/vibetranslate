@@ -132,6 +132,9 @@ export async function loadAllApiKeys(): Promise<Record<string, string | null>> {
   return toRecord(legacy);
 }
 
+/** Whether the credential store could be read, so that a missing key really means "removed". */
+export const apiKeysKnown = (): boolean => cache !== null;
+
 export async function getApiKey(provider: AIProvider): Promise<string | null> {
   if (!cache) await loadAllApiKeys();
   return cache?.[provider] ?? null;

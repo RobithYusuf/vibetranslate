@@ -63,6 +63,9 @@ async function reportFailure(context: 'Translation' | 'Enhance', msg: string): P
     title = 'Server Unreachable';
     body = "The translation server can't be reached. Check your connection, or set your own API key in Settings.";
     hint = 'Server unreachable';
+  } else if (/text too long/i.test(msg)) {
+    title = 'Text Too Long';
+    hint = 'Text too long';
   } else if (/terminal replace failed|paste failed/i.test(msg)) {
     title = 'Paste Failed';
     hint = 'Paste failed';

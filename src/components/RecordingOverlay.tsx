@@ -81,7 +81,7 @@ function shortVoiceError(msg: string): string {
   if (/no speech/i.test(msg)) return 'No speech detected';
   if (/no audio/i.test(msg)) return 'No audio captured';
   if (/too large|too long/i.test(msg)) return 'Recording too long';
-  if (/daily free quota/i.test(msg)) return 'Daily limit reached';
+  if (/daily free quota|used up for today/i.test(msg)) return 'Daily limit reached';
   if (/busy|too many|429|rate/i.test(msg)) return 'Server busy — try again';
   if (/unreachable|fetch|network|load failed/i.test(msg)) return 'Server unreachable';
   if (/accessibility/i.test(msg)) return 'Copied — press ⌘V to paste';
@@ -535,7 +535,7 @@ export default function RecordingOverlay() {
               console.warn('[Voice] live: whole-recording pass failed, keeping live text:', e);
               if (e instanceof QuotaExceededError) warnQuota(e.quota, true);
               diag('stt', `live: whole-recording pass skipped (${errorKind(String(e))}), kept live text`);
-              liveOnly = e instanceof QuotaExceededError || /429|busy|too many|rate limit/i.test(String(e));
+              liveOnly = e instanceof QuotaExceededError || /429|busy|too many|rate limit|used up for today/i.test(String(e));
             } finally {
               clearTimeout(timer);
               controller.signal.removeEventListener('abort', onAbort);

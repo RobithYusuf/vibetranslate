@@ -339,8 +339,10 @@ async function transcribeViaServer(
 
   if (!response.ok) {
     let detail = '';
+    let dayUsedUp = false;
     try {
       const body = await response.json();
+      dayUsedUp = body?.dayUsedUp === true;
       if (body?.quotaExceeded) {
         throw new QuotaExceededError({ used: Number(body.used) || 0, limit: Number(body.limit) || 0, resetAt: Number(body.resetAt) || 0 });
       }
@@ -351,6 +353,7 @@ async function transcribeViaServer(
     }
     // Clear, to-the-point messages per status (the overlay shows these directly).
     if (response.status === 422) throw new Error('No speech detected — speak a bit louder/closer to the mic.');
+    if (dayUsedUp) throw new Error(detail);
     if (response.status === 429) throw new Error('Too many requests — wait a moment and try again.');
     if (response.status === 413) throw new Error('Recording too long — try a shorter clip.');
     if (response.status === 503) throw new Error('Voice server unavailable — add your own Groq/OpenAI key in Settings.');

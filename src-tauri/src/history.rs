@@ -122,13 +122,36 @@ fn load(app: &AppHandle, st: &mut State) {
         return;
     }
     let path = app.path().app_data_dir().ok().map(|d| d.join(FILE));
-    let store = path
-        .as_ref()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<Store>(&b).ok())
-        .unwrap_or_else(|| Store { version: 1, device_id: random_id(), entries: Vec::new() });
+    let Some(store) = path.as_deref().map_or_else(|| Some(empty_store()), read_store) else {
+        return; // unreadable right now: no store, so nothing is written over it either
+    };
     st.path = path;
     st.store = Some(store);
+}
+
+fn empty_store() -> Store {
+    Store { version: 1, device_id: random_id(), entries: Vec::new() }
+}
+
+/// The history on disk. A file that is there but cannot be used must never look like an empty
+/// history: the next save would replace it, and sweep away every screenshot it points to.
+/// None = it could not be read this time (locked by a backup or a virus scanner), try again
+/// later. Damaged = moved aside as `history.json.damaged`, then start empty.
+fn read_store(path: &std::path::Path) -> Option<Store> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(empty_store()),
+        Err(e) => {
+            crate::diag::log("history", &format!("not readable now: {:?}", e.kind()));
+            return None;
+        }
+    };
+    if let Ok(store) = serde_json::from_slice::<Store>(&bytes) {
+        return Some(store);
+    }
+    crate::diag::log("history", "file damaged, moved aside");
+    std::fs::rename(path, path.with_extension("json.damaged")).ok()?;
+    Some(empty_store())
 }
 
 const IMAGES: &str = "history-images";
@@ -335,6 +358,7 @@ pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>,
             "" | "all" => true,
             "pinned" => e.pinned,
             "voice" => e.kind.starts_with("voice"),
+            "text" => matches!(e.kind.as_str(), "translate" | "popup" | "enhance"),
             k => e.kind == k,
         })
         .filter(|e| {
@@ -428,4 +452,24 @@ pub fn merge(app: &AppHandle, remote: Vec<Entry>) {
         save(&st);
     }
     changed(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_store;
+
+    #[test]
+    fn a_damaged_history_is_kept_aside_not_replaced() {
+        let d = std::env::temp_dir().join(format!("vt-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("history.json");
+        assert!(read_store(&p).unwrap().entries.is_empty()); // first run
+        std::fs::write(&p, r#"{"version":1,"deviceId":"a","entries":[{"id":"1","#).unwrap();
+        assert!(read_store(&p).unwrap().entries.is_empty());
+        assert!(!p.exists() && d.join("history.json.damaged").exists());
+        std::fs::create_dir(&p).unwrap(); // there, but not readable
+        assert!(read_store(&p).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

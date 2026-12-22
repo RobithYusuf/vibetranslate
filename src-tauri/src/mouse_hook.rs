@@ -315,6 +315,13 @@ fn handle_modifier(id: u8, is_down: bool, others: bool) {
     }
 }
 
+/// Whether letting go of `id` now ends a press of it alone, and it is a shortcut of ours.
+#[cfg(target_os = "windows")]
+fn ends_our_tap(id: u8) -> bool {
+    let alone = TAP_STATE.lock().map(|st| (st.down == id && st.clean) || (st.fired != NO_KEY && st.fired_id == id)).unwrap_or(false);
+    alone && (is_bound(MOD_TAP | id as u32) || is_bound(MOD_TAP | MOD_TAP_SINGLE | id as u32))
+}
+
 /// Any other key or a mouse click: the modifier being held is part of a shortcut (Option+E,
 /// Cmd+click), so it is no tap, and a pending first tap is forgotten.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -667,12 +674,13 @@ mod imp {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{handle_modifier, handle_mouse, handle_other_input, STARTED, TAP_ACTIVE, APP};
+    use super::{ends_our_tap, handle_modifier, handle_mouse, handle_other_input, STARTED, TAP_ACTIVE, APP};
     use std::sync::atomic::{AtomicU32, Ordering};
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, SetWindowsHookExW, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
@@ -684,6 +692,29 @@ mod imp {
     // Side-specific modifiers held right now (bit = modifier id), to drop auto-repeat key-downs
     // and to tell a lone press from a chord.
     static KB_DOWN: AtomicU32 = AtomicU32::new(0);
+
+    /// The keys of `held` that really are still down. A key let go on the lock screen (Win+L) or
+    /// at an administrator prompt never reaches this hook, and one modifier believed to be held
+    /// turned every later lone press into a "chord", so the one-key shortcut went dead. For the
+    /// key of the event itself this still answers with its state BEFORE the event.
+    fn still_down(held: u32) -> u32 {
+        [(1, 0x5B), (2, 0x5C), (3, 0xA0), (4, 0xA1), (5, 0xA4), (6, 0xA5), (7, 0xA2), (8, 0xA3)]
+            .into_iter()
+            .filter(|&(id, vk)| held & (1u32 << id) != 0 && down(vk))
+            .fold(0, |m, (id, _)| m | (1u32 << id))
+    }
+
+    /// Alt pressed and let go alone opens the front app's menu (in Word, its ribbon keys), and
+    /// Win opens Start: with one of them as the shortcut, what we paste next landed there. A key
+    /// that means nothing, sent before the release, makes it no longer "alone". It carries the
+    /// injected flag, so this hook passes it on without looking at it.
+    unsafe fn mask_menu() {
+        let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        };
+        SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+    }
 
     // Keyboard is only watched (always passed on), for double-tapped modifiers. Injected events
     // (our own simulated Ctrl+C / Ctrl+V) are ignored.
@@ -710,14 +741,17 @@ mod imp {
                 let altgr_ctrl = k.vkCode == 0xA2 && k.scanCode == 0x21D;
                 if id != 0 && !altgr_ctrl {
                     let bit = 1u32 << id;
-                    let held = KB_DOWN.load(Ordering::Relaxed);
                     if down {
+                        let held = still_down(KB_DOWN.load(Ordering::Relaxed));
+                        KB_DOWN.store(held | bit, Ordering::Relaxed);
                         if held & bit == 0 {
-                            KB_DOWN.fetch_or(bit, Ordering::Relaxed);
-                            handle_modifier(id, true, held & !bit != 0);
+                            handle_modifier(id, true, held != 0);
                         }
                     } else if up {
                         KB_DOWN.fetch_and(!bit, Ordering::Relaxed);
+                        if matches!(id, 1 | 2 | 5 | 6) && ends_our_tap(id) {
+                            mask_menu();
+                        }
                         handle_modifier(id, false, false);
                     }
                 } else if id == 0 && down {

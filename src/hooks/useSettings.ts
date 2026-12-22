@@ -1,7 +1,7 @@
 import { useEffect, useCallback } from 'react';
 import { useAppStore, sanitizePrefs } from '@/stores/appStore';
 import { loadSettings, saveSettings } from '@/services/storage';
-import { loadAllApiKeys, saveAllApiKeys, migratePlaintextKeys } from '@/services/secrets';
+import { apiKeysKnown, loadAllApiKeys, saveAllApiKeys, migratePlaintextKeys } from '@/services/secrets';
 import { Settings, AIProvider, LicenseStatus } from '@/types';
 import { Language } from '@/i18n';
 import { sanitizeCorrections } from '@/utils/voiceCorrections';
@@ -156,6 +156,9 @@ export function useSettings() {
                 setProvider(p);
                 setApiKey(savedApiKeys[p]);
                 setProvider(currentProvider);
+              } else if (apiKeysKnown()) {
+                // Removed in Settings: the brain went on using it until the app was restarted.
+                useAppStore.getState().setApiKeyFor(p, null);
               }
             }
           } else if (settings.apiKey) {
@@ -264,8 +267,10 @@ export function useSettings() {
           }
           if ((settings as { uiFont?: string }).uiFont) setUiFont((settings as { uiFont?: string }).uiFont!);
           if ((settings as { uiScale?: string }).uiScale) setUiScale((settings as { uiScale?: string }).uiScale!);
-          if ((settings as { customBaseURL?: string }).customBaseURL) setCustomBaseURL((settings as { customBaseURL?: string }).customBaseURL!);
-          if ((settings as { customModel?: string }).customModel) setCustomModel((settings as { customModel?: string }).customModel!);
+          // Empty counts too: a cleared address must reach the brain, which reads this again.
+          const { customBaseURL: url, customModel: own } = settings as { customBaseURL?: string; customModel?: string };
+          if (typeof url === 'string') setCustomBaseURL(url);
+          if (typeof own === 'string') setCustomModel(own);
           const savedVoiceShortcut = (settings as { voiceShortcut?: string }).voiceShortcut;
           if (savedVoiceShortcut && isValidShortcut(savedVoiceShortcut)) {
             setVoiceShortcut(savedVoiceShortcut);

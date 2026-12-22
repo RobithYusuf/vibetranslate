@@ -276,18 +276,10 @@ export default function HistoryTab() {
 
   const load = useCallback(async (count: number) => {
     try {
-      // "Text" covers translate, popup and enhance; the native filter takes one kind at a time.
-      const text = filter === 'translate';
-      const page = await listHistory({ query, kind: text ? 'all' : filter, limit: text ? 500 : count });
-      let list = page.items;
-      let n = page.total;
-      if (text) {
-        list = list.filter((e) => e.kind === 'translate' || e.kind === 'popup' || e.kind === 'enhance');
-        n = list.length;
-        list = list.slice(0, count);
-      }
-      setItems(list);
-      setTotal(n);
+      // "Text" covers translate, popup and enhance.
+      const page = await listHistory({ query, kind: filter === 'translate' ? 'text' : filter, limit: count });
+      setItems(page.items);
+      setTotal(page.total);
     } catch {
       setItems([]);
       setTotal(0);
