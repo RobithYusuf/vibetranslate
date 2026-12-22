@@ -171,6 +171,41 @@ try {
   await sleep(3500);
   keys('esc');
 
+  // Mac: started in the text, then somewhere else in the same window, in another app, and with
+  // the text off the screen. The words belong where the dictation was started.
+  if (mac && process.env.SMOKE_MICROPHONE) {
+    const speak = async (meanwhile) => {
+      setClip('OLD CLIPBOARD'); await sleep(300);
+      const n = asked.filter((a) => a.kind === 'speech').length;
+      keys('cmd+alt+shift+v'); await sleep(2500);
+      await meanwhile(); await sleep(1200);
+      keys('cmd+alt+shift+v');
+      await until(10_000, () => asked.filter((a) => a.kind === 'speech').length > n);
+      await sleep(2500);
+    };
+    const count = () => read(text).split('this was spoken').length - 1;
+    const go = (place) => run(tool, ['go', place]);
+
+    let had = count();
+    await speak(async () => { go('search'); });
+    shot('6-back-to-the-field');
+    check('words come back to the field they were started in', count() === had + 1, `text "${read(text)}"`);
+    go('where'); await sleep(400);
+    check('and not to the field opened meanwhile', !read(`${text}.place`).includes('spoken'), read(`${text}.place`));
+
+    had = count();
+    go('back'); await sleep(300);
+    await speak(async () => { run('open', ['-a', 'Finder']); });
+    shot('6-back-from-another-app');
+    check('words come back from another app', count() === had + 1, `text "${read(text)}"`);
+
+    await speak(async () => { go('page'); });
+    shot('6-field-gone');
+    check('with the field gone, the words are on the clipboard', getClip().trim().startsWith('this was spoken'), getClip().slice(0, 60));
+    check('and the app says so', read(logs).includes('left on the clipboard'));
+    await sleep(2500);
+  }
+
   // 4. In a terminal: no key that could interrupt the running program, and only what is selected.
   if (!win && !mac) {
     ed.kill();

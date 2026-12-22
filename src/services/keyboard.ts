@@ -47,11 +47,15 @@ export async function simulatePaste(): Promise<void> {
 
 // Paste into a specific app (captured at voice first-press), bypassing the
 // live foreground tracker so it lands where the user started.
-export async function simulatePasteToApp(app: string, pos?: [number, number] | null, pid?: number | null): Promise<void> {
+// text = what is on the clipboard; left = the user has been elsewhere since the start, so on
+// macOS the field itself is brought back too. Resolves to 'terminal' when the text was written
+// into a terminal that may not be on the screen; rejects with "The field is gone" when there is
+// nowhere to paste (the text is still on the clipboard).
+export async function simulatePasteToApp(app: string, pos: [number, number] | null, pid: number | null, text: string, left: boolean): Promise<string | null> {
   // pos = the target window's position snapshotted at operation START (voice) — without it
   // the Rust side falls back to the live-tracked slot, which another operation may have
   // overwritten while a long recording was in flight.
-  await invoke('simulate_paste_to_app', { app, winX: pos?.[0] ?? null, winY: pos?.[1] ?? null, pid: pid ?? null });
+  return await invoke('simulate_paste_to_app', { app, winX: pos?.[0] ?? null, winY: pos?.[1] ?? null, pid, text, left });
 }
 
 // Get terminal selection using Console APIs (AttachConsole + GetConsoleSelectionInfo)

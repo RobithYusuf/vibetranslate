@@ -12,6 +12,8 @@ mod plugins;
 mod mouse_hook;
 #[cfg(target_os = "macos")]
 mod mac_keys;
+#[cfg(target_os = "macos")]
+mod origin;
 mod stt;
 mod stt_stream;
 mod speech_worker;

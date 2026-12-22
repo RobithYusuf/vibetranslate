@@ -7,10 +7,25 @@ let board = NSPasteboard.general
 final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindowDelegate {
   let file = a[2], text = a[3]
   let win = NSWindow(contentRect: NSRect(x: 60, y: 120, width: 640, height: 260), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-  let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
+  let view = NSTextView(frame: NSRect(x: 0, y: 40, width: 640, height: 220))
+  // Another place in the same window, and another page that takes the text off the screen.
+  let search = NSTextField(frame: NSRect(x: 0, y: 0, width: 640, height: 32))
+  let button = NSButton(title: "Page", target: nil, action: nil)
   func save() { try? view.string.write(toFile: file, atomically: true, encoding: .utf8) }
   func applicationDidFinishLaunching(_ n: Notification) {
-    win.title = "Smoke editor"; win.contentView = view; win.delegate = self
+    let page = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
+    page.addSubview(view); page.addSubview(search)
+    win.title = "Smoke editor"; win.contentView = page; win.delegate = self
+    DistributedNotificationCenter.default().addObserver(forName: .init("smoke.go"), object: nil, queue: .main) { [self] n in
+      switch n.object as? String {
+      case "search": NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil); win.makeFirstResponder(search)
+      case "page":
+        view.removeFromSuperview(); search.removeFromSuperview(); page.addSubview(button)
+        NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil); win.makeFirstResponder(nil)
+      default: break
+      }
+      try? "\(n.object as? String ?? "") \(search.stringValue)".write(toFile: file + ".place", atomically: true, encoding: .utf8)
+    }
     view.font = .systemFont(ofSize: 22); view.delegate = self; view.string = text
     win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     win.makeFirstResponder(view); view.selectAll(nil); save()
@@ -58,6 +73,7 @@ case "keys":
   for k in down.reversed() { press(k, false) }
 case "clip": board.clearContents(); board.setString(a[2], forType: .string)
 case "getclip": print(board.string(forType: .string) ?? "", terminator: "")
+case "go": DistributedNotificationCenter.default().postNotificationName(.init("smoke.go"), object: a[2], userInfo: nil, deliverImmediately: true)
 case "trusted": print(AXIsProcessTrusted())
 default: exit(2)
 }

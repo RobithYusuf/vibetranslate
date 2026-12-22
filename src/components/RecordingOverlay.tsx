@@ -38,6 +38,7 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   'Tidying…': 'vsCleaning',
   'Pasting…': 'vsPasting',
   'Done': 'vsDone',
+  'Sent to the terminal you started in': 'vsSentTerminal',
   'Error': 'vsError',
   'No speech detected': 'veNoSpeech',
   'No audio captured': 'veNoAudio',
@@ -228,6 +229,7 @@ export default function RecordingOverlay() {
   const contextRef = useRef<Promise<ForegroundContext> | null>(null);
   const targetPosRef = useRef<[number, number] | null>(null);
   const targetPidRef = useRef<number | null>(null);
+  const leftRef = useRef(false);                  // the user has been in another place since the start
   const processingRef = useRef(false);            // re-entrancy guard for process()
   const cancelledRef = useRef(false);             // set by cancel() during the pipeline
   const abortRef = useRef<AbortController | null>(null); // aborts in-flight transcribe/translate
@@ -274,7 +276,7 @@ export default function RecordingOverlay() {
     void setSystemMute(false);
   };
 
-  const finishSession = (visual: 'done' | 'error' | 'cancel') => {
+  const finishSession = (visual: 'done' | 'error' | 'cancel', lingerMs = visual === 'error' ? 2600 : 0) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
     if (liveRef.current) {
@@ -300,7 +302,7 @@ export default function RecordingOverlay() {
     // Track the hide timer so a fresh begin() can cancel it — otherwise a stale timer
     // from this (finishing) session can hide the NEXT session's overlay mid-recording.
     if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
-    if (visual === 'error') hideTimerRef.current = setTimeout(leave, 2600);
+    if (lingerMs) hideTimerRef.current = setTimeout(leave, lingerMs);
     else leave();
   };
 
@@ -713,9 +715,15 @@ export default function RecordingOverlay() {
         void invoke('hide_transcript').catch(() => { /* cosmetic */ });
         await setClipboardText(out);
         await sleep(50); // the clipboard write is synchronous; this only lets the pasteboard settle
-        await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current);
+        let landed: string | null = null;
+        try {
+          landed = await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current, out, leftRef.current);
+        } catch (e) {
+          if (!/field is gone/i.test(String(e))) throw e;
+          landed = 'clipboard';
+        }
 
-        diag('voice', `pasted chars=${out.length} mode=${modeRef.current}`);
+        diag('voice', `${landed === 'clipboard' ? 'left on the clipboard' : 'pasted'} chars=${out.length} mode=${modeRef.current}`);
         {
           const mode = modeRef.current;
           const app = targetAppRef.current;
@@ -731,10 +739,17 @@ export default function RecordingOverlay() {
         }
         transcriptDebug(`pasted ${modeRef.current}`, out);
         transcriptDebug('---', '');
+        if (landed === 'clipboard') {
+          announce('error', 'Copied — press ⌘V to paste');
+          finishSession('error');
+          return;
+        }
         // The text appearing IS the confirmation: hide the pill at once (finishSession 'done'
-        // has no linger) and let the chime play on its own instead of waiting for it.
-        announce('done');
-        finishSession('done');
+        // has no linger) and let the chime play on its own instead of waiting for it. Only a
+        // terminal the user is not looking at needs a word about where it went.
+        const unseen = landed === 'terminal';
+        announce('done', unseen ? 'Sent to the terminal you started in' : undefined);
+        finishSession('done', unseen ? 1900 : 0);
         if (config.voiceSoundEnabled) void invoke('play_sound', { soundType: 'success', name: config.voiceDoneSound ?? null }).catch(() => { /* */ });
       } catch (err) {
         // A newer session owns the recorder and the overlay now: touching either would end it.
@@ -843,6 +858,7 @@ export default function RecordingOverlay() {
       contextRef.current = foregroundContext();
       targetPosRef.current = payload.targetPos ?? null;
       targetPidRef.current = payload.targetPid ?? null;
+      leftRef.current = false;
       processingRef.current = false;
       cancelledRef.current = false;
       captureLiveRef.current = false;
@@ -1089,7 +1105,7 @@ export default function RecordingOverlay() {
   }, []);
   // The notch's wings hold a status word at most. An error gets a row of its own underneath,
   // and the shape shrinks back when the next session starts.
-  const notchMessageRow = layout.notch && status === 'error';
+  const notchMessageRow = layout.notch && (status === 'error' || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done));
   useEffect(() => {
     if (!layout.notch) return;
     void invoke('set_recording_expanded', { expanded: notchMessageRow }).catch(() => { /* cosmetic */ });
@@ -1125,11 +1141,19 @@ export default function RecordingOverlay() {
   // "still recording, how to finish"), so republish then too, not only on new words.
   useEffect(() => {
     const refresh = () => { if (liveRef.current?.isActive) publishView(); };
+    // Clicking elsewhere, for longer than the flicker of a window being shown.
+    let away: ReturnType<typeof setTimeout> | undefined;
+    const blurred = () => {
+      refresh();
+      clearTimeout(away);
+      away = setTimeout(() => { if (startedRef.current && !document.hasFocus()) leftRef.current = true; }, 400);
+    };
     window.addEventListener('focus', refresh);
-    window.addEventListener('blur', refresh);
+    window.addEventListener('blur', blurred);
     return () => {
+      clearTimeout(away);
       window.removeEventListener('focus', refresh);
-      window.removeEventListener('blur', refresh);
+      window.removeEventListener('blur', blurred);
     };
   }, []);
 
@@ -1278,7 +1302,7 @@ export default function RecordingOverlay() {
     if (!leaving) {
       heldWordsRef.current = recording ? null : (
         <span key={`msg-${status}`} className="vt-swap min-w-0 text-[11.5px] font-medium tracking-[-0.01em] text-[#F5F5F7]" title={shownMessage}>
-          <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : shownMessage}</span>
+          <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : notchMessageRow ? t('vsDone') : shownMessage}</span>
         </span>
       );
       heldRef.current = (

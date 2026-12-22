@@ -6,5 +6,7 @@ pub mod commands;
 pub mod keyboard;
 #[cfg(target_os = "macos")]
 pub mod mac_keys;
+#[cfg(target_os = "macos")]
+pub mod origin;
 pub mod tray;
 pub mod mouse_hook;

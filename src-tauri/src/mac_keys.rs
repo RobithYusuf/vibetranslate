@@ -157,6 +157,11 @@ pub fn command_outside(ch: char) -> bool {
     enabled() && ask_main(ch).filter(|m| !m.we_have_keyboard).and_then(|m| m.code).map_or(false, post_command)
 }
 
+/// A window of ours has the keyboard. True as well when the main thread does not say.
+pub fn we_have_keyboard() -> bool {
+    ask_main('v').map_or(true, |m| m.we_have_keyboard)
+}
+
 pub fn clipboard_count() -> isize {
     autoreleasepool(|| unsafe {
         let board: id = msg_send![class!(NSPasteboard), generalPasteboard];

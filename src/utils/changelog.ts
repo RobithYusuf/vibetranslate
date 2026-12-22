@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.99',
+    date: '2026-12-22',
+    changes: [
+      { en: 'Mac: dictation goes back to the field you started in, even if you opened something else in the same window meanwhile', id: 'Mac: hasil dikte kembali ke kolom tempat Anda mulai bicara, walau sempat membuka halaman lain di jendela yang sama' },
+      { en: 'Orca: the text goes to the terminal you started in without switching pages', id: 'Orca: teks langsung masuk ke terminal tempat Anda mulai, tanpa berpindah halaman' },
+    ],
+  },
+  {
     version: '1.0.98',
     date: '2026-12-22',
     changes: [

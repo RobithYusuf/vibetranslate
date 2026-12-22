@@ -625,10 +625,10 @@ fn paste_in_place(pid: Option<i32>, pos: Option<(i32, i32)>) -> bool {
 
 /// Native window targeting by process id (NSRunningApplication + the Accessibility API).
 #[cfg(target_os = "macos")]
-mod pid_focus {
+pub(crate) mod pid_focus {
     use cocoa::base::{id, nil, BOOL, YES};
     use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
-    use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
+    use core_foundation::base::{CFEqual, CFRelease, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
     use core_foundation::string::{CFString, CFStringRef};
     use objc::rc::autoreleasepool;
@@ -749,6 +749,100 @@ mod pid_focus {
         }
     }
 
+    unsafe fn text_attr(el: CFTypeRef, name: &'static str) -> Option<String> {
+        let v = copy_attr(el, name)?;
+        let text = (core_foundation::base::CFGetTypeID(v) == CFString::type_id())
+            .then(|| CFString::wrap_under_get_rule(v as CFStringRef).to_string());
+        CFRelease(v);
+        text
+    }
+
+    /// The program file of a running app.
+    pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
+        autoreleasepool(|| unsafe {
+            let app: id = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if app == nil {
+                return None;
+            }
+            let url: id = msg_send![app, executableURL];
+            if url == nil {
+                return None;
+            }
+            let path: id = msg_send![url, path];
+            if path == nil {
+                return None;
+            }
+            let c: *const std::os::raw::c_char = msg_send![path, UTF8String];
+            (!c.is_null()).then(|| std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned().into())
+        })
+    }
+
+    /// A text field of another app, held so that the keyboard can be put back into it.
+    pub struct Field {
+        el: CFTypeRef,
+        pid: i32,
+    }
+    // An accessibility element may be used and released from any thread.
+    unsafe impl Send for Field {}
+    impl Drop for Field {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.el) }
+        }
+    }
+
+    unsafe fn focused_element(pid: i32) -> Option<CFTypeRef> {
+        let ax = app_element(pid);
+        if ax.is_null() {
+            return None;
+        }
+        let el = copy_attr(ax, "AXFocusedUIElement");
+        CFRelease(ax);
+        el
+    }
+
+    /// The text field that has the keyboard in `pid`. None for anything else, and for apps that
+    /// do not say (Chromium and Electron, unless a screen reader is on).
+    pub fn text_field(pid: i32) -> Option<Field> {
+        unsafe {
+            let field = Field { el: focused_element(pid)?, pid };
+            AXUIElementSetMessagingTimeout(field.el, AX_TIMEOUT_SECS);
+            let role = text_attr(field.el, "AXRole")?;
+            matches!(role.as_str(), "AXTextArea" | "AXTextField" | "AXComboBox").then_some(field)
+        }
+    }
+
+    impl Field {
+        fn has_keyboard(&self) -> bool {
+            unsafe {
+                focused_element(self.pid).map_or(false, |now| {
+                    let same = CFEqual(now, self.el) != 0;
+                    CFRelease(now);
+                    same
+                })
+            }
+        }
+
+        /// Put the keyboard back into the field. True when it is there.
+        pub fn focus(&self) -> bool {
+            if self.has_keyboard() {
+                return true;
+            }
+            unsafe {
+                // Its window first: a tab of a Mac app is a window of its own.
+                if let Some(w) = copy_attr(self.el, "AXWindow") {
+                    AXUIElementPerformAction(w, CFString::from_static_string("AXRaise").as_concrete_TypeRef());
+                    CFRelease(w);
+                }
+                let key = CFString::from_static_string("AXFocused");
+                AXUIElementSetAttributeValue(self.el, key.as_concrete_TypeRef(), CFBoolean::true_value().as_CFTypeRef());
+            }
+            (0..15).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                self.has_keyboard()
+            })
+        }
+    }
+
     /// Bring process `pid` to the front and, when `pos` is known, raise its window at that
     /// position. False when the process is gone: the caller falls back to the name.
     pub fn focus(pid: i32, pos: Option<(i32, i32)>) -> bool {
@@ -790,6 +884,23 @@ mod pid_focus {
         }
         // Same settle time the AppleScript prelude gives the window server before the keystroke.
         std::thread::sleep(std::time::Duration::from_millis(150));
+        // macOS may turn down an app that asks for another one while it is not in front itself.
+        // The keystroke would then go to whatever the user is looking at.
+        if frontmost_pid() != Some(pid) {
+            unsafe {
+                let ax = app_element(pid);
+                if !ax.is_null() {
+                    let front = CFString::from_static_string("AXFrontmost");
+                    AXUIElementSetAttributeValue(ax, front.as_concrete_TypeRef(), CFBoolean::true_value().as_CFTypeRef());
+                    CFRelease(ax);
+                }
+            }
+            let there = (0..15).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                frontmost_pid() == Some(pid)
+            });
+            crate::diag::log("keys", if there { "the app came to the front at the second try" } else { "the app did not come to the front" });
+        }
         true
     }
 }
@@ -1716,6 +1827,10 @@ pub async fn capture_foreground_hwnd(live: bool, long_pin: Option<bool>) -> Resu
         if live {
             if let Ok((app, pos, pid)) = get_frontmost_target() {
                 if !is_our_app(&app) {
+                    // A dictation is long enough to go elsewhere in the same window meanwhile.
+                    if let (Some(true), Some(pid)) = (long_pin, pid) {
+                        crate::origin::remember(pid);
+                    }
                     set_last_target_pid(pid);
                     if let Ok(mut guard) = LAST_ACTIVE_APP.lock() {
                         *guard = Some(app.clone());
@@ -2679,8 +2794,12 @@ pub async fn simulate_terminal_copy() -> Result<(), String> {
 // Paste into a SPECIFIC app captured earlier (e.g. the window focused when the
 // voice shortcut was first pressed), bypassing the live foreground tracker so
 // the result always lands where the user started.
+//
+// `text` is what is on the clipboard, and `left` says that the user went elsewhere since the
+// start: then the text goes back to the very field (see origin.rs). Returns "terminal" when it
+// was written into a terminal that may not be on the screen, so nothing shows it arrived.
 #[tauri::command]
-pub async fn simulate_paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>) -> Result<(), String> {
+pub async fn simulate_paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>) -> Result<Option<String>, String> {
     resume_tracker(); // uses the explicit target, so the pin (from capture) can lift now
     #[cfg(target_os = "macos")]
     {
@@ -2699,15 +2818,35 @@ pub async fn simulate_paste_to_app(app: String, win_x: Option<i32>, win_y: Optio
                 _ => LAST_ACTIVE_WIN_POS.lock().ok().and_then(|g| *g),
             };
             let pid = pid.or_else(last_target_pid);
+            if let (Some(pid), Some(text)) = (pid, text.as_deref()) {
+                if left.unwrap_or(false) || !crate::mac_keys::we_have_keyboard() {
+                    let show = || {
+                        if frontmost_pid_fast() != Some(pid) || crate::mac_keys::we_have_keyboard() {
+                            pid_focus::focus(pid, pos);
+                        }
+                    };
+                    match crate::origin::go_back(pid, text, show) {
+                        crate::origin::Outcome::Sent => {
+                            done("to the terminal it started in");
+                            return Ok(Some("terminal".to_string()));
+                        }
+                        crate::origin::Outcome::Gone => {
+                            done("not done: the field is gone");
+                            return Err("The field is gone".to_string());
+                        }
+                        crate::origin::Outcome::Paste => {}
+                    }
+                }
+            }
             if paste_in_place(pid, pos) {
                 done("in place");
-                return Ok(());
+                return Ok(None);
             }
             activate_target_prelude_at(trimmed, pos, pid)
         };
         if prelude.is_empty() && crate::mac_keys::command('v') {
             done("after focus");
-            return Ok(());
+            return Ok(None);
         }
         let script = format!("{prelude}tell application \"System Events\" to keystroke \"v\" using command down");
 
@@ -2728,13 +2867,13 @@ pub async fn simulate_paste_to_app(app: String, win_x: Option<i32>, win_y: Optio
             return Err(format!("Paste failed: {}", stderr));
         }
         done("by script");
-        Ok(())
+        Ok(None)
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, win_x, win_y, pid); // Windows uses HWND-based restore in simulate_paste
-        simulate_paste().await
+        let _ = (app, win_x, win_y, pid, text, left); // Windows uses HWND-based restore in simulate_paste
+        simulate_paste().await.map(|_| None)
     }
 }
 
