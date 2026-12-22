@@ -93,6 +93,10 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   const [fired, setFired] = useState(false);
   const field = useRef<HTMLTextAreaElement | null>(null);
   const run = useRef<AbortController | null>(null); // the translation in progress
+  const [wayland, setWayland] = useState(false);
+  useEffect(() => {
+    void invoke<{ wayland: boolean }>('shortcut_problems').then((p) => setWayland(p.wayland)).catch(() => { /* a browser preview */ });
+  }, []);
 
   const reset = useCallback(() => {
     run.current?.abort();
@@ -234,8 +238,12 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
               <span className="font-medium text-ink">{t('welPress')}</span>
               {stuck && (
                 <span className="mt-0.5 block text-[12.5px] text-ink-2">
-                  {t('welStuck')}{' '}
-                  <button type="button" onClick={() => onDone('shortcuts')} className={`${btnLink} !text-[12.5px]`}>{t('welStuckAction')}</button>
+                  {wayland ? t('waylandNote') : (
+                    <>
+                      {t('welStuck')}{' '}
+                      <button type="button" onClick={() => onDone('shortcuts')} className={`${btnLink} !text-[12.5px]`}>{t('welStuckAction')}</button>
+                    </>
+                  )}
                 </span>
               )}
             </>

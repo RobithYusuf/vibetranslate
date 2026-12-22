@@ -35,7 +35,8 @@ struct TrayShortcuts {
 impl Default for TrayShortcuts {
     fn default() -> Self {
         Self {
-            translate: "CommandOrControl+Alt+T".into(),
+            // Ctrl+Alt+T opens a terminal on most Linux desktops (constants.ts has the same rule).
+            translate: if cfg!(target_os = "linux") { "CommandOrControl+Alt+R" } else { "CommandOrControl+Alt+T" }.into(),
             popup: "CommandOrControl+Alt+P".into(),
             terminal: "CommandOrControl+Alt+Shift+T".into(),
             enhance: "CommandOrControl+Alt+E".into(),
@@ -116,12 +117,16 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
     // which in a bundled app isn't the icons dir, so it silently fell back to the full-colour
     // app icon and rendered as a blank box under macOS template mode.
     // macOS gets the black glyph as a TEMPLATE (the OS recolours it per menu-bar theme).
-    // Windows has no template concept: the same black glyph was invisible on the dark
-    // Windows 11 taskbar, so it ships a white variant there.
+    // Windows has no template concept, and its taskbar is light or dark: the black glyph was
+    // invisible on a dark one, the white one on a light one (the Windows 11 default). The app's
+    // own icon brings its background along. Linux panels are dark: the white glyph.
     #[cfg(target_os = "macos")]
     let icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png"))
         .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))
+        .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
+    #[cfg(target_os = "linux")]
     let icon = Image::from_bytes(include_bytes!("../icons/tray-icon-light.png"))
         .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
 

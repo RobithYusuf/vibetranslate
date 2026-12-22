@@ -1,0 +1,63 @@
+// The macOS side of the smoke test: a text editor, a keyboard, a clipboard and a camera.
+import AppKit
+
+let a = CommandLine.arguments
+let board = NSPasteboard.general
+
+final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindowDelegate {
+  let file = a[2], text = a[3]
+  let win = NSWindow(contentRect: NSRect(x: 60, y: 120, width: 640, height: 260), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
+  func save() { try? view.string.write(toFile: file, atomically: true, encoding: .utf8) }
+  func applicationDidFinishLaunching(_ n: Notification) {
+    win.title = "Smoke editor"; win.contentView = view; win.delegate = self
+    view.font = .systemFont(ofSize: 22); view.delegate = self; view.string = text
+    win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    win.makeFirstResponder(view); view.selectAll(nil); save()
+  }
+  func textDidChange(_ n: Notification) { save() }
+  func windowDidResignKey(_ n: Notification) {
+    // Who took it, a moment later, when the system has settled on somebody.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [file] in
+      let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "nobody"
+      try? "lost to \(front)".write(toFile: file + ".blur", atomically: true, encoding: .utf8)
+    }
+  }
+}
+
+/// The Edit menu: the app copies through it before it falls back to the keyboard.
+func menu() -> NSMenu {
+  let bar = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
+  app.submenu = NSMenu(); app.submenu!.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+  let e = NSMenu(title: "Edit")
+  e.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+  e.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+  e.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+  edit.submenu = e; bar.addItem(app); bar.addItem(edit)
+  return bar
+}
+
+let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "end": 119, "esc": 53]
+let mods: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "alt": (58, .maskAlternate), "shift": (56, .maskShift), "ctrl": (59, .maskControl)]
+
+switch a[1] {
+case "edit":
+  let app = NSApplication.shared, d = Editor()
+  app.setActivationPolicy(.regular); app.mainMenu = menu(); app.delegate = d; app.run()
+case "keys":
+  var flags: CGEventFlags = []
+  var down: [CGKeyCode] = []
+  func press(_ k: CGKeyCode, _ on: Bool) {
+    let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: k, keyDown: on)!
+    e.flags = flags; e.post(tap: .cghidEventTap); usleep(25_000)
+  }
+  for k in a[2].split(separator: "+").map(String.init) {
+    if let (code, flag) = mods[k] { flags.insert(flag); press(code, true); down.append(code) } else { press(codes[k]!, true); press(codes[k]!, false) }
+  }
+  flags = []
+  for k in down.reversed() { press(k, false) }
+case "clip": board.clearContents(); board.setString(a[2], forType: .string)
+case "getclip": print(board.string(forType: .string) ?? "", terminator: "")
+case "trusted": print(AXIsProcessTrusted())
+default: exit(2)
+}

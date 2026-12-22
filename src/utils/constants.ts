@@ -2,7 +2,9 @@ import { Language, SupportedLanguage, AIProvider } from '@/types';
 
 // Note: Gemini uses OpenAI-compatible API via Google AI Studio
 
-export const DEFAULT_SHORTCUT = 'CommandOrControl+Alt+T';
+// Ctrl+Alt+T opens a terminal on Ubuntu and most other Linux desktops, so there it is R (replace).
+const IS_LINUX = typeof navigator !== 'undefined' && /linux/i.test(navigator.platform) && !/android/i.test(navigator.userAgent);
+export const DEFAULT_SHORTCUT = IS_LINUX ? 'CommandOrControl+Alt+R' : 'CommandOrControl+Alt+T';
 export const DEFAULT_POPUP_SHORTCUT = 'CommandOrControl+Alt+P';
 export const DEFAULT_ENHANCE_SHORTCUT = 'CommandOrControl+Alt+E';
 export const DEFAULT_TERMINAL_SHORTCUT = 'CommandOrControl+Alt+Shift+T';

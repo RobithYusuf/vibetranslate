@@ -200,10 +200,12 @@ function isHallucinationPhrase(t: string): boolean {
 // Video-outro lines Whisper learned from YouTube subtitles. Nobody dictates these, so they are
 // removed wherever they END the transcript, even glued to real speech ("...besok. Terima kasih
 // telah menonton."). The whole-text blocklist above only caught them when they were alone.
-const OUTRO_TAIL_RE = /(?:^|[\s,]+|(?<=[.!?]))(?:terima\s*kasih\s+(?:telah|sudah|banyak\s+telah)\s+menonton|jangan\s+lupa\s+(?:like|subscribe)[^.!?]*|thanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+watching|please\s+subscribe[^.!?]*|subtitles\s+by\s+the\s+amara\.org\s+community)[\s.!?]*$/i;
+// What comes before the phrase is captured, for cutTail to keep a sentence's end mark. (A
+// lookbehind would do that by itself, but throws at start-up in WebKit before Safari 16.4.)
+const OUTRO_TAIL_RE = /(^|[\s,]+|[.!?])(?:terima\s*kasih\s+(?:telah|sudah|banyak\s+telah)\s+menonton|jangan\s+lupa\s+(?:like|subscribe)[^.!?]*|thanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+watching|please\s+subscribe[^.!?]*|subtitles\s+by\s+the\s+amara\.org\s+community)[\s.!?]*$/i;
 // A plain closing "terima kasih" / "thank you" is something people DO say, so it is only
 // dropped when a second opinion (the live model's text) shows it was never said.
-const THANKS_TAIL_RE = /(?:^|[\s,]+|(?<=[.!?]))(?:terima\s*kasih(?:\s+banyak)?|makasih|thank\s+you(?:\s+very\s+much)?|thanks)[\s.!?]*$/i;
+const THANKS_TAIL_RE = /(^|[\s,]+|[.!?])(?:terima\s*kasih(?:\s+banyak)?|makasih|thank\s+you(?:\s+very\s+much)?|thanks)[\s.!?]*$/i;
 const THANKS_SAID_RE = /terima\s*kasih|makasih|thank/i;
 
 // "Hai" / "halo" / "hi" that Whisper writes over the breath or click at either end of a
@@ -213,9 +215,13 @@ const THANKS_SAID_RE = /terima\s*kasih|makasih|thank/i;
 // Indonesian "hai" as "high", so that counts as said.
 const GREET = String.raw`(?:hai|hay|hi|high|halo|hallo|helo|hello|hey)`;
 const GREET_HEAD_RE = new RegExp(String.raw`^(?:${GREET}[\s,.!?]+)+`, 'i');
-const GREET_TAIL_RE = new RegExp(String.raw`(?:^|[\s,]+|(?<=[.!?]))(?:${GREET}[\s,.!?]*)+$`, 'i');
+const GREET_TAIL_RE = new RegExp(String.raw`(^|[\s,]+|[.!?])(?:${GREET}[\s,.!?]*)+$`, 'i');
 const WITNESS_HEAD_RE = new RegExp(String.raw`^\W*(?:\S+\s+){0,2}?${GREET}\b`, 'i');
 const WITNESS_TAIL_RE = new RegExp(String.raw`\b${GREET}(?:\s+\S+){0,2}\W*$`, 'i');
+
+function cutTail(text: string, tail: RegExp): string {
+  return text.replace(tail, (_match: string, lead: string) => (/[.!?]/.test(lead) ? lead : ''));
+}
 
 function stripGhostGreetings(text: string, witness: string): string {
   let t = text;
@@ -225,7 +231,7 @@ function stripGhostGreetings(text: string, witness: string): string {
     if (cut !== t && cut.trim()) t = cut.charAt(0).toUpperCase() + cut.slice(1);
   }
   if (!WITNESS_TAIL_RE.test(witness)) {
-    const cut = t.replace(GREET_TAIL_RE, '');
+    const cut = cutTail(t, GREET_TAIL_RE);
     if (cut.trim()) t = cut;
   }
   return t;
@@ -234,12 +240,12 @@ function stripGhostGreetings(text: string, witness: string): string {
 export function stripHallucinatedTail(text: string, witness?: string): string {
   let t = text;
   for (let i = 0; i < 3; i++) {
-    const next = t.replace(OUTRO_TAIL_RE, '');
+    const next = cutTail(t, OUTRO_TAIL_RE);
     if (next === t) break;
     t = next;
   }
   if (witness !== undefined && witness.trim() && !THANKS_SAID_RE.test(witness)) {
-    t = t.replace(THANKS_TAIL_RE, '');
+    t = cutTail(t, THANKS_TAIL_RE);
   }
   if (witness !== undefined && witness.trim()) t = stripGhostGreetings(t, witness);
   t = t.trim();

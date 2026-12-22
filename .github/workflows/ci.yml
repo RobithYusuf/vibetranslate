@@ -38,6 +38,9 @@ jobs:
       - run: node scripts/check-tauri-versions.mjs
       - run: pnpm exec tsc --noEmit
       - run: pnpm build
+      # A lookbehind throws while the page loads on macOS before 13.3: an empty window.
+      - name: No regular expression an older macOS cannot read
+        run: "! grep -lE '[(][?]<[=!]' dist/assets/*.js"
       # Behavioural check, not a type check. The live-dictation audio pump broke in a way
       # tsc and the bundler both accepted happily — an async promise reset from inside its
       # own body — and it shipped. Compilation was never the gate that was missing.
@@ -67,3 +70,6 @@ jobs:
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm build
       - run: cargo check --manifest-path src-tauri/Cargo.toml
+      # Windows and Linux are compiled, started and used in smoke.yml.
+      - if: runner.os == 'macOS'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --bin vibetranslate

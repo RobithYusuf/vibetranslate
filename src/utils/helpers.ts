@@ -23,6 +23,10 @@ export function isMac(): boolean {
   return navigator.platform.toUpperCase().indexOf('MAC') >= 0;
 }
 
+export function isLinux(): boolean {
+  return /linux/i.test(navigator.platform);
+}
+
 export function truncate(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
   return text.slice(0, maxLength - 3) + '...';

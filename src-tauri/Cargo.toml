@@ -1,6 +1,6 @@
 [package]
 name = "vibetranslate"
-version = "1.0.96"
+version = "1.0.97"
 edition = "2021"
 
 [build-dependencies]
@@ -33,7 +33,17 @@ futures-util = "0.3"
 cpal = "0.18.2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus"] }
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_DataExchange", "Win32_System_Com", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Which window the user is in. Already in the tree through the clipboard plugin.
+x11rb = { version = "0.13", features = ["res"] }
+# The text selected in a terminal, read without pressing a key. The clipboard plugin's own copy.
+arboard = { version = "3.6", default-features = false }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+# macOS brings the running app forward by itself; elsewhere a second copy would start.
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cocoa = "0.26"

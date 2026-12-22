@@ -25,6 +25,25 @@ export function sanitizeCorrections(value: unknown): VoiceCorrection[] {
   return out;
 }
 
+// Replaces whole words only. No lookbehind: WebKit learned it in Safari 16.4, and on an older
+// macOS a pattern that has one throws while the page loads, which leaves the window empty.
+function replaceWords(text: string, pattern: string, by: (match: string) => string): string {
+  const re = new RegExp(`${pattern}(?![\\p{L}\\p{N}])`, 'giu');
+  let out = '';
+  let done = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const before = [...text.slice(Math.max(0, m.index - 2), m.index)].pop() ?? '';
+    if (/^[\p{L}\p{N}]/u.test(before)) {
+      // Inside a word: look again from the next character (which can be two units long).
+      re.lastIndex = m.index + ((m[0].codePointAt(0) ?? 0) > 0xffff ? 2 : 1);
+      continue;
+    }
+    out += text.slice(done, m.index) + by(m[0]);
+    done = re.lastIndex;
+  }
+  return out + text.slice(done);
+}
+
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Apply the dictionary to a transcript. Case-insensitive, whole-word ("word boundary" defined
@@ -35,8 +54,7 @@ export function applyVoiceCorrections(text: string, corrections: VoiceCorrection
   let result = text;
   for (const { from, to } of corrections) {
     if (!from) continue;
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(from)}(?![\\p{L}\\p{N}])`, 'giu');
-    result = result.replace(re, (match) => {
+    result = replaceWords(result, escapeRegex(from), (match) => {
       const upper = match.charAt(0) === match.charAt(0).toUpperCase() && match.charAt(0) !== match.charAt(0).toLowerCase();
       return upper && to ? to.charAt(0).toUpperCase() + to.slice(1) : to;
     });
@@ -48,9 +66,9 @@ export function applyVoiceCorrections(text: string, corrections: VoiceCorrection
 // translate". A prompt naming it changed nothing (tested on the user's recording, 2026-12-17),
 // so it is fixed here like a correction every user has. Narrow on purpose: one short v/b/f/w
 // syllable directly before "translate", nothing else.
-const BRAND_RE = /(?<![\p{L}\p{N}])[vbfw][aeiy]{1,3}[pbvf]e?[\s-]*translate(?![\p{L}\p{N}])/giu;
+const BRAND = String.raw`[vbfw][aeiy]{1,3}[pbvf]e?[\s\-]*translate`;
 export function fixBrandName(text: string): string {
-  return text.replace(BRAND_RE, 'VibeTranslate');
+  return replaceWords(text, BRAND, () => 'VibeTranslate');
 }
 
 /**

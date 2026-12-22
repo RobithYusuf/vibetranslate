@@ -104,7 +104,6 @@ export function useScreenshotTranslate() {
         await invoke('hide_loading').catch(() => {});
         loadingShown = false;
       }
-      await invoke('show_popup');
       const data = {
         original: text,
         translated: result.translatedText,
@@ -112,11 +111,7 @@ export function useScreenshotTranslate() {
         targetLang: to,
         shot: { id: Date.now(), app: ctx.app || undefined, at: Date.now(), preview: shot.preview },
       };
-      // Same as the popup shortcut: the popup may still be loading its listeners.
-      await sleep(300);
-      await emit('translation-result', data);
-      await sleep(200);
-      await emit('translation-result', data);
+      await invoke('show_popup', { result: data });
       if (st.soundEnabled) void invoke('play_sound', { soundType: 'success' }).catch(() => {});
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

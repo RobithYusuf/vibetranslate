@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Copy, Check, ArrowRight, Loader2, ChevronDown, ChevronRight, Maximize2, ScanText, X } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { LANGUAGES } from '@/utils/constants';
+import { diag } from '@/services/diag';
 import { translateText } from '@/services/openai';
 import { useAppStore } from '@/stores/appStore';
 import { loadSettings } from '@/services/storage';
@@ -114,16 +115,16 @@ export default function TranslationPopup() {
   useEffect(() => {
     setIsLoading(true);
 
-    const unlisten = listen<TranslationData>('translation-result', (event) => {
-      console.log('[Popup] Received translation:', event.payload);
+    const receive = (result: TranslationData) => {
+      diag('ui', `popup filled chars=${result.translated.length}`);
       retranslateIdRef.current++; // a re-translate still in flight must not overwrite this
       setIsRetranslating(false);
-      setTranslation(event.payload);
-      setSelectedTargetLang(event.payload.targetLang);
+      setTranslation(result);
+      setSelectedTargetLang(result.targetLang);
       setCopied(false);
       setIsLoading(false);
 
-      const shot = event.payload.shot;
+      const shot = result.shot;
       if (shot?.id !== shotIdRef.current) {
         shotIdRef.current = shot?.id ?? 0;
         setZoomed(false);
@@ -140,9 +141,16 @@ export default function TranslationPopup() {
       }
       
       // Cache the initial translation
-      const cacheKey = `${event.payload.original}_${event.payload.targetLang}`;
-      cacheTranslation(cacheKey, event.payload.translated);
-    });
+      cacheTranslation(`${result.original}_${result.targetLang}`, result.translated);
+    };
+
+    let gone = false;
+    const unlisten = listen<TranslationData>('translation-result', (event) => receive(event.payload));
+    // The result this window was opened for, which may be older than the listener above.
+    void unlisten
+      .then(() => invoke<TranslationData | null>('popup_result'))
+      .then((result) => { if (result && !gone) receive(result); })
+      .catch(() => { /* the event brings it too */ });
 
     const unlistenShow = listen('tauri://window-created', () => {
       console.log('[Popup] Window shown - waiting for data');
@@ -152,6 +160,7 @@ export default function TranslationPopup() {
     const timeout = setTimeout(() => setIsLoading(false), 3000);
 
     return () => {
+      gone = true;
       unlisten.then(fn => fn());
       unlistenShow.then(fn => fn());
       clearTimeout(timeout);

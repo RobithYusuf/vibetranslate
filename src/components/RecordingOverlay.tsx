@@ -3,6 +3,7 @@ import { listen, emit, emitTo } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
+import { NotchShape, NO_NOTCH, NOTCH_FOLD_LIMIT_MS, type NotchLayout } from '@/components/NotchShape';
 import { VoiceStatus, VoiceMode } from '@/types';
 import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTODETECT_FALLBACK_LANG } from '@/utils/constants';
 import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, loadWebRecorder, usingNative } from '@/services/recorder';
@@ -62,17 +63,6 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
 };
 
 const EMPTY_BARS = new Array(VOICE_BAR_COUNT).fill(0);
-
-/** The window's shape, decided natively on every show (apply_recording_layout in commands.rs). */
-interface RecordingLayout {
-  notch: boolean;
-  notchWidth: number;
-  notchHeight: number;
-  wing: number;
-}
-const PILL_LAYOUT: RecordingLayout = { notch: false, notchWidth: 0, notchHeight: 0, wing: 0 };
-// How long the notch takes to fold back in (.vt-notch in styles.css), before the window hides.
-const NOTCH_FOLD_MS = 380;
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
 
@@ -148,7 +138,9 @@ function warnQuietMic(): void {
   quietMicWarnedAt = Date.now();
   void notify(
     'Your microphone barely hears you',
-    'Check System Settings › Sound › Input: pick your microphone and watch the level move while you speak. If the level does not move at all, restart your Mac: a stuck macOS audio system causes exactly this, and a restart clears it.',
+    isMac()
+      ? 'Check System Settings › Sound › Input: pick your microphone and watch the level move while you speak. If the level does not move at all, restart your Mac: a stuck macOS audio system causes exactly this, and a restart clears it.'
+      : 'Open your sound settings, pick your microphone and watch the level move while you speak.',
   );
 }
 
@@ -159,7 +151,9 @@ async function noSpeechReason(): Promise<string> {
     diag('voice', 'mic delivered exact silence (permission tied to an old signature?)');
     void notify(
       'Microphone gives no audio',
-      'macOS is blocking the microphone for VibeTranslate. Open System Settings › Privacy & Security › Microphone, turn VibeTranslate off and on again, then retry.',
+      isMac()
+        ? 'macOS is blocking the microphone for VibeTranslate. Open System Settings › Privacy & Security › Microphone, turn VibeTranslate off and on again, then retry.'
+        : 'The microphone is muted or blocked. Check that it is on and that desktop apps may use it in your privacy settings, then retry.',
     );
     void invoke('open_microphone_settings').catch(() => {});
     return 'Mic blocked — allow it again';
@@ -211,6 +205,9 @@ export default function RecordingOverlay() {
   // In the notch the window is clear and this shape opens out of the camera housing: open
   // while a session runs, folded back into the housing before the window hides.
   const [notchOpen, setNotchOpen] = useState(false);
+  const openingRef = useRef(0); // the frame request that will open it
+  // The popup is on its way out: what it shows is held still (see `held` below).
+  const [leaving, setLeaving] = useState(false);
   const muteGateRef = useRef<Promise<void> | null>(null);
   // Bumped once per voice session. The mute is global system state, so an un-mute belonging to
   // a session that has already ended must never be allowed to fire during the NEXT one.
@@ -298,21 +295,28 @@ export default function RecordingOverlay() {
     if (visual !== 'done') {
       void invoke('restore_focus_to_app', { app: targetAppRef.current || '', pid: targetPidRef.current }).catch(() => {});
     }
-    const delay = visual === 'error' ? 2600 : 0;
     // Track the hide timer so a fresh begin() can cancel it — otherwise a stale timer
     // from this (finishing) session can hide the NEXT session's overlay mid-recording.
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = setTimeout(() => {
-      hideTimerRef.current = null;
-      // The notch folds back into the camera housing first; the window hides once it is in.
-      // (The pill leaves natively, inside hide_recording.)
-      if (layoutRef.current.notch) {
-        setNotchOpen(false);
-        hideTimerRef.current = setTimeout(() => { hideTimerRef.current = null; void invoke('hide_recording').catch(() => {}); }, NOTCH_FOLD_MS);
-        return;
-      }
-      void invoke('hide_recording').catch(() => {});
-    }, delay);
+    if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
+    if (visual === 'error') hideTimerRef.current = setTimeout(leave, 2600);
+    else leave();
+  };
+
+  // The notch folds back into the camera housing first; the window hides once it is in
+  // (onFolded, or the limit if that never comes). The pill leaves natively, in hide_recording.
+  const leave = () => {
+    hideTimerRef.current = null;
+    cancelAnimationFrame(openingRef.current); // cancelled before it even opened
+    setLeaving(true);
+    if (!layoutRef.current.notch) { void invoke('hide_recording').catch(() => {}); return; }
+    setNotchOpen(false);
+    hideTimerRef.current = setTimeout(folded, NOTCH_FOLD_LIMIT_MS);
+  };
+  const folded = () => {
+    if (!finishedRef.current || !hideTimerRef.current) return; // not leaving: a new session took over
+    clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = null;
+    void invoke('hide_recording').catch(() => {});
   };
 
   // Partial transcripts from the streaming recogniser. Subscribed once for the window's life:
@@ -789,7 +793,10 @@ export default function RecordingOverlay() {
       // Next frame, so the folded shape the window was shown with is painted first and the
       // opening is seen from its start.
       // Two frames: the first can run before the freshly shown window has composited.
-      requestAnimationFrame(() => requestAnimationFrame(() => setNotchOpen(true)));
+      openingRef.current = requestAnimationFrame(() => {
+        openingRef.current = requestAnimationFrame(() => setNotchOpen(true));
+      });
+      setLeaving(false);
       finishedRef.current = false;
       configRef.current = payload.config;
       {
@@ -1041,8 +1048,8 @@ export default function RecordingOverlay() {
   const [engineTag, setEngineTag] = useState('');
   // Pill, or grown out of the MacBook notch. Rust says which on every show; read it on mount
   // too, in case this window was created after the last announcement.
-  const [layout, setLayout] = useState<RecordingLayout>(PILL_LAYOUT);
-  const layoutRef = useRef<RecordingLayout>(PILL_LAYOUT);
+  const [layout, setLayout] = useState<NotchLayout>(NO_NOTCH);
+  const layoutRef = useRef<NotchLayout>(NO_NOTCH);
   useEffect(() => { layoutRef.current = layout; }, [layout]);
   // The window is see-through where this page draws nothing (the notch opens over it).
   useEffect(() => {
@@ -1051,8 +1058,8 @@ export default function RecordingOverlay() {
   }, []);
   useEffect(() => {
     let un: (() => void) | undefined;
-    void invoke<RecordingLayout>('recording_layout').then(setLayout).catch(() => { /* pill */ });
-    const layoutListener = listen<RecordingLayout>('recording-layout', (e) => setLayout(e.payload));
+    void invoke<NotchLayout>('recording_layout').then(setLayout).catch(() => { /* pill */ });
+    const layoutListener = listen<NotchLayout>('recording-layout', (e) => setLayout(e.payload));
     void layoutListener.then((f) => { un = f; });
     // This window is built on demand: tell the main window once every listener is in place,
     // so it shows the overlay and sends 'voice-start' only to a page that can receive them.
@@ -1164,6 +1171,9 @@ export default function RecordingOverlay() {
     : status === 'starting' ? <span className="grid h-4 w-4 place-items-center"><span className="vt-breathe h-2 w-2 rounded-full bg-rec" /></span>
     : <Loader2 size={16} className={(onBlack ? 'text-[#10B981]' : 'text-accent') + ' animate-spin'} />;
 
+  // The words, timer and buttons, as last drawn before the popup started to leave.
+  const heldRef = useRef<React.ReactNode>(null);
+  const heldWordsRef = useRef<React.ReactNode>(null); // the notch has them apart, beside the mark
   const levelBars = (
     <div className="flex h-4 shrink-0 items-center gap-[3px]" aria-hidden="true">
       {bars.map((b, i) => (
@@ -1238,52 +1248,49 @@ export default function RecordingOverlay() {
     </div>
   ) : null;
 
-  // Grown out of the notch: one wing each side of the camera housing, nothing drawn behind
-  // it, pure black so the shape and the housing read as one.
+  // While the popup leaves, its words, timer and buttons stay as they last were. They used to
+  // change in the very frames they were fading ("Pasting…" to "Done", the cancel button gone,
+  // the timer back to 0:00), and that jump read as a stutter. Only the mark moves on, to its check.
+  const mark = (size: number, check: string) => <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={size} checkClassName={check} /></span>;
+
   if (layout.notch) {
+    if (!leaving) {
+      heldWordsRef.current = recording ? null : (
+        <span key={`msg-${status}`} className="vt-swap min-w-0 text-[11.5px] font-medium tracking-[-0.01em] text-[#F5F5F7]" title={shownMessage}>
+          <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : shownMessage}</span>
+        </span>
+      );
+      heldRef.current = (
+        <>
+          {(recording || processing) && (
+            <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{recording ? elapsedLabel : procLabel}</span>
+          )}
+          {notchActions}
+        </>
+      );
+    }
     return (
-      <div className={'vt-notch flex h-screen w-screen select-none flex-col overflow-hidden' + (notchOpen ? ' is-open' : '') + (notchMessageRow ? ' has-row' : '')}>
-        <div className="flex shrink-0 items-stretch justify-center" style={{ height: layout.notchHeight }}>
-          <div className="vt-notch-slot shrink-0" style={{ width: layout.wing }}>
-          <div className="vt-notch-wing vt-notch-wing-l flex h-full min-w-0 items-center gap-2.5 pl-4">
-            {/* No logo tile here: on hardware black it read as a sticker. The red dot says
-                "recording", the bloom says "working". */}
-            {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{levelBars}</span>
-              : working ? <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={22} checkClassName="text-white" /></span>
-              : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(true)}</span>}
-          </div>
-          </div>
-          <div className="vt-notch-core h-full shrink-0 bg-black" style={{ width: layout.notchWidth }} aria-hidden="true" />
-          <div className="vt-notch-slot shrink-0" style={{ width: layout.wing }}>
-          <div className="vt-notch-wing vt-notch-wing-r flex h-full min-w-0 items-center justify-end gap-2 pr-2.5">
-            {recording ? (
-              <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{elapsedLabel}</span>
-            ) : (
-              <span key={`msg-${status}`} className="vt-swap flex min-w-0 items-baseline gap-1.5 text-[11.5px] font-medium text-[#F5F5F7]" title={shownMessage}>
-                <span className={'min-w-0 truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : shownMessage}</span>
-                {processing && <span className="shrink-0 text-[11px] font-normal tabular-nums text-[#A3A3A9]">{procLabel}</span>}
-              </span>
-            )}
-            {notchActions}
-          </div>
-          </div>
-        </div>
-        {notchMessageRow && (
-          <div role="alert" className="vt-notch-row flex flex-1 items-start justify-center rounded-b-[14px] bg-black px-4 text-center text-[11.5px] font-medium leading-tight text-[#F0565B]">
-            {shownMessage}
-          </div>
-        )}
-      </div>
+      <NotchShape
+        layout={layout}
+        open={notchOpen}
+        onFolded={folded}
+        message={notchMessageRow ? shownMessage : null}
+        // No logo tile here: on hardware black it read as a sticker. The red dot says
+        // "recording", the bloom says "working".
+        left={<>
+          {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{levelBars}</span>
+            : working ? mark(22, 'text-white')
+            : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(true)}</span>}
+          {heldWordsRef.current}
+        </>}
+        right={heldRef.current}
+      />
     );
   }
 
-  return (
-    <div className={`relative flex h-screen w-screen items-center justify-between gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none ${isMac() ? 'rounded-[14px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {logo}
-        {recording ? <div className="vt-swap ml-0.5">{levelBars}</div>
-          : working ? <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={20} checkClassName="text-hud-ink" /></span>
-          : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}
+  if (!leaving) {
+    heldRef.current = (
+      <>
         <span
           key={`msg-${status}`}
           className={'vt-swap min-w-[52px] flex-1 overflow-hidden text-ellipsis whitespace-nowrap py-0.5 text-[12px] font-medium leading-normal ' + (status === 'error' ? 'text-danger' : 'text-hud-ink') + (processing ? ' vt-shimmer' : '')}
@@ -1302,9 +1309,17 @@ export default function RecordingOverlay() {
             )}
           </span>
         )}
-      </div>
-
-      {actions(false) ?? <span className="w-1 shrink-0" />}
+        {actions(false) ?? <span className="w-1 shrink-0" />}
+      </>
+    );
+  }
+  return (
+    <div className={`relative flex h-screen w-screen items-center gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none ${isMac() ? 'rounded-[14px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
+      {logo}
+      {recording ? <div className="vt-swap ml-0.5">{levelBars}</div>
+        : working ? mark(20, 'text-hud-ink')
+        : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}
+      {heldRef.current}
     </div>
   );
 }

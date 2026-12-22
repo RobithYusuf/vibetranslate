@@ -32,7 +32,17 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(speech_worker::WORKER_ARG) {
         speech_worker::run();
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Opening the app again shows the one that runs (macOS does this by itself). A second copy
+    // meant two tray icons, shortcuts that only one of them got, and mouse shortcuts firing
+    // twice. Has to be the first plugin.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if !args.iter().any(|a| a == "--minimized") {
+            commands::reveal_settings(app);
+        }
+    }));
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
@@ -116,6 +126,7 @@ fn main() {
             brain::suspend_mouse_bindings,
             brain::practice_shortcuts,
             brain::last_mic_used,
+            brain::shortcut_problems,
             native_audio::native_audio_start,
             native_audio::native_audio_devices,
             native_audio::native_audio_stop,
@@ -150,6 +161,7 @@ fn main() {
             stt_stream::stream_stt_release,
             stt_stream::stream_stt_warm,
             commands::show_popup,
+            commands::popup_result,
             commands::hide_popup,
             commands::show_loading,
             commands::hide_loading,
@@ -204,6 +216,7 @@ fn main() {
             keyboard::simulate_terminal_replace,
             keyboard::get_terminal_selection,
             keyboard::debug_terminal_info,
+            keyboard::clipboard_serial,
             keyboard::target_is_terminal,
             mac_rounded_corners::enable_rounded_corners,
             mac_rounded_corners::enable_modern_window_style,

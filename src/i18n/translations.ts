@@ -1,5 +1,8 @@
 export type Language = 'en' | 'id';
 
+// A few sentences name a place or a key that differs per system.
+const MAC = navigator.platform.toUpperCase().includes('MAC');
+
 export const translations = {
   en: {
     
@@ -199,7 +202,7 @@ export const translations = {
     tutTipMouseDesc: "any shortcut can also be a mouse button. Set it on the Shortcuts page.",
     tutHelpTitle: 'Something not working?',
     tutHelpDiag: "Send us a short report from About. It never contains what you say or your API keys.",
-    tutHelpMic: 'Check System Settings › Sound › Input, or restart the Mac.',
+    tutHelpMic: MAC ? 'Check System Settings › Sound › Input, or restart the Mac.' : 'Check which microphone is chosen in your sound settings, and that apps may use it.',
     tutOpen: 'Open',
     permBadge: 'Permission needed',
     navGroupSettings: 'Settings',
@@ -291,7 +294,7 @@ export const translations = {
     sttEngineParakeet: 'Parakeet v3',
     sttEngineParakeetDesc: 'Best English accuracy; does not understand Indonesian',
     sttGroupOnline: 'Online',
-    sttGroupOffline: 'Offline · on this Mac',
+    sttGroupOffline: MAC ? 'Offline · on this Mac' : 'Offline · on this computer',
     sttBadgeRecommended: 'Recommended',
     sttBadgeExperimental: 'Experimental',
     sttBadgeEnglish: 'English only',
@@ -356,12 +359,15 @@ export const translations = {
     shortcutDupWarn: 'Saved, but another shortcut uses the same keys. One of them may stop working.',
     shortcutAltGrWarn: 'Shortcut set. Heads up: Ctrl+Alt+key can clash with AltGr on non-US Windows keyboards.',
     shortcutReservedWarn: 'Shortcut set, but this combo is usually reserved by the system — it may not trigger.',
+    shortcutTaken: 'Not working',
+    shortcutTakenHelp: 'Another app already uses this shortcut. Click it to choose a different one.',
+    waylandNote: 'This desktop runs on Wayland, which keeps apps from seeing shortcuts and pasting into other apps. To use VibeTranslate everywhere, log out and choose "Ubuntu on Xorg" (or X11) at the login screen.',
     mouseHookPermission: 'Mouse shortcut saved. To trigger it from other apps, allow VibeTranslate under System Settings › Privacy & Security › Accessibility (same permission it uses to paste), then it activates automatically.',
     shortcutTipTitle: "Also possible as a shortcut",
     permAllGrantedTitle: 'Accessibility and Microphone',
     permAllGrantedDesc: 'Shortcuts can copy and paste, and voice can listen.',
-    modTapTipDesc: "One modifier key, such as the right ⌥: pressed once, or twice quickly. Holding to talk needs the double press.",
-    mouseTipDesc: "A mouse button (middle, back, forward), alone or with ⌘ ⌥ ⌃ ⇧.",
+    modTapTipDesc: `One modifier key, such as the right ${MAC ? '⌥' : 'Alt'}: pressed once, or twice quickly. Holding to talk needs the double press.`,
+    mouseTipDesc: `A mouse button (middle, back, forward), alone or with ${MAC ? '⌘ ⌥ ⌃ ⇧' : 'Ctrl, Alt or Shift'}.`,
 
     // Character limit
     maxCharsInfo: "Up to {max} characters at a time.",
@@ -384,7 +390,7 @@ export const translations = {
     modelAuto: "Automatic",
     modelAutoDesc: "Picked by the server for speed and quality.",
     swapLanguages: "Swap languages",
-    startAtLoginDesc: "Open VibeTranslate in the menu bar when you log in.",
+    startAtLoginDesc: MAC ? 'Open VibeTranslate in the menu bar when you log in.' : 'Open VibeTranslate in the system tray when you log in.',
     voiceInputDesc: "Speak instead of typing; the text is pasted where your cursor is.",
     micBoostShortDesc: "For when your voice is often not picked up.",
     voiceCleanupShort: "Fix misheard words (AI)",
@@ -702,7 +708,7 @@ export const translations = {
     tutTipMouseDesc: "semua pintasan juga bisa memakai tombol mouse. Atur di halaman Pintasan.",
     tutHelpTitle: 'Ada yang tidak berfungsi?',
     tutHelpDiag: "Kirim laporan singkat dari Tentang. Tidak pernah berisi ucapan atau API key-mu.",
-    tutHelpMic: 'Cek System Settings › Sound › Input, atau restart Mac.',
+    tutHelpMic: MAC ? 'Cek System Settings › Sound › Input, atau restart Mac.' : 'Cek mikrofon yang dipilih di pengaturan suara, dan pastikan aplikasi boleh memakainya.',
     tutOpen: 'Buka',
     permBadge: 'Perlu izin',
     navGroupSettings: 'Pengaturan',
@@ -794,7 +800,7 @@ export const translations = {
     sttEngineParakeet: 'Parakeet v3',
     sttEngineParakeetDesc: 'Akurasi Inggris terbaik; tidak mengerti bahasa Indonesia',
     sttGroupOnline: 'Online',
-    sttGroupOffline: 'Offline · di Mac ini',
+    sttGroupOffline: MAC ? 'Offline · di Mac ini' : 'Offline · di komputer ini',
     sttBadgeRecommended: 'Rekomendasi',
     sttBadgeExperimental: 'Eksperimen',
     sttBadgeEnglish: 'Hanya Inggris',
@@ -859,12 +865,15 @@ export const translations = {
     shortcutDupWarn: 'Tersimpan, tapi pintasan lain memakai tombol yang sama. Salah satunya bisa tidak berfungsi.',
     shortcutAltGrWarn: 'Pintasan disimpan. Catatan: Ctrl+Alt+huruf bisa bentrok dengan AltGr di keyboard Windows non-US.',
     shortcutReservedWarn: 'Pintasan disimpan, tapi kombinasi ini biasanya dipakai sistem — mungkin tak berfungsi.',
+    shortcutTaken: 'Tidak aktif',
+    shortcutTakenHelp: 'Pintasan ini sudah dipakai aplikasi lain. Klik untuk memilih yang lain.',
+    waylandNote: 'Desktop ini memakai Wayland, yang mencegah aplikasi membaca pintasan dan menempel teks ke aplikasi lain. Agar VibeTranslate bekerja di mana saja, logout lalu pilih "Ubuntu on Xorg" (atau X11) di layar login.',
     mouseHookPermission: 'Pintasan mouse disimpan. Agar bisa dipicu dari app lain, izinkan VibeTranslate di System Settings › Privacy & Security › Accessibility (izin yang sama untuk paste), lalu otomatis aktif.',
     shortcutTipTitle: "Yang juga bisa jadi pintasan",
     permAllGrantedTitle: 'Accessibility dan Mikrofon',
     permAllGrantedDesc: 'Pintasan bisa menyalin dan menempel, dan mikrofon bisa mendengar.',
-    modTapTipDesc: "Satu tombol saja, misalnya ⌥ kanan: ditekan sekali, atau dua kali cepat. Untuk mode tahan, pakai yang dua kali.",
-    mouseTipDesc: "Tombol mouse (tengah, mundur, maju), sendiri atau bersama ⌘ ⌥ ⌃ ⇧.",
+    modTapTipDesc: `Satu tombol saja, misalnya ${MAC ? '⌥' : 'Alt'} kanan: ditekan sekali, atau dua kali cepat. Untuk mode tahan, pakai yang dua kali.`,
+    mouseTipDesc: `Tombol mouse (tengah, mundur, maju), sendiri atau bersama ${MAC ? '⌘ ⌥ ⌃ ⇧' : 'Ctrl, Alt, atau Shift'}.`,
 
     // Character limit
     maxCharsInfo: "Maksimal {max} karakter sekali terjemah.",
@@ -887,7 +896,7 @@ export const translations = {
     modelAuto: "Otomatis",
     modelAutoDesc: "Dipilih server untuk kecepatan dan kualitas.",
     swapLanguages: "Tukar bahasa",
-    startAtLoginDesc: "Buka VibeTranslate di menu bar saat kamu login.",
+    startAtLoginDesc: MAC ? 'Buka VibeTranslate di menu bar saat kamu login.' : 'Buka VibeTranslate di system tray saat kamu login.',
     voiceInputDesc: "Bicara, dan teksnya langsung ditempel di posisi kursor.",
     micBoostShortDesc: "Untuk suara yang sering tidak terdengar.",
     voiceCleanupShort: "Perbaiki salah dengar (AI)",

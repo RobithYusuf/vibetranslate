@@ -210,10 +210,53 @@ return prevMuted & "|" & (prevVol as text) & "|" & (didMute as text) & "|" & (di
         }
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
-        let _ = mute; // TODO: Windows system-mute support
+        let mut held = win_mute::HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if !mute {
+            // Only what we muted ourselves (Some(false) = it was audible before).
+            if held.take() == Some(false) {
+                win_mute::set(false);
+            }
+        } else if held.is_none() {
+            *held = win_mute::set(true);
+            crate::diag::log("audio", if held.is_some() { "mute ok" } else { "mute failed" });
+        }
         Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = mute; // no common way across PipeWire, PulseAudio and ALSA
+        Ok(())
+    }
+}
+
+/// The default output's own mute switch, as in the Windows volume flyout.
+#[cfg(target_os = "windows")]
+mod win_mute {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+
+    /// Whether it was already muted before we muted it; None while we hold nothing.
+    pub static HELD: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+    /// Sets the mute and returns what it was. None when there is no output device.
+    pub fn set(on: bool) -> Option<bool> {
+        unsafe {
+            let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            let before = (|| -> windows::core::Result<bool> {
+                let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let volume: IAudioEndpointVolume = devices.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)?;
+                let before = volume.GetMute()?.as_bool();
+                volume.SetMute(on, std::ptr::null())?;
+                Ok(before)
+            })();
+            if com {
+                CoUninitialize();
+            }
+            before.ok()
+        }
     }
 }
 
@@ -231,7 +274,14 @@ pub fn release_mute_if_held() {
     restore_output_locked();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn release_mute_if_held() {
+    if win_mute::HELD.lock().unwrap_or_else(|e| e.into_inner()).take() == Some(false) {
+        win_mute::set(false);
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub fn release_mute_if_held() {}
 
 /// Actually leave the app. Settings > Quit used to call hide_settings_window, so choosing
@@ -403,8 +453,21 @@ pub fn watch_app_hide<R: tauri::Runtime>(app: &AppHandle<R>) {
     std::mem::forget(block);
 }
 
+/// What the popup shows. Its page asks for this once it is ready: as an event alone, sent a third
+/// and half a second after the window was built, a page that loaded slower than that (a busy
+/// computer) never got it and said "Translating…" for good.
+static POPUP_RESULT: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
 #[tauri::command]
-pub async fn show_popup(app: AppHandle) -> Result<(), String> {
+pub fn popup_result() -> Option<serde_json::Value> {
+    POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[tauri::command]
+pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(), String> {
+    *POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
+    // For a page that is already there; one still loading finds it with popup_result.
+    let _ = app.emit_to("popup", "translation-result", result);
     // Popup mode ends here (no paste step follows) — release the target pin set at capture,
     // so the tracker resumes following the user instead of staying frozen for the full 60s.
     crate::keyboard::resume_tracker();
@@ -437,6 +500,8 @@ pub async fn show_popup(app: AppHandle) -> Result<(), String> {
     } else {
         #[allow(unused_mut)]
         let mut builder = WebviewWindowBuilder::new(&app, "popup", WebviewUrl::App("index.html#/popup".into()))
+            // WebKit freezes a hidden page after ~30 s by default (see keep_page_awake).
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .title("Translation")
             .inner_size(480.0, 520.0)
             .resizable(true)
@@ -458,7 +523,7 @@ pub async fn show_popup(app: AppHandle) -> Result<(), String> {
                 .traffic_light_position(tauri::LogicalPosition::new(16.0, 23.0));
         }
 
-        let window = builder.build().map_err(|e: tauri::Error| e.to_string())?;
+        let window = build_behind(|| builder.build()).map_err(|e: tauri::Error| e.to_string())?;
         center_on_active_monitor(&window); // .center() targets the primary display
         #[cfg(target_os = "macos")]
         set_popup_spaces(&window);
@@ -468,11 +533,77 @@ pub async fn show_popup(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Build one of our small windows without taking the user out of their app.
+///
+/// On macOS the web view library (wry) brings the whole app to the front whenever a page is
+/// created, shown or not. Ours are built on demand, so the first shortcut after a few quiet
+/// minutes took the focus away for a moment: enough to close a menu or an inline edit, and with
+/// it the selected text. Settings, which the user opens, is built the ordinary way.
+pub fn build_behind<T>(build: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::Ordering::SeqCst;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe { stay_behind::install() });
+        stay_behind::BUILDS.fetch_add(1, SeqCst);
+        let built = build();
+        stay_behind::BUILDS.fetch_sub(1, SeqCst);
+        built
+    }
+    #[cfg(not(target_os = "macos"))]
+    build()
+}
+
+/// The one call wry makes for it (`activate`, before macOS 14 `activateIgnoringOtherApps:`) does
+/// nothing while such a window is being built. Our own code uses the second one, so from macOS 14
+/// on nothing else is held back.
+#[cfg(target_os = "macos")]
+mod stay_behind {
+    use objc::runtime::{class_getInstanceMethod, method_getImplementation, method_setImplementation, Imp, Method, Object, Sel, BOOL};
+    use objc::{class, sel, sel_impl};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    pub static BUILDS: AtomicUsize = AtomicUsize::new(0);
+    static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn activate(this: &Object, sel: Sel) {
+        if BUILDS.load(SeqCst) == 0 {
+            let original: extern "C" fn(&Object, Sel) = unsafe { std::mem::transmute(ORIGINAL.load(SeqCst)) };
+            original(this, sel);
+        }
+    }
+
+    extern "C" fn activate_ignoring(this: &Object, sel: Sel, others: BOOL) {
+        if BUILDS.load(SeqCst) == 0 {
+            let original: extern "C" fn(&Object, Sel, BOOL) = unsafe { std::mem::transmute(ORIGINAL.load(SeqCst)) };
+            original(this, sel, others);
+        }
+    }
+
+    pub unsafe fn install() {
+        let app = class!(NSApplication);
+        let newer = class_getInstanceMethod(app, sel!(activate));
+        let (method, ours): (*const Method, Imp) = if !newer.is_null() {
+            (newer, std::mem::transmute(activate as extern "C" fn(&Object, Sel)))
+        } else {
+            (
+                class_getInstanceMethod(app, sel!(activateIgnoringOtherApps:)),
+                std::mem::transmute(activate_ignoring as extern "C" fn(&Object, Sel, BOOL)),
+            )
+        };
+        if method.is_null() {
+            return;
+        }
+        ORIGINAL.store(method_getImplementation(method) as usize, SeqCst);
+        method_setImplementation(method as *mut Method, ours);
+    }
+}
+
 /// Keep a hidden page of ours at normal priority. About half a minute after a page is hidden
 /// WebKit lets macOS nap its process, which drops it to background priority (4 instead of 47).
 /// Unnoticeable on a quiet Mac; with the CPU full (a render, builds) such a page is served last:
 /// measured 4 s to answer against 75 ms, so a shortcut opened the listening bar seconds late.
-/// `background_throttling` does not cover this. The pages are closed after a few idle minutes
+/// `background_throttling(Disabled)` only stops the freeze, not this: a page needs both. The pages are closed after a few idle minutes
 /// anyway. Private WebKit setting, so it is only used where it exists.
 #[cfg(target_os = "macos")]
 pub fn keep_page_awake(window: &tauri::WebviewWindow) {
@@ -515,6 +646,7 @@ pub const SCREENSHOT_PREVIEW_FILE: &str = "last-screenshot.png";
 
 #[tauri::command]
 pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
+    *POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if let Some(window) = app.get_webview_window("popup") {
         window.hide().map_err(|e| e.to_string())?;
         mark_hidden(&POPUP_HIDDEN_AT, true);
@@ -539,14 +671,20 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
         } else {
             place_loading(&app, &window, &position);
         }
-        window.show().map_err(|e| e.to_string())?;
         let _ = window.set_always_on_top(true);
+        // After it: on macOS it lowers the window to under the menu bar, where the indicator went
+        // from its second showing on (out of sight altogether in the notch).
+        #[cfg(target_os = "macos")]
+        set_overlay_level(&window);
+        appear(&app, &window, !loading_in_notch())?;
         #[cfg(target_os = "macos")]
         refresh_shadow(&window);
         // Emit event to reset timer
         let _ = window.emit("loading-show", ());
     } else {
         let base_builder = WebviewWindowBuilder::new(&app, "loading", WebviewUrl::App("index.html#/loading".into()))
+            // WebKit freezes a hidden page after ~30 s by default (see keep_page_awake).
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .title("")
             .inner_size(LOADING_W, LOADING_H)
             .resizable(false)
@@ -562,6 +700,12 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
 
         #[cfg(target_os = "macos")]
         let base_builder = base_builder.visible_on_all_workspaces(true);
+        // Elsewhere showing a window makes it the active one, whatever focused(false) says: that
+        // closed the menu or the inline edit the text came from. Its button still takes clicks.
+        #[cfg(not(target_os = "macos"))]
+        let base_builder = base_builder.focusable(false);
+        #[cfg(target_os = "linux")]
+        let base_builder = fixed_size(base_builder, LOADING_W, LOADING_H);
 
         let builder = if let (Some(px), Some(py)) = (x, y) {
             base_builder.position(px, py)
@@ -569,22 +713,29 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
             base_builder.center()
         };
 
-        let window = builder.build().map_err(|e: tauri::Error| e.to_string())?;
+        let window = build_behind(|| builder.build()).map_err(|e: tauri::Error| e.to_string())?;
         // Same non-activating float treatment as the recording overlay.
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
         #[cfg(target_os = "macos")]
         round_hud_window(&window, LOADING_RADIUS);
         #[cfg(target_os = "macos")]
+        see_through_page(&window);
+        #[cfg(target_os = "macos")]
         keep_page_awake(&window);
         if x.is_none() || y.is_none() {
             place_loading(&app, &window, &position);
         }
-        // A beat for the page to paint its fill, then show (the timer starts on mount).
+        // A beat for the page to paint its fill, then show (the timer starts on mount). Unless it
+        // was hidden again already: a translation that failed at once left it on screen for good.
+        let n = next_fade("loading");
         let w = window.clone();
         tauri::async_runtime::spawn(async move {
             tokio_sleep_ms(90).await;
-            let _ = w.show();
+            if !is_latest_fade("loading", n) {
+                return;
+            }
+            let _ = appear(&app, &w, !loading_in_notch());
             #[cfg(target_os = "macos")]
             refresh_shadow(&w);
         });
@@ -626,8 +777,11 @@ fn refresh_shadow(window: &tauri::WebviewWindow) {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const LOADING_WING: f64 = 150.0;
 static LOADING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
-#[cfg(target_os = "macos")]
 static LOADING_IN_NOTCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn loading_in_notch() -> bool {
+    LOADING_IN_NOTCH.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Place the translating indicator: centred (the default), or where the voice popup goes when
 /// the user chose "Same as voice popup" (top, bottom, or in the notch).
@@ -658,7 +812,7 @@ fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str)
                         let w = s.notch_w + 2.0 * LOADING_WING;
                         let x = s.x + (s.w - w) / 2.0;
                         notch_native::enter(ns as cocoa::base::id, x, s.y, w, s.notch_h, primary_h);
-                        Some((s.notch_w, s.notch_h))
+                        Some((s.notch_w, s.notch_h, s.drawn))
                     }
                     None => {
                         notch_native::leave_with_radius(ns as cocoa::base::id, (LOADING_W, LOADING_H), LOADING_RADIUS);
@@ -668,8 +822,8 @@ fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str)
             })
             .flatten();
             LOADING_IN_NOTCH.store(got.is_some(), Ordering::Relaxed);
-            if let Some((nw, nh)) = got {
-                layout = RecordingLayout { notch: true, notch_width: nw, notch_height: nh, wing: LOADING_WING };
+            if let Some((nw, nh, drawn)) = got {
+                layout = RecordingLayout { notch: true, notch_width: nw, notch_height: nh, wing: LOADING_WING, drawn };
             }
         }
     }
@@ -728,12 +882,23 @@ fn round_hud_window(window: &tauri::WebviewWindow, radius: f64) {
 }
 
 #[tauri::command]
-pub async fn hide_loading(app: AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("loading") {
-        window.hide().map_err(|e| e.to_string())?;
-        mark_hidden(&LOADING_HIDDEN_AT, true);
+pub async fn hide_loading(app: AppHandle, folded: Option<u64>) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("loading") else {
+        return Ok(());
+    };
+    // In the notch its page folds the shape in first, then calls back with the number it was given.
+    if let Some(n) = folded {
+        return if is_latest_fade("loading", n) { window.hide().map_err(|e| e.to_string()) } else { Ok(()) };
     }
-    Ok(())
+    mark_hidden(&LOADING_HIDDEN_AT, true);
+    #[cfg(target_os = "macos")]
+    if loading_in_notch() {
+        let n = next_fade("loading");
+        let _ = app.emit_to("loading", "loading-hide", n);
+        hide_later(&window, n, 900); // in case the page never answers
+        return Ok(());
+    }
+    disappear(&app, &window)
 }
 
 // ---------- Multi-monitor helpers ----------
@@ -929,9 +1094,11 @@ pub struct RecordingLayout {
     notch_width: f64,
     notch_height: f64,
     wing: f64,
+    /// No camera housing here: the page draws the notch, and brings it in from the screen's edge.
+    drawn: bool,
 }
 
-const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0 };
+const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0, drawn: false };
 static RECORDING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
 /// While in the notch: the window's frame (top-left x, y, width, base height) and the primary
 /// screen's height for AppKit's bottom-left coordinates. None while it is a pill.
@@ -947,7 +1114,12 @@ fn in_notch() -> bool {
 /// never draw over the popup; the usual floating level otherwise.
 #[cfg(target_os = "macos")]
 fn overlay_level_for(label: &str) -> i64 {
-    if label == "recording" && in_notch() { 26 } else { 25 }
+    let notch = match label {
+        "recording" => in_notch(),
+        "loading" => LOADING_IN_NOTCH.load(std::sync::atomic::Ordering::Relaxed),
+        _ => false,
+    };
+    if notch { 26 } else { 25 }
 }
 
 /// Run `f` on the main thread (AppKit window and screen calls belong there) and wait for it,
@@ -986,6 +1158,8 @@ mod notch_native {
         pub h: f64,
         pub notch_w: f64,
         pub notch_h: f64,
+        /// Not a camera housing but a shape of our own.
+        pub drawn: bool,
     }
 
     /// Width of the notch drawn on a display that has none, about a MacBook's.
@@ -1023,7 +1197,7 @@ mod notch_native {
             let right: NSRect = msg_send![s, auxiliaryTopRightArea];
             let notch_w = f.size.width - left.size.width - right.size.width;
             if insets.top > 0.0 && notch_w > 0.0 && notch_w <= f.size.width / 2.0 {
-                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w, notch_h: insets.top });
+                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w, notch_h: insets.top, drawn: false });
             } else {
                 // No camera notch (an external monitor): draw one. Centred in the menu bar
                 // and as tall as it, so "Notch" sits at the very top on every display instead
@@ -1036,7 +1210,7 @@ mod notch_native {
                 // menu bar the same way.
                 let bar = if bar >= 22.0 && bar <= 44.0 { bar } else { 24.0 };
                 let notch_h = bar + VIRTUAL_NOTCH_EXTRA;
-                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w: VIRTUAL_NOTCH_W, notch_h });
+                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w: VIRTUAL_NOTCH_W, notch_h, drawn: true });
             }
         }
         (out, pf.size.height)
@@ -1161,7 +1335,7 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
                         let w = s.notch_w + 2.0 * NOTCH_WING;
                         let x = s.x + (s.w - w) / 2.0;
                         notch_native::enter(ns as cocoa::base::id, x, s.y, w, s.notch_h, primary_h);
-                        Some((x, s.y, w, s.notch_h, primary_h, s.notch_w))
+                        Some((x, s.y, w, s.notch_h, primary_h, s.notch_w, s.drawn))
                     }
                     None => {
                         notch_native::leave(ns as cocoa::base::id, PILL_SIZE);
@@ -1171,10 +1345,10 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
             })
             .flatten();
             if let Ok(mut g) = NOTCH_FRAME.lock() {
-                *g = frame.map(|(x, y, w, h, ph, _)| (x, y, w, h, ph));
+                *g = frame.map(|(x, y, w, h, ph, ..)| (x, y, w, h, ph));
             }
-            if let Some((_, _, _, h, _, notch_w)) = frame {
-                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h, wing: NOTCH_WING };
+            if let Some((_, _, _, h, _, notch_w, drawn)) = frame {
+                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h, wing: NOTCH_WING, drawn };
             }
             crate::diag::log("voice", &format!("popup position={position} notch={}", layout.notch));
         }
@@ -1341,10 +1515,14 @@ mod overlay_motion {
     use objc::{class, msg_send, sel, sel_impl};
 
     pub const IN_SECS: f64 = 0.34;
-    pub const OUT_SECS: f64 = 0.2;
-    /// Arrive: quick to start, long soft landing. Leave: eases away.
-    pub const IN_CURVE: (f32, f32, f32, f32) = (0.16, 1.0, 0.3, 1.0);
-    pub const OUT_CURVE: (f32, f32, f32, f32) = (0.4, 0.0, 1.0, 1.0);
+    pub const OUT_SECS: f64 = 0.24;
+    /// Arrive: quick to start, long soft landing. Leave: eases at both ends. (It used to speed up
+    /// to the last frame, so most of the fade fell in the final few and it looked cut off.)
+    pub const IN_CURVE: Curve = (0.16, 1.0, 0.3, 1.0);
+    pub const OUT_CURVE: Curve = (0.4, 0.0, 0.4, 1.0);
+    pub const FADE_IN_SECS: f64 = 0.16;
+    pub const FADE_OUT_SECS: f64 = 0.2;
+    pub type Curve = (f32, f32, f32, f32);
 
     /// Bumped by every show and hide: a hide that waited for its exit animation gives up if
     /// a newer show or hide came in meanwhile, so it can never hide the NEXT session.
@@ -1362,7 +1540,23 @@ mod overlay_motion {
 
     /// Main thread. Moves the window (the pill keeps its size, so the page inside never has to
     /// lay out again mid-move) along a cubic-bezier curve.
-    pub unsafe fn animate(ns: id, to: NSRect, alpha: f64, secs: f64, curve: (f32, f32, f32, f32)) {
+    pub unsafe fn animate(ns: id, to: NSRect, alpha: f64, secs: f64, curve: Curve) {
+        begin(secs, curve);
+        let anim: id = msg_send![ns, animator];
+        let _: () = msg_send![anim, setFrame: to display: YES];
+        let _: () = msg_send![anim, setAlphaValue: alpha];
+        let _: () = msg_send![class!(NSAnimationContext), endGrouping];
+    }
+
+    /// Main thread. Fades the window where it is.
+    pub unsafe fn fade(ns: id, alpha: f64, secs: f64) {
+        begin(secs, (0.4, 0.0, 0.6, 1.0));
+        let anim: id = msg_send![ns, animator];
+        let _: () = msg_send![anim, setAlphaValue: alpha];
+        let _: () = msg_send![class!(NSAnimationContext), endGrouping];
+    }
+
+    unsafe fn begin(secs: f64, curve: Curve) {
         let _: () = msg_send![class!(NSAnimationContext), beginGrouping];
         let ctx: id = msg_send![class!(NSAnimationContext), currentContext];
         let _: () = msg_send![ctx, setDuration: secs];
@@ -1378,11 +1572,94 @@ mod overlay_motion {
         if tf != nil {
             let _: () = msg_send![ctx, setTimingFunction: tf];
         }
-        let anim: id = msg_send![ns, animator];
-        let _: () = msg_send![anim, setFrame: to display: YES];
-        let _: () = msg_send![anim, setAlphaValue: alpha];
-        let _: () = msg_send![class!(NSAnimationContext), endGrouping];
     }
+}
+
+/// The live text and the "Translating" indicator fade in and out, on the window itself: a page
+/// cannot fade its own edge and shadow. Both used to be there, or gone, from one frame to the
+/// next. Every show and hide counts up, so the end of an older fade can never hide a window that
+/// has been shown again since.
+static FADES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn next_fade(label: &str) -> u64 {
+    let mut all = FADES.lock().unwrap_or_else(|e| e.into_inner());
+    let n = all.entry(label.to_string()).or_insert(0);
+    *n += 1;
+    *n
+}
+
+fn is_latest_fade(label: &str, n: u64) -> bool {
+    FADES.lock().unwrap_or_else(|e| e.into_inner()).get(label) == Some(&n)
+}
+
+/// Show a window that floats over the user's work. macOS: faded in (`fade`), and without the
+/// keyboard, which show() would hand to it.
+fn appear(app: &AppHandle, window: &tauri::WebviewWindow, fade: bool) -> Result<(), String> {
+    next_fade(window.label());
+    #[cfg(target_os = "macos")]
+    if let Ok(ptr) = window.ns_window() {
+        let ns = ptr as usize;
+        return app
+            .run_on_main_thread(move || unsafe {
+                use cocoa::base::{id, BOOL, NO, YES};
+                use objc::{msg_send, sel, sel_impl};
+                let ns = ns as id;
+                let visible: BOOL = msg_send![ns, isVisible];
+                // Shown again while it was fading out: carry on from where it is.
+                if !fade {
+                    let _: () = msg_send![ns, setAlphaValue: 1.0f64];
+                } else if visible != YES {
+                    let _: () = msg_send![ns, setAlphaValue: 0.0f64];
+                }
+                let _: () = msg_send![ns, setIgnoresMouseEvents: NO];
+                let _: () = msg_send![ns, orderFrontRegardless];
+                if fade {
+                    overlay_motion::fade(ns, 1.0, overlay_motion::FADE_IN_SECS);
+                }
+            })
+            .map_err(|e| e.to_string());
+    }
+    let _ = (app, fade);
+    window.show().map_err(|e| e.to_string())
+}
+
+/// Take it off screen again. Returns at once: nothing waits for the fade (a paste comes next).
+fn disappear(app: &AppHandle, window: &tauri::WebviewWindow) -> Result<(), String> {
+    let n = next_fade(window.label());
+    #[cfg(target_os = "macos")]
+    if let Ok(ptr) = window.ns_window() {
+        let ns = ptr as usize;
+        app.run_on_main_thread(move || unsafe {
+            use cocoa::base::{id, nil, BOOL, YES};
+            use objc::{msg_send, sel, sel_impl};
+            let ns = ns as id;
+            let key: BOOL = msg_send![ns, isKeyWindow];
+            if key == YES {
+                // It holds the keyboard: hand that back now, not after the fade.
+                let _: () = msg_send![ns, orderOut: nil];
+                return;
+            }
+            let _: () = msg_send![ns, setIgnoresMouseEvents: YES];
+            overlay_motion::fade(ns, 0.0, overlay_motion::FADE_OUT_SECS);
+        })
+        .map_err(|e| e.to_string())?;
+        hide_later(window, n, (overlay_motion::FADE_OUT_SECS * 1000.0) as u64 + 30);
+        return Ok(());
+    }
+    let _ = (app, n);
+    window.hide().map_err(|e| e.to_string())
+}
+
+/// Hide `window` in `ms`, unless it has been shown (or hidden) again by then.
+#[cfg(target_os = "macos")]
+fn hide_later(window: &tauri::WebviewWindow, n: u64, ms: u64) {
+    let w = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio_sleep_ms(ms).await;
+        if is_latest_fade(w.label(), n) {
+            let _ = w.hide();
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -1547,6 +1824,18 @@ pub async fn prepare_recording_window(app: AppHandle) -> Result<bool, String> {
     Ok(created)
 }
 
+/// GTK gives a window that is not resizable the size its content asks for, and a web page asks
+/// for 200 px: the small overlays became tall white boxes. A resizable window keeps the size it
+/// was given, and equal limits hold it there.
+#[cfg(target_os = "linux")]
+fn fixed_size<'a>(
+    builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
+    w: f64,
+    h: f64,
+) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    builder.resizable(true).min_inner_size(w, h).max_inner_size(w, h)
+}
+
 // Build the recording overlay (hidden): on the first dictation, and again after the reaper
 // closed it (see prepare_recording_window).
 pub fn ensure_recording_window(app: &AppHandle) {
@@ -1574,8 +1863,12 @@ pub fn ensure_recording_window(app: &AppHandle) {
     {
         builder = builder.visible_on_all_workspaces(true);
     }
+    #[cfg(target_os = "linux")]
+    {
+        builder = fixed_size(builder, 286.0, 46.0);
+    }
 
-    if let Ok(window) = builder.build() {
+    if let Ok(window) = build_behind(|| builder.build()) {
         position_recording_window(&window, "top"); // startup default; repositioned on show
         #[cfg(target_os = "macos")]
         set_overlay_level(&window);
@@ -1584,22 +1877,27 @@ pub fn ensure_recording_window(app: &AppHandle) {
         round_hud_window(&window, 14.0);
         #[cfg(target_os = "macos")]
         keep_page_awake(&window);
-        // Let the page be see-through where it draws nothing: in the notch the window is
-        // clear and the page opens its black shape out of the camera housing (the pill paints
-        // its whole window, so it looks the same as before).
         #[cfg(target_os = "macos")]
-        let _ = window.with_webview(|wv| unsafe {
-            use cocoa::base::{id, nil, NO};
-            use cocoa::foundation::NSString;
-            use objc::{class, msg_send, sel, sel_impl};
-            let wk = wv.inner() as id;
-            if wk != nil {
-                let no: id = msg_send![class!(NSNumber), numberWithBool: NO];
-                let key = NSString::alloc(nil).init_str("drawsBackground");
-                let _: () = msg_send![wk, setValue: no forKey: key];
-            }
-        });
+        see_through_page(&window);
     }
+}
+
+/// Let the page be see-through where it draws nothing: in the notch the window is clear and the
+/// page opens its black shape out of the camera housing. (The pill and the capsule paint their
+/// whole window, so they look the same as before.)
+#[cfg(target_os = "macos")]
+fn see_through_page(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|wv| unsafe {
+        use cocoa::base::{id, nil, NO};
+        use cocoa::foundation::NSString;
+        use objc::{class, msg_send, sel, sel_impl};
+        let wk = wv.inner() as id;
+        if wk != nil {
+            let no: id = msg_send![class!(NSNumber), numberWithBool: NO];
+            let key = NSString::alloc(nil).init_str("drawsBackground");
+            let _: () = msg_send![wk, setValue: no forKey: key];
+        }
+    });
 }
 
 /// Build the transcript overlay ahead of its first use.
@@ -1632,6 +1930,8 @@ pub fn ensure_transcript_window(app: &AppHandle) {
     #[allow(unused_mut)]
     let mut builder =
         WebviewWindowBuilder::new(app, "transcript", WebviewUrl::App("index.html#/transcript".into()))
+            // WebKit freezes a hidden page after ~30 s by default (see keep_page_awake).
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .title("")
             .inner_size(520.0, 74.0)
             .resizable(false)
@@ -1650,14 +1950,24 @@ pub fn ensure_transcript_window(app: &AppHandle) {
     {
         builder = builder.visible_on_all_workspaces(true);
     }
+    // Never takes the keys from the app being dictated into (see show_loading).
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.focusable(false);
+    }
+    // Its height follows the text (see fixed_size for why it has to be resizable).
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.resizable(true);
+    }
 
-    if let Ok(window) = builder.build() {
+    if let Ok(_window) = build_behind(|| builder.build()) {
         #[cfg(target_os = "macos")]
-        set_overlay_level(&window);
+        set_overlay_level(&_window);
         #[cfg(target_os = "macos")]
-        round_hud_window(&window, 16.0);
+        round_hud_window(&_window, 16.0);
         #[cfg(target_os = "macos")]
-        keep_page_awake(&window);
+        keep_page_awake(&_window);
     }
 }
 
@@ -1719,18 +2029,13 @@ pub async fn show_transcript(app: AppHandle) -> Result<(), String> {
     position_transcript_window(&app);
     if let Some(w) = app.get_webview_window("transcript") {
         let _ = w.set_always_on_top(true);
-        w.show().map_err(|e| e.to_string())?;
         #[cfg(target_os = "macos")]
         set_overlay_level(&w);
-    }
-    // Showing a window can hand it the keyboard, and this one has no reason to hold it: the
-    // listening pill is where Enter and Esc belong. Give focus straight back — macOS only.
-    // On Windows, tao's set_focus falls back to a synthetic Alt keystroke when
-    // SetForegroundWindow fails (and it fails here: we are not the foreground process),
-    // which would pop the target app's menu bar mid-dictation.
-    #[cfg(target_os = "macos")]
-    if let Some(rec) = app.get_webview_window("recording") {
-        let _ = rec.set_focus();
+        // Without the keyboard: the listening pill is where Enter and Esc belong. (Showing it used
+        // to take the keyboard, and giving it back brought our app to the front again, over
+        // whatever the user had clicked on since starting to speak.) Elsewhere the window
+        // is not focusable at all.
+        appear(&app, &w, true)?;
     }
     Ok(())
 }
@@ -1764,10 +2069,10 @@ pub async fn resize_transcript_window(app: AppHandle, height: f64) -> Result<(),
 
 #[tauri::command]
 pub async fn hide_transcript(app: AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("transcript") {
-        w.hide().map_err(|e| e.to_string())?;
+    match app.get_webview_window("transcript") {
+        Some(w) => disappear(&app, &w),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 // Recording overlay: small non-activating indicator. `position` = "top" | "center" | "bottom"
@@ -1942,6 +2247,7 @@ async fn play_nssound(app: &tauri::AppHandle, path: &str) -> Option<f64> {
 }
 
 #[tauri::command]
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub async fn play_sound(app: tauri::AppHandle, sound_type: String, name: Option<String>, wait: Option<bool>) -> Result<(), String> {
     let default = match sound_type.as_str() {
         "start" => "Tink",
@@ -2009,18 +2315,19 @@ pub async fn play_sound(app: tauri::AppHandle, sound_type: String, name: Option<
             });
         let _ = default;
         let sound_file = format!(r"C:\Windows\Media\{}", file);
-        let handle = std::thread::spawn(move || {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            // Use PowerShell SoundPlayer which is more reliable
-            let cmd = format!("(New-Object Media.SoundPlayer '{}').PlaySync()", sound_file);
-            let _ = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &cmd])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(); // Use output() to wait for completion
+        // In-process: starting PowerShell for each sound took most of a second, so the start
+        // sound came after the moment it announces.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use windows::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT, SND_SYNC};
+            let _ = unsafe {
+                PlaySoundW(&windows::core::HSTRING::from(sound_file), windows::Win32::Foundation::HMODULE::default(), SND_FILENAME | SND_SYNC | SND_NODEFAULT)
+            };
+            let _ = tx.send(());
         });
         if wait.unwrap_or(false) {
-            let _ = tauri::async_runtime::spawn_blocking(move || handle.join()).await;
+            // Long enough to be heard; the caller mutes the speakers next.
+            let _ = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(450))).await;
         }
         dlog!("[play_sound] Windows: Playing sound type: {}", sound_type);
     }
@@ -2273,6 +2580,8 @@ pub async fn open_microphone_settings() -> Result<(), String> {
             let _ = child.wait();
         });
     }
+    #[cfg(target_os = "windows")]
+    std::process::Command::new("explorer").arg("ms-settings:privacy-microphone").spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
 

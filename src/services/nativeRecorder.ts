@@ -7,6 +7,7 @@
 // also does the silence trim, so none of that is loaded here.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { diag } from '@/services/diag';
 
 import type { AutoStopReason, RecordingResult, StartOptions } from '@/services/audioRecorder';
 
@@ -119,10 +120,15 @@ export async function startRecording(opts: NativeStartOptions = {}): Promise<voi
 }
 
 async function take(which: 'full' | 'trimmed', flac: boolean): Promise<Blob> {
-  const buf = await invoke<ArrayBuffer>('native_audio_take', { which, flac });
+  // Tauri's slower message channel (used when its own address is blocked) hands bytes over as a
+  // plain list of numbers. A Blob made of that is the text "82,73,70,…", not a recording: every
+  // dictation on Windows failed that way from 1.0.79 to 1.0.96.
+  const reply = await invoke<ArrayBuffer | number[]>('native_audio_take', { which, flac });
+  if (Array.isArray(reply)) diag('ipc', 'sound came over the slow channel');
+  const bytes = new Uint8Array(reply);
   // The engine falls back to WAV when it cannot compress, so go by the content ("fLaC").
-  const isFlac = buf.byteLength > 4 && new DataView(buf).getUint32(0) === 0x664c6143;
-  return new Blob([buf], { type: isFlac ? 'audio/flac' : 'audio/wav' });
+  const isFlac = bytes.length > 4 && String.fromCharCode(...bytes.subarray(0, 4)) === 'fLaC';
+  return new Blob([bytes], { type: isFlac ? 'audio/flac' : 'audio/wav' });
 }
 
 /** `flac`: losslessly compressed, the same samples in about a third fewer bytes. */

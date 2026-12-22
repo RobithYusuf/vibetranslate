@@ -280,6 +280,7 @@ jobs:
           # installer. Tauri builds the MSI anyway; skipping it here made both links 404 the
           # moment downloads stopped being served from the old origin.
           cp "$B"/msi/*.msi             "dist/${APP_NAME}_x64.msi"
+          cp "$B"/msi/*.msi.sig         "dist/${APP_NAME}_x64.msi.sig"
           cp src-tauri/target/release/vibetranslate.exe "dist/${APP_NAME}_x64_portable.exe"
           ls -la dist/
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -289,7 +290,9 @@ jobs:
 
   build-linux:
     needs: preflight
-    runs-on: ubuntu-24.04
+    # The oldest supported base: what is built on a newer one asks for a newer glibc and does
+    # not start on 22.04 or Debian 12.
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -320,7 +323,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
-          key: linux
+          key: linux-22
       - run: pnpm install --frozen-lockfile
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
@@ -338,6 +341,7 @@ jobs:
           cp "$B"/appimage/*.AppImage     "dist/${APP_NAME}_x86_64.AppImage"
           cp "$B"/appimage/*.AppImage.sig "dist/${APP_NAME}_x86_64.AppImage.sig"
           cp "$B"/deb/*.deb              "dist/${APP_NAME}_amd64.deb"
+          cp "$B"/deb/*.deb.sig          "dist/${APP_NAME}_amd64.deb.sig"
           ls -la dist/
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -383,17 +387,21 @@ jobs:
           SIG_INTEL="$(find artifacts -name '*_x64.app.tar.gz.sig' -exec cat {} \; | tr -d '\n')"
           SIG_WIN="$(find artifacts -name '*-setup.exe.sig' -exec cat {} \; | tr -d '\n')"
           SIG_LINUX="$(find artifacts -name '*_x86_64.AppImage.sig' -exec cat {} \; | tr -d '\n')"
-          test -n "$SIG_ARM" && test -n "$SIG_INTEL" && test -n "$SIG_WIN" && test -n "$SIG_LINUX" \
+          SIG_MSI="$(find artifacts -name '*_x64.msi.sig' -exec cat {} \; | tr -d '\n')"
+          SIG_DEB="$(find artifacts -name '*_amd64.deb.sig' -exec cat {} \; | tr -d '\n')"
+          test -n "$SIG_ARM" && test -n "$SIG_INTEL" && test -n "$SIG_WIN" && test -n "$SIG_LINUX" && test -n "$SIG_MSI" && test -n "$SIG_DEB" \
             || { echo "missing a signature — the updater would reject this release" >&2; exit 1; }
 
           # The manifest must not point at files that never landed: a 404 makes the updater
           # a silent no-op for every user.
-          for f in "${APP_NAME}_aarch64.app.tar.gz" "${APP_NAME}_x64.app.tar.gz" "${APP_NAME}_x64-setup.exe" "${APP_NAME}_x86_64.AppImage" "${APP_NAME}_amd64.deb"; do
+          for f in "${APP_NAME}_aarch64.app.tar.gz" "${APP_NAME}_x64.app.tar.gz" "${APP_NAME}_x64-setup.exe" "${APP_NAME}_x64.msi" "${APP_NAME}_x86_64.AppImage" "${APP_NAME}_amd64.deb"; do
             test -s "downloads/$f" || { echo "missing updater artifact: $f" >&2; exit 1; }
           done
 
           # Serve binaries from the GitHub Release itself: no server to keep alive, no
           # credentials in this repo, and GitHub pays the bandwidth.
+          # The updater asks for its own package type first ("linux-x86_64-deb"). Without that
+          # entry a .deb install was handed the AppImage and every update failed.
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           cat > downloads/latest.json <<EOF
           {
@@ -404,7 +412,9 @@ jobs:
               "darwin-aarch64": { "signature": "${SIG_ARM}", "url": "${BASE}/${APP_NAME}_aarch64.app.tar.gz" },
               "darwin-x86_64":  { "signature": "${SIG_INTEL}", "url": "${BASE}/${APP_NAME}_x64.app.tar.gz" },
               "windows-x86_64": { "signature": "${SIG_WIN}", "url": "${BASE}/${APP_NAME}_x64-setup.exe" },
-              "linux-x86_64":   { "signature": "${SIG_LINUX}", "url": "${BASE}/${APP_NAME}_x86_64.AppImage" }
+              "windows-x86_64-msi": { "signature": "${SIG_MSI}", "url": "${BASE}/${APP_NAME}_x64.msi" },
+              "linux-x86_64":   { "signature": "${SIG_LINUX}", "url": "${BASE}/${APP_NAME}_x86_64.AppImage" },
+              "linux-x86_64-deb": { "signature": "${SIG_DEB}", "url": "${BASE}/${APP_NAME}_amd64.deb" }
             }
           }
           EOF

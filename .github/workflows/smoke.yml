@@ -1,0 +1,140 @@
+# Builds the app and uses it on a real Windows, macOS and Linux desktop: shortcut, copy, paste,
+# dictation. Type checks and compilers passed while all of these were broken on one of the two.
+# The screenshots are in the run's artifacts.
+name: Try the app
+
+on:
+  push:
+    branches: [main, 'try/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VITE_API_URL: http://localhost:3000 # answered by scripts/smoke/smoke.mjs
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src-tauri
+          # The app is compiled either way: a failed check should not cost the next run ten minutes.
+          cache-on-failure: true
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm tauri build --debug --no-bundle
+      - run: node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate.exe smoke-out
+        env:
+          SMOKE_MICROPHONE: 1
+          VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: windows
+          path: |
+            smoke-out/*.png
+            smoke-out/*.txt
+            smoke-out/*.log
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src-tauri
+          # The app is compiled either way: a failed check should not cost the next run ten minutes.
+          cache-on-failure: true
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm tauri build --debug --no-bundle
+      - run: node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate smoke-out
+        env:
+          SMOKE_MICROPHONE: 1
+          VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: macos
+          path: |
+            smoke-out/*.png
+            smoke-out/*.txt
+            smoke-out/*.log
+
+  linux:
+    name: Linux
+    # The oldest supported base: a build made on a newer one does not start on it.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install build dependencies and a small desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl file libasound2-dev libayatana-appindicator3-dev libclang-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev patchelf pkg-config \
+            xvfb openbox xdotool xclip imagemagick dbus-x11 python3-gi gir1.2-gtk-3.0 xfce4-terminal \
+            pulseaudio pulseaudio-utils libasound2-plugins espeak-ng fonts-dejavu-core
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src-tauri
+          # The app is compiled either way: a failed check should not cost the next run ten minutes.
+          cache-on-failure: true
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm tauri build --debug --no-bundle
+      - name: Use it
+        run: |
+          # A microphone that keeps hearing a voice.
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=room
+          pactl set-default-sink room
+          pactl set-default-source room.monitor
+          espeak-ng -w /tmp/voice.wav "This is a test of dictation, one two three four five six seven eight nine ten"
+          (while :; do paplay --device=room /tmp/voice.wav || sleep 1; done) &
+          export SMOKE_MICROPHONE=1 XDG_SESSION_TYPE=x11
+          xvfb-run -s "-screen 0 1440x900x24" dbus-run-session -- sh -c \
+            'openbox & sleep 2; exec node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate smoke-out'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: linux
+          path: |
+            smoke-out/*.png
+            smoke-out/*.txt
+            smoke-out/*.log

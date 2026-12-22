@@ -109,7 +109,7 @@ Defaults (all customizable in **Settings → Shortcuts**):
 
 | Action | macOS | Windows / Linux |
 |--------|-------|-----------------|
-| Translate & Replace | `Cmd+Alt+T` | `Ctrl+Alt+T` |
+| Translate & Replace | `Cmd+Alt+T` | `Ctrl+Alt+T` (Linux: `Ctrl+Alt+R`) |
 | Translate & Popup | `Cmd+Alt+P` | `Ctrl+Alt+P` |
 | CLI Translate (Replace) | `Cmd+Alt+Shift+T` | `Ctrl+Alt+Shift+T` |
 | Enhance & Replace | `Cmd+Alt+E` | `Ctrl+Alt+E` |
@@ -137,7 +137,7 @@ Get it from [vibetranslate.web.id/download](https://vibetranslate.web.id/downloa
   sudo apt install ./VibeTranslate_amd64.deb
   ```
 
-  Linux packages are built on Ubuntu 24.04. Other distributions need compatible system
+  Linux packages are built on Ubuntu 22.04. Other distributions need compatible system
   libraries. Global shortcuts and selection/paste automation depend on desktop permissions;
   Wayland compositors may restrict them. Use an X11 session if those operations are blocked.
   Extra mouse-button shortcuts are currently supported on macOS and Windows, not Linux.
@@ -171,7 +171,7 @@ pnpm build:local    # build installers for the current platform
 Prerequisites: Rust, Node.js 22.13+ and pnpm 11. Windows also needs Visual Studio C++ Build Tools.
 A build from source is fully functional — including the built-in free server.
 
-For Linux builds, install the native dependencies used by the Ubuntu 24.04 release job:
+For Linux builds, install the native dependencies used by the Ubuntu 22.04 release job:
 
 ```bash
 sudo apt-get install -y build-essential curl file libasound2-dev \

@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.97',
+    date: '2026-12-22',
+    changes: [
+      { en: 'Windows and Linux: dictation works again, and text is replaced more reliably', id: 'Windows dan Linux: dikte berfungsi lagi, dan penggantian teks lebih andal' },
+      { en: 'Improve text keeps your language instead of translating', id: 'Perbaiki teks tetap memakai bahasa aslinya, tidak ikut menerjemahkan' },
+      { en: 'Smoother listening bar, the app you are in stays in front, and the translation window no longer gets stuck on “Translating…”', id: 'Bar suara lebih halus, aplikasi yang sedang dipakai tetap di depan, dan jendela terjemahan tidak lagi macet di “Menerjemahkan…”' },
+    ],
+  },
+  {
     version: '1.0.96',
     date: '2026-12-22',
     changes: [

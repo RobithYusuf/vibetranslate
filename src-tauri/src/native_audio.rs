@@ -703,6 +703,28 @@ fn build_stream(device: &cpal::Device, tx: SyncSender<Msg>) -> Result<(cpal::Str
     Ok((stream, rate))
 }
 
+/// Debug builds only: the test machines (scripts/smoke) have no microphone, and everything after
+/// it (engine, page, upload, paste) is what broke on Windows without anybody noticing.
+fn fake_microphone() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("VT_FAKE_MICROPHONE").is_some()
+}
+
+/// A buzz at speaking pitch, coming and going like syllables, in 10 ms pieces.
+fn play_test_tone(tx: &SyncSender<Msg>, stop: &AtomicBool) {
+    let mut n = 0u32;
+    while !stop.load(Ordering::SeqCst) {
+        let piece = (0..480)
+            .map(|_| {
+                n += 1;
+                let t = n as f32 / 48_000.0;
+                ((t * 140.0).fract() - 0.5) * 0.6 * (t * 4.0 * std::f32::consts::PI).sin().abs()
+            })
+            .collect();
+        let _ = tx.try_send(Msg::Data(piece));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn stop_active() -> Option<Recorded> {
     let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).take()?;
     active.stop.store(true, Ordering::SeqCst);
@@ -757,8 +779,13 @@ pub async fn native_audio_start(app: tauri::AppHandle, opts: StartOpts) -> Resul
 fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
     let _ = stop_active(); // never two at once
     let model = vad_model_path(&app);
-    let (device, fallback_from) = pick_device(opts.device.as_deref())?;
-    let name = device_name(&device);
+    let (device, name, fallback_from) = if fake_microphone() {
+        (None, "Test tone".to_string(), None)
+    } else {
+        let (d, from) = pick_device(opts.device.as_deref())?;
+        let name = device_name(&d);
+        (Some(d), name, from)
+    };
 
     // The stream lives on its own thread (it is not Send on every platform) until `stop`.
     let stop = Arc::new(AtomicBool::new(false));
@@ -767,16 +794,22 @@ fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
     let stop_c = stop.clone();
     let capture = std::thread::Builder::new()
         .name("native-audio-capture".into())
-        .spawn(move || match build_stream(&device, tx) {
-            Ok((stream, rate)) => {
-                let _ = ready_tx.send(Ok(rate));
-                while !stop_c.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(20));
+        .spawn(move || {
+            let Some(device) = device else {
+                let _ = ready_tx.send(Ok(48_000));
+                return play_test_tone(&tx, &stop_c);
+            };
+            match build_stream(&device, tx) {
+                Ok((stream, rate)) => {
+                    let _ = ready_tx.send(Ok(rate));
+                    while !stop_c.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    drop(stream);
                 }
-                drop(stream);
-            }
-            Err(e) => {
-                let _ = ready_tx.send(Err(e));
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
             }
         })
         .map_err(|e| e.to_string())?;

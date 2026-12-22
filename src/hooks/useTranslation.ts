@@ -9,7 +9,9 @@ import { useKeyboard } from './useKeyboard';
 import { translateText, enhanceText } from '@/services/openai';
 import { AI_PROVIDERS, MAX_TRANSLATE_CHARS } from '@/utils/constants';
 import { foregroundContext, recordHistory, loadingPosition } from '@/services/history';
-import { captureForegroundHwnd, getTerminalSelection, simulateTerminalCopy, debugTerminalInfo } from '@/services/keyboard';
+import { copySelection, copyTerminalSelection } from '@/services/selection';
+import { detectAppType, isMacTerminalApp, isTerminalApp, sanitizeForTerminal, type AppType } from '@/utils/targetApp';
+import { captureForegroundHwnd, debugTerminalInfo } from '@/services/keyboard';
 
 // Debug mode - set to false in production to hide sensitive logs
 const DEBUG_MODE = import.meta.env.DEV;
@@ -27,26 +29,6 @@ function logContent(tag: string, label: string, content: string | null | undefin
 
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-// Poll the clipboard until it no longer holds `unchanged` (the macOS sentinel or the
-// pre-copy content). A fixed post-copy sleep raced busy apps — under load (streaming +
-// OBS, Chrome's PDF viewer) the copy can land well after 300ms, which read as "copy
-// produced nothing" even though it succeeded a moment later. Polling returns the instant
-// the copy lands and only pays the full timeout when nothing was copied at all.
-async function waitClipboardChange(
-  read: () => Promise<string>,
-  unchanged: string | null,
-  timeoutMs: number
-): Promise<string> {
-  const deadline = performance.now() + timeoutMs;
-  for (;;) {
-    let text = '';
-    try { text = await read(); } catch { /* transient read failure - keep polling */ }
-    if (text && text !== unchanged && text.trim()) return text;
-    if (performance.now() >= deadline) return text;
-    await sleep(100);
-  }
 }
 
 // Map a raw failure to an ACTIONABLE notification: a clear title/body for the system
@@ -135,132 +117,6 @@ async function notify(title: string, body: string) {
 // Platform detection (cached at module level to avoid repeated checks)
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
 const PLATFORM = IS_MAC ? 'macOS' : 'Windows';
-
-// Terminal app patterns for detection
-const TERMINAL_PATTERNS = ['powershell', 'cmd', 'terminal', 'command prompt', 'conhost'];
-
-/**
- * Detects if the captured app is a terminal application.
- * Used to determine if terminal-specific copy/paste methods should be used.
- */
-// macOS terminal apps (by frontmost-process name).
-const MAC_TERMINAL_PATTERNS = ['terminal', 'iterm', 'warp', 'alacritty', 'kitty', 'wezterm', 'hyper', 'tabby', 'ghostty', 'orca'];
-export function isMacTerminalApp(capturedApp: string): boolean {
-  const appLower = capturedApp.toLowerCase();
-  return MAC_TERMINAL_PATTERNS.some(pattern => appLower.includes(pattern));
-}
-
-// Terminal detection for BOTH platforms. In a terminal, plain paste can't replace the selection
-// (it just types at the cursor → duplicated text), so replace mode auto-routes to the terminal
-// strategy (clear the input line, then paste). The dedicated terminal shortcut stays as a manual
-// override for terminals this list doesn't recognize.
-// Windows asks Rust, which classifies the captured window by its process image; the title is
-// only a fallback if that call fails. Titles are set by whatever runs inside the window, so
-// matching "cmd" there sent an editor showing cmd.go down the terminal path, which erases the
-// end of the line before pasting.
-async function isTerminalApp(capturedApp: string): Promise<boolean> {
-  if (IS_MAC) return isMacTerminalApp(capturedApp);
-  try {
-    return await invoke<boolean>('target_is_terminal');
-  } catch {
-    const appLower = capturedApp.toLowerCase();
-    return TERMINAL_PATTERNS.some(pattern => appLower.includes(pattern));
-  }
-}
-
-// Terminal paste-injection guard. The text we paste is an LLM translation of arbitrary
-// (untrusted, possibly prompt-injected) source, and a terminal without bracketed-paste
-// protection executes an embedded newline as a command. For terminal mode only, flatten
-// newlines to spaces and strip other control chars. Normal paste keeps full formatting.
-function sanitizeForTerminal(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/[\r\n]+/g, ' ').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim();
-}
-
-/**
- * Detects the type of app for translation behavior.
- * Returns:
- * - 'non_replaceable': Cannot paste (PDF, image viewer, etc.) → force popup
- * - 'browser_editable': Browser with editable pattern (AI chat, docs) → try replace with fallback
- * - 'browser_readonly': Browser viewing article → force popup
- * - 'messaging_app': WhatsApp, Telegram, etc. → try replace with verification fallback
- * - 'replaceable': Normal app that supports replace
- */
-type AppType = 'non_replaceable' | 'browser_editable' | 'browser_readonly' | 'messaging_app' | 'replaceable';
-
-function detectAppType(capturedApp: string): { type: AppType; reason: string } {
-  const appLower = capturedApp.toLowerCase();
-  
-  // PDF readers - selection is never replaceable
-  const pdfReaders = ['acrobat', 'pdf', 'foxit', 'sumatra', 'evince'];
-  if (pdfReaders.some(p => appLower.includes(p))) {
-    return {
-      type: 'non_replaceable',
-      reason: 'PDF reader - text cannot be replaced. Use Popup mode (Ctrl+Alt+P) instead.'
-    };
-  }
-  
-  // Image viewers
-  const imageViewers = ['photos', 'irfanview', 'xnview', 'picasa', 'lightroom'];
-  if (imageViewers.some(v => appLower.includes(v))) {
-    return {
-      type: 'non_replaceable',
-      reason: 'Image viewer - no text to replace. Use Popup mode.'
-    };
-  }
-  
-  // Media players
-  const mediaPlayers = ['vlc', 'mpv', 'media player', 'spotify', 'youtube'];
-  if (mediaPlayers.some(m => appLower.includes(m))) {
-    return {
-      type: 'non_replaceable',
-      reason: 'Media player - no text to replace. Use Popup mode.'
-    };
-  }
-  
-  // Messaging apps - try replace first, fallback to popup if it fails
-  // Some messaging apps lose selection after copy (chat history), but text input fields work fine
-  const messagingApps = ['whatsapp', 'telegram', 'discord', 'slack', 'messenger', 'signal', 'line', 'wechat'];
-  if (messagingApps.some(m => appLower.includes(m))) {
-    return {
-      type: 'messaging_app',
-      reason: 'Messaging app - will try replace, fallback to popup if selection lost.'
-    };
-  }
-  
-  // Web browsers detection
-  const browsers = ['chrome', 'firefox', 'edge', 'brave', 'opera', 'safari', 'vivaldi', 'arc'];
-  const isBrowser = browsers.some(b => appLower.includes(b));
-  
-  if (isBrowser) {
-    // Check if browser window title suggests editable content
-    const editablePatterns = [
-      'compose', 'edit', 'write', 'draft', 'new message', 'reply',
-      'docs.google', 'notion', 'mail', 'gmail', 'outlook', 'email',
-      // AI chat interfaces - these have editable prompt boxes
-      'chatgpt', 'claude', 'gemini', 'bard', 'copilot', 'perplexity',
-      'openai', 'anthropic', 'chat.openai', 'poe.com', 'you.com',
-      'aistudio', 'ai studio', 'deepseek', 'mistral', 'huggingface',
-      // Code editors / IDEs in browser
-      'codepen', 'codesandbox', 'stackblitz', 'replit', 'github.dev',
-      'vscode', 'codespace'
-    ];
-    
-    if (editablePatterns.some(p => appLower.includes(p))) {
-      return {
-        type: 'browser_editable',
-        reason: 'Browser with editable content - will try replace with fallback to popup.'
-      };
-    }
-    
-    return {
-      type: 'browser_readonly',
-      reason: 'Browser viewing article - text cannot be replaced. Use Popup mode (Ctrl+Alt+P) instead.'
-    };
-  }
-  
-  return { type: 'replaceable', reason: '' };
-}
 
 export function useTranslation() {
   const { read: readClipboard, write: writeClipboard } = useClipboard();
@@ -465,7 +321,6 @@ export function useTranslation() {
       setTranslationStatus('copying');
       
       let textToTranslate: string | null = null;
-      let gotFromConsoleApi = false;
       
       // Check clipboard BEFORE copy
       const clipboardBefore = await readClipboard();
@@ -540,118 +395,28 @@ export function useTranslation() {
         }
       }
       
-      // Step 0b: For terminal mode on Windows, try Console API
-      // This uses AttachConsole + GetConsoleSelectionInfo to read selection directly
-      // MUST be called AFTER capturing HWND so we know which console to attach to
+      // Step 1: Read the selection. (A Mac terminal copies with Cmd+C like any other app.)
       if (isTerminal && !IS_MAC) {
-        console.log('▶️ [Translate] Step 0b: Trying Console API for terminal selection...');
+        textToTranslate = await copyTerminalSelection(clipboardBefore);
+        logContent('Translate', 'Selected in the terminal', textToTranslate);
+        // Also on the clipboard, as after a normal copy.
+        if (textToTranslate.trim()) await writeClipboard(textToTranslate);
+      } else {
+        // For normal apps: use Cmd/Ctrl+C (standard copy).
+        console.log('▶️ [Translate] Step 1: Copy the selection...');
         try {
-          const consoleText = await getTerminalSelection();
-          if (consoleText && consoleText.trim()) {
-            logContent('Translate', '✅ Console API SUCCESS', consoleText);
-            textToTranslate = consoleText;
-            gotFromConsoleApi = true;
-            // Also write to clipboard so paste will work later
-            await writeClipboard(consoleText);
-          }
-        } catch (consoleErr) {
-          const msg = consoleErr instanceof Error ? consoleErr.message : String(consoleErr);
-          console.warn(`[Translate] Console API failed (will try Ctrl+C): ${msg}`);
+          textToTranslate = await copySelection(clipboardBefore, IS_MAC ? 1500 : 800);
+        } catch (copyErr) {
+          const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
+          console.error('❌ [Translate] Copy FAILED: ' + msg);
+          throw new Error(`Copy failed: ${msg}`);
         }
-      }
-      
-      // Step 1: If Console API didn't work, fall back to copy
-      if (!gotFromConsoleApi) {
-        // For terminal mode on Windows: Use WM_COMMAND to trigger Edit > Copy menu
-        // This sends a message to console window to copy selection without keyboard input
-        if (isTerminal && !IS_MAC) {
-          console.log('▶️ [Translate] Step 1: Terminal mode - using WM_COMMAND copy...');
-          try {
-            await simulateTerminalCopy();
-            console.log('✅ [Translate] Terminal WM_COMMAND copy sent OK');
-            
-            // Wait for clipboard to update
-            console.log('[Translate] Waiting 200ms for clipboard...');
-            await sleep(200);
-            
-            // Read clipboard
-            console.log('▶️ [Translate] Step 2: Read clipboard...');
-            textToTranslate = await readClipboard();
-            logContent('Translate', 'Clipboard AFTER', textToTranslate);
-            
-            // Retry if unchanged
-            if (textToTranslate === clipboardBefore) {
-              console.warn('⚠️ [Translate] Clipboard unchanged - retrying WM_COMMAND copy...');
-              await simulateTerminalCopy();
-              await sleep(200);
-              textToTranslate = await readClipboard();
-              logContent('Translate', 'Retry result', textToTranslate);
-            }
-          } catch (copyErr) {
-            const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
-            console.warn(`[Translate] Terminal WM_COMMAND failed: ${msg}, using clipboard directly`);
-            // Fallback: use existing clipboard content
-            textToTranslate = clipboardBefore;
-          }
-        } else {
-          // For normal apps: use Cmd/Ctrl+C (standard copy).
-          console.log('▶️ [Translate] Step 1: Simulate copy...');
-          // macOS: write a sentinel FIRST so we can tell "copy did nothing" (stale clipboard →
-          // would paste OLD content over the selection — silent data loss) apart from "copy
-          // succeeded with text that happens to equal the previous clipboard". The sentinel is
-          // overwritten iff the copy actually produced text. (Windows keeps its unchanged-retry.)
-          const sentinel = IS_MAC ? `__vt_copy_${Date.now()}__` : null;
-          if (sentinel) { try { await writeClipboard(sentinel); } catch { /* */ } }
-          try {
-            await simulateCopy();
-            console.log('✅ [Translate] Copy command sent OK');
-          } catch (copyErr) {
-            const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
-            console.error('❌ [Translate] Copy FAILED: ' + msg);
-            if (sentinel) { try { await writeClipboard(clipboardBefore); } catch { /* */ } }
-            throw new Error(`Copy failed: ${msg}`);
-          }
-
-          // Step 2: Poll until the copy lands (fixed sleeps raced busy apps)
-          const copyWait = IS_MAC ? 1500 : 800;
-          console.log(`▶️ [Translate] Step 2: Waiting for clipboard (up to ${copyWait}ms)...`);
-          textToTranslate = await waitClipboardChange(readClipboard, IS_MAC ? sentinel : clipboardBefore, copyWait);
-          logContent('Translate', 'Clipboard AFTER', textToTranslate);
-
-          // macOS: still the sentinel → copy produced nothing. Retry once, then restore the
-          // original clipboard. In a TERMINAL, "copy produced nothing" usually means the terminal
-          // already copied the selection on select (copy-on-select) and rejects synthetic Cmd+C —
-          // so the pre-copy clipboard IS the user's selection: use it. For non-terminal apps keep
-          // the strict guard (never translate/paste stale content over a document selection).
-          if (sentinel && textToTranslate === sentinel) {
-            console.warn('⚠️ [Translate] Copy produced nothing - retrying once...');
-            await sleep(100);
-            await simulateCopy();
-            textToTranslate = await waitClipboardChange(readClipboard, sentinel, copyWait);
-            if (textToTranslate === sentinel) {
-              try { await writeClipboard(clipboardBefore); } catch { /* */ }
-              if (isMacTerminalApp(capturedApp) && clipboardBefore?.trim()) {
-                console.log('[Translate] Copy produced nothing in a terminal - using the pre-copy clipboard (copy-on-select)');
-                textToTranslate = clipboardBefore;
-              } else {
-                console.error('❌ [Translate] Copy still produced nothing - restoring clipboard');
-                textToTranslate = ''; // -> "No text selected" handling below
-              }
-            }
-          }
-
-          // Windows: retry if clipboard unchanged
-          if (!IS_MAC && textToTranslate === clipboardBefore) {
-            console.warn('⚠️ [Translate] Clipboard unchanged - retrying copy once...');
-            await sleep(100);
-            await simulateCopy();
-            textToTranslate = await waitClipboardChange(readClipboard, clipboardBefore, copyWait);
-            logContent('Translate', 'Retry result', textToTranslate);
-
-            if (textToTranslate === clipboardBefore && textToTranslate?.trim()) {
-              console.log('[Translate] Clipboard still same - proceeding with existing text');
-            }
-          }
+        logContent('Translate', 'Copied', textToTranslate);
+        // In a Mac terminal "nothing was copied" usually means it had already copied the
+        // selection by itself (copy on select): what was on the clipboard IS the selection.
+        // Anywhere else an unchanged clipboard is old text, never to be pasted over anything.
+        if (!textToTranslate && isMacTerminalApp(capturedApp) && clipboardBefore?.trim()) {
+          textToTranslate = clipboardBefore;
         }
       }
 
@@ -774,18 +539,13 @@ export function useTranslation() {
               if (pasteDefinitelyFailed) {
                 console.log('[Translate] Paste FAILED - got original text, showing popup');
                 await writeClipboard(result.translatedText);
-                await invoke('show_popup');
-                const { emit } = await import('@tauri-apps/api/event');
                 const translationData = {
                   original: textToTranslate,
                   translated: result.translatedText,
                   sourceLang: result.detectedLang || sourceLang,
                   targetLang,
                 };
-                await sleep(300);
-                await emit('translation-result', translationData);
-                await sleep(200);
-                await emit('translation-result', translationData);
+                await invoke('show_popup', { result: translationData });
                 console.log('✅ [Translate] Fallback to popup');
                 setTranslationStatus('done');
                 setTranslating(false);
@@ -809,22 +569,13 @@ export function useTranslation() {
         // Popup mode: show popup
         console.log('▶️ [Translate] Step 5: Showing popup window...');
         setTranslationStatus('done');
-        await invoke('show_popup');
-        
-        // Wait for popup to load and set up event listeners
-        const { emit } = await import('@tauri-apps/api/event');
         const translationData = {
           original: textToTranslate,
           translated: result.translatedText,
           sourceLang: result.detectedLang || sourceLang,
           targetLang,
         };
-        
-        // Emit with retry (popup needs time to load)
-        await sleep(300);
-        await emit('translation-result', translationData);
-        await sleep(200);
-        await emit('translation-result', translationData);
+        await invoke('show_popup', { result: translationData });
       }
       
       console.log('✅ [Translate] ====== POPUP SUCCESS ======');
@@ -957,7 +708,6 @@ export function useTranslation() {
       setTranslationStatus('copying');
       
       let textToEnhance: string | null = null;
-      let gotFromConsoleApi = false;
       
       // Check clipboard BEFORE copy
       const clipboardBefore = await readClipboard();
@@ -1017,109 +767,28 @@ export function useTranslation() {
         console.log(`[Enhance] Terminal mode ENABLED (forced: ${forceTerminal}, detected: ${isTerminal_detected})`);
       }
       
-      // Step 0b: For terminal mode on Windows, try Console API
+      // Step 1: Read the selection. (A Mac terminal copies with Cmd+C like any other app.)
       if (isTerminal && !IS_MAC) {
-        console.log('▶️ [Enhance] Step 0b: Trying Console API for terminal selection...');
+        textToEnhance = await copyTerminalSelection(clipboardBefore);
+        logContent('Enhance', 'Selected in the terminal', textToEnhance);
+        // Also on the clipboard, as after a normal copy.
+        if (textToEnhance.trim()) await writeClipboard(textToEnhance);
+      } else {
+        // For normal apps: use Cmd/Ctrl+C (standard copy).
+        console.log('▶️ [Enhance] Step 1: Copy the selection...');
         try {
-          const consoleText = await getTerminalSelection();
-          if (consoleText && consoleText.trim()) {
-            logContent('Enhance', '✅ Console API SUCCESS', consoleText);
-            textToEnhance = consoleText;
-            gotFromConsoleApi = true;
-            // Also write to clipboard so paste will work later
-            await writeClipboard(consoleText);
-          }
-        } catch (consoleErr) {
-          const msg = consoleErr instanceof Error ? consoleErr.message : String(consoleErr);
-          console.warn(`[Enhance] Console API failed (will try Ctrl+C): ${msg}`);
+          textToEnhance = await copySelection(clipboardBefore, IS_MAC ? 1500 : 800);
+        } catch (copyErr) {
+          const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
+          console.error('❌ [Enhance] Copy FAILED: ' + msg);
+          throw new Error(`Copy failed: ${msg}`);
         }
-      }
-      
-      // Step 1: If Console API didn't work, fall back to copy
-      if (!gotFromConsoleApi) {
-        // For terminal mode on Windows: Use WM_COMMAND to trigger Edit > Copy menu
-        if (isTerminal && !IS_MAC) {
-          console.log('▶️ [Enhance] Step 1: Terminal mode - using WM_COMMAND copy...');
-          try {
-            await simulateTerminalCopy();
-            console.log('✅ [Enhance] Terminal WM_COMMAND copy sent OK');
-            
-            // Wait for clipboard to update
-            console.log('[Enhance] Waiting 200ms for clipboard...');
-            await sleep(200);
-            
-            // Read clipboard
-            console.log('▶️ [Enhance] Step 2: Read clipboard...');
-            textToEnhance = await readClipboard();
-            logContent('Enhance', 'Clipboard AFTER', textToEnhance);
-            
-            // Retry if unchanged
-            if (textToEnhance === clipboardBefore) {
-              console.warn('⚠️ [Enhance] Clipboard unchanged - retrying WM_COMMAND copy...');
-              await simulateTerminalCopy();
-              await sleep(200);
-              textToEnhance = await readClipboard();
-              logContent('Enhance', 'Retry result', textToEnhance);
-            }
-          } catch (copyErr) {
-            const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
-            console.warn(`[Enhance] Terminal WM_COMMAND failed: ${msg}, using clipboard directly`);
-            textToEnhance = clipboardBefore;
-          }
-        } else {
-          // For normal apps: use Cmd/Ctrl+C (standard copy).
-          console.log('▶️ [Enhance] Step 1: Simulate copy...');
-          // macOS sentinel — see the Translate flow for the rationale (prevents enhancing/pasting
-          // a stale clipboard over the selection when the copy silently produced nothing).
-          const sentinel = IS_MAC ? `__vt_copy_${Date.now()}__` : null;
-          if (sentinel) { try { await writeClipboard(sentinel); } catch { /* */ } }
-          try {
-            await simulateCopy();
-            console.log('✅ [Enhance] Copy command sent OK');
-          } catch (copyErr) {
-            const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
-            console.error('❌ [Enhance] Copy FAILED: ' + msg);
-            if (sentinel) { try { await writeClipboard(clipboardBefore); } catch { /* */ } }
-            throw new Error(`Copy failed: ${msg}`);
-          }
-
-          // Step 2: Poll until the copy lands (fixed sleeps raced busy apps)
-          const copyWait = IS_MAC ? 1500 : 800;
-          console.log(`▶️ [Enhance] Step 2: Waiting for clipboard (up to ${copyWait}ms)...`);
-          textToEnhance = await waitClipboardChange(readClipboard, IS_MAC ? sentinel : clipboardBefore, copyWait);
-          logContent('Enhance', 'Clipboard AFTER', textToEnhance);
-
-          // macOS: still the sentinel → copy produced nothing. Retry once, then restore clipboard.
-          // Terminals: fall back to the pre-copy clipboard (copy-on-select) — see the Translate flow.
-          if (sentinel && textToEnhance === sentinel) {
-            console.warn('⚠️ [Enhance] Copy produced nothing - retrying once...');
-            await sleep(100);
-            await simulateCopy();
-            textToEnhance = await waitClipboardChange(readClipboard, sentinel, copyWait);
-            if (textToEnhance === sentinel) {
-              try { await writeClipboard(clipboardBefore); } catch { /* */ }
-              if (isMacTerminalApp(capturedApp) && clipboardBefore?.trim()) {
-                console.log('[Enhance] Copy produced nothing in a terminal - using the pre-copy clipboard (copy-on-select)');
-                textToEnhance = clipboardBefore;
-              } else {
-                console.error('❌ [Enhance] Copy still produced nothing - restoring clipboard');
-                textToEnhance = ''; // -> "No text selected" handling below
-              }
-            }
-          }
-
-          // Windows: retry if clipboard unchanged
-          if (!IS_MAC && textToEnhance === clipboardBefore) {
-            console.warn('⚠️ [Enhance] Clipboard unchanged - retrying copy once...');
-            await sleep(100);
-            await simulateCopy();
-            textToEnhance = await waitClipboardChange(readClipboard, clipboardBefore, copyWait);
-            logContent('Enhance', 'Retry result', textToEnhance);
-
-            if (textToEnhance === clipboardBefore && textToEnhance?.trim()) {
-              console.log('[Enhance] Clipboard still same - proceeding with existing text');
-            }
-          }
+        logContent('Enhance', 'Copied', textToEnhance);
+        // In a Mac terminal "nothing was copied" usually means it had already copied the
+        // selection by itself (copy on select): what was on the clipboard IS the selection.
+        // Anywhere else an unchanged clipboard is old text, never to be pasted over anything.
+        if (!textToEnhance && isMacTerminalApp(capturedApp) && clipboardBefore?.trim()) {
+          textToEnhance = clipboardBefore;
         }
       }
 
@@ -1191,18 +860,13 @@ export function useTranslation() {
       if (effectiveMode === 'popup') {
         // Popup mode - just show the popup, don't paste
         try {
-          await invoke('show_popup');
-          const { emit } = await import('@tauri-apps/api/event');
           const enhanceData = {
             original: textToEnhance,
             translated: result.translatedText,
             sourceLang: 'auto',
             targetLang,
           };
-          await sleep(300);
-          await emit('translation-result', enhanceData);
-          await sleep(200);
-          await emit('translation-result', enhanceData);
+          await invoke('show_popup', { result: enhanceData });
         } catch (popupErr) {
           console.error('❌ [Enhance] Could not show popup:', popupErr);
         }
@@ -1253,18 +917,13 @@ export function useTranslation() {
             if (pasteDefinitelyFailed) {
               console.log('[Enhance] Paste FAILED - got original text, showing popup');
               await writeClipboard(result.translatedText);
-              await invoke('show_popup');
-              const { emit } = await import('@tauri-apps/api/event');
               const enhanceData = {
                 original: textToEnhance,
                 translated: result.translatedText,
                 sourceLang: 'auto',
                 targetLang,
               };
-              await sleep(300);
-              await emit('translation-result', enhanceData);
-              await sleep(200);
-              await emit('translation-result', enhanceData);
+              await invoke('show_popup', { result: enhanceData });
               console.log('✅ [Enhance] Fallback to popup');
               setTranslationStatus('done');
               setTranslating(false);

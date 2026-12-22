@@ -38,7 +38,7 @@ import {
 import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { clockTime, languageName } from '@/utils/helpers';
+import { clockTime, isLinux, languageName } from '@/utils/helpers';
 import { formatModifierTap, sideModifierFromCode, withShift } from '@/utils/mouseShortcut';
 import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
@@ -314,6 +314,16 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // System Settings — another app — so there is no event to listen for, and a card that
   // still says "not granted" after they just granted it is worse than no card.
   const [perms, setPerms] = useState<{ accessibility: boolean; microphone: string } | null>(null);
+  // Shortcuts the system refused, and Wayland, where none of them reach other apps.
+  const [problems, setProblems] = useState<{ taken: string[]; wayland: boolean }>({ taken: [], wayland: false });
+  useEffect(() => {
+    const read = () => {
+      void invoke<{ taken: string[]; wayland: boolean }>('shortcut_problems').then(setProblems).catch(() => { /* a browser preview */ });
+    };
+    read();
+    const un = listen('shortcut-problems', read);
+    return () => { void un.then((f) => f()); };
+  }, []);
   // A display with a camera notch is connected: offer the "Notch" popup position.
   const [notchAvailable, setNotchAvailable] = useState(false);
   useEffect(() => {
@@ -747,7 +757,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const tap = modTapRef.current;
     if (sideModifierFromCode(e.code) && tap.code === e.code) {
       const now = performance.now();
-      if (tap.clean && now - tap.downAt <= 350) {
+      if (tap.clean && now - tap.downAt <= 350 && !isLinux()) {
         tap.lastCode = e.code;
         tap.lastUp = now;
         // No second press within the double-tap window: it was pressed once.
@@ -792,7 +802,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const pendingHoldModsRef = useRef<string[]>([]);
 
   const handleMouseDown = useCallback((e: MouseEvent) => {
-    if (!isRecording) return;
+    if (!isRecording || isLinux()) return;
     // Second press while an extra button is held → chord (hold + this click).
     if (pendingHoldRef.current !== null && e.button !== pendingHoldRef.current) {
       e.preventDefault();
@@ -1094,10 +1104,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       </>
     ) : (
       <>
+        {problems.taken.includes(which) && <Badge tone="warn" dot title={t('shortcutTakenHelp')}>{t('shortcutTaken')}</Badge>}
         <button
           type="button"
           onClick={() => { setIsRecording(which); setRecordedKeys([]); }}
-          title={t('shortcutChange')}
+          title={t(problems.taken.includes(which) ? 'shortcutTakenHelp' : 'shortcutChange')}
           className="group flex h-[30px] items-center gap-2 rounded-control px-2 hover:bg-group-2 vt-press"
         >
           <Pencil size={12} className="shrink-0 text-ink-3 transition-colors group-hover:text-ink" aria-hidden="true" />
@@ -1781,7 +1792,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             </Group>
           </Section>
 
-          <Section title={t('sectionSounds')}>
+          {!isLinux() && <Section title={t('sectionSounds')}>
             <Group>
               <Row title={t('voiceSound')} desc={t('voiceSoundDesc')} aside={<Toggle enabled={voiceSoundEnabled} onChange={setVoiceSoundEnabled} label={t('voiceSound')} />} />
               {voiceSoundEnabled && (
@@ -1799,7 +1810,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 </>
               )}
             </Group>
-          </Section>
+          </Section>}
         </>
       )}
     </div>
@@ -1882,12 +1893,13 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         </Section>
       )}
 
-      <Section title={t('shortcutTipTitle')}>
+      {/* Mouse buttons and single keys need a system-wide hook, which Linux has none of here. */}
+      {!isLinux() && <Section title={t('shortcutTipTitle')}>
         <ul className="space-y-1.5 px-px text-[12px] leading-[1.5] text-ink-2">
           <li className="flex gap-2"><Mouse size={13} className="mt-[2.5px] shrink-0" />{t('mouseTipDesc')}</li>
           <li className="flex gap-2"><Keyboard size={13} className="mt-[2.5px] shrink-0" />{t('modTapTipDesc')}</li>
         </ul>
-      </Section>
+      </Section>}
     </div>
   );
 
@@ -2034,7 +2046,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               }
             />
           )}
-          <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />
+          {!isLinux() && <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />}
         </Group>
       </Section>
     </div>
@@ -2425,6 +2437,10 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             >
               {warningMessage}
             </Banner>
+          )}
+
+          {problems.wayland && (activeTab === 'general' || activeTab === 'shortcuts') && (
+            <Banner tone="warn" icon={AlertTriangle}>{t('waylandNote')}</Banner>
           )}
 
           {/* Missing permissions, pinned above the content on every tab but Umum (which shows

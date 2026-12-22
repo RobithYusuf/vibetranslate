@@ -45,6 +45,115 @@ fn linux_send_key_combo(key: char, shift: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The window the user is in, on X11 (and for X11 apps under Wayland). Everything here answers
+/// "unknown" when there is no X server to ask; the callers then do what they did before.
+#[cfg(target_os = "linux")]
+mod linux_x11 {
+    use std::sync::Mutex;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
+    use x11rb::rust_connection::RustConnection;
+
+    /// The window (and its class) a shortcut was pressed in.
+    static TARGET: Mutex<Option<(Window, String)>> = Mutex::new(None);
+
+    fn atom(conn: &RustConnection, name: &[u8]) -> Option<u32> {
+        Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom)
+    }
+
+    fn active(conn: &RustConnection, root: Window) -> Option<Window> {
+        let a = atom(conn, b"_NET_ACTIVE_WINDOW")?;
+        let reply = conn.get_property(false, root, a, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
+        let win = reply.value32()?.next()?;
+        (win != 0).then_some(win)
+    }
+
+    /// WM_CLASS is "instance\0Class\0"; the class is the program ("Gnome-terminal").
+    fn class(conn: &RustConnection, win: Window) -> Option<String> {
+        let reply = conn.get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256).ok()?.reply().ok()?;
+        let text = String::from_utf8_lossy(&reply.value).into_owned();
+        text.split('\0').filter(|p| !p.is_empty()).last().map(str::to_string)
+    }
+
+    /// Remembers the window in front, unless it is ours, and returns the program's name.
+    pub fn capture() -> Option<String> {
+        let (conn, screen) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots.get(screen)?.root;
+        let win = active(&conn, root)?;
+        let name = class(&conn, win)?;
+        let mut target = TARGET.lock().unwrap_or_else(|e| e.into_inner());
+        if super::is_our_app(&name) {
+            return target.as_ref().map(|t| t.1.clone());
+        }
+        *target = Some((win, name.clone()));
+        Some(name)
+    }
+
+    pub fn target_is_terminal() -> bool {
+        let target = TARGET.lock().unwrap_or_else(|e| e.into_inner());
+        target.as_ref().is_some_and(|t| super::is_linux_terminal(&t.1))
+    }
+
+    /// The process behind a window, as the X server knows it (no window property needed).
+    fn pid(conn: &RustConnection, win: Window) -> Option<u32> {
+        use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
+        let spec = ClientIdSpec { client: win, mask: ClientIdMask::LOCAL_CLIENT_PID };
+        let reply = conn.res_query_client_ids(&[spec]).ok()?.reply().ok()?;
+        reply.ids.iter().find_map(|i| i.value.first().copied()).filter(|p| *p != 0)
+    }
+
+    /// The text selected in the target window. X11 keeps it apart from the clipboard (it is what
+    /// the middle button pastes), so nothing has to be pressed: a terminal with nothing selected
+    /// hands Ctrl+Shift+C to the running program, which takes it for an interrupt.
+    pub fn selected_text() -> Option<String> {
+        use arboard::{Clipboard, GetExtLinux, LinuxClipboardKind};
+        let (win, _) = TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let (conn, _) = x11rb::connect(None).ok()?;
+        let owner = conn.get_selection_owner(AtomEnum::PRIMARY.into()).ok()?.reply().ok()?.owner;
+        // Another program's selection is not what the user is looking at.
+        if owner == 0 || pid(&conn, owner)? != pid(&conn, win)? {
+            return None;
+        }
+        let text = Clipboard::new().ok()?.get().clipboard(LinuxClipboardKind::Primary).text().ok()?;
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// Brings that window back in front and waits (briefly) until it is.
+    pub fn refocus() {
+        let Some((win, _)) = TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        let Ok((conn, screen)) = x11rb::connect(None) else { return };
+        let Some(root) = conn.setup().roots.get(screen).map(|r| r.root) else { return };
+        if active(&conn, root) == Some(win) {
+            return;
+        }
+        let Some(a) = atom(&conn, b"_NET_ACTIVE_WINDOW") else { return };
+        // Source 2 = asked for by the user, so the window manager does not hold it back.
+        let ev = ClientMessageEvent::new(32, win, a, [2, 0, 0, 0, 0]);
+        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        if conn.send_event(false, root, mask, ev).is_err() || conn.flush().is_err() {
+            return;
+        }
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if active(&conn, root) == Some(win) {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40)); // the app takes the keys a moment later
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_terminal(class: &str) -> bool {
+    let c = class.to_lowercase();
+    // "terminal" covers GNOME, Xfce, MATE, LXTerminal, Deepin and Windows-style names.
+    ["terminal", "konsole", "xterm", "urxvt", "alacritty", "kitty", "terminator", "tilix", "wezterm", "ghostty", "ptyxis", "kgx",
+     "org.gnome.console", "guake", "yakuake", "tilda", "terminology", "blackbox", "warp", "tabby", "hyper", "rio", "foot"]
+        .iter()
+        .any(|t| if t.len() <= 5 { c == *t } else { c.contains(t) })
+        || c.starts_with("st-")
+}
+
 #[cfg(target_os = "linux")]
 fn linux_clear_line(chars: usize) -> Result<(), String> {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
@@ -772,6 +881,7 @@ pub fn start_app_tracker() {
         // ran osascript on every tick for as long as such an app was in front.
         #[cfg(target_os = "macos")]
         let mut last_cheap: Option<String> = None;
+        #[cfg(target_os = "macos")]
         let mut last_cheap_pid: Option<i32> = None;
         loop {
             // While an operation has pinned the target, don't overwrite it.
@@ -854,11 +964,11 @@ pub fn start_app_tracker() {
                                 if prev_hwnd != hwnd_val {
                                     *hwnd_guard = hwnd_val;
                                     dlog!("[AppTracker] Windows HWND: {} -> {} ('{}')", prev_hwnd, hwnd_val, app);
+                                    // Also store app name
+                                    if let Ok(mut guard) = LAST_ACTIVE_APP.lock() {
+                                        *guard = Some(app_name_windows(hwnd, &app));
+                                    }
                                 }
-                            }
-                            // Also store app name
-                            if let Ok(mut guard) = LAST_ACTIVE_APP.lock() {
-                                *guard = Some(app);
                             }
                         }
                     }
@@ -1011,6 +1121,45 @@ fn detect_terminal_type(hwnd: windows::Win32::Foundation::HWND) -> TerminalType 
     TerminalType::Unknown
 }
 
+/// The program a window belongs to, as people know it ("Microsoft Word"). Its title used to be
+/// passed around as the app's name: a Word document called "report pdf.docx" was then taken for a
+/// PDF reader, and any YouTube comment box for a media player, and got the popup instead.
+#[cfg(target_os = "windows")]
+fn app_name_windows(hwnd: windows::Win32::Foundation::HWND, title: &str) -> String {
+    match windows_app_name(&get_process_name_from_hwnd(hwnd)) {
+        Some(name) => name,
+        None => title.to_string(),
+    }
+}
+
+/// None for a program that cannot be told (elevated, or the shared host of Store apps).
+#[cfg(any(target_os = "windows", test))]
+fn windows_app_name(exe: &str) -> Option<String> {
+    let exe = exe.to_lowercase();
+    let stem = exe.strip_suffix(".exe").unwrap_or(&exe);
+    Some(match stem {
+        "" | "applicationframehost" => return None,
+        "chrome" => "Google Chrome".into(),
+        "msedge" => "Microsoft Edge".into(),
+        "firefox" => "Firefox".into(),
+        "brave" => "Brave".into(),
+        "winword" => "Microsoft Word".into(),
+        "excel" => "Microsoft Excel".into(),
+        "powerpnt" => "Microsoft PowerPoint".into(),
+        "outlook" | "olk" => "Microsoft Outlook".into(),
+        "onenote" => "OneNote".into(),
+        "ms-teams" | "teams" => "Microsoft Teams".into(),
+        "code" => "Visual Studio Code".into(),
+        "windowsterminal" => "Windows Terminal".into(),
+        "whatsapp" | "whatsapp.root" => "WhatsApp".into(),
+        "acrobat" | "acrord32" => "Adobe Acrobat".into(),
+        other => {
+            let mut c = other.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        }
+    })
+}
+
 /// Helper function to get process name from HWND.
 /// 
 /// Uses Windows APIs: GetWindowThreadProcessId → OpenProcess → QueryFullProcessImageNameW
@@ -1064,6 +1213,10 @@ unsafe fn process_exe_name(handle: windows::Win32::Foundation::HANDLE) -> Option
 /// against "cmd"/"terminal"/"powershell", so an editor showing cmd.go, or a browser tab about
 /// Windows Terminal, took the terminal-replace path: End + backspaces erased the end of the
 /// user's line, and the copy sent Ctrl+Shift+C (DevTools in a browser).
+///
+/// VS Code and its forks are NOT terminals here: the window is mostly an editor, and that same
+/// path ate the end of the user's line and pasted the translation without its line breaks. Their
+/// built-in terminal has the terminal shortcut.
 #[tauri::command]
 pub async fn target_is_terminal() -> bool {
     #[cfg(target_os = "windows")]
@@ -1073,11 +1226,44 @@ pub async fn target_is_terminal() -> bool {
             return false;
         }
         let hwnd = windows::Win32::Foundation::HWND(hwnd_val as *mut std::ffi::c_void);
-        !matches!(detect_terminal_type(hwnd), TerminalType::Unknown)
+        !matches!(detect_terminal_type(hwnd), TerminalType::Unknown | TerminalType::VSCode)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_x11::target_is_terminal()
+    }
+    #[cfg(target_os = "macos")]
     {
         false
+    }
+}
+
+/// How many times the clipboard has changed. Comparing it before and after a copy tells
+/// "nothing was selected" from "the same text again" without writing anything to the clipboard.
+/// None where the system does not count.
+#[tauri::command]
+pub async fn clipboard_serial() -> Option<i64> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{class, msg_send, sel, sel_impl};
+        objc::rc::autoreleasepool(|| unsafe {
+            let board: cocoa::base::id = msg_send![class!(NSPasteboard), generalPasteboard];
+            if board.is_null() {
+                return None;
+            }
+            let count: isize = msg_send![board, changeCount];
+            Some(count as i64)
+        })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // 0 = no access to the clipboard: say "not counted" rather than "never changes".
+        let n = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+        (n != 0).then_some(n as i64)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        None
     }
 }
 
@@ -1582,12 +1768,12 @@ pub async fn capture_foreground_hwnd(live: bool, long_pin: Option<bool>) -> Resu
             if let Ok(mut guard) = LAST_ACTIVE_HWND.lock() {
                 *guard = hwnd_val;
             }
-            // Update app name
+            let name = app_name_windows(hwnd, &title);
             if let Ok(mut guard) = LAST_ACTIVE_APP.lock() {
-                *guard = Some(title.clone());
+                *guard = Some(name.clone());
             }
-            dlog!("[capture_foreground_hwnd] RESULT: Using CURRENT foreground '{}'", title);
-            Ok(title)
+            dlog!("[capture_foreground_hwnd] RESULT: Using CURRENT foreground '{}'", name);
+            Ok(name)
         } else {
             // Return existing saved app
             dlog!("[capture_foreground_hwnd] RESULT: Current is our app, returning SAVED '{}'", saved_app.clone().unwrap_or_default());
@@ -1598,7 +1784,7 @@ pub async fn capture_foreground_hwnd(live: bool, long_pin: Option<bool>) -> Resu
     {
         let _ = live;
         pause_tracker(16 * 60);
-        let app = "Linux".to_string();
+        let app = linux_x11::capture().unwrap_or_else(|| "Linux".to_string());
         if let Ok(mut guard) = LAST_ACTIVE_APP.lock() {
             *guard = Some(app.clone());
         }
@@ -2254,6 +2440,10 @@ pub async fn simulate_copy() -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
+        // Never in a terminal, where it can interrupt the running program (see selected_text).
+        if linux_x11::target_is_terminal() {
+            return Err("In a terminal the selected text is read directly".to_string());
+        }
         linux_send_key_combo('c', false)
     }
 }
@@ -2481,9 +2671,8 @@ pub async fn simulate_terminal_copy() -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        // Ctrl+Shift+C: in a terminal plain Ctrl+C is SIGINT, and would kill the running
-        // program (a Claude Code task, a build) instead of copying the selection.
-        linux_send_key_combo('c', true)
+        // Any copy key can reach the running program as an interrupt (see selected_text).
+        Err("In a terminal the selected text is read directly".to_string())
     }
 }
 
@@ -2578,9 +2767,10 @@ pub async fn restore_focus_to_app(app: String, pid: Option<i32>) -> Result<(), S
         let _ = (app, pid); // Windows restores the saved target window by HWND, not by name
         restore_foreground_window()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
     {
         let _ = (app, pid);
+        linux_x11::refocus();
         Ok(())
     }
 }
@@ -2711,7 +2901,9 @@ pub async fn simulate_paste() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         resume_tracker();
-        linux_send_key_combo('v', false)
+        // Our own window may be in front (the listening bar takes the keys while it records).
+        linux_x11::refocus();
+        linux_send_key_combo('v', linux_x11::target_is_terminal())
     }
 }
 
@@ -2760,7 +2952,7 @@ pub async fn get_terminal_selection() -> Result<String, String> {
     }
     #[cfg(target_os = "linux")]
     {
-        Err("Terminal selection API is not available on Linux; the clipboard fallback is used".to_string())
+        linux_x11::selected_text().ok_or_else(|| "Nothing is selected in the terminal".to_string())
     }
 }
 
@@ -2869,7 +3061,7 @@ pub async fn foreground_context() -> ForegroundContext {
         use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
         let hwnd = unsafe { GetForegroundWindow() };
         let window = get_window_title_windows(hwnd).unwrap_or_default();
-        return ForegroundContext { app: String::new(), window };
+        return ForegroundContext { app: app_name_windows(hwnd, ""), window };
     }
     #[allow(unreachable_code)]
     ForegroundContext::default()
@@ -2905,5 +3097,28 @@ mod pid_focus_tests {
             let _ = tx.send(());
         });
         assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "an accessibility query never returned");
+    }
+}
+
+#[cfg(test)]
+mod app_name_tests {
+    #[test]
+    fn programs_are_named_not_titled() {
+        let name = super::windows_app_name;
+        assert_eq!(name("WINWORD.EXE").as_deref(), Some("Microsoft Word"));
+        assert_eq!(name("msedge.exe").as_deref(), Some("Microsoft Edge"));
+        assert_eq!(name("notepad.exe").as_deref(), Some("Notepad"));
+        assert_eq!(name(""), None);
+        assert_eq!(name("ApplicationFrameHost.exe"), None);
+    }
+
+    #[test]
+    fn linux_terminals_are_recognised() {
+        for t in ["Gnome-terminal", "XTerm", "konsole", "Xfce4-terminal", "kitty", "org.gnome.Ptyxis", "st-256color", "Alacritty"] {
+            assert!(super::is_linux_terminal(t), "{t}");
+        }
+        for t in ["firefox", "Google-chrome", "Code", "libreoffice-writer", "Gedit", "Mousepad", "Audacious", "Portfolio"] {
+            assert!(!super::is_linux_terminal(t), "{t}");
+        }
     }
 }

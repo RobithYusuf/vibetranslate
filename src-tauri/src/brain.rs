@@ -207,7 +207,7 @@ fn ensure(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html#/brain".into()))
+        let builder = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html#/brain".into()))
             // Always hidden, and WebKit suspends a hidden page by default.
             .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .title("")
@@ -216,8 +216,8 @@ fn ensure(app: &AppHandle) {
             .resizable(false)
             .focused(false)
             .skip_taskbar(true)
-            .visible(false)
-            .build();
+            .visible(false);
+        let built = crate::commands::build_behind(|| builder.build());
         BUILDING.store(false, Ordering::SeqCst);
         match built {
             #[cfg(target_os = "macos")]
@@ -300,6 +300,7 @@ fn apply(app: &AppHandle, b: &Bindings) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     let mut seen = std::collections::HashSet::new();
+    let mut failed = Vec::new();
     for kb in &b.keys {
         // One combo bound to two features fires the first, as before.
         if !seen.insert(kb.shortcut.to_lowercase()) {
@@ -319,12 +320,36 @@ fn apply(app: &AppHandle, b: &Bindings) {
         });
         if let Err(e) = res {
             crate::diag::log("shortcut", &format!("{} not registered: {e}", kb.action));
+            failed.push(kb.action.clone());
         }
+    }
+    if std::mem::replace(&mut *lock(&FAILED), failed.clone()) != failed {
+        let _ = app.emit("shortcut-problems", ());
     }
     apply_mouse();
     if let Some(t) = &b.tray {
         crate::tray::restore_shortcuts(app, t.clone());
     }
+}
+
+/// Actions whose shortcut the system refused, nearly always because another program has it.
+static FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[derive(Serialize)]
+pub struct ShortcutProblems {
+    /// The actions (translate, popup, …) that have no working shortcut now.
+    taken: Vec<String>,
+    /// Linux on Wayland: shortcuts and pasting only reach X11 apps there.
+    wayland: bool,
+}
+
+/// What is wrong with the shortcuts, for Settings to say. It used to be in the log only, and the
+/// person was left with a key that did nothing.
+#[tauri::command]
+pub fn shortcut_problems() -> ShortcutProblems {
+    let wayland = cfg!(target_os = "linux")
+        && (std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t.eq_ignore_ascii_case("wayland")) || std::env::var_os("WAYLAND_DISPLAY").is_some());
+    ShortcutProblems { taken: lock(&FAILED).clone(), wayland }
 }
 
 fn apply_mouse() {

@@ -202,32 +202,59 @@ html, body, #root { height: 100%; }
 .vt-inner > *:nth-child(n+3) { animation-delay: 60ms; }
 .vt-swap { animation: vt-in var(--vt-std) var(--vt-ease) backwards; }
 
-/* The notch: a black shape that opens sideways out of the camera housing and folds back in.
-   Clipped, not resized, so nothing lays out again while it moves. Opening uses a long soft
-   landing; folding is quicker and waits for the wings to fade first. */
+/* The notch (NotchShape.tsx): a black shape that opens sideways out of the camera housing and
+   folds back in. Each wing is a black panel that slides out from behind the housing inside its
+   own clipped slot: only transform and opacity move, which WebKit hands to Core Animation, so
+   the motion holds its frame rate while the mic, VAD and live model start up on the main
+   thread. (It used to animate clip-path, which repaints every frame on the CPU and dropped
+   frames at exactly that moment.)
+
+   Folding is the same object settling back into its resting shape, not something leaving the
+   screen, so it eases at BOTH ends. It used to speed up all the way and stop dead: 70% of the
+   movement fell in the last 100ms, six frames, and it read as a stutter. */
 .vt-notch {
-  /* Opening out of the camera housing. Each wing is a black panel that slides out from
-     behind the housing inside its own clipped slot: only transform and opacity move, which
-     WebKit hands to Core Animation, so the motion holds 60fps while the mic, VAD and live
-     model start up on the main thread. (It used to animate clip-path, which repaints every
-     frame on the CPU and dropped frames at exactly that moment.) */
   --vt-notch-open: 540ms cubic-bezier(0.32, 0.72, 0, 1);
-  --vt-notch-close: 300ms cubic-bezier(0.4, 0, 0.7, 0.2);
+  --vt-notch-close: 400ms cubic-bezier(0.36, 0, 0.24, 1);
+  display: flex; flex-direction: column; width: 100vw; height: 100vh;
+  overflow: hidden; user-select: none; -webkit-user-select: none;
 }
-.vt-notch-slot { position: relative; overflow: hidden; }
+.vt-notch-bar { position: relative; z-index: 1; display: flex; flex-shrink: 0; justify-content: center; }
+/* Each slot reaches 14px under the middle, so the wing fills the middle's rounded corners while
+   it is out and its own corner disappears behind them on the way in: one smooth outline always. */
+.vt-notch-slot { position: relative; flex-shrink: 0; overflow: hidden; }
+.vt-notch-slot-l { margin-right: -14px; }
+.vt-notch-slot-r { margin-left: -14px; }
 .vt-notch-wing {
   position: absolute; inset: 0; background: #000;
+  display: flex; align-items: center;
   will-change: transform;
-  transition: transform var(--vt-notch-close) 60ms;
+  transition: transform var(--vt-notch-close);
 }
-.vt-notch-wing-l { border-bottom-left-radius: 14px; transform: translate3d(100%, 0, 0); }
-.vt-notch-wing-r { border-bottom-right-radius: 14px; transform: translate3d(-100%, 0, 0); }
-.vt-notch.has-row .vt-notch-wing { border-radius: 0; }
-.vt-notch-wing > * { opacity: 0; transition: opacity 120ms ease-in; }
-.vt-notch-core { border-radius: 0 0 10px 10px; transition: border-radius 120ms ease-in 240ms; }
+.vt-notch-wing-l { padding-right: 14px; border-bottom-left-radius: 14px; transform: translate3d(calc(100% - 14px), 0, 0); }
+.vt-notch-wing-r { padding-left: 14px; border-bottom-right-radius: 14px; transform: translate3d(calc(14px - 100%), 0, 0); }
+/* What the wings carry goes in with them, dissolving on the way; the mark last. */
+.vt-notch-wing > * { opacity: 0; transition: opacity 170ms cubic-bezier(0.4, 0, 0.6, 1); }
+.vt-notch-wing-l > :first-child { transition-delay: 70ms; }
+.vt-notch-core { position: relative; z-index: 1; flex-shrink: 0; height: 100%; background: #000; border-radius: 0 0 10px 10px; }
 .vt-notch.is-open .vt-notch-wing { transform: translate3d(0, 0, 0); transition: transform var(--vt-notch-open); }
 .vt-notch.is-open .vt-notch-wing > * { opacity: 1; transition: opacity 300ms var(--vt-ease) 160ms; }
-.vt-notch.is-open .vt-notch-core { border-radius: 0; transition: border-radius 80ms linear; }
+/* A drawn notch has no housing to fold back into: the shape comes down from the screen's edge
+   and goes back up over the end of the fold. Without this its middle was simply gone from one
+   frame to the next. */
+.vt-notch.is-drawn .vt-notch-bar { transform: translate3d(0, -101%, 0); transition: transform 280ms cubic-bezier(0.4, 0, 0.4, 1) 190ms; }
+.vt-notch.is-drawn.is-open .vt-notch-bar { transform: translate3d(0, 0, 0); transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1); }
+/* The message row drops out from under the bar, and is back up before the wings move. */
+@keyframes vt-notch-row { from { transform: translate3d(0, -100%, 0); } }
+.vt-notch-drop { flex: 1; min-height: 0; overflow: hidden; align-self: center; }
+.vt-notch-row {
+  height: 100%; background: #000; border-radius: 0 0 14px 14px;
+  animation: vt-notch-row 300ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
+  transition: transform 170ms cubic-bezier(0.4, 0, 0.6, 1);
+}
+.vt-notch:not(.is-open) .vt-notch-row { transform: translate3d(0, -100%, 0); }
+.vt-notch.has-row.is-open .vt-notch-wing { border-radius: 0; }
+.vt-notch.has-row:not(.is-open) .vt-notch-wing { transition: transform var(--vt-notch-close) 130ms, border-radius 40ms linear 90ms; }
+.vt-notch.has-row.is-drawn:not(.is-open) .vt-notch-bar { transition-delay: 320ms; }
 
 /* Live transcript: each new word eases in out of a slight blur. */
 @keyframes vt-word { from { opacity: 0; filter: blur(3px); transform: translateY(2px); } to { opacity: 1; filter: none; transform: none; } }
@@ -312,5 +339,5 @@ html, body, #root { height: 100%; }
   .vt-breathe, .vt-shimmer { animation: none; }
   .vt-bloom, .vt-bloom-ring, .vt-bloom-spin { animation: none; }
   .vt-bloom-blob, .vt-bloom-check, .vt-bloom-ring, .vt-bloom-ring-done { transition-duration: 1ms !important; transition-delay: 0ms !important; }
-  .vt-notch-wing, .vt-notch.is-open .vt-notch-wing, .vt-notch-wing > *, .vt-notch.is-open .vt-notch-wing > *, .vt-notch-core { transition-duration: 1ms; transition-delay: 0ms; }
+  .vt-notch-bar, .vt-notch-wing, .vt-notch-wing > *, .vt-notch-row { transition-duration: 1ms !important; transition-delay: 0ms !important; animation-duration: 1ms !important; }
 }
