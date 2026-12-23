@@ -12,7 +12,8 @@ import { dropForeignGuess, latinOnlySource } from '@/utils/liveScript';
 import { writesCase } from '@/utils/liveModels';
 import { LiveSession } from '@/services/liveSession';
 import { LiveEditor } from '@/services/liveEditor';
-import { transcribe, prewarmTranscription, QuotaExceededError, type DictationQuota } from '@/services/transcription';
+import { transcribe, prewarmTranscription, QuotaExceededError } from '@/services/transcription';
+import type { Allowance } from '@/services/allowance';
 import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
 import { setClipboardText } from '@/services/clipboard';
@@ -124,7 +125,7 @@ function micHearsNothing(): boolean {
  * The free server's daily allowance ran out. Said once a day: before 1.0.93 the less accurate
  * live text was pasted without a word, 48 times in three days for one user.
  */
-function warnQuota(quota: DictationQuota, liveTextUsed: boolean): void {
+function warnQuota(quota: Allowance, liveTextUsed: boolean): void {
   const KEY = 'quotaNoticeFor';
   if (localStorage.getItem(KEY) === String(quota.resetAt)) return;
   localStorage.setItem(KEY, String(quota.resetAt));

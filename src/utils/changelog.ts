@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.107',
+    date: '2026-12-24',
+    changes: [
+      { en: 'See how many free translations and dictations you have left today, at the bottom left of Settings', id: 'Lihat sisa terjemahan dan dikte gratis hari ini di kiri bawah Pengaturan' },
+    ],
+  },
+  {
     version: '1.0.106',
     date: '2026-12-23',
     changes: [

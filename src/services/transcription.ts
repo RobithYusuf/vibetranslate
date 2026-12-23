@@ -5,6 +5,7 @@ import { AIProvider } from '@/types';
 import { getDeviceId } from '@/utils/deviceId';
 import { STT_PROVIDERS } from '@/utils/constants';
 import APP_CONFIG from '@/config';
+import type { Allowance } from '@/services/allowance';
 import { diag } from '@/services/diag';
 import { hedgedFetch } from '@/services/hedge';
 
@@ -218,34 +219,12 @@ function cleanTranscript(data: { text?: string; segments?: WhisperSegment[] }): 
   return stripHallucinatedTail(text);
 }
 
-export interface DictationQuota {
-  used: number;
-  /** 0 = no limit. */
-  limit: number;
-  /** When it starts again, in unix seconds. */
-  resetAt: number;
-}
 
 /** The built-in server's daily allowance is used up. Not an outage, and waiting a moment does not help. */
 export class QuotaExceededError extends Error {
-  constructor(readonly quota: DictationQuota) {
+  constructor(readonly quota: Allowance) {
     super(`Daily free quota reached (${quota.limit} dictations). Add your own free Groq API key in Settings, or wait until it resets.`);
     this.name = 'QuotaExceededError';
-  }
-}
-
-/** How much of today's free dictations this install has used. Null when the server does not say. */
-export async function fetchDictationQuota(signal?: AbortSignal): Promise<DictationQuota | null> {
-  try {
-    const res = await fetch(`${APP_CONFIG.API_URL}/api/transcribe/status`, {
-      cache: 'no-store',
-      headers: { 'X-Device-Id': getDeviceId() },
-      signal,
-    });
-    const quota = (await res.json())?.quota as DictationQuota | undefined;
-    return quota && typeof quota.used === 'number' && quota.limit > 0 ? quota : null;
-  } catch {
-    return null;
   }
 }
 

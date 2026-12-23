@@ -24,7 +24,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
 import { translateText, fetchModels } from '@/services/openai';
 import { engineInUse } from '@/services/engine';
-import { fetchDictationQuota, type DictationQuota } from '@/services/transcription';
 import APP_CONFIG from '@/config';
 import { diag, diagReport, diagClear, diagOpenFolder } from '@/services/diag';
 import { getDeviceId } from '@/utils/deviceId';
@@ -35,6 +34,7 @@ import { Welcome } from './Welcome';
 import SoundPicker from './settings/SoundPicker';
 import SoundVolume from './settings/SoundVolume';
 import HistoryTab from './settings/HistoryTab';
+import FreeAllowance from './settings/FreeAllowance';
 import {
   Section, Group, Row, PageHeader, Badge, Banner, Segmented, Keys, shortcutKeys,
   btnPrimary, btnSecondary, btnLink, btnGhost, fieldClass, type Tint, type Tone,
@@ -42,7 +42,7 @@ import {
 import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { clockTime, isLinux, languageName } from '@/utils/helpers';
+import { isLinux, languageName } from '@/utils/helpers';
 import { formatModifierTap, sideModifierFromCode, withShift } from '@/utils/mouseShortcut';
 import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
@@ -459,21 +459,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     getVersion().then(v => setAppVersion(v)).catch(() => {});
   }, []);
 
-
-  // Today's use of the free server, while the Voice tab shows it. Again whenever the window
-  // comes back to the front: that is usually right after a few dictations.
-  const usesFreeServer = voiceEnabled && voiceSttEngine === 'auto' && !apiKeys.groq && !apiKeys.openai;
-  const [dictationQuota, setDictationQuota] = useState<DictationQuota | null>(null);
-  useEffect(() => {
-    if (activeTab !== 'voice' || !usesFreeServer) return;
-    const ctrl = new AbortController();
-    const load = () => {
-      void fetchDictationQuota(ctrl.signal).then((q) => { if (q && !ctrl.signal.aborted) setDictationQuota(q); });
-    };
-    load();
-    window.addEventListener('focus', load);
-    return () => { ctrl.abort(); window.removeEventListener('focus', load); };
-  }, [activeTab, usesFreeServer]);
+  // Dictation runs on the free server: its use of today is shown at the foot of the sidebar.
+  const dictatesFree = voiceEnabled && voiceSttEngine === 'auto' && !apiKeys.groq && !apiKeys.openai;
 
   // Sync autostart state from OS on mount (OS is source of truth)
   useEffect(() => {
@@ -1522,25 +1509,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               )}
             </Row>
           )}
-          {usesFreeServer && dictationQuota && (() => {
-            const { used, limit, resetAt } = dictationQuota;
-            const left = Math.max(0, limit - used);
-            const time = clockTime(resetAt, uiLanguage);
-            return (
-              <Row
-                title={t('quotaRow')}
-                desc={t(left === 0 ? 'quotaRowEmpty' : 'quotaRowHint').replace('{time}', time)}
-                aside={
-                  <div className="w-[220px] flex items-center gap-3">
-                    <div className="flex-1 h-1.5 bg-group-2 rounded-full overflow-hidden" aria-hidden>
-                      <div className={`h-full rounded-full ${left === 0 ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
-                    </div>
-                    <span className="text-[12px] text-ink-2 tabular-nums">{Math.min(used, limit)} / {limit}</span>
-                  </div>
-                }
-              />
-            );
-          })()}
           {voiceEnabled && (
             <>
               {/* Live dictation (Beta). The toggle only arms once a model for it is on disk. */}
@@ -2443,7 +2411,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           />
         </nav>
 
-        <div className="flex-1" />
+        {/* What is left of the free use stands at the foot of the open space. In a window too low
+            for it, it wraps into a second column, which is out of sight: the list of tabs goes first. */}
+        <div className="flex-1 min-h-0 flex flex-col flex-wrap content-start justify-end overflow-clip">
+          <div className="w-full h-0" />
+          <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} />
+        </div>
 
         {/* Status and the master switch in one place; "saved" shows here for a moment instead
             of holding a row of its own. */}
