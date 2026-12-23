@@ -253,13 +253,21 @@ SIGNS = {
     "a pickle (Python objects)": rb"\x80[\x02-\x05]c(?:os|posix|nt|builtins|__builtin__|subprocess)\n",
 }
 
+# Two models name the page of their maker in a note called "url", written there by the script that
+# exported them. It is text nobody opens. These two, letter for letter, and in that note only.
+MAKERS = {"https://github.com/facebookresearch/omnilingual-asr", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"}
+
 
 def signs(name, b):
     if bytes(b[:2]) in (b"MZ", b"#!", b"PK") or bytes(b[:1]) == b"\x80":
         bad(name, "starts like a program, an archive or a pickle")
     for what, sign in SIGNS.items():
-        if m := re.search(sign, b):
+        for m in re.finditer(sign, b):
+            # The bytes of the note follow it without a gap; that it ends here is seen in look().
+            if what == "a web address" and any(b[m.start():m.start() + len(u)] == u.encode() for u in MAKERS):
+                continue
             bad(name, f"holds {what} at byte {m.start()}: {bytes(b[max(0, m.start() - 10):m.end() + 50])!r}")
+            break
 
 
 def typed(name, pieces):
@@ -285,7 +293,7 @@ def look(name, b):
         m = Onnx(b)
         for e in sorted(set(m.err)):
             bad(name, e)
-        for t in m.strings + list(m.meta.values()):
+        for t in m.strings + list(m.meta) + [v for k, v in m.meta.items() if not (k == "url" and v in MAKERS)]:
             if re.search(r"://|\.\./|^/|^[A-Za-z]:\\", t):
                 bad(name, f"a path or address in it: {t[:120]!r}")
         makers = {}
@@ -305,7 +313,8 @@ def look(name, b):
         if name == "turbo-tokens.txt":
             # Whisper's pieces are bytes: every single byte is one, so Enter and Escape are too. The app
             # takes such characters out of what it writes (withoutActingChars); here only the longer ones count.
-            raw = [base64.b64decode(w, validate=True) for w in words]
+            # The last one is empty, and written "=".
+            raw = [b"" if w == "=" else base64.b64decode(w, validate=True) for w in words]
             acting = [r for r in raw if len(r) > 1 and re.search(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", r)]
             if acting:
                 bad(name, f"{len(acting)} pieces with acting characters: {acting[:5]}")
@@ -350,6 +359,7 @@ def self_test():
     n4 = lambda n: n.to_bytes(4, "little")
     small = lambda piece: b"TZF6" + n4(1) + word("d") + n4(4) + n4(1) + word("lang.0") + word("id") + n4(0) + n4(1) + word(piece)
     windows = b"PE\0\0\x64\x86\x06\0" + bytes(40)
+    maker = sorted(MAKERS)[0]
     cases = [  # (sound?, name, content)
         (True, "m.onnx", onnx()), (True, "m.onnx.gz", pack(onnx())), (True, "m.tzf.gz", pack(small("ya"))),
         (True, "tokens.txt", "ya 0\n\u202etidak 1\n".encode()),
@@ -358,7 +368,14 @@ def self_test():
         (False, "m.onnx", onnx(msg((1, 2), (2, 1), (8, "w"), (13, msg((1, "location"), (2, "../../x"))), (14, 1)))),
         (False, "m.onnx", onnx(None, node("Run", (7, "my.own.maker")))), (False, "m.onnx", onnx(None, node("EPContext", (7, "com.microsoft")))),
         (False, "m.onnx", onnx(None, None, (25, msg((1, "f"))))),
+        (True, "m.onnx", onnx(None, None, (14, msg((1, "url"), (2, maker))))),
         (False, "m.onnx", onnx(None, None, (14, msg((1, "comment"), (2, "https://example.com/x"))))),
+        (False, "m.onnx", onnx(None, None, (14, msg((1, "url"), (2, "https://example.com/x"))))),
+        (False, "m.onnx", onnx(None, None, (14, msg((1, "url"), (2, maker + "/x"))))),
+        (False, "m.onnx", onnx(None, None, (14, msg((1, "comment"), (2, maker))))),
+        (False, "m.onnx", onnx(None, node("Add", (6, maker)))),
+        (True, "turbo-tokens.txt", b"SGFp 0\nGw== 1\n= 2\n"), (False, "turbo-tokens.txt", b"SGFpGw== 0\n"),
+        (False, "turbo-tokens.txt", b"SGFp 0\n=x 1\n"),
         (False, "m.onnx", onnx(msg((1, 14), (2, 1), (8, "w"), (9, windows + bytes(8))))),
         (False, "m.onnx.gz", pack(onnx()) + pack(b"second")), (False, "m.tzf.gz", pack(small("ya") + b"x")),
         (False, "m.tzf.gz", pack(small("\x1b[201~"))), (False, "tokens.txt", b"ya 0\n\x1b 1\n"),
