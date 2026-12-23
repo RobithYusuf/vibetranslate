@@ -9,7 +9,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -27,20 +27,32 @@ const check = (ok, what) => { say(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) f
 const list = readFileSync(join(here, '../../src-tauri/src/stt.rs'), 'utf8');
 const spec = list.slice(list.indexOf('id: "live-id"')).split('ModelSpec {')[0];
 const files = [...spec.matchAll(/url: "([^"]+)",\s*sha256: "([0-9a-f]{64})"/g)].map(([, url, sha]) => ({ url, sha }));
-const dir = mkdtempSync(join(tmpdir(), 'vt-live-'));
-for (const { url, sha } of files) {
-  // As the app does: the server stumbles now and then.
-  let answer;
-  for (let i = 1; i <= 3; i++) {
-    answer = await fetch(url);
-    if (answer.ok) break;
-    say(`     ${new URL(url).pathname.split('/').pop()}: HTTP ${answer.status}, time ${i}`);
-    await new Promise((r) => setTimeout(r, 5000 * i));
+// SMOKE_MODELS keeps them for the next run: the server they come from stumbles at times, once for half an hour.
+const kept = process.env.SMOKE_MODELS;
+const dir = kept ? resolve(kept) : mkdtempSync(join(tmpdir(), 'vt-live-'));
+mkdirSync(dir, { recursive: true });
+const isRight = (body, sha) => createHash('sha256').update(body).digest('hex') === sha;
+async function download(url, name) {
+  for (let i = 1; ; i++) {
+    try {
+      const answer = await fetch(url, { signal: AbortSignal.timeout(90_000) });
+      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+      return Buffer.from(await answer.arrayBuffer());
+    } catch (e) {
+      say(`     ${name}, time ${i}: ${e.cause?.message ?? e.message}`);
+      if (i === 3) return Buffer.alloc(0);
+      await new Promise((r) => setTimeout(r, 5000 * i));
+    }
   }
-  const body = Buffer.from(await answer.arrayBuffer());
+}
+for (const { url, sha } of files) {
   const name = new URL(url).pathname.split('/').pop();
-  check(createHash('sha256').update(body).digest('hex') === sha, `${name} is the file the app expects (${(body.length / 1e6).toFixed(1)} MB)`);
-  writeFileSync(join(dir, name), body);
+  const path = join(dir, name);
+  let body = existsSync(path) ? readFileSync(path) : null;
+  const had = body !== null && isRight(body, sha);
+  if (!had) body = await download(url, name);
+  check(isRight(body, sha), `${name} is the file the app expects (${(body.length / 1e6).toFixed(1)} MB${had ? ', kept' : ''})`);
+  writeFileSync(path, body);
 }
 
 const app = spawn(exe, ['--speech-worker'], { stdio: ['pipe', 'pipe', 'ignore'] });
@@ -84,6 +96,6 @@ if (!loaded.error) {
   check(c.text === a.text || (right(c.text) >= SAID.length - 1 && words(c.text).length <= SAID.length + 1), `adds nothing for the silence after it: ${JSON.stringify(c.text)}`);
 }
 app.stdin.end();
-rmSync(dir, { recursive: true, force: true });
+if (!kept) rmSync(dir, { recursive: true, force: true });
 say(failed ? `${failed} failed` : 'live text works here');
 process.exit(failed ? 1 : 0);
