@@ -1,0 +1,77 @@
+# Puts a copy of every speech model on a release of this repository ("models-1"), for when the
+# server the app gets them from is down. Each file is the one whose sha256 is written in
+# src-tauri/src/stt.rs. Before it is put there it is looked into (scripts/check-models.py) and
+# scanned for malware; afterwards it is fetched back, as the app would, and compared.
+#
+# Started by hand, after a model was added to stt.rs:  gh workflow run models.yml
+name: Speech models
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Put the checked files on the release (off = only check)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: models
+
+jobs:
+  models:
+    name: Check and copy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: models-1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Does the check catch what it is here for?
+        run: python3 -I scripts/check-models.py --self-test
+      - name: Fetch the models and look into them
+        run: |
+          python3 -I scripts/check-models.py --list | xargs -P 4 -I{} sh -c '
+            python3 -I scripts/check-models.py models --fetch --only {} > {}.log 2>&1; code=$?; cat {}.log; rm {}.log; exit $code'
+          [ "$(ls models | wc -l)" = "$(python3 -I scripts/check-models.py --list | wc -l)" ]
+          ls -l models
+      - name: Scan them for malware
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq install -y clamav > /dev/null
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --quiet
+          clamscan --version
+          # The scanner itself first, with the harmless file every scanner must report.
+          mkdir probe && printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD' '-ANTIVIRUS-TEST-FILE!$H+H*' > probe/eicar.txt
+          if clamscan --no-summary probe; then echo 'the scanner does not work'; exit 1; fi
+          # Its limits are far below the size of a model; a file over them would count as clean.
+          ls models/* | xargs -P 4 -n 1 clamscan --no-summary --max-filesize=1900M --max-scansize=1900M --max-scantime=1500000 --alert-exceeds-max=yes
+      - name: Put them on the release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for l in apache-2.0 mit gpl-3.0 cc-by-4.0; do
+            printf '\n\n======== %s ========\n\n' "$l"; gh api "licenses/$l" --jq .body
+          done > models/LICENSES.txt
+          # Never "latest": the app's updater and the website read the latest release.
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title 'Speech models (a copy for the app)' --notes-file .github/models-release.md
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > there.txt
+          # What is there stays as it is: the app compares every file with its sha256 anyway.
+          for f in models/*; do
+            grep -qxF "$(basename "$f")" there.txt || gh release upload "$TAG" "$f" -R "$GITHUB_REPOSITORY"
+          done
+      - name: Fetch them back, as the app does
+        if: inputs.publish
+        run: |
+          rm -rf models
+          python3 -I scripts/check-models.py --list | xargs -P 4 -I{} python3 -I scripts/check-models.py back --backup --only {}
+          [ "$(ls back | wc -l)" = "$(python3 -I scripts/check-models.py --list | wc -l)" ]

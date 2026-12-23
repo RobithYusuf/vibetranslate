@@ -44,6 +44,16 @@ export function sanitizeForTerminal(text: string): string {
 }
 
 /**
+ * Dictated text without the characters that act instead of being shown: a speech model writes
+ * bytes, and Escape or a change of text direction must not come out of one. Line breaks and tabs stay,
+ * and so do the joiners and marks that Arabic, Persian and Hindi are written with.
+ */
+export function withoutActingChars(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '');
+}
+
+/**
  * Detects the type of app for translation behavior.
  * Returns:
  * - 'non_replaceable': Cannot paste (PDF, image viewer, etc.) → force popup

@@ -41,6 +41,18 @@ struct ModelFile {
     size_hint: u64,
 }
 
+/// Our own copy of every file below, for when the first source is down. It is made by the public
+/// workflow models.yml, which looks inside each file first (scripts/check-models.py). The same
+/// sha256 holds for both, so it does not matter to the app which of them answered.
+const BACKUP: &str = "https://github.com/RobithYusuf/vibetranslate/releases/download/models-1";
+
+impl ModelFile {
+    /// Several models have a "tokens.txt"; the first half of the name tells them apart.
+    fn backup_url(&self) -> String {
+        format!("{BACKUP}/{}-{}", &self.sha256[..12], self.name)
+    }
+}
+
 struct ModelSpec {
     id: &'static str,
     kind: ModelKind,
@@ -231,24 +243,38 @@ pub async fn stt_model_status(app: tauri::AppHandle, model_id: String) -> Result
     Ok(spec.files.iter().all(|f| dir.join(f.name).exists()))
 }
 
-/// Why a file did not arrive, and whether that may be over in a moment.
+/// Why a file did not arrive.
 struct FetchError {
-    passing: bool,
+    kind: FetchErrorKind,
     message: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FetchErrorKind {
+    /// The server or the line stumbled: the same source may do better in a moment.
+    Passing,
+    /// This source does not have the file, or gives another one: no use asking it again.
+    Refused,
+    /// This computer cannot keep it (disk full, no access): no source helps.
+    Here,
 }
 
 impl FetchError {
     fn passing(e: impl std::fmt::Display) -> Self {
-        Self { passing: true, message: e.to_string() }
+        Self { kind: FetchErrorKind::Passing, message: e.to_string() }
     }
-    fn lasting(e: impl std::fmt::Display) -> Self {
-        Self { passing: false, message: e.to_string() }
+    fn refused(e: impl std::fmt::Display) -> Self {
+        Self { kind: FetchErrorKind::Refused, message: e.to_string() }
+    }
+    fn here(e: impl std::fmt::Display) -> Self {
+        Self { kind: FetchErrorKind::Here, message: e.to_string() }
     }
 }
 
-/// Fetch one file into `dir`, checked. `progress` hears how many bytes have come.
+/// Fetch one file from `url` into `dir`, checked. `progress` hears how many bytes have come.
 async fn fetch_file(
     client: &reqwest::Client,
+    url: &str,
     spec_file: &ModelFile,
     dir: &std::path::Path,
     progress: &(dyn Fn(u64) + Sync),
@@ -256,15 +282,15 @@ async fn fetch_file(
     use futures_util::StreamExt;
 
     let name = spec_file.name;
-    let resp = client.get(spec_file.url).send().await.map_err(FetchError::passing)?;
+    let resp = client.get(url).send().await.map_err(FetchError::passing)?;
     let status = resp.status();
     if !status.is_success() {
         let message = format!("unduh {name}: HTTP {status}");
         let passing = status.is_server_error() || matches!(status.as_u16(), 408 | 429);
-        return Err(FetchError { passing, message });
+        return Err(if passing { FetchError::passing(message) } else { FetchError::refused(message) });
     }
     let part = dir.join(format!("{name}.part"));
-    let mut file = std::fs::File::create(&part).map_err(FetchError::lasting)?;
+    let mut file = std::fs::File::create(&part).map_err(FetchError::here)?;
     // Hashed while streaming: these files reach 675MB, so reading them a second time
     // just to check them would double the wait on a slow connection.
     let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
@@ -272,7 +298,7 @@ async fn fetch_file(
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(FetchError::passing)?;
-        std::io::Write::write_all(&mut file, &chunk).map_err(FetchError::lasting)?;
+        std::io::Write::write_all(&mut file, &chunk).map_err(FetchError::here)?;
         sha2::Digest::update(&mut hasher, &chunk);
         received += chunk.len() as u64;
         progress(received);
@@ -284,34 +310,45 @@ async fn fetch_file(
     let got = format!("{:x}", sha2::Digest::finalize(hasher));
     if got != spec_file.sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err(FetchError::lasting(format!(
+        return Err(FetchError::refused(format!(
             "{name}: berkas tidak cocok dengan yang seharusnya (sha256 {} != {}) - unduhan dibatalkan",
             &got[..16],
             &spec_file.sha256[..16]
         )));
     }
-    std::fs::rename(&part, dir.join(name)).map_err(FetchError::lasting)
+    std::fs::rename(&part, dir.join(name)).map_err(FetchError::here)
 }
 
-/// The same, up to three times. The server the models come from stumbles now and then (a trial run
-/// on 2026-12-23 got one file and not the next), and one stumble is no reason to send somebody back
-/// to the button.
+/// The same from the first of `sources` that delivers, twice around. The server the models come
+/// from stumbles now and then (half an hour of it on 2026-12-23), and that is no reason to send
+/// somebody back to the button.
 async fn fetch_patiently(
     client: &reqwest::Client,
+    sources: &[&str],
     spec_file: &ModelFile,
     dir: &std::path::Path,
     progress: &(dyn Fn(u64) + Sync),
     pause: std::time::Duration,
 ) -> Result<(), String> {
-    let mut tries = 1;
-    while let Err(e) = fetch_file(client, spec_file, dir, progress).await {
-        if tries == 3 || !e.passing {
-            return Err(e.message);
+    let mut sources = sources.to_vec();
+    // What the first source said is what is told: the backup only repeats it, or is not there.
+    let mut first = None;
+    for round in 0..2 {
+        if round > 0 && !sources.is_empty() {
+            let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(pause)).await;
         }
-        let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(pause * tries)).await;
-        tries += 1;
+        let mut i = 0;
+        while i < sources.len() {
+            let Err(e) = fetch_file(client, sources[i], spec_file, dir, progress).await else { return Ok(()) };
+            match e.kind {
+                FetchErrorKind::Here => return Err(e.message),
+                FetchErrorKind::Refused => drop(sources.remove(i)),
+                FetchErrorKind::Passing => i += 1,
+            }
+            first.get_or_insert(e.message);
+        }
     }
-    Ok(())
+    Err(first.unwrap_or_default())
 }
 
 /// Download a model's files (streamed; progress on `stt-download-progress`).
@@ -362,7 +399,9 @@ pub async fn download_stt_model(app: tauri::AppHandle, model_id: String) -> Resu
                     },
                 );
             };
-            fetch_patiently(&client, spec_file, &dir, &progress, std::time::Duration::from_secs(2)).await?;
+            let backup = spec_file.backup_url();
+            let pause = std::time::Duration::from_secs(3);
+            fetch_patiently(&client, &[spec_file.url, &backup], spec_file, &dir, &progress, pause).await?;
             grand_received += est;
         }
         let _ = app.emit(
@@ -693,17 +732,20 @@ mod download_tests {
         (Box::leak(url.into_boxed_str()), count)
     }
 
-    fn fetch(answers: Vec<&'static str>) -> (Result<(), String>, usize, bool) {
-        let (url, count) = server(answers);
+    /// The outcome, how often the source and its backup were asked, and whether the file is there.
+    fn fetch(source: Vec<&'static str>, backup: Vec<&'static str>) -> (Result<(), String>, (usize, usize), bool) {
+        let ((url, asked), (url2, asked2)) = (server(source), server(backup));
         let file = ModelFile { name: "model.bin", url, sha256: SUARA, size_hint: 5 };
         let dir = std::env::temp_dir().join(format!("vt-fetch-{}", url.rsplit(':').next().unwrap().replace('/', "-")));
         std::fs::create_dir_all(&dir).unwrap();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let pause = std::time::Duration::from_millis(10);
-        let got = tauri::async_runtime::block_on(fetch_patiently(&client, &file, &dir, &|_| {}, pause));
+        let got = tauri::async_runtime::block_on(fetch_patiently(&client, &[url, url2], &file, &dir, &|_| {}, pause));
         let there = std::fs::read(dir.join("model.bin")).is_ok_and(|b| b == b"suara");
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        assert!(there || left == 0 || got.is_err());
         let _ = std::fs::remove_dir_all(&dir);
-        (got, count.join().unwrap(), there)
+        (got, (asked.join().unwrap(), asked2.join().unwrap()), there)
     }
 
     /// sha256 of "suara"
@@ -715,23 +757,47 @@ mod download_tests {
     const OTHER: &str = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsuarA";
 
     #[test]
-    fn a_stumble_of_the_server_is_tried_again() {
-        assert_eq!(fetch(vec![BUSY, CUT_OFF, GOOD]), (Ok(()), 3, true));
+    fn the_backup_is_left_alone_while_the_source_works() {
+        assert_eq!(fetch(vec![GOOD], vec![GOOD]), (Ok(()), (1, 0), true));
     }
 
     #[test]
-    fn it_gives_up_after_three_times() {
-        let (got, asked, there) = fetch(vec![BUSY]);
+    fn the_backup_steps_in_for_whatever_is_wrong_with_the_source() {
+        for answer in [BUSY, CUT_OFF, GONE, OTHER] {
+            assert_eq!(fetch(vec![answer], vec![GOOD]), (Ok(()), (1, 1), true));
+        }
+    }
+
+    #[test]
+    fn a_stumble_is_tried_again_and_a_refusal_is_not() {
+        assert_eq!(fetch(vec![BUSY, GOOD], vec![GONE]), (Ok(()), (2, 1), true));
+        assert_eq!(fetch(vec![GONE], vec![CUT_OFF, GOOD]), (Ok(()), (1, 2), true));
+    }
+
+    #[test]
+    fn it_gives_up_and_tells_what_the_source_said() {
+        let (got, asked, there) = fetch(vec![BUSY], vec![GONE]);
         assert!(got.unwrap_err().contains("503"));
-        assert_eq!((asked, there), (3, false));
+        assert_eq!((asked, there), ((2, 1), false));
     }
 
     #[test]
-    fn a_missing_or_wrong_file_is_refused_at_once() {
-        for (answer, says) in [(GONE, "404"), (OTHER, "tidak cocok")] {
-            let (got, asked, there) = fetch(vec![answer]);
-            assert!(got.unwrap_err().contains(says));
-            assert_eq!((asked, there), (1, false));
+    fn a_file_that_is_not_the_expected_one_is_never_kept() {
+        let (got, asked, there) = fetch(vec![OTHER], vec![OTHER]);
+        assert!(got.unwrap_err().contains("tidak cocok"));
+        assert_eq!((asked, there), ((1, 1), false));
+    }
+
+    /// One backup name for one content, in letters a release keeps as they are.
+    #[test]
+    fn every_file_has_a_backup_name_of_its_own() {
+        let mut names = std::collections::HashMap::new();
+        for f in MODELS.iter().flat_map(|m| m.files) {
+            let url = f.backup_url();
+            let name = url.rsplit('/').next().unwrap().to_string();
+            assert!(f.sha256.len() == 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)), "{name}");
+            assert!(f.url.starts_with("https://huggingface.co/") && f.url.contains("/resolve/") && !f.url.contains("/resolve/main"));
+            assert_eq!(names.entry(name).or_insert(f.sha256), &f.sha256);
         }
     }
 }

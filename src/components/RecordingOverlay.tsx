@@ -29,6 +29,7 @@ import logoMark from '@/assets/logo-mark.png';
 import { translations, useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { clockTime, isMac } from '@/utils/helpers';
+import { withoutActingChars } from '@/utils/targetApp';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
 // it is translated only for display, by exact string.
@@ -591,9 +592,10 @@ export default function RecordingOverlay() {
         transcriptDebug(`stt ${sttPath}`, rawTranscript);
         // User correction dictionary: deterministic fixes for habitual mis-hearings, applied to
         // the transcript BEFORE translation/pasting (voice only).
+        const heard = withoutActingChars(rawTranscript);
         const transcript = fixBrandName(config.voiceCorrections?.length
-          ? applyVoiceCorrections(rawTranscript, config.voiceCorrections)
-          : rawTranscript);
+          ? applyVoiceCorrections(heard, config.voiceCorrections)
+          : heard);
 
         let out = transcript;
         // 'AI tidy' toggle: proofread the transcript (mishearings + punctuation only — same
@@ -704,6 +706,7 @@ export default function RecordingOverlay() {
 
         if (stale()) return; // cancelled during the pipeline -> paste nothing
         if (!editing) out = applyEndPeriod(out, config.voiceEndPeriod ?? 'asis');
+        out = withoutActingChars(out); // again: a translation or an edit is written by a model too
 
         // Nothing to paste is an outcome, not a success: without this, a silent dictation
         // wrote '' to the clipboard (destroying whatever the user had there), pasted
