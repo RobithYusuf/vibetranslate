@@ -40,6 +40,7 @@ const check = (name, ok, more = '') => {
 // ---- the server the app talks to
 const asked = [];
 let typed = ''; // what the page to write in holds
+let focused = false; // whether the keyboard is with one of the two pages, as the page itself sees it
 let refuse = false; // answer translations with "busy", as the free server does when it is full
 http.createServer((req, res) => {
   const parts = [];
@@ -51,10 +52,11 @@ http.createServer((req, res) => {
     // Two pages for the browser: one to write in, one only to read.
     if (req.url === '/write' || req.url === '/read') {
       res.writeHead(200, { 'content-type': 'text/html' });
-      return res.end(`<title>Smoke page</title><body style="font:24px sans-serif">${req.url === '/write'
+      return res.end(`<title>Smoke page</title><body style="font:24px sans-serif"><script>let had;setInterval(()=>{const has=document.hasFocus();if(has!==had)fetch('/focus',{method:'POST',body:String(had=has)})},200)</script>${req.url === '/write'
         ? `<textarea rows="3" cols="30" autofocus oninput="fetch('/typed',{method:'POST',body:this.value})">selamat malam</textarea><script>document.querySelector('textarea').select()</script>`
         : `<p>selamat malam</p><script>getSelection().selectAllChildren(document.querySelector('p'))</script>`}`);
     }
+    if (req.url === '/focus') { focused = body.toString() === 'true'; res.writeHead(204); return res.end(); }
     if (req.url === '/typed') { typed = body.toString(); res.writeHead(204); return res.end(); }
     let reply = { success: true };
     let code = 200;
@@ -115,6 +117,16 @@ const start = (more = {}, args = []) => {
 start();
 const data = mac ? path.join(os.homedir(), 'Library/Application Support/id.vibetranslate.desktop') : win ? path.join(process.env.APPDATA, 'id.vibetranslate.desktop') : path.join(os.homedir(), '.local/share/id.vibetranslate.desktop');
 const logs = mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
+// Starts a dictation and waits until the app says that it hears. A fixed time was not enough: the
+// first popup is built on demand, and on a slow machine the microphone opened 3.5 s after the
+// press, so that the second press came too soon and was, as it should be, ignored.
+const listen = async (combo, meanwhile) => {
+  const opened = () => read(logs).split('capturing after').length;
+  const n = opened();
+  keys(combo); meanwhile?.();
+  if (!await until(20_000, () => opened() > n)) console.log('     the app did not say that it listens');
+  await sleep(1800);
+};
 const TRANSLATE = mac ? 'cmd+alt+t' : win ? 'ctrl+alt+t' : 'ctrl+alt+r';
 const ctrl = mac ? 'cmd' : 'ctrl';
 
@@ -206,7 +218,7 @@ try {
   // 3. Dictation, where the machine has a microphone.
   await sleep(1500);
   keys(`${ctrl}+a`); await sleep(200);
-  keys(`${ctrl}+alt+shift+v`); await sleep(2500);
+  await listen(`${ctrl}+alt+shift+v`);
   shot('5-listening');
   if (!win && !mac) check('the popup is in the middle', ...middle(286));
   if (process.env.SMOKE_MICROPHONE) {
@@ -225,7 +237,7 @@ try {
     const typed = read(text);
     setClip('OLD CLIPBOARD'); await sleep(300);
     refuse = true;
-    keys(`${ctrl}+alt+v`); await sleep(2500);
+    await listen(`${ctrl}+alt+v`);
     keys(`${ctrl}+alt+v`);
     const kept = await until(15_000, () => getClip().trim().toLowerCase().startsWith('this was spoken'));
     shot('6-not-translated');
@@ -241,12 +253,15 @@ try {
   if (mac && process.env.SMOKE_MICROPHONE) {
     const speak = async (meanwhile) => {
       setClip('OLD CLIPBOARD'); await sleep(300);
-      const n = asked.filter((a) => a.kind === 'speech').length;
-      keys('cmd+alt+shift+v'); await sleep(2500);
+      // Until the app says where the words went: going back to another window took it 2.5 s on a
+      // slow machine, and what came next here took the clipboard away from under the paste.
+      const ended = () => read(logs).split(/voice +(?:pasted chars|left on the clipboard)/).length;
+      const n = ended();
+      await listen('cmd+alt+shift+v');
       await meanwhile(); await sleep(1200);
       keys('cmd+alt+shift+v');
-      await until(10_000, () => asked.filter((a) => a.kind === 'speech').length > n);
-      await sleep(2500);
+      if (!await until(30_000, () => ended() > n)) console.log('     the app did not say where the words went');
+      await sleep(1200);
     };
     const count = () => read(text).split('this was spoken').length - 1;
     const go = (place) => run(tool, ['go', place]);
@@ -315,7 +330,7 @@ try {
 
     let n = speech();
     let had = read(text).split('this was spoken').length;
-    keys(DICTATE); film('9-notch-opens'); await sleep(2800);
+    await listen(DICTATE, () => film('9-notch-opens'));
     shot('9-notch-listening');
     const during = look();
     check('the notch is black, at the top edge', during[0] === '000000' && during[1] === '000000', `${before} -> ${during}`);
@@ -356,7 +371,7 @@ try {
     spawn('mspaint', [], { detached: true, stdio: 'ignore' }).on('error', () => {}); await sleep(5000);
     console.log(`     in front: ${run(tool, ['front']).stdout}`);
     n = speech();
-    keys(DICTATE); await sleep(2800);
+    await listen(DICTATE);
     keys(DICTATE); await until(10_000, () => speech() > n); await sleep(2800);
     shot('9-no-field');
     check('with no text field in front, the app notices', read(logs).includes('left on the clipboard (untaken)'));
@@ -378,7 +393,7 @@ try {
     const back = press('^(Top|Atas)$'); await sleep(3500); // saved after a moment, then read again
     n = speech();
     had = read(text).toLowerCase().split('this was spoken').length;
-    keys(DICTATE); await sleep(2800);
+    await listen(DICTATE);
     shot('9-pill-again');
     check('back to the pill', back === 'pressed' && look()[0] === before[0], `${back} ${before} -> ${look()}`);
     keys(DICTATE); await until(10_000, () => speech() > n); await sleep(3500);
@@ -424,9 +439,13 @@ try {
     const program = win ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
     const told = () => read(logs).split('a browser took the text').length - 1;
     for (const page of ['write', 'read']) {
+      focused = false;
       const b = spawn(program, [`--user-data-dir=${path.join(out, `browser-${page}`)}`, '--no-first-run', '--no-default-browser-check', '--window-size=900,500', `--app=http://localhost:3000/${page}`], { stdio: 'ignore' });
       b.on('error', (e) => console.log(`     no browser: ${e.message}`));
       await sleep(win ? 9000 : 7000);
+      // On a slow machine the window comes to the front later than that.
+      if (!await until(25_000, () => focused)) console.log('     the browser did not come to the front');
+      await sleep(1000);
       asked.length = 0; typed = '';
       const before = told();
       const filled = () => read(logs).split('popup filled').length;
@@ -462,9 +481,10 @@ try {
     keys(SHOT); await sleep(2000);
     keys(SHOT); await sleep(2000);
     run(tool, ['drag', '50', '420', '690', '130']);
-    await until(15_000, () => count('chars=') && asked.length > 0); await sleep(300);
+    // Reading a picture takes a rented Mac up to half a minute: it has no Neural Engine.
+    await until(60_000, () => count('chars=') && asked.length > 0); await sleep(300);
     shot('11-translating');
-    await until(8000, () => count('translated in') === 1); await sleep(1500);
+    await until(20_000, () => count('translated in') === 1); await sleep(1500);
     shot('11-translated');
     check('pressed again while choosing, it starts anew', count('pressed (region)') === 3 && count('nothing selected') === 2);
     check('the text in the picture is translated', /selamat pagi/i.test(asked[0]?.text ?? ''), JSON.stringify(asked));
@@ -484,7 +504,7 @@ try {
     asked.length = 0;
     keys(SHOT); await sleep(700);
     shot('11-window-reading');
-    await until(15_000, () => count('translated in') === 2); await sleep(1500);
+    await until(60_000, () => count('translated in') === 2); await sleep(1500);
     shot('11-window-translated');
     check('one press takes the window', /selamat malam lagi/i.test(asked[0]?.text ?? '') && count('translated in') === 2, JSON.stringify(asked).slice(0, 300));
     ed5.kill();
