@@ -6,15 +6,16 @@ on:
       - 'v*'
   # Finish a release of which some parts are built already (GitHub had no Mac machine for the
   # last one, for example). From the tag:
-  #   gh workflow run release.yml --ref v1.2.3 -f reuse_run=<run id> -f build=macos-intel
+  #   gh workflow run release.yml --ref v1.2.3 -f reuse_run="<run id> <run id>" -f build=macos-intel
+  # Without `build` nothing is built: every part is taken from those runs.
   workflow_dispatch:
     inputs:
       reuse_run:
-        description: Run whose finished parts are used again (its source must be the same)
+        description: Runs whose finished parts are used again (their source must be the same)
         type: string
         default: ''
       build:
-        description: Parts to build now (macos-arm macos-intel windows linux), the others come from that run
+        description: Parts to build now (macos-arm macos-intel windows linux), the others come from those runs
         type: string
         default: ''
 
@@ -397,25 +398,37 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: ${{ !inputs.reuse_run }}
         with:
           path: artifacts
 
-      # Only from this workflow, and only when nothing but the workflows changed since.
-      - name: Take the parts another run already built
+      # What this run built, then what the named runs built: only runs of this workflow, and only
+      # when nothing but the workflows changed since.
+      - name: Take the parts other runs already built
         if: inputs.reuse_run
         env:
           GH_TOKEN: ${{ github.token }}
           REUSE: ${{ inputs.reuse_run }}
         run: |
           set -euo pipefail
-          SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE" --jq 'select(.path == ".github/workflows/release.yml" and .event == "push") | .head_sha')"
-          test -n "$SHA" || { echo "run $REUSE is not a release run" >&2; exit 1; }
-          git fetch --depth=1 origin "$SHA"
-          git diff --quiet "$SHA" HEAD -- . ':(exclude).github' || { echo "run $REUSE was built from other source" >&2; exit 1; }
-          for part in macos-arm macos-intel windows linux; do
-            [ -d "artifacts/$part" ] || gh run download "$REUSE" -R "$GITHUB_REPOSITORY" -n "$part" -D "artifacts/$part"
+          for run in $REUSE; do
+            SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq 'select(.path == ".github/workflows/release.yml") | .head_sha')"
+            test -n "$SHA" || { echo "run $run is not a release run" >&2; exit 1; }
+            git fetch -q --depth=1 origin "$SHA"
+            git diff --quiet "$SHA" HEAD -- . ':(exclude).github' || { echo "run $run was built from other source" >&2; exit 1; }
           done
-          find artifacts -type f | sort
+          for part in macos-arm macos-intel windows linux; do
+            for run in $GITHUB_RUN_ID $REUSE; do
+              names="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.expired | not) | .name')"
+              if grep -qx "$part" <<< "$names"; then
+                echo "$part: run $run"
+                gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$part" -D "artifacts/$part"
+                break
+              fi
+            done
+            test -d "artifacts/$part" || { echo "no run has $part" >&2; exit 1; }
+          done
+          ls -l artifacts/*/VibeTranslate*
 
       - name: Assemble downloads + updater manifest
         run: |
