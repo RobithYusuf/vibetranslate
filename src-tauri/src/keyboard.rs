@@ -1068,7 +1068,9 @@ pub fn start_app_tracker() {
                 if hwnd_val != 0 {
                     // Get window title to check if it's our app
                     if let Ok(app) = get_window_title_windows(hwnd) {
-                        if !is_our_app(&app) {
+                        // Whose it is takes a look at all processes: only when it is a new one.
+                        let known = LAST_ACTIVE_HWND.lock().is_ok_and(|g| *g == hwnd_val);
+                        if !known && !is_our_window(hwnd, &app) {
                             // Store HWND
                             if let Ok(mut hwnd_guard) = LAST_ACTIVE_HWND.lock() {
                                 let prev_hwnd = *hwnd_guard;
@@ -1092,6 +1094,19 @@ pub fn start_app_tracker() {
 }
 
 
+
+/// Ours by its title, or by the process it belongs to.
+#[cfg(target_os = "windows")]
+fn is_our_window(hwnd: windows::Win32::Foundation::HWND, title: &str) -> bool {
+    if is_our_app(title) {
+        return true;
+    }
+    let ours = crate::own_windows::is_ours(hwnd);
+    if ours {
+        dlog!("[is_our_window] '{}' is a part of ours", title);
+    }
+    ours
+}
 
 // Get window title from HWND using Windows API
 #[cfg(target_os = "windows")]
@@ -1870,7 +1885,8 @@ pub async fn capture_foreground_hwnd(live: bool, long_pin: Option<bool>) -> Resu
         dlog!("[capture_foreground_hwnd] === DEBUG STATE ===");
         dlog!("[capture_foreground_hwnd] Current foreground HWND: {} title: '{}'", hwnd_val, title);
         dlog!("[capture_foreground_hwnd] Saved HWND: {} app: '{}'", saved_hwnd, saved_app.clone().unwrap_or_default());
-        dlog!("[capture_foreground_hwnd] is_our_app('{}') = {}", title, is_our_app(&title));
+        let ours = is_our_window(hwnd, &title);
+        dlog!("[capture_foreground_hwnd] is_our_window('{}') = {}", title, ours);
         
         if hwnd_val == 0 {
             dlog!("[capture_foreground_hwnd] ERROR: No foreground window, returning saved: '{}'", saved_app.clone().unwrap_or_default());
@@ -1878,7 +1894,7 @@ pub async fn capture_foreground_hwnd(live: bool, long_pin: Option<bool>) -> Resu
         }
         
         // Only save if not our app
-        if !is_our_app(&title) {
+        if !ours {
             // Update HWND
             if let Ok(mut guard) = LAST_ACTIVE_HWND.lock() {
                 *guard = hwnd_val;
@@ -1961,7 +1977,7 @@ pub async fn capture_and_copy() -> Result<String, String> {
         dlog!("[capture_and_copy] Captured: HWND={} title='{}'", hwnd_val, title);
         
         // Save HWND for later restore
-        if !is_our_app(&title) {
+        if !is_our_window(hwnd, &title) {
             if let Ok(mut guard) = LAST_ACTIVE_HWND.lock() {
                 *guard = hwnd_val;
             }

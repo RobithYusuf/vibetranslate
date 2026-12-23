@@ -18,6 +18,9 @@ static class Tool {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string title);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
   static byte Vk(string k) {
@@ -46,6 +49,7 @@ static class Tool {
       case "kinds": Console.Out.Write(String.Join(" ", Clipboard.GetDataObject().GetFormats(false))); return 0;
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
+      case "inner": return Inner();
       case "size": Console.Out.Write(Screen.PrimaryScreen.WorkingArea.Left + Screen.PrimaryScreen.WorkingArea.Width / 2); return 0;
       // press <regex>: the button of the app's window with this name, as a screen reader does it.
       case "press": return Press(new Regex(a[1]));
@@ -101,6 +105,19 @@ static class Tool {
         return 0;
     }
     return 2;
+  }
+
+  static string Title(IntPtr h) { StringBuilder s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
+
+  // Bring the inner window of our page to the front, as Windows does now and then by itself, and
+  // say what is in front then.
+  static int Inner() {
+    IntPtr page = IntPtr.Zero;
+    EnumChildWindows(FindWindow(null, "VibeTranslate"), delegate(IntPtr h, IntPtr l) { if (Title(h) == "Chrome Legacy Window") page = h; return true; }, IntPtr.Zero);
+    if (page == IntPtr.Zero) { Console.Out.Write("no inner window"); return 1; }
+    // The app looks every 300 ms.
+    for (int i = 0; i < 10; i++) { SetForegroundWindow(page); Thread.Sleep(100); }
+    Console.Out.Write(Title(GetForegroundWindow())); return 0;
   }
 
   static int Press(Regex name) {

@@ -7,6 +7,8 @@ mod dlog;
 mod secrets;
 mod commands;
 mod keyboard;
+#[cfg(target_os = "windows")]
+mod own_windows;
 mod tray;
 mod plugins;
 mod mouse_hook;

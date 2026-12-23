@@ -4,6 +4,8 @@ pub mod secrets;
 pub mod diag;
 pub mod commands;
 pub mod keyboard;
+#[cfg(target_os = "windows")]
+pub mod own_windows;
 #[cfg(target_os = "macos")]
 pub mod mac_keys;
 #[cfg(target_os = "macos")]

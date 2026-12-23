@@ -309,6 +309,8 @@ try {
     shot('9-notch-in-settings');
     const beside = press('^(With the recording popup|Ikut popup rekaman)$'); await sleep(1200);
     console.log(`     indicator in the notch too: ${beside}`);
+    // The words must go to the editor all the same (own_windows.rs).
+    console.log(`     in front now: ${run(tool, ['inner'], { timeout: 20_000 }).stdout}`);
     const before = look();
 
     let n = speech();

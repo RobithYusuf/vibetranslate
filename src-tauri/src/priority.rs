@@ -15,10 +15,8 @@ use std::collections::BTreeSet;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
+use crate::own_windows::page_processes;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetPriorityClass, OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
     ABOVE_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -123,33 +121,4 @@ unsafe fn full_speed(process: HANDLE, on: bool) {
         &state as *const PROCESS_POWER_THROTTLING_STATE as *const core::ffi::c_void,
         std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
     );
-}
-
-/// The WebView2 processes this app started: the engine is our child, its pages are the engine's.
-fn page_processes() -> Vec<u32> {
-    let mut all: Vec<(u32, u32)> = Vec::new(); // (process, parent)
-    unsafe {
-        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
-        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut more = Process32FirstW(list, &mut e).is_ok();
-        while more {
-            let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-            if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case("msedgewebview2.exe") {
-                all.push((e.th32ProcessID, e.th32ParentProcessID));
-            }
-            more = Process32NextW(list, &mut e).is_ok();
-        }
-        let _ = CloseHandle(list);
-    }
-    let mut ours = vec![std::process::id()];
-    let mut i = 0;
-    while i < ours.len() {
-        let parent = ours[i];
-        ours.extend(all.iter().filter(|(p, up)| *up == parent && *p != parent).map(|(p, _)| *p).collect::<Vec<_>>());
-        i += 1;
-        if i > all.len() + 1 {
-            break; // a reused process number could make a circle
-        }
-    }
-    ours.split_off(1)
 }

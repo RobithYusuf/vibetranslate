@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.106',
+    date: '2026-12-23',
+    changes: [
+      { en: 'Windows: words dictated while the VibeTranslate window is in front no longer get lost', id: 'Windows: hasil dikte tidak lagi hilang saat jendela VibeTranslate sedang di depan' },
+      { en: 'A voice model download tries again by itself when the connection drops', id: 'Unduhan model suara mencoba lagi sendiri kalau koneksi terputus' },
+    ],
+  },
+  {
     version: '1.0.105',
     date: '2026-12-23',
     changes: [
