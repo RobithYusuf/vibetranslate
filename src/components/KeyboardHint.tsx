@@ -33,7 +33,7 @@ export function useShortcutHint(shortcut: string): Hint & { caption: string } {
  * A small keyboard (and mouse) on which these keys light up and go down in order. `held` are keys
  * the user has down for real: they show instead. `play` off leaves the keys lit and still.
  */
-export function KeyPicture({ ids, drawn = ids, times = 1, held, play = true, again = 0, className = '' }: {
+export function KeyPicture({ ids, drawn = ids, times = 1, held, play = true, again = 0, ripple, className = '' }: {
   ids: string[];
   /** What the picture must have room for, when that is more than the keys it shows now. */
   drawn?: string[];
@@ -42,6 +42,8 @@ export function KeyPicture({ ids, drawn = ids, times = 1, held, play = true, aga
   play?: boolean;
   /** Another value plays it once more. */
   again?: unknown;
+  /** A ripple runs through the keyboard from this key. */
+  ripple?: string;
   className?: string;
 }) {
   const mac = isMac();
@@ -80,6 +82,8 @@ export function KeyPicture({ ids, drawn = ids, times = 1, held, play = true, aga
   const withMouse = drawn.some(isButton);
   const withKeys = !drawn.every(isButton);
   const height = board.rows * UNIT;
+  const origin = ripple ? board.keys.find((k) => k.id === ripple) ?? (isButton(ripple) ? { x: 15 * UNIT, y: height / 2, w: 0 } : undefined) : undefined;
+  const middle = (k: { x: number; y: number; w: number }) => [k.x + k.w / 2, k.y] as const;
   return (
     <svg
       viewBox={`${withKeys ? 0 : 15 * UNIT} -2 ${(withKeys ? 15 * UNIT : 0) + (withMouse ? MOUSE_W : 0)} ${height + 4}`}
@@ -87,7 +91,12 @@ export function KeyPicture({ ids, drawn = ids, times = 1, held, play = true, aga
       className={`vt-kb block w-full ${className}`}
     >
       {withKeys && board.keys.map((k) => (
-        <g key={k.id} className={`vt-kb-key ${stateOf(k.id)}`}>
+        <g
+          key={k.id}
+          data-key={k.id}
+          className={`vt-kb-key ${stateOf(k.id)} ${origin && k.id !== ripple ? 'is-rippling' : ''}`}
+          style={origin ? { animationDelay: `${Math.round(Math.hypot(middle(k)[0] - middle(origin)[0], middle(k)[1] - middle(origin)[1]) * 0.75)}ms` } : undefined}
+        >
           <rect className="vt-kb-side" x={k.x + 2} y={k.y + 5} width={k.w - 4} height={UNIT - 6} rx={6} />
           <g className="vt-kb-top">
             <rect x={k.x + 2} y={k.y + 2} width={k.w - 4} height={UNIT - 6} rx={6} />
@@ -104,11 +113,11 @@ function Mouse({ x, y, stateOf }: { x: number; y: number; stateOf: (id: string) 
   return (
     <g transform={`translate(${x} ${y})`}>
       <rect className="vt-kb-body" x={8} y={2} width={80} height={172} rx={40} />
-      <path className={`vt-kb-btn ${stateOf('m0')}`} d="M46 4 V72 H10 V42 A36 38 0 0 1 46 4 Z" />
-      <path className={`vt-kb-btn ${stateOf('m2')}`} d="M50 4 V72 H86 V42 A36 38 0 0 0 50 4 Z" />
-      <rect className={`vt-kb-btn ${stateOf('m1')}`} x={41} y={24} width={14} height={30} rx={7} />
-      <rect className={`vt-kb-btn ${stateOf('m4')}`} x={2} y={84} width={13} height={26} rx={5} />
-      <rect className={`vt-kb-btn ${stateOf('m3')}`} x={2} y={114} width={13} height={26} rx={5} />
+      <path data-key="m0" className={`vt-kb-btn ${stateOf('m0')}`} d="M46 4 V72 H10 V42 A36 38 0 0 1 46 4 Z" />
+      <path data-key="m2" className={`vt-kb-btn ${stateOf('m2')}`} d="M50 4 V72 H86 V42 A36 38 0 0 0 50 4 Z" />
+      <rect data-key="m1" className={`vt-kb-btn ${stateOf('m1')}`} x={41} y={24} width={14} height={30} rx={7} />
+      <rect data-key="m4" className={`vt-kb-btn ${stateOf('m4')}`} x={2} y={84} width={13} height={26} rx={5} />
+      <rect data-key="m3" className={`vt-kb-btn ${stateOf('m3')}`} x={2} y={114} width={13} height={26} rx={5} />
     </g>
   );
 }

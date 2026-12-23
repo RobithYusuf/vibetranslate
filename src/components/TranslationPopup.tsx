@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Copy, Check, ArrowRight, Loader2, ChevronDown, ChevronRight, Maximize2, ScanText, X } from 'lucide-react';
+import { Copy, Check, ArrowRight, Loader2, ChevronDown, ChevronRight, Languages, Maximize2, ScanText, X } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { LANGUAGES } from '@/utils/constants';
 import { diag } from '@/services/diag';
@@ -19,6 +19,8 @@ interface TranslationData {
   translated: string;
   sourceLang: string;
   targetLang: string;
+  /** Not a translation: the text was improved, in its own language. */
+  improved?: boolean;
   /** Set when the text was read from a screenshot (useScreenshotTranslate). */
   shot?: {
     id: number;
@@ -111,7 +113,7 @@ export default function TranslationPopup() {
       }
       
       // Cache the initial translation
-      cacheTranslation(`${result.original}_${result.targetLang}`, result.translated);
+      if (!result.improved) cacheTranslation(`${result.original}_${result.targetLang}`, result.translated);
     };
 
     let gone = false;
@@ -164,7 +166,7 @@ export default function TranslationPopup() {
 
   // Re-translate when target language changes
   const handleTargetLangChange = useCallback(async (newLang: string) => {
-    if (!translation || newLang === selectedTargetLang) {
+    if (!translation || (newLang === selectedTargetLang && !translation.improved)) {
       setShowLangDropdown(false);
       return;
     }
@@ -183,6 +185,7 @@ export default function TranslationPopup() {
         ...translation,
         translated: cached,
         targetLang: newLang,
+        improved: undefined,
       });
       return;
     }
@@ -224,6 +227,7 @@ export default function TranslationPopup() {
         ...translation,
         translated: result.translatedText,
         targetLang: newLang,
+        improved: undefined,
       });
     } catch (err) {
       console.error('[Popup] Re-translate failed:', err);
@@ -259,6 +263,20 @@ export default function TranslationPopup() {
     <div className="h-screen w-screen bg-group text-ink flex flex-col overflow-hidden">
       {/* Language bar: source (static) → target (menu) */}
       <div data-tauri-drag-region className={`h-[46px] shrink-0 bg-window border-b border-line flex items-center justify-center gap-2.5 ${isMac() ? 'px-[76px]' : 'px-4'}`}>
+        {translation?.improved ? (
+          <>
+            <span data-tauri-drag-region className="min-w-0 truncate text-[13px] text-ink-2">{t('popupImproved')}</span>
+            <button
+              onClick={() => void handleTargetLangChange(translation.targetLang)}
+              disabled={isRetranslating}
+              className="vt-press flex h-7 shrink-0 items-center gap-1.5 rounded-control bg-accent px-2.5 text-[13px] font-semibold text-accent-on transition-colors hover:bg-accent-hover disabled:opacity-60"
+            >
+              {isRetranslating ? <Loader2 size={13} className="animate-spin" /> : <Languages size={13} />}
+              {t('popupTranslateTo').replace('{lang}', languageName(translation.targetLang, language))}
+            </button>
+          </>
+        ) : (
+        <>
         <span data-tauri-drag-region className="text-[13px] text-ink-2">{sourceLangName}</span>
         <ArrowRight size={14} className="text-ink-3" />
         <div className="relative" ref={dropdownRef}>
@@ -298,6 +316,8 @@ export default function TranslationPopup() {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
 
       {/* Content */}
@@ -429,7 +449,7 @@ export default function TranslationPopup() {
           disabled={!translation || isRetranslating}
           className="h-8 px-4 rounded-[7px] bg-accent text-accent-on text-[13px] font-medium flex items-center gap-1.5 hover:bg-accent-hover transition-colors disabled:opacity-50"
         >
-          {copied ? <><Check size={14} /> {t('copied')}</> : <><Copy size={14} /> {t('popupCopy')}</>}
+          {copied ? <><Check size={14} /> {t('copied')}</> : <><Copy size={14} /> {t(translation?.improved ? 'popupCopyText' : 'popupCopy')}</>}
         </button>
       </div>
     </div>

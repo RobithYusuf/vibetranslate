@@ -30,7 +30,6 @@ export interface BindingsSpec {
     voiceOriginal: string;
     voiceEdit: string;
     voiceEnabled: boolean;
-    enhanceEnabled: boolean;
   };
   autoUpdate: boolean;
   skippedUpdate: string;
@@ -42,7 +41,6 @@ export interface BindingsInput {
   popupShortcut: string;
   terminalShortcut: string;
   enhanceShortcut: string;
-  enhanceEnabled: boolean;
   voiceEnabled: boolean;
   voiceShortcut: string;
   voiceOriginalShortcut: string;
@@ -109,7 +107,6 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       voiceOriginal: s.voiceOriginalShortcut,
       voiceEdit: s.voiceEditShortcut,
       voiceEnabled: s.voiceEnabled,
-      enhanceEnabled: s.enhanceEnabled,
     },
     autoUpdate: s.autoUpdateCheck,
     skippedUpdate: s.skippedUpdateVersion ?? '',

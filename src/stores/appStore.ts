@@ -125,7 +125,6 @@ interface AppState {
   mode: TranslationMode;
   
   // Enhance feature
-  enhanceEnabled: boolean;
   enhanceShortcut: string;
 
   // Voice-to-Text feature
@@ -204,7 +203,6 @@ interface AppState {
   swapLanguages: () => void;
   
   // Enhance setters
-  setEnhanceEnabled: (enabled: boolean) => void;
   setEnhanceShortcut: (shortcut: string) => void;
 
   // Voice setters
@@ -284,7 +282,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   mode: DEFAULT_MODE as TranslationMode,
   
   // Enhance defaults
-  enhanceEnabled: false,
   enhanceShortcut: DEFAULT_ENHANCE_SHORTCUT,
 
   // Voice defaults
@@ -362,7 +359,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setMode: (mode) => set({ mode }),
   
   // Enhance setters
-  setEnhanceEnabled: (enabled) => set({ enhanceEnabled: enabled }),
   setEnhanceShortcut: (shortcut) => set({ enhanceShortcut: shortcut }),
 
   // Voice setters

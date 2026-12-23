@@ -337,18 +337,40 @@ html, body, #root { height: 100%; }
 .vt-kb .is-down .vt-kb-top rect, .vt-kb-btn.is-down { fill: rgb(var(--c-accent)); }
 .vt-kb .is-down text { fill: rgb(var(--c-on-accent)); }
 
-/* Startup screen: the mark settles in, then an indeterminate bar and a label appear only if
-   the start takes long enough to be noticed (no flash on a fast start). */
-@keyframes vt-boot-mark { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: none; } }
-@keyframes vt-boot-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
-.vt-boot-mark { animation: vt-boot-mark 360ms cubic-bezier(0.2, 0, 0, 1) both; }
-.vt-boot-late { animation: vt-fade 240ms ease-out 450ms both; }
-.vt-boot-bar { animation: vt-boot-bar 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+/* Changing a shortcut (ShortcutStage): the keyboard rises out of the row, moves in on the keys
+   that go down, and a ripple runs through it when the shortcut is complete. */
+@keyframes vt-stage-open { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+@keyframes vt-stage-close { from { grid-template-rows: 1fr; opacity: 1; } to { grid-template-rows: 0fr; opacity: 0; } }
+.vt-stage { display: grid; grid-template-rows: 1fr; animation: vt-stage-open 300ms var(--vt-ease) both; }
+.vt-stage.is-closing { animation: vt-stage-close 260ms var(--vt-ease) both; }
+@keyframes vt-stage-board { from { opacity: 0; transform: rotateX(52deg) translateY(26px) scale(0.9); } to { opacity: 1; transform: none; } }
+.vt-stage-board { transform-origin: 50% 100%; animation: vt-stage-board 520ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both; }
+/* Keys that the zoom pushes over the edge fade out in its margin. */
+.vt-stage-frame { -webkit-mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); }
+.vt-stage-view { transition: transform 380ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes vt-ripple { 0%, 100% { transform: none; } 35% { transform: translateY(3.5px); } 70% { transform: translateY(-1.5px); } }
+.vt-kb-key.is-rippling { animation: vt-ripple 300ms ease-out both; }
+/* Pointing at a shortcut: its keys go down one after the other. */
+@keyframes vt-dip { 0%, 100% { transform: none; } 40% { transform: translateY(1.5px); box-shadow: 0 0 0 transparent; } }
+.vt-caps:hover kbd { animation: vt-dip 260ms var(--vt-ease); }
+.vt-caps:hover kbd:nth-child(2) { animation-delay: 90ms; }
+.vt-caps:hover kbd:nth-child(3) { animation-delay: 180ms; }
+.vt-caps:hover kbd:nth-child(4) { animation-delay: 270ms; }
+
+/* Start screen (BootScreen): the page comes forward as it is uncovered; the wait, when it lasts,
+   is said in one language after another. */
+@keyframes vt-uncover { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
+.vt-uncover { animation: vt-uncover 460ms var(--vt-ease) 80ms both; }
+@keyframes vt-boot-word { 0%, 100% { opacity: 0; filter: blur(4px); } 18%, 82% { opacity: 1; filter: none; } }
+.vt-boot-word { animation: vt-boot-word 1500ms ease-in-out both; }
 
 @media (prefers-reduced-motion: reduce) {
   .vt-spin, .animate-spin, .animate-pulse { animation: none; }
-  .vt-boot-mark, .vt-boot-late { animation-duration: 1ms !important; }
-  .vt-boot-bar { animation: none; transform: translateX(75%); }
+  .vt-uncover { animation: vt-fade 200ms ease-out both; }
+  .vt-boot-word { filter: none; }
+  .vt-stage, .vt-stage.is-closing, .vt-stage-board { animation-duration: 1ms; animation-delay: 0ms; }
+  .vt-stage-view { transition: none; }
+  .vt-kb-key.is-rippling, .vt-caps:hover kbd { animation: none; }
   .vt-tab, .vt-tab .vt-section, .vt-rise, .vt-drop, .vt-pop, .vt-pop-up, .vt-pop-down, .vt-pop-corner, .vt-fade, .vt-grow, .vt-badge, .vt-hud-in, .vt-inner > *, .vt-swap, .vt-word {
     animation-duration: 1ms !important; animation-delay: 0ms !important;
   }

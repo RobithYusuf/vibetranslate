@@ -70,7 +70,6 @@ export interface Settings {
   targetLang: string;
   autoStart: boolean;
   mode: TranslationMode;
-  enhanceEnabled: boolean;
   enhanceShortcut: string;
   soundEnabled: boolean;
   loadingEnabled: boolean;

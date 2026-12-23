@@ -49,7 +49,6 @@ export function useSettings() {
     sourceLang,
     targetLang,
     autoStart,
-    enhanceEnabled,
     enhanceShortcut,
     customBaseURL,
     customModel,
@@ -91,7 +90,6 @@ export function useSettings() {
     setSourceLang,
     setTargetLang,
     setAutoStart,
-    setEnhanceEnabled,
     setEnhanceShortcut,
     setVoiceEnabled,
     setVoiceAutoStop,
@@ -217,7 +215,6 @@ export function useSettings() {
           } catch {
             if (settings.autoStart !== undefined) setAutoStart(settings.autoStart);
           }
-          if (settings.enhanceEnabled !== undefined) setEnhanceEnabled(settings.enhanceEnabled);
           if (settings.enhanceShortcut) setEnhanceShortcut(settings.enhanceShortcut);
           // Voice-to-Text settings
           if ((settings as { voiceEnabled?: boolean }).voiceEnabled !== undefined) {
@@ -333,7 +330,7 @@ export function useSettings() {
         t = setTimeout(() => { t = null; void load(); }, 250);
       });
     }
-  }, [setApiKey, setProvider, setModel, setShortcut, setPopupShortcut, setTerminalShortcut, setSourceLang, setTargetLang, setAutoStart, setEnhanceEnabled, setEnhanceShortcut, setVoiceEnabled, setVoiceAutoStop, setVoiceHoldToTalk, setVoicePopupPosition, setVoiceSoundEnabled, setMicAutoGain, setVoiceMaxMinutes, setVoiceSilenceSec, setVoiceCorrections, setUiFont, setUiScale, setVoiceShortcut, setVoiceOriginalShortcut, setSoundEnabled, setLoadingEnabled, setAutoUpdateCheck, setSkippedUpdateVersion, setAppEnabled, setUiLanguage, setLicenseKey, setLicenseStatus, setCustomBaseURL, setCustomModel, setSettingsLoaded]);
+  }, [setApiKey, setProvider, setModel, setShortcut, setPopupShortcut, setTerminalShortcut, setSourceLang, setTargetLang, setAutoStart, setEnhanceShortcut, setVoiceEnabled, setVoiceAutoStop, setVoiceHoldToTalk, setVoicePopupPosition, setVoiceSoundEnabled, setMicAutoGain, setVoiceMaxMinutes, setVoiceSilenceSec, setVoiceCorrections, setUiFont, setUiScale, setVoiceShortcut, setVoiceOriginalShortcut, setSoundEnabled, setLoadingEnabled, setAutoUpdateCheck, setSkippedUpdateVersion, setAppEnabled, setUiLanguage, setLicenseKey, setLicenseStatus, setCustomBaseURL, setCustomModel, setSettingsLoaded]);
 
   const save = useCallback(async () => {
     // Written to the OS credential store, deliberately NOT into the settings file below.
@@ -359,7 +356,6 @@ export function useSettings() {
       sourceLang,
       targetLang,
       autoStart,
-      enhanceEnabled,
       enhanceShortcut,
       voiceEnabled,
       voiceLiveMode,
@@ -388,7 +384,7 @@ export function useSettings() {
     await saveSettings(settings as unknown as Settings);
     void emit('settings-changed').catch(() => {});
     console.log('[Settings] Saved successfully');
-  }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceEnabled, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
+  }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
 
   return { save };
 }

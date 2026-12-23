@@ -138,7 +138,6 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
             </li>
             {tip(t('tipMessagingApps'), t('tipMessagingAppsDesc'))}
             {tip(t('tutTipMouse'), t('tutTipMouseDesc'))}
-            {s.enhanceEnabled && tip(t('enhanceModeActive'), t('enhanceModeActiveDesc'))}
           </ul>
         </Section>
       </div>

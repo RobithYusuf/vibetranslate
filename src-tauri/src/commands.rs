@@ -346,10 +346,17 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
                     .hidden_title(true)
                     .traffic_light_position(tauri::LogicalPosition::new(22.0, 26.0));
             }
+            // The page plays its opening once per run, not every time the window is rebuilt.
+            if !SETTINGS_OPENED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                builder = builder.initialization_script("window.__VT_FIRST_OPEN__ = true;");
+            }
             let _ = builder.build();
         }
     });
 }
+
+/// A Settings window was built in this run of the app.
+static SETTINGS_OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// When Settings was last hidden (None while it is open). A minute later it is closed for good
 /// (start_overlay_reaper): the window is rebuilt on the next open, and the app keeps no page

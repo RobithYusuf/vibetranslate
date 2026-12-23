@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { warmLive, releaseLive } from '@/services/sttStream';
+import ShortcutStage from './ShortcutStage';
 import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
 import {
   KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
@@ -73,7 +74,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     sourceLang,
     targetLang,
     autoStart,
-    enhanceEnabled,
     enhanceShortcut,
     prefs,
     setPref,
@@ -111,7 +111,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     setSourceLang,
     setTargetLang,
     setAutoStart,
-    setEnhanceEnabled,
     setEnhanceShortcut,
     setPopupShortcut,
     setTerminalShortcut,
@@ -232,6 +231,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const [showApiKey, setShowApiKey] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'screenshot' | null>(null);
+  const [savedShortcut, setSavedShortcut] = useState<{ which: string; shortcut: string } | null>(null);
 
   // Microphone list for the voice-input device picker. Labels only appear once the app has mic
   // permission (a granted recording session); before that we fall back to a generic name.
@@ -567,7 +567,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     saveTimeoutRef.current = setTimeout(() => autoSave(), 500);
     return () => { if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current); };
-  }, [settingsLoaded, apiKey, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceEnabled, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, uiFont, uiScale, soundEnabled, loadingEnabled, appEnabled, uiLanguage, autoSave]);
+  }, [settingsLoaded, apiKey, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, uiFont, uiScale, soundEnabled, loadingEnabled, appEnabled, uiLanguage, autoSave]);
 
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -628,6 +628,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     // One key alone is allowed, with a warning below (it fires every time it is pressed).
     const singleKey = keys.length === 1 && !MODIFIER_TOKENS.includes(keys[0]) && !mouseShortcut;
     if (keys.length < 2 && !singleFnKey && !singleKey && !mouseShortcut) return;
+    // ⌘⇧ let go of without a third key: no system can register that, so keep listening.
+    if (keys.every((k) => MODIFIER_TOKENS.includes(k))) { setRecordedKeys([]); return; }
     const newShortcut = keys.join('+');
     if (which === 'translate') setShortcut(newShortcut);
     else if (which === 'popup') setPopupShortcut(newShortcut);
@@ -637,6 +639,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     else if (which === 'voiceOriginal') setVoiceOriginalShortcut(newShortcut);
     else if (which === 'voiceEdit') setPref('voiceEditShortcut', newShortcut);
     else if (which === 'screenshot') setPref('screenshotShortcut', newShortcut);
+    setSavedShortcut({ which, shortcut: newShortcut });
     setIsRecording(null);
     setRecordedKeys([]);
 
@@ -1111,9 +1114,10 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         {problems.taken.includes(which) && <Badge tone="warn" dot title={t('shortcutTakenHelp')}>{t('shortcutTaken')}</Badge>}
         <button
           type="button"
-          onClick={() => { setIsRecording(which); setRecordedKeys([]); }}
+          onClick={() => { setSavedShortcut(null); setIsRecording(which); setRecordedKeys([]); }}
           title={t(problems.taken.includes(which) ? 'shortcutTakenHelp' : 'shortcutChange')}
-          className="group flex h-[30px] items-center gap-2 rounded-control px-2 hover:bg-group-2 vt-press"
+          className="vt-caps group relative z-10 flex h-[30px] items-center gap-2 rounded-control px-2 hover:bg-group-2 vt-press"
+          data-caps={which}
         >
           <Pencil size={12} className="shrink-0 text-ink-3 transition-colors group-hover:text-ink" aria-hidden="true" />
           <Keys shortcut={value} />
@@ -1121,6 +1125,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         </button>
       </>
     )
+  );
+
+  // The keyboard that opens under the row while its shortcut is being changed.
+  const shortcutStage = (which: RecKind) => (
+    <ShortcutStage open={isRecording === which} saved={savedShortcut?.which === which ? savedShortcut : null} caps={() => document.querySelector<HTMLElement>(`[data-caps="${which}"]`)} />
   );
 
   // What the voice engine will actually use right now (shown as the Suara tab's status pill).
@@ -1874,20 +1883,19 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     <div className="space-y-6">
       <Section title={t('sectionTextTranslate')} footnote={t('shortcutsTextNote')}>
         <Group>
-          <Row title={t('translateReplace')} desc={t('translateReplaceDesc')} aside={shortcutControl('translate', shortcut)} />
-          <Row title={t('translatePopup')} desc={t('translatePopupDesc')} aside={shortcutControl('popup', popupShortcut)} />
-          <Row title={t('terminalMode')} desc={t('terminalModeDesc')} aside={shortcutControl('terminal', terminalShortcut)} />
-          <Row title={t('enhanceMode')} desc={t('enhanceModeOff')} aside={shortcutControl('enhance', enhanceShortcut)} />
-          <Row title={t('enhanceAlways')} desc={t('enhanceModeOn')} aside={<Toggle enabled={enhanceEnabled} onChange={setEnhanceEnabled} label={t('enhanceAlways')} />} />
+          <Row title={t('translateReplace')} desc={t('translateReplaceDesc')} aside={shortcutControl('translate', shortcut)}>{shortcutStage('translate')}</Row>
+          <Row title={t('translatePopup')} desc={t('translatePopupDesc')} aside={shortcutControl('popup', popupShortcut)}>{shortcutStage('popup')}</Row>
+          <Row title={t('terminalMode')} desc={t('terminalModeDesc')} aside={shortcutControl('terminal', terminalShortcut)}>{shortcutStage('terminal')}</Row>
+          <Row title={t('enhanceMode')} desc={t('enhanceModeOff')} aside={shortcutControl('enhance', enhanceShortcut)}>{shortcutStage('enhance')}</Row>
         </Group>
       </Section>
 
       <Section title={t('tabVoice')} footnote={voiceEnabled ? t('voiceShortcutsNote') : undefined}>
         {voiceEnabled ? (
           <Group>
-            <Row title={t('voiceTranslateLabel')} desc={t('voiceTranslateRowDesc')} aside={shortcutControl('voice', voiceShortcut)} />
-            <Row title={t('voiceOriginalLabel')} desc={t('voiceOriginalRowDesc')} aside={shortcutControl('voiceOriginal', voiceOriginalShortcut)} />
-            <Row title={t('voiceEditLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('voiceEditRowDesc')} aside={shortcutControl('voiceEdit', prefs.voiceEditShortcut)} />
+            <Row title={t('voiceTranslateLabel')} desc={t('voiceTranslateRowDesc')} aside={shortcutControl('voice', voiceShortcut)}>{shortcutStage('voice')}</Row>
+            <Row title={t('voiceOriginalLabel')} desc={t('voiceOriginalRowDesc')} aside={shortcutControl('voiceOriginal', voiceOriginalShortcut)}>{shortcutStage('voiceOriginal')}</Row>
+            <Row title={t('voiceEditLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('voiceEditRowDesc')} aside={shortcutControl('voiceEdit', prefs.voiceEditShortcut)}>{shortcutStage('voiceEdit')}</Row>
           </Group>
         ) : (
           <Group>
@@ -1911,7 +1919,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   <Toggle enabled={prefs.screenshotEnabled} onChange={setScreenshotEnabled} label={t('screenshotTranslate')} />
                 </>
               }
-            />
+            >
+              {shortcutStage('screenshot')}
+            </Row>
             {prefs.screenshotEnabled && (
               <Row
                 title={t('screenshotOnePress')}
@@ -2311,7 +2321,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         {isMac && <div data-tauri-drag-region className="h-[34px] shrink-0" />}
         <div data-tauri-drag-region className={`flex items-center gap-2.5 ${isMac ? 'pt-1' : 'pt-4'} pb-4 ${railMode ? 'px-0 justify-center' : 'px-4'}`}>
           <span className="w-[30px] h-[30px] rounded-[7px] bg-group-2 border border-line grid place-items-center shrink-0">
-            <img src={logoMark} alt="" className="w-[20px] h-[20px] object-contain" draggable={false} />
+            <img src={logoMark} alt="" data-vt-home className="w-[20px] h-[20px] object-contain" draggable={false} />
           </span>
           {!railMode && <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">

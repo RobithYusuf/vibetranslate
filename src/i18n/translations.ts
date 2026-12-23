@@ -90,7 +90,6 @@ export const translations = {
     terminalMode: "Translate in a terminal",
     terminalModeDesc: "Replaces the line you typed, also in AI agents such as Claude Code.",
     enhanceMode: "Improve text",
-    enhanceModeOn: "The three translate shortcuts above improve the text instead.",
     enhanceModeOff: "Clearer wording and correct grammar, in the same language.",
     record: 'Record',
     cancel: 'Cancel',
@@ -104,8 +103,6 @@ export const translations = {
     loadingWarning: "Over a full-screen app the progress window may stay hidden.",
 
     shortcuts: 'Shortcuts',
-    enhanceModeActive: "Improve mode is on:",
-    enhanceModeActiveDesc: 'all shortcuts improve clarity and grammar instead of translating.',
     
     tipAlwaysRunning: 'Runs in the background:',
     tipAlwaysRunningDesc: 'closing the window keeps the app in the tray. Click the tray icon to reopen Settings.',
@@ -286,6 +283,7 @@ export const translations = {
     sttEngineOmni: 'Omnilingual 300M',
     voiceSttActiveLocal: 'Active: offline on this device',
     voiceDictSearch: 'Search entries…',
+    starting: 'Starting…',
     voiceLiveDownload: 'Download model ({size})',
     voiceLiveHint: "See the text while you speak (on-device). It's pasted once, at the end.",
     voiceLiveLang: 'Language of the live text',
@@ -528,6 +526,9 @@ export const translations = {
     popupNoData: "No translation yet",
     popupChars: "characters",
     popupCopy: "Copy translation",
+    popupCopyText: "Copy text",
+    popupImproved: "Improved, not translated",
+    popupTranslateTo: "Translate to {lang}",
     // UI redesign
     transcriptDelWord: "delete word",
     tabAbout: "About",
@@ -551,7 +552,6 @@ export const translations = {
     veSelectionLong: "Too much text selected",
     veNoChange: "Nothing to change",
     veTerminalEdit: "Not available in a terminal",
-    enhanceAlways: "Always improve",
     voiceDictHint: "hint only",
   },
 
@@ -641,7 +641,6 @@ export const translations = {
     terminalMode: "Terjemahkan di terminal",
     terminalModeDesc: "Mengganti baris yang kamu ketik, juga di agen AI seperti Claude Code.",
     enhanceMode: "Perbaiki teks",
-    enhanceModeOn: "Tiga pintasan terjemahan di atas jadi memperbaiki teks.",
     enhanceModeOff: "Kalimat lebih jelas dan tata bahasa benar, bahasanya tetap.",
     record: 'Rekam',
     cancel: 'Batal',
@@ -655,8 +654,6 @@ export const translations = {
     loadingWarning: "Di atas aplikasi layar penuh, jendela proses mungkin tidak terlihat.",
 
     shortcuts: 'Pintasan',
-    enhanceModeActive: "Mode perbaikan aktif:",
-    enhanceModeActiveDesc: 'semua pintasan memperbaiki kejelasan dan tata bahasa, bukan menerjemahkan.',
     
     tipAlwaysRunning: 'Berjalan di latar belakang:',
     tipAlwaysRunningDesc: 'menutup jendela tetap menyimpan aplikasi di tray. Klik ikon tray untuk membuka Pengaturan lagi.',
@@ -837,6 +834,7 @@ export const translations = {
     sttEngineOmni: 'Omnilingual 300M',
     voiceSttActiveLocal: 'Aktif: offline di perangkat ini',
     voiceDictSearch: 'Cari entri…',
+    starting: 'Memulai…',
     voiceLiveDownload: 'Unduh model ({size})',
     voiceLiveHint: 'Teks tampil selagi kamu bicara (di perangkat ini). Ditempel sekali di akhir.',
     voiceLiveLang: 'Bahasa teks langsung',
@@ -1079,6 +1077,9 @@ export const translations = {
     popupNoData: "Belum ada terjemahan",
     popupChars: "karakter",
     popupCopy: "Salin terjemahan",
+    popupCopyText: "Salin teks",
+    popupImproved: "Diperbaiki, bukan diterjemahkan",
+    popupTranslateTo: "Terjemahkan ke {lang}",
     // UI redesign
     transcriptDelWord: "hapus kata",
     tabAbout: "Tentang",
@@ -1102,7 +1103,6 @@ export const translations = {
     veSelectionLong: "Teks yang diblok terlalu panjang",
     veNoChange: "Tidak ada yang diubah",
     veTerminalEdit: "Tidak bisa di terminal",
-    enhanceAlways: "Selalu perbaiki",
     voiceDictHint: "petunjuk saja",
   },
 } as const;

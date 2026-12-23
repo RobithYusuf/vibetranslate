@@ -17,9 +17,21 @@ interface CachedStatus {
   cachedAt: number;
 }
 
+/** What the server said last time, however long ago. */
+function lastAnswer(): AppStatus | null {
+  try {
+    return (JSON.parse(localStorage.getItem(CACHE_KEY) || 'null') as CachedStatus | null)?.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function useAppStatus() {
-  const [_loading, setLoading] = useState(true);
-  const [_freeMode, setFreeMode] = useState<boolean | null>(null);
+  // Only the very first start waits for the server. After that the last answer counts until the
+  // new one is here, so opening the window never depends on the connection.
+  const [last] = useState(lastAnswer);
+  const [_loading, setLoading] = useState(!last);
+  const [_freeMode, setFreeMode] = useState<boolean | null>(last?.freeMode ?? null);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lastCheckRef = useRef<number>(0);
@@ -66,13 +78,15 @@ export function useAppStatus() {
     }
     lastCheckRef.current = now;
     
-    setLoading(true);
     setError(null);
+    const giveUp = new AbortController();
+    const timer = setTimeout(() => giveUp.abort(), 4000);
     
     try {
       const response = await fetch(`${APP_CONFIG.API_URL}/api/status`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
+        signal: giveUp.signal,
       });
       
       if (!response.ok) throw new Error('Server error');
@@ -95,6 +109,7 @@ export function useAppStatus() {
       }
       setError('Could not connect to server');
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }, []);

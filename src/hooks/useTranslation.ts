@@ -677,8 +677,7 @@ export function useTranslation() {
 
   // Enhance text (improve/rewrite)
   // forcePopup: if true, show popup instead of replacing text
-  // forceTerminal: if true, use terminal-specific paste (Ctrl+A to select, then Ctrl+V)
-  const enhance = useCallback(async (forcePopup = false, forceTerminal = false) => {
+  const enhance = useCallback(async (forcePopup = false) => {
     const effectiveMode = forcePopup ? 'popup' : 'replace';
     
     console.log('🚀 [Enhance] ====== START ======');
@@ -770,7 +769,7 @@ export function useTranslation() {
           // Only force popup for truly non-replaceable apps (PDF, image viewers)
           console.warn(`⚠️ [Enhance] Non-replaceable app detected: ${capturedApp}`);
           await notify('Replace Mode Not Supported', appDetection.reason);
-          return await enhance(true, false); // forcePopup = true (await: see translate)
+          return await enhance(true); // forcePopup = true (await: see translate)
         }
         // For browsers (readonly or editable), try replace with verification fallback
         if (isBrowser_enhance) {
@@ -778,11 +777,7 @@ export function useTranslation() {
         }
       }
       
-      // Terminal mode: either forced via shortcut OR detected from captured app
-      const isTerminal = forceTerminal || isTerminal_detected;
-      if (isTerminal) {
-        console.log(`[Enhance] Terminal mode ENABLED (forced: ${forceTerminal}, detected: ${isTerminal_detected})`);
-      }
+      const isTerminal = isTerminal_detected;
       
       // Step 1: Read the selection. (A Mac terminal copies with Cmd+C like any other app.)
       if (isTerminal && !IS_MAC) {
@@ -886,6 +881,7 @@ export function useTranslation() {
             translated: result.translatedText,
             sourceLang: 'auto',
             targetLang,
+            improved: true,
           };
           await invoke('show_popup', { result: enhanceData });
         } catch (popupErr) {
@@ -925,6 +921,7 @@ export function useTranslation() {
               translated: result.translatedText,
               sourceLang: 'auto',
               targetLang,
+              improved: true,
             } });
             setTranslationStatus('done');
             setTranslating(false);
@@ -955,6 +952,7 @@ export function useTranslation() {
                 translated: result.translatedText,
                 sourceLang: 'auto',
                 targetLang,
+                improved: true,
               };
               await invoke('show_popup', { result: enhanceData });
               console.log('✅ [Enhance] Fallback to popup');
@@ -1032,23 +1030,11 @@ export function useTranslation() {
     }
   }, [apiKey, provider, model, customBaseURL, customModel, targetLang, isTranslating, hasValidKey, isServerProvider, soundEnabled, loadingEnabled, simulateCopy, simulatePaste, readClipboard, writeClipboard, setTranslating, setEnhancing, setTranslationStatus, setTranslation, setError, reset, setAbortController]);
 
-  // Enhance with popup - shows popup instead of replacing text
-  const enhancePopup = useCallback(async () => {
-    return enhance(true); // forcePopup=true
-  }, [enhance]);
-
-  // Enhance for terminal - same as normal but uses terminal paste
-  const enhanceTerminal = useCallback(async () => {
-    return enhance(false, true); // forcePopup=false, forceTerminal=true
-  }, [enhance]);
-
   return {
     translate,
     translatePopup,
     translateTerminal,
     enhance,
-    enhancePopup,
-    enhanceTerminal,
     translateFromClipboard,
     testApiKey,
     testClipboard,

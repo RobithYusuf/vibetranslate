@@ -299,7 +299,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
       {/* On macOS the window buttons sit at the left of this row, and it is where the window is dragged. */}
       <div data-tauri-drag-region className={`flex h-[52px] shrink-0 items-center gap-2 pr-5 ${mac ? 'pl-[92px]' : 'pl-5'}`}>
         <span className="pointer-events-none mr-auto flex items-center gap-2 font-brand text-[14px] font-bold tracking-[-0.01em]">
-          <img src={logoMark} alt="" className="h-[18px] w-[18px] object-contain" draggable={false} />
+          <img src={logoMark} alt="" data-vt-home className="h-[18px] w-[18px] object-contain" draggable={false} />
           VibeTranslate
         </span>
         <Segmented

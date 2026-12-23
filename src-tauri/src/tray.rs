@@ -28,8 +28,6 @@ struct TrayShortcuts {
     voice_edit: String,
     #[serde(rename = "voiceEnabled")]
     voice_enabled: bool,
-    #[serde(rename = "enhanceEnabled")]
-    enhance_enabled: bool,
 }
 
 impl Default for TrayShortcuts {
@@ -44,7 +42,6 @@ impl Default for TrayShortcuts {
             voice_original: "CommandOrControl+Alt+Shift+V".into(),
             voice_edit: "CommandOrControl+Alt+Shift+E".into(),
             voice_enabled: true,
-            enhance_enabled: false,
         }
     }
 }
@@ -75,7 +72,7 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     let f_translate = MenuItem::with_id(app, "f_translate", "Translate & Replace", false, acc(&s.translate))?;
     let f_popup = MenuItem::with_id(app, "f_popup", "Popup Translate", false, acc(&s.popup))?;
     let f_terminal = MenuItem::with_id(app, "f_terminal", "CLI Translate (Replace)", false, acc(&s.terminal))?;
-    let f_enhance = MenuItem::with_id(app, "f_enhance", "Enhance", false, acc(&s.enhance))?;
+    let f_enhance = MenuItem::with_id(app, "f_enhance", "Improve Text", false, acc(&s.enhance))?;
     let f_voice = MenuItem::with_id(app, "f_voice", "Voice → Translate", false, acc(&s.voice))?;
     let f_voice_orig = MenuItem::with_id(app, "f_voice_orig", "Voice → Dictation", false, acc(&s.voice_original))?;
     let f_voice_edit = MenuItem::with_id(app, "f_voice_edit", "Voice → Edit Selection", false, acc(&s.voice_edit))?;
@@ -90,10 +87,7 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     let open = MenuItem::with_id(app, "settings", "Open Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
-    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&title, &sep1, &f_translate, &f_popup, &f_terminal];
-    if s.enhance_enabled {
-        items.push(&f_enhance);
-    }
+    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&title, &sep1, &f_translate, &f_popup, &f_terminal, &f_enhance];
     if s.voice_enabled {
         items.push(&f_voice);
         items.push(&f_voice_orig);

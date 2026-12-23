@@ -18,24 +18,32 @@ import TranslationPopup from './components/TranslationPopup';
 import LoadingOverlay from './components/LoadingOverlay';
 import RecordingOverlay from './components/RecordingOverlay';
 import { TranscriptOverlay } from '@/components/TranscriptOverlay';
+const settingsCode = () => import('./components/Settings');
 // Settings is loaded only by its own window: the brain and the overlays never parse it. (The
 // overlays stay in the main bundle: they are sent their first event on a fixed delay.)
-const Settings = lazy(() => import('./components/Settings'));
+const Settings = lazy(() => settingsCode());
 const Paywall = lazy(() => import('./components/Paywall').then((m) => ({ default: m.Paywall })));
 const UpdateModal = lazy(() => import('./components/UpdateModal'));
 import { useApplyTheme } from './components/settings/theme';
-import logoMark from '@/assets/logo-mark.png';
+import BootScreen, { firstOpen } from './components/BootScreen';
 
 function App() {
-  const { shortcut, popupShortcut, terminalShortcut, enhanceEnabled, enhanceShortcut, appEnabled,
+  const { shortcut, popupShortcut, terminalShortcut, enhanceShortcut, appEnabled,
     voiceEnabled, voiceShortcut, voiceOriginalShortcut, uiFont, uiScale, recordingShortcut,
     voiceLiveMode, prefs, settingsLoaded, autoUpdateCheck, skippedUpdateVersion } = useAppStore();
   const translateScreenshot = useScreenshotTranslate();
   const screenshotOn = isMac() && prefs.screenshotEnabled;
-  const { translate, translatePopup, translateTerminal, enhance, enhancePopup, enhanceTerminal } = useTranslation();
+  const { translate, translatePopup, translateTerminal, enhance } = useTranslation();
   const { voiceTranslate, voiceOriginal, voiceEdit, startVoice, stopVoice } = useVoiceInput();
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
   const [paywallDismissed, setPaywallDismissed] = useState(false);
+  // The start screen lies over the page until that is drawn. The page is built while the logo
+  // stands still, so that the work never shows as a stutter.
+  const [intro] = useState(firstOpen);
+  const [boot, setBoot] = useState<'on' | 'leaving' | 'gone'>('on');
+  const [mayBuild, setMayBuild] = useState(!intro);
+  const [drawn, setDrawn] = useState(false);
+  const [slow, setSlow] = useState(false);
 
   // With live mode ON, the transcript window is built together with the voice overlay, when a
   // dictation starts (and closed with it after a few idle minutes): ahead of its first text,
@@ -56,6 +64,14 @@ function App() {
   // In-app auto-update (main window only): auto-checks then shows a confirm modal.
   const updater = useUpdater(isMainWindow);
 
+  useEffect(() => {
+    if (!isMainWindow) return;
+    void settingsCode(); // fetch it now, it is needed in a second
+    const timer = setTimeout(() => setSlow(true), 350);
+    return () => clearTimeout(timer);
+  }, [isMainWindow]);
+  useEffect(() => { if (drawn && !intro && !slow) setBoot('gone'); }, [drawn, intro, slow]);
+
   useSettings();
   // Light/dark tokens for every window (settings, popup, overlays) from one stored choice.
   useApplyTheme();
@@ -75,9 +91,9 @@ function App() {
       return;
     }
     switch (action) {
-      case 'translate': void (s.enhanceEnabled ? enhance : translate)(); break;
-      case 'popup': void (s.enhanceEnabled ? enhancePopup : translatePopup)(); break;
-      case 'terminal': void (s.enhanceEnabled ? enhanceTerminal : translateTerminal)(); break;
+      case 'translate': void translate(); break;
+      case 'popup': void translatePopup(); break;
+      case 'terminal': void translateTerminal(); break;
       case 'enhance': void enhance(); break;
       case 'voice':
         if (s.voiceEnabled) { if (hold) void startVoice('translate'); else void voiceTranslate(); }
@@ -129,13 +145,13 @@ function App() {
   useEffect(() => {
     if (!(isMainWindow || isBrain) || !settingsLoaded) return;
     const bindings = buildBindings({
-      appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, enhanceEnabled,
+      appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut,
       voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, screenshotOn,
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
       autoUpdateCheck, skippedUpdateVersion,
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, enhanceEnabled, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, autoUpdateCheck, skippedUpdateVersion]);
+  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, autoUpdateCheck, skippedUpdateVersion]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {
@@ -272,43 +288,20 @@ function App() {
     return <RecordingOverlay />;
   }
 
-  // Show loading while checking status
-  if (statusLoading) {
-    return (
-      <div className="h-full flex items-center justify-center bg-window text-ink" role="status" aria-live="polite">
-        <div className="flex flex-col items-center">
-          {/* The same tile as the Settings sidebar, at app-icon size. logo.png is 32 px and blurred here. */}
-          <span className="vt-boot-mark grid h-14 w-14 place-items-center rounded-[14px] border border-line bg-group-2 shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
-            <img src={logoMark} alt="VibeTranslate" className="h-9 w-9 object-contain" draggable={false} />
-          </span>
-          <div className="vt-boot-late mt-5 flex flex-col items-center gap-2.5">
-            <div className="h-[3px] w-24 overflow-hidden rounded-full bg-ink/[0.08]" aria-hidden="true">
-              <div className="vt-boot-bar h-full w-2/5 rounded-full bg-accent" />
-            </div>
-            <p className="text-[12px] tracking-[0.01em] text-ink-3">Starting VibeTranslate…</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Show paywall if required
-  if (shouldShowPaywall && !paywallDismissed) {
-    return (
-      <Suspense fallback={null}>
-      <Paywall
-        onActivated={() => {
-          setPaywallDismissed(true);
-          checkStatus(); // Re-check status
-        }}
-      />
-      </Suspense>
-    );
-  }
-
-  return (
+  const paywall = shouldShowPaywall && !paywallDismissed;
+  const page = statusLoading || !mayBuild ? null : (
     <Suspense fallback={null}>
-      <Settings onCheckForUpdates={updater.checkNow} />
+      <Drawn onDrawn={setDrawn} />
+      {paywall ? (
+        <Paywall
+          onActivated={() => {
+            setPaywallDismissed(true);
+            checkStatus(); // Re-check status
+          }}
+        />
+      ) : (
+        <Settings onCheckForUpdates={updater.checkNow} />
+      )}
       <UpdateModal
         phase={updater.phase}
         info={updater.info}
@@ -322,6 +315,24 @@ function App() {
       />
     </Suspense>
   );
+  return (
+    <>
+      <div className={`h-full ${boot === 'leaving' ? 'vt-uncover' : ''}`}>{page}</div>
+      {/* A later window opens at once; the logo only shows if that takes long enough to notice. */}
+      {boot !== 'gone' && (intro || slow) && (
+        <BootScreen intro={intro} ready={drawn} onStill={() => setMayBuild(true)} onLeave={() => setBoot('leaving')} onGone={() => setBoot('gone')} />
+      )}
+    </>
+  );
+}
+
+/** Says when what it stands next to (inside the same Suspense) is on the screen. */
+function Drawn({ onDrawn }: { onDrawn: (drawn: boolean) => void }) {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => onDrawn(true)); });
+    return () => cancelAnimationFrame(frame);
+  }, [onDrawn]);
+  return null;
 }
 
 export default App;

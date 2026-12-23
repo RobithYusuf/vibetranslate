@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.105',
+    date: '2026-12-23',
+    changes: [
+      { en: 'The translate shortcuts always translate: the “Always improve” switch, which made them only tidy the text, is gone. Improving text keeps its own shortcut', id: 'Pintasan terjemahan selalu menerjemahkan: sakelar “Selalu perbaiki”, yang membuatnya hanya merapikan teks, sudah dihapus. Memperbaiki teks tetap punya pintasan sendiri' },
+      { en: 'When you change a shortcut, a keyboard shows the keys you press', id: 'Saat Anda mengubah pintasan, gambar keyboard menunjukkan tombol yang Anda tekan' },
+      { en: 'A new opening animation when the app starts', id: 'Animasi pembuka baru saat aplikasi dinyalakan' },
+    ],
+  },
+  {
     version: '1.0.104',
     date: '2026-12-23',
     changes: [
