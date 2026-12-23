@@ -82,7 +82,8 @@ jobs:
   macos:
     name: macOS
     if: ${{ !inputs.only || inputs.only == 'macos' }}
-    runs-on: macos-latest
+    # Apple Silicon machines are often not to be had (three times on 2026-12-24); these are.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

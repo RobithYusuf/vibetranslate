@@ -37,15 +37,25 @@ fn on_main(app: &tauri::AppHandle, f: impl FnOnce() -> bool + Send + 'static) ->
 pub fn app_in_front() -> Option<std::path::PathBuf> {
     autoreleasepool(|| unsafe {
         let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let app: id = msg_send![ws, frontmostApplication];
-        let url: id = msg_send![app, bundleURL];
-        let path: id = msg_send![url, path];
-        if path == nil {
-            return None;
-        }
-        let c: *const std::os::raw::c_char = msg_send![path, UTF8String];
-        (!c.is_null()).then(|| std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned().into())
+        bundle_of(msg_send![ws, frontmostApplication])
     })
+}
+
+/// None for a bare program that has no bundle to name (seen on macOS 15; macOS 26 named one).
+unsafe fn bundle_of(app: id) -> Option<std::path::PathBuf> {
+    if app == nil {
+        return None;
+    }
+    let url: id = msg_send![app, bundleURL];
+    if url == nil {
+        return None;
+    }
+    let path: id = msg_send![url, path];
+    if path == nil {
+        return None;
+    }
+    let c: *const std::os::raw::c_char = msg_send![path, UTF8String];
+    (!c.is_null()).then(|| std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned().into())
 }
 
 unsafe fn general() -> id {
@@ -129,6 +139,20 @@ mod tests {
 
     fn now() -> u64 {
         current().unwrap()
+    }
+
+    /// Some of them have no bundle, and there may be no app in front at all.
+    #[test]
+    fn every_running_app_can_be_asked_for_its_bundle() {
+        autoreleasepool(|| unsafe {
+            assert_eq!(bundle_of(nil), None);
+            let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let all: id = msg_send![ws, runningApplications];
+            let n: usize = msg_send![all, count];
+            let named = (0..n).filter(|&i| bundle_of(msg_send![all, objectAtIndex: i]).is_some()).count();
+            println!("{named} of {n} have one");
+            assert!(named > 0);
+        });
     }
 
     /// On a clipboard of its own, never the user's.
