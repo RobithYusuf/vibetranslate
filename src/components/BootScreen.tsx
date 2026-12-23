@@ -49,33 +49,42 @@ export default function BootScreen({ intro, ready, onStill, onLeave, onGone }: {
     const ctx = c?.getContext('2d');
     if (!c || !ctx) return;
     const quiet = still();
-    const begin = performance.now() - (intro && !quiet ? 0 : ACTS.formed);
+    const show = intro && !quiet;
+    let begin = performance.now() - ACTS.formed;
     const icon = new Image();
     icon.src = logoMark;
     const dpr = Math.min(2, window.devicePixelRatio || 1) * zoomOf(c);
     c.width = Math.round(W * dpr);
     c.height = Math.round(H * dpr);
     let frame = 0;
+    const wipe = () => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height); };
+    const wings = (t: number, home: number) => {
+      wipe();
+      ctx.setTransform(dpr * SCALE, 0, 0, dpr * SCALE, (dpr * (W - UNITS * SCALE)) / 2, (dpr * (H - UNITS * SCALE)) / 2);
+      drawWings(ctx, t, home, { dark: document.documentElement.dataset.theme !== 'light', icon: icon.complete ? icon : null });
+    };
     const draw = () => {
       const now = performance.now();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, c.width, c.height);
-      ctx.setTransform(dpr * SCALE, 0, 0, dpr * SCALE, (dpr * (W - UNITS * SCALE)) / 2, (dpr * (H - UNITS * SCALE)) / 2);
-      drawWings(ctx, quiet ? ACTS.formed : now - begin, leaving.current ? Math.min(1, (now - leaving.current) / 430) : 0, {
-        dark: document.documentElement.dataset.theme !== 'light',
-        icon: icon.complete ? icon : null,
-      });
+      wings(quiet ? ACTS.formed : now - begin, leaving.current ? Math.min(1, (now - leaving.current) / 430) : 0);
+      if (show && now - begin >= ACTS.formed) setFormed(true);
       if (!quiet) frame = requestAnimationFrame(draw);
     };
-    draw();
+    if (show) {
+      // In a window that has just been opened the first drawing is slow. It is made and wiped before the
+      // clock starts, or the beginning of the show would be skipped.
+      wings(ACTS.fill, 0);
+      wipe();
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { begin = performance.now(); draw(); }); });
+    } else draw();
     return () => cancelAnimationFrame(frame);
   }, [intro]);
 
-  // A key or a click ends the show early: nobody has to wait for it.
+  // A key or a click ends the show early: nobody has to wait for it. The timer is for a window that is
+  // not drawn, because it is hidden.
   useEffect(() => {
     if (formed) return;
     const end = () => setFormed(true);
-    const timer = setTimeout(end, ACTS.formed);
+    const timer = setTimeout(end, ACTS.formed + 600);
     window.addEventListener('pointerdown', end);
     window.addEventListener('keydown', end);
     return () => { clearTimeout(timer); window.removeEventListener('pointerdown', end); window.removeEventListener('keydown', end); };

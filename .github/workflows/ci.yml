@@ -52,7 +52,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Apple Silicon machines (macos-latest) were not to be had for hours on 2026-12-23, and a job
+        # without one is cancelled after 15 minutes. The Intel ones have a queue of their own (until
+        # August 2027); release.yml builds for both.
+        os: [macos-15-intel, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
