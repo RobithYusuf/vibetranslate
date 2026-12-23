@@ -72,8 +72,10 @@ jobs:
       - run: cargo check --manifest-path src-tauri/Cargo.toml
       # Windows and Linux are compiled, started and used in smoke.yml.
       # The cache keeps the note that the speech library was downloaded, not the library itself:
-      # the check above never needs it, linking the tests does. So that one is fetched again.
+      # the check above never needs it, linking the tests does. So that one is fetched again. Its
+      # folder comes back empty, and the build script takes a folder that is there for a download.
       - if: runner.os == 'macOS'
         run: |
+          rm -rf src-tauri/target/sherpa-onnx-prebuilt
           cargo clean --manifest-path src-tauri/Cargo.toml -p sherpa-onnx-sys
           cargo test --manifest-path src-tauri/Cargo.toml --bin vibetranslate

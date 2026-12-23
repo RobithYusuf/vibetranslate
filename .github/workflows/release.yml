@@ -4,7 +4,19 @@ on:
   push:
     tags:
       - 'v*'
+  # Finish a release of which some parts are built already (GitHub had no Mac machine for the
+  # last one, for example). From the tag:
+  #   gh workflow run release.yml --ref v1.2.3 -f reuse_run=<run id> -f build=macos-intel
   workflow_dispatch:
+    inputs:
+      reuse_run:
+        description: Run whose finished parts are used again (its source must be the same)
+        type: string
+        default: ''
+      build:
+        description: Parts to build now (macos-arm macos-intel windows linux), the others come from that run
+        type: string
+        default: ''
 
 # Least privilege by default; only the publishing job is allowed to write.
 permissions:
@@ -75,6 +87,7 @@ jobs:
 
   build-macos-arm:
     needs: preflight
+    if: ${{ !inputs.reuse_run || contains(inputs.build, 'macos-arm') }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -162,9 +175,21 @@ jobs:
 
   build-macos-intel:
     needs: preflight
-    runs-on: macos-latest
-    timeout-minutes: 60
+    if: ${{ !inputs.reuse_run || contains(inputs.build, 'macos-intel') }}
+    # An Intel machine: those have a queue of their own. On 2026-12-23 GitHub had no Apple Silicon
+    # machine for hours, and one of the two Mac builds never started. (Label ends in August 2027.)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
     steps:
+      # Its default Xcode is 16. The system kit decides how windows look on macOS 26, so take the
+      # newest one, as on the other Mac build.
+      - name: Newest Xcode 26
+        run: |
+          set -euo pipefail
+          X="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -244,6 +269,7 @@ jobs:
 
   build-windows:
     needs: preflight
+    if: ${{ !inputs.reuse_run || contains(inputs.build, 'windows') }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -290,6 +316,7 @@ jobs:
 
   build-linux:
     needs: preflight
+    if: ${{ !inputs.reuse_run || contains(inputs.build, 'linux') }}
     # The oldest supported base: what is built on a newer one asks for a newer glibc and does
     # not start on 22.04 or Debian 12.
     runs-on: ubuntu-22.04
@@ -349,11 +376,18 @@ jobs:
           path: dist/*
 
   release:
-    needs: [build-macos-arm, build-macos-intel, build-windows, build-linux]
+    needs: [preflight, build-macos-arm, build-macos-intel, build-windows, build-linux]
+    # Every part built, or left out on purpose because another run has it. Never after a part that
+    # failed or was cancelled.
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      && (inputs.reuse_run || !contains(needs.*.result, 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     # Job-level env so the R2 step's `if` can actually read it: a step's `if` is evaluated
     # BEFORE that step's own env block exists, and the `secrets` context is not available in
     # a step `if` at all — the earlier version of this step was skipped on every single run.
@@ -365,6 +399,23 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: artifacts
+
+      # Only from this workflow, and only when nothing but the workflows changed since.
+      - name: Take the parts another run already built
+        if: inputs.reuse_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE: ${{ inputs.reuse_run }}
+        run: |
+          set -euo pipefail
+          SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE" --jq 'select(.path == ".github/workflows/release.yml" and .event == "push") | .head_sha')"
+          test -n "$SHA" || { echo "run $REUSE is not a release run" >&2; exit 1; }
+          git fetch --depth=1 origin "$SHA"
+          git diff --quiet "$SHA" HEAD -- . ':(exclude).github' || { echo "run $REUSE was built from other source" >&2; exit 1; }
+          for part in macos-arm macos-intel windows linux; do
+            [ -d "artifacts/$part" ] || gh run download "$REUSE" -R "$GITHUB_REPOSITORY" -n "$part" -D "artifacts/$part"
+          done
+          find artifacts -type f | sort
 
       - name: Assemble downloads + updater manifest
         run: |
