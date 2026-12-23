@@ -25,6 +25,7 @@ mod diag;
 mod flac;
 mod history;
 mod settings_file;
+mod sound;
 mod ocr;
 mod brain;
 #[cfg(target_os = "windows")]
@@ -201,6 +202,7 @@ fn main() {
             history::history_open_image,
             commands::set_audio_muted,
             commands::play_sound,
+            commands::set_sound_volume,
             commands::open_accessibility_settings,
             commands::request_accessibility,
             commands::fix_microphone,

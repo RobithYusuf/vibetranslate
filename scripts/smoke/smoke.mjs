@@ -449,8 +449,9 @@ try {
   if (mac) {
     const SHOT = 'cmd+alt+o';
     const count = (t) => read(logs).split(t).length - 1;
-    const ed4 = editor('selamat malam semua');
-    await until(10_000, () => read(text) === 'selamat malam semua'); await sleep(1200);
+    // Short: the window with the last result is still open and covers what is right of it.
+    const ed4 = editor('selamat pagi');
+    await until(10_000, () => read(text) === 'selamat pagi'); await sleep(1200);
     asked.length = 0;
     keys(SHOT); await sleep(2000);
     shot('11-choosing');
@@ -464,7 +465,7 @@ try {
     await until(8000, () => count('translated in') === 1); await sleep(1500);
     shot('11-translated');
     check('pressed again while choosing, it starts anew', count('pressed (region)') === 3 && count('nothing selected') === 2);
-    check('the text in the picture is translated', /selamat malam semua/i.test(asked[0]?.text ?? ''), JSON.stringify(asked));
+    check('the text in the picture is translated', /selamat pagi/i.test(asked[0]?.text ?? ''), JSON.stringify(asked));
     check('and shown', count('translated in') === 1);
     check('with the picture', count('popup picture shown') === 1);
 

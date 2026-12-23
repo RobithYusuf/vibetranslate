@@ -10,5 +10,6 @@ pub mod mac_keys;
 pub mod origin;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod handover;
+pub mod sound;
 pub mod tray;
 pub mod mouse_hook;

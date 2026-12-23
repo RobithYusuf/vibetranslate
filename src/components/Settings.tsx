@@ -31,6 +31,7 @@ import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
 import SoundPicker from './settings/SoundPicker';
+import SoundVolume from './settings/SoundVolume';
 import HistoryTab from './settings/HistoryTab';
 import {
   Section, Group, Row, PageHeader, Badge, Banner, Segmented, Keys, shortcutKeys,
@@ -919,7 +920,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
   // Diagnostics: copy or send the safe event log (see src-tauri/src/diag.rs).
   const [diagNote, setDiagNote] = useState('');
-  const [diagState, setDiagState] = useState<'idle' | 'sending' | 'copied' | 'failed'>('idle');
+  const [diagState, setDiagState] = useState<'idle' | 'sending' | 'copied' | 'failed' | 'limit'>('idle');
   const [diagRefId, setDiagRefId] = useState('');
   const diagHeader = () => {
     const st = useAppStore.getState();
@@ -953,6 +954,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         body: JSON.stringify({ report, note: diagNote.trim() }),
         signal: ctrl.signal,
       });
+      if (res.status === 429) { setDiagState('limit'); return; }
       const data = await res.json().catch(() => ({})) as { id?: string };
       if (!res.ok || !data.id) throw new Error(`HTTP ${res.status}`);
       setDiagRefId(data.id);
@@ -1811,6 +1813,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                     desc={t('voiceDoneSoundDesc')}
                     aside={<SoundPicker value={prefs.voiceDoneSound} onChange={(v) => setPref('voiceDoneSound', v)} type="success" />}
                   />
+                  <Row
+                    title={t('soundVolume')}
+                    desc={t('soundVolumeDesc')}
+                    aside={<SoundVolume value={prefs.soundVolume} onChange={(v) => setPref('soundVolume', v)} sound={prefs.voiceStartSound} />}
+                  />
                 </>
               )}
             </Group>
@@ -2053,6 +2060,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             />
           )}
           {!isLinux() && <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />}
+          {!isLinux() && soundEnabled && (
+            <Row title={t('soundVolume')} desc={t('soundVolumeDesc')} aside={<SoundVolume value={prefs.soundVolume} onChange={(v) => setPref('soundVolume', v)} sound="Glass" />} />
+          )}
         </Group>
       </Section>
     </div>
@@ -2112,9 +2122,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 <span className="font-mono font-semibold select-all">{diagRefId}</span>
               </div>
             )}
-            {diagState === 'failed' && (
+            {(diagState === 'failed' || diagState === 'limit') && (
               <div className="flex items-center gap-2 rounded-[8px] bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
-                <AlertTriangle size={14} className="shrink-0" /> {t('diagSendFailed')}
+                <AlertTriangle size={14} className="shrink-0" /> {t(diagState === 'limit' ? 'diagSendLimit' : 'diagSendFailed')}
               </div>
             )}
           </div>
@@ -2505,7 +2515,27 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           {activeTab === 'about' && aboutTab}
           {activeTab === 'tutorial' && (
             <TutorialTab
-              permsNeedAttention={permsNeedAttention}
+              permissions={[
+                {
+                  name: t('macAccessibility'),
+                  ok: perms ? perms.accessibility : null,
+                  open: () => { void invoke(perms && !perms.accessibility ? 'request_accessibility' : 'open_accessibility_settings').catch(() => {}); },
+                },
+                ...(voiceEnabled ? [{
+                  name: t('macMicrophone'),
+                  ok: perms ? micOk : null,
+                  open: () => {
+                    if (micState === 'denied') void invoke('fix_microphone').catch(() => {});
+                    else if (micNotAsked) void requestMicrophone();
+                    else void invoke('open_microphone_settings').catch(() => {});
+                  },
+                }] : []),
+                ...(prefs.screenshotEnabled ? [{
+                  name: t('permScreen'),
+                  ok: screenOk,
+                  open: () => { if (screenOk === false) void askScreen(); else void invoke('open_screen_recording_settings').catch(() => {}); },
+                }] : []),
+              ]}
               onOpenTab={(tab) => {
                 setActiveTab(tab);
                 requestAnimationFrame(() => panelScrollRef.current?.scrollTo({ top: 0 }));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { AlertTriangle, Check, Languages, Loader2, RotateCcw } from 'lucide-react';
@@ -10,7 +10,8 @@ import { LANGUAGES } from '@/utils/constants';
 import { isMac, languageName } from '@/utils/helpers';
 import Select from '@/components/Select';
 import logoMark from '@/assets/logo-mark.png';
-import { Banner, Group, Keys, Row, Segmented, btnGhost, btnLink, btnPrimary, btnSecondary, shortcutKeys } from '@/components/settings/ui';
+import { Banner, Segmented, btnGhost, btnLink, btnPrimary, btnSecondary } from '@/components/settings/ui';
+import ShortcutGuide, { KeyPicture, useShortcutHint } from '@/components/KeyboardHint';
 
 type Step = 'try' | 'allow' | 'done';
 type Phase = 'idle' | 'working' | 'done' | 'failed';
@@ -22,22 +23,17 @@ const SAMPLE = {
   es: 'Hola, ¿a qué hora nos reunimos mañana?',
 };
 
-// Which held key lights which cap.
+// Which held key goes down on the picture.
 const HELD: Record<string, (e: KeyboardEvent) => boolean> = {
-  CommandOrControl: (e) => (isMac() ? e.metaKey : e.ctrlKey),
-  Command: (e) => e.metaKey, Super: (e) => e.metaKey,
-  Control: (e) => e.ctrlKey, Ctrl: (e) => e.ctrlKey,
-  Alt: (e) => e.altKey, Option: (e) => e.altKey,
-  Shift: (e) => e.shiftKey,
+  LeftMeta: (e) => e.metaKey, LeftControl: (e) => e.ctrlKey, LeftAlt: (e) => e.altKey, LeftShift: (e) => e.shiftKey,
 };
 
-/** The shortcut as big keys that go down with the real ones. */
-function BigKeys({ shortcut, fired }: { shortcut: string; fired: boolean }) {
-  const [held, setHeld] = useState<Record<string, boolean>>({});
-  const tokens = useMemo(() => shortcut.split('+').filter(Boolean), [shortcut]);
+/** The keys of a shortcut the user has down right now; all of them for a moment once it `fired`. */
+function useHeldKeys(ids: string[], fired: boolean): string[] {
+  const [held, setHeld] = useState<string[]>([]);
   useEffect(() => {
-    const on = (e: KeyboardEvent) => setHeld(Object.fromEntries(tokens.map((k) => [k, HELD[k]?.(e) ?? false])));
-    const off = () => setHeld({});
+    const on = (e: KeyboardEvent) => setHeld(Object.keys(HELD).filter((k) => HELD[k](e)));
+    const off = () => setHeld([]);
     window.addEventListener('keydown', on);
     window.addEventListener('keyup', on);
     window.addEventListener('blur', off);
@@ -46,14 +42,8 @@ function BigKeys({ shortcut, fired }: { shortcut: string; fired: boolean }) {
       window.removeEventListener('keyup', on);
       window.removeEventListener('blur', off);
     };
-  }, [tokens]);
-  return (
-    <span className="flex items-center gap-1.5">
-      {shortcutKeys(shortcut).map((label, i) => (
-        <kbd key={i} className={`vt-bigkey ${fired || held[tokens[i]] ? 'is-down' : ''}`}>{label}</kbd>
-      ))}
-    </span>
-  );
+  }, []);
+  return fired ? ids : held.filter((k) => ids.includes(k));
 }
 
 /**
@@ -187,6 +177,12 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   }, [step, selected, phase]);
   useEffect(() => () => run.current?.abort(), []);
 
+  // What to do now, as a picture: click three times to select, then the shortcut's keys.
+  const hint = useShortcutHint(s.shortcut);
+  const ids = hint.steps.map((k) => k.id);
+  const held = useHeldKeys(ids, fired);
+  const selecting = phase === 'idle' && (missed || !selected) && !held.length;
+
   const next = () => setStep(steps[Math.min(at + 1, steps.length - 1)]);
   const heading = 'text-[26px] font-semibold leading-[1.2] tracking-[-0.02em] text-ink text-balance';
   const body = 'mt-2 max-w-[52ch] text-[14px] leading-[1.55] text-ink-2 text-pretty';
@@ -196,7 +192,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
       <h1 className={heading}>{t('welTryTitle')}</h1>
       <p className={body}>{t('welTryBody')}</p>
 
-      <div className="vt-practice-box mt-7 rounded-[14px] border border-line bg-group">
+      <div className="vt-practice-box mt-7 [@media(max-height:620px)]:mt-4 rounded-[14px] border border-line bg-group">
         <textarea
           ref={field}
           value={text}
@@ -206,7 +202,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
           spellCheck={false}
           rows={2}
           aria-label={t('welFieldLabel')}
-          className={`vt-practice block w-full resize-none rounded-t-[14px] bg-transparent px-5 pb-3 pt-5 text-[18px] leading-[1.5] text-ink outline-none ${phase === 'working' ? 'is-working' : ''}`}
+          className={`vt-practice block [@media(max-height:620px)]:h-[62px] w-full resize-none rounded-t-[14px] bg-transparent px-5 pb-3 pt-5 text-[18px] leading-[1.5] text-ink outline-none ${phase === 'working' ? 'is-working' : ''}`}
         />
         <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-2.5">
           <span className="text-[12.5px] text-ink-2">{t('welTo')}</span>
@@ -219,8 +215,20 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
         </div>
       </div>
 
-      <div className="mt-6 flex min-h-[52px] items-center gap-5">
-        <BigKeys shortcut={s.shortcut} fired={fired} />
+      <div className="mt-6 [@media(max-height:620px)]:mt-3 flex items-center gap-6">
+        {(selecting || !hint.unknown) && (
+          <div className="grid h-[116px] w-[330px] shrink-0 place-items-center">
+            <KeyPicture
+              ids={selecting ? ['m0'] : ids}
+              drawn={hint.unknown ? ['m0'] : [...ids, 'm0']}
+              times={selecting ? 3 : hint.times}
+              held={selecting ? undefined : held}
+              play={phase === 'idle'}
+              again={stuck}
+              className="max-h-full"
+            />
+          </div>
+        )}
         <div className="min-w-0 flex-1 text-[14px] leading-[1.5]" role="status" aria-live="polite">
           {phase === 'working' ? (
             <span className="inline-flex items-center gap-2 text-ink-2"><Loader2 size={15} className="animate-spin text-accent" />{t('welWorking')}</span>
@@ -235,9 +243,10 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
             <span className="text-ink">{t('welMissed')}</span>
           ) : selected ? (
             <>
-              <span className="font-medium text-ink">{t('welPress')}</span>
+              <span className="block font-medium text-ink">{t('welPress')}</span>
+              <span className="mt-0.5 block text-[13px] text-ink-2">{hint.caption}</span>
               {stuck && (
-                <span className="mt-0.5 block text-[12.5px] text-ink-2">
+                <span className="mt-1.5 block text-[12.5px] text-ink-2">
                   {wayland ? t('waylandNote') : (
                     <>
                       {t('welStuck')}{' '}
@@ -281,9 +290,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
           </Banner>
         </div>
       )}
-      <Group className="mt-7">
-        {more.map((m) => <Row key={m.title} title={m.title} desc={m.desc} aside={<Keys shortcut={m.keys} />} />)}
-      </Group>
+      <div className="mt-5"><ShortcutGuide items={more} small /></div>
     </>
   );
 
@@ -304,7 +311,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
       </div>
 
       <main className="min-h-0 flex-1 overflow-y-auto px-8">
-        <div key={step} className="vt-section mx-auto flex min-h-full w-full max-w-[600px] flex-col justify-center py-6">
+        <div key={step} className="vt-section mx-auto flex min-h-full w-full max-w-[600px] flex-col justify-center py-6 [@media(max-height:620px)]:py-2">
           {step === 'try' ? tryStep : step === 'allow' ? allowStep : doneStep}
         </div>
       </main>

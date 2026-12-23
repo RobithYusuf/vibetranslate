@@ -31,6 +31,8 @@ export interface Prefs {
   /** System sound when voice starts listening, and when it finishes (macOS names). */
   voiceStartSound: string;
   voiceDoneSound: string;
+  /** How loud the app's own sounds are, in percent; 100 = the system sound as it is. */
+  soundVolume: number;
   /** Where the "Translating" indicator shows: 'center', or 'voice' = where the voice popup does. */
   loadingPosition: 'center' | 'voice';
   /** Keep a local history of translations, and for how many days. */
@@ -56,6 +58,7 @@ export interface Prefs {
 export const DEFAULT_PREFS: Prefs = {
   voiceStartSound: 'Tink',
   voiceDoneSound: 'Glass',
+  soundVolume: 100,
   loadingPosition: 'center',
   historyEnabled: true,
   historyDays: 90,
@@ -80,6 +83,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
   if (out.historyView !== 'cards' && out.historyView !== 'list') out.historyView = 'cards';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
+  if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;
   if (!(out.historyDays >= 1 && out.historyDays <= 3650)) out.historyDays = DEFAULT_PREFS.historyDays;
   return out;
 }

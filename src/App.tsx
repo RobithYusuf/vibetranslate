@@ -137,6 +137,12 @@ function App() {
     void invoke('set_bindings', { bindings }).catch(() => {});
   }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, enhanceEnabled, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, autoUpdateCheck, skippedUpdateVersion]);
 
+  // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
+  useEffect(() => {
+    if (!(isMainWindow || isBrain) || !settingsLoaded) return;
+    void invoke('set_sound_volume', { percent: prefs.soundVolume }).catch(() => {});
+  }, [isMainWindow, isBrain, settingsLoaded, prefs.soundVolume]);
+
   // While Settings records a shortcut, no mouse button is swallowed, so the press reaches the
   // recorder instead of firing its action.
   useEffect(() => {

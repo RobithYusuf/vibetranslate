@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.103',
+    date: '2026-12-23',
+    changes: [
+      { en: 'A small keyboard shows which keys to press, one after the other, in the Guide and when you first open the app', id: 'Gambar keyboard menunjukkan tombol yang harus ditekan satu per satu, di Panduan dan saat aplikasi pertama kali dibuka' },
+      { en: 'VibeTranslate’s own sounds can be softer or louder, from 10% to 200%, without touching your computer’s volume (Settings, Voice)', id: 'Bunyi VibeTranslate bisa dipelankan atau dikencangkan, 10% sampai 200%, tanpa mengubah volume laptop (Pengaturan, Suara)' },
+      { en: 'Mac: the Guide shows every permission the app needs, each with a button that opens the right setting', id: 'Mac: Panduan menampilkan semua izin yang dibutuhkan, masing-masing dengan tombol ke pengaturannya' },
+    ],
+  },
+  {
     version: '1.0.102',
     date: '2026-12-23',
     changes: [

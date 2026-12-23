@@ -300,25 +300,42 @@ html, body, #root { height: 100%; }
 }
 .vt-press:active:not(:disabled) { transform: scale(0.97); }
 
-/* First run: the shortcut as keys that go down with the real ones. */
-.vt-bigkey {
-  display: inline-grid; place-items: center; min-width: 46px; height: 46px; padding: 0 13px;
-  border-radius: 10px; border: 1px solid rgb(var(--c-key-line)); background: rgb(var(--c-key));
-  color: rgb(var(--c-text)); font-family: inherit; font-size: 19px; font-weight: 500; line-height: 1; white-space: nowrap;
-  box-shadow: 0 3px 0 rgb(var(--c-key-line));
-  transition: transform 90ms var(--vt-ease), box-shadow 90ms var(--vt-ease), background-color var(--vt-quick) var(--vt-ease),
-    color var(--vt-quick) var(--vt-ease), border-color var(--vt-quick) var(--vt-ease);
-}
-.vt-bigkey.is-down {
-  transform: translateY(3px); box-shadow: 0 0 0 rgb(var(--c-key-line));
-  background: rgb(var(--c-accent)); border-color: rgb(var(--c-accent)); color: rgb(var(--c-on-accent));
-}
+/* First run: the sentence to practise on. */
 .vt-practice-box { transition: border-color var(--vt-std) var(--vt-ease), box-shadow var(--vt-std) var(--vt-ease); }
 .vt-practice-box:has(.vt-practice:focus) { border-color: rgb(var(--c-accent)); box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.2); }
 .vt-practice { transition: color var(--vt-std) var(--vt-ease); caret-color: rgb(var(--c-accent)); }
 .vt-practice:focus-visible { outline: none; }
 .vt-practice::selection { background: rgb(var(--c-accent) / 0.24); }
 .vt-practice.is-working { color: rgb(var(--c-text-2)); }
+
+/* A slider: the part up to the thumb (--at) is green, the tick is the normal level (--mid). */
+.vt-range { -webkit-appearance: none; appearance: none; height: 24px; background: transparent; cursor: pointer; outline: none; }
+.vt-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background:
+    linear-gradient(rgb(var(--c-accent)), rgb(var(--c-accent))) 0 / var(--at) 100% no-repeat,
+    rgb(var(--c-line-strong));
+}
+.vt-range::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+  background: rgb(255 255 255); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.3);
+  transition: box-shadow var(--vt-quick) var(--vt-ease);
+}
+.vt-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.45); }
+
+/* Guide: the keys of a shortcut on a small keyboard (KeyboardHint). They stay lit; going down is
+   the cap sinking onto its own edge. */
+.vt-kb text { fill: rgb(var(--c-text-3)); text-anchor: middle; font-family: inherit; font-weight: 500; }
+.vt-kb rect, .vt-kb path { stroke-width: 1.25; transition: fill var(--vt-quick) var(--vt-ease), stroke var(--vt-quick) var(--vt-ease); }
+.vt-kb-side { fill: rgb(var(--c-key-line)); }
+.vt-kb-top { transition: transform 90ms var(--vt-ease); }
+.vt-kb-top rect, .vt-kb-body, .vt-kb-btn { fill: rgb(var(--c-key)); stroke: rgb(var(--c-key-line)); }
+.vt-kb .is-used .vt-kb-side { fill: rgb(var(--c-accent)); }
+.vt-kb .is-used .vt-kb-top rect, .vt-kb-btn.is-used { fill: rgb(var(--c-accent-soft)); stroke: rgb(var(--c-accent)); }
+.vt-kb .is-used text { fill: rgb(var(--c-accent-ink)); font-weight: 700; }
+.vt-kb .is-down .vt-kb-top { transform: translateY(3px); }
+.vt-kb .is-down .vt-kb-top rect, .vt-kb-btn.is-down { fill: rgb(var(--c-accent)); }
+.vt-kb .is-down text { fill: rgb(var(--c-on-accent)); }
 
 /* Startup screen: the mark settles in, then an indeterminate bar and a label appear only if
    the start takes long enough to be noticed (no flash on a fast start). */
@@ -335,7 +352,7 @@ html, body, #root { height: 100%; }
   .vt-tab, .vt-tab .vt-section, .vt-rise, .vt-drop, .vt-pop, .vt-pop-up, .vt-pop-down, .vt-pop-corner, .vt-fade, .vt-grow, .vt-badge, .vt-hud-in, .vt-inner > *, .vt-swap, .vt-word {
     animation-duration: 1ms !important; animation-delay: 0ms !important;
   }
-  .vt-press:active:not(:disabled), .vt-bigkey.is-down { transform: none; }
+  .vt-press:active:not(:disabled) { transform: none; }
   .vt-breathe, .vt-shimmer { animation: none; }
   .vt-bloom, .vt-bloom-ring, .vt-bloom-spin { animation: none; }
   .vt-bloom-blob, .vt-bloom-check, .vt-bloom-ring, .vt-bloom-ring-done { transition-duration: 1ms !important; transition-delay: 0ms !important; }

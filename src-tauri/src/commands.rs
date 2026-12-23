@@ -2436,7 +2436,8 @@ const CHIME_HEARD_MS: u64 = 380;
 
 /// Plays a sound file in-process with NSSound on the main thread. Returns its duration in
 /// seconds once playback has started, or None when NSSound cannot play it (afplay is used
-/// then). Each file's NSSound is created once and kept: releasing it would stop playback.
+/// then). Each file's NSSound is kept: releasing it would stop playback. NSSound itself only goes
+/// softer, so above 100 percent the sound is read, made louder and played from memory.
 #[cfg(target_os = "macos")]
 async fn play_nssound(app: &tauri::AppHandle, path: &str) -> Option<f64> {
     use cocoa::base::{id, nil, NO, YES};
@@ -2444,7 +2445,18 @@ async fn play_nssound(app: &tauri::AppHandle, path: &str) -> Option<f64> {
     use objc::{class, msg_send, sel, sel_impl};
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static SOUNDS: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+    /// By file: the level it was made for (100 = the file itself) and the NSSound.
+    static SOUNDS: Mutex<Option<HashMap<String, (u32, usize)>>> = Mutex::new(None);
+
+    let percent = crate::sound::percent();
+    let level = percent.max(100);
+    let volume: f32 = crate::sound::gain(percent).min(1.0);
+    let ready = SOUNDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(path)).is_some_and(|s| s.0 == level);
+    let louder = if level > 100 && !ready {
+        std::fs::read(path).ok().and_then(|file| crate::sound::at_level(&file, crate::sound::gain(level)))
+    } else {
+        None
+    };
 
     let (tx, rx) = std::sync::mpsc::channel::<Option<f64>>();
     let path = path.to_string();
@@ -2453,14 +2465,26 @@ async fn play_nssound(app: &tauri::AppHandle, path: &str) -> Option<f64> {
             let mut cache = SOUNDS.lock().unwrap_or_else(|e| e.into_inner());
             let map = cache.get_or_insert_with(HashMap::new);
             let snd: id = match map.get(&path) {
-                Some(&p) => p as id,
-                None => {
-                    let ns_path = NSString::alloc(nil).init_str(&path);
+                Some(&(made, p)) if made == level => p as id,
+                old => {
+                    if let Some(&(_, p)) = old {
+                        let old = p as id;
+                        let _: cocoa::base::BOOL = msg_send![old, stop];
+                        let _: () = msg_send![old, release];
+                        map.remove(&path);
+                    }
                     let alloc: id = msg_send![class!(NSSound), alloc];
-                    let snd: id = msg_send![alloc, initWithContentsOfFile: ns_path byReference: YES];
-                    let _: () = msg_send![ns_path, release];
+                    let snd: id = if let Some(wav) = &louder {
+                        let data: id = msg_send![class!(NSData), dataWithBytes: wav.as_ptr() as *const std::ffi::c_void length: wav.len()];
+                        msg_send![alloc, initWithData: data]
+                    } else {
+                        let ns_path = NSString::alloc(nil).init_str(&path);
+                        let snd: id = msg_send![alloc, initWithContentsOfFile: ns_path byReference: YES];
+                        let _: () = msg_send![ns_path, release];
+                        snd
+                    };
                     if snd != nil {
-                        map.insert(path.clone(), snd as usize);
+                        map.insert(path.clone(), (level, snd as usize));
                     }
                     snd
                 }
@@ -2470,6 +2494,7 @@ async fn play_nssound(app: &tauri::AppHandle, path: &str) -> Option<f64> {
             } else {
                 // Still playing from a quick re-press: restart it from the top.
                 let _: cocoa::base::BOOL = msg_send![snd, stop];
+                let _: () = msg_send![snd, setVolume: volume];
                 let ok: cocoa::base::BOOL = msg_send![snd, play];
                 let duration: f64 = msg_send![snd, duration];
                 if ok == NO { None } else { Some(duration) }
@@ -2485,6 +2510,22 @@ async fn play_nssound(app: &tauri::AppHandle, path: &str) -> Option<f64> {
         .await
         .ok()
         .flatten()
+}
+
+/// The files behind the sounds a user can pick, for the test that every one can change its level.
+#[cfg(all(test, target_os = "macos"))]
+pub fn sound_files() -> Vec<String> {
+    MAC_SOUNDS.iter().map(|n| format!("/System/Library/Sounds/{n}.aiff")).collect()
+}
+#[cfg(all(test, target_os = "windows"))]
+pub fn sound_files() -> Vec<String> {
+    WIN_SOUNDS.iter().map(|(_, f)| format!(r"C:\Windows\Media\{f}")).collect()
+}
+
+/// How loud the app's own sounds are, in percent (Settings). The computer's volume stays as it is.
+#[tauri::command]
+pub fn set_sound_volume(percent: u32) {
+    crate::sound::set_percent(percent);
 }
 
 #[tauri::command]
@@ -2530,7 +2571,7 @@ pub async fn play_sound(app: tauri::AppHandle, sound_type: String, name: Option<
         // error. A long-running menu-bar app accumulates them until fork() starts failing for
         // the whole login session, which then breaks unrelated programs and looks like
         // anything but a sound effect.
-        if let Ok(mut child) = Command::new("/usr/bin/afplay").arg(&path).spawn() {
+        if let Ok(mut child) = Command::new("/usr/bin/afplay").arg("-v").arg(crate::sound::gain(crate::sound::percent()).to_string()).arg(&path).spawn() {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = child.wait();
@@ -2560,9 +2601,21 @@ pub async fn play_sound(app: tauri::AppHandle, sound_type: String, name: Option<
         // sound came after the moment it announces.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            use windows::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT, SND_SYNC};
+            use windows::Win32::Foundation::HMODULE;
+            use windows::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+            // PlaySound has no volume of its own: another level is played from a copy in memory.
+            let percent = crate::sound::percent();
+            let changed = if percent == 100 {
+                None
+            } else {
+                std::fs::read(&sound_file).ok().and_then(|file| crate::sound::at_level(&file, crate::sound::gain(percent)))
+            };
             let _ = unsafe {
-                PlaySoundW(&windows::core::HSTRING::from(sound_file), windows::Win32::Foundation::HMODULE::default(), SND_FILENAME | SND_SYNC | SND_NODEFAULT)
+                match &changed {
+                    // SND_SYNC: the copy is in use until this returns.
+                    Some(wav) => PlaySoundW(windows::core::PCWSTR(wav.as_ptr().cast()), HMODULE::default(), SND_MEMORY | SND_SYNC | SND_NODEFAULT),
+                    None => PlaySoundW(&windows::core::HSTRING::from(sound_file), HMODULE::default(), SND_FILENAME | SND_SYNC | SND_NODEFAULT),
+                }
             };
             let _ = tx.send(());
         });
