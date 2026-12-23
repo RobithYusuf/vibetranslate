@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.108',
+    date: '2026-12-24',
+    changes: [
+      { en: 'Voice models come from a second server when the first one is down', id: 'Model suara diunduh dari server kedua kalau yang pertama sedang gangguan' },
+      { en: 'Safer dictation: invisible control characters are removed before pasting', id: 'Dikte lebih aman: karakter kendali yang tak terlihat dibuang sebelum ditempel' },
+    ],
+  },
+  {
     version: '1.0.107',
     date: '2026-12-24',
     changes: [

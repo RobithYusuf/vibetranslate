@@ -788,6 +788,23 @@ mod download_tests {
         assert_eq!((asked, there), ((1, 1), false));
     }
 
+    /// Over the internet, so only by hand: cargo test the_real_backup -- --ignored
+    #[test]
+    #[ignore]
+    fn the_real_backup_delivers_when_the_source_is_dead() {
+        let file = MODELS.iter().flat_map(|m| m.files).min_by_key(|f| f.size_hint).unwrap();
+        let dir = std::env::temp_dir().join(format!("vt-backup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let client = reqwest::Client::new();
+        // Nothing listens on port 9 of this computer.
+        let sources = ["http://127.0.0.1:9/model", &file.backup_url()];
+        let pause = std::time::Duration::from_millis(10);
+        let got = tauri::async_runtime::block_on(fetch_patiently(&client, &sources, file, &dir, &|_| {}, pause));
+        let there = dir.join(file.name).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((got, there), (Ok(()), true));
+    }
+
     /// One backup name for one content, in letters a release keeps as they are.
     #[test]
     fn every_file_has_a_backup_name_of_its_own() {
