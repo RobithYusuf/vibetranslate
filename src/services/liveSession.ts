@@ -1,4 +1,5 @@
 import { startLive, pushLive, finishLive, cancelLive, commitLive } from './sttStream';
+import type { LiveModel } from '@/utils/liveModels';
 
 /**
  * One live-dictation session: model startup, audio queueing, and teardown, in one place.
@@ -27,6 +28,11 @@ export class LiveSession {
   /** Set once finish() has run: the session is over and takes no more audio. */
   private finished = false;
   private onUnavailable?: (err: unknown) => void;
+  private readonly model: LiveModel;
+
+  constructor(model: LiveModel) {
+    this.model = model;
+  }
 
   /** True once the recogniser is up and consuming audio. */
   get isActive(): boolean {
@@ -39,7 +45,7 @@ export class LiveSession {
     this.queuedSamples = 0;
     this.failed = false;
     this.onUnavailable = onUnavailable;
-    void startLive()
+    void startLive(this.model)
       .then(() => {
         // The load can outlive the dictation: a session cancelled while its model was
         // still loading must stay dead, not wake up and start consuming.

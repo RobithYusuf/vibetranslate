@@ -53,6 +53,8 @@ export interface Prefs {
   welcomeDone: boolean;
   /** Name of the microphone chosen in Settings (the native audio engine selects by name). */
   micDeviceName: string;
+  /** The model that writes live text (utils/liveModels.ts); '' = never chosen. */
+  voiceLiveModel: string;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -70,6 +72,7 @@ export const DEFAULT_PREFS: Prefs = {
   voiceEndPeriod: 'asis',
   welcomeDone: false,
   micDeviceName: '',
+  voiceLiveModel: '',
 };
 
 /** Keep only known keys whose saved value has the default's type. */

@@ -18,6 +18,7 @@ mod origin;
 mod handover;
 mod stt;
 mod stt_stream;
+mod live_small;
 mod speech_worker;
 mod native_audio;
 mod mt;

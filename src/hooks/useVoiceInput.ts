@@ -9,6 +9,7 @@ import type { VoiceCorrection } from '@/utils/voiceCorrections';
 import { formatShortcut } from '@/utils/helpers';
 import { diag } from '@/services/diag';
 import { warmLiveAtPress } from '@/services/sttStream';
+import { liveModelOf, type LiveModel } from '@/utils/liveModels';
 import { readSelection, type Selection } from '@/services/selection';
 
 /** Build the overlay if it is not there; true = just built (and its page is ready, or 3s passed). */
@@ -92,7 +93,8 @@ export interface VoiceStartPayload {
     voiceDoneSound?: string;
     micAutoGain: boolean;       // AGC: boost quiet mics (single mic knob)
     voiceSttEngine: string;     // 'auto' | 'omnilingual-300m' (offline, experimental)
-    voiceLiveMode: boolean;     // live dictation (dev only for now)
+    voiceLiveMode: boolean;     // show text while speaking
+    voiceLiveModel: LiveModel;  // the model that writes it
     voiceCleanup: boolean;      // Original mode: AI transcript proofreading
     customBaseURL: string; // for provider === 'custom' (voice→translate step)
     customModel: string;
@@ -144,7 +146,8 @@ export function useVoiceInput() {
     const tPress = performance.now();
     // The live model takes 2-3s to load when it is not in memory; begin now, alongside the
     // popup and the microphone, so the live text is not seconds behind the voice.
-    if (voiceLiveMode) warmLiveAtPress();
+    const voiceLiveModel = liveModelOf(useAppStore.getState().prefs.voiceLiveModel);
+    if (voiceLiveMode) warmLiveAtPress(voiceLiveModel);
 
     // NOTE: no pre-start key guard. Voice transcription ALWAYS falls back to the built-in
     // free server when there's no personal Groq/OpenAI key (see transcription.ts) — so it
@@ -226,7 +229,7 @@ export function useVoiceInput() {
       targetPos,
       targetPid,
       edit,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't

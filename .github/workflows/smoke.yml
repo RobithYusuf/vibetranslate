@@ -55,6 +55,9 @@ jobs:
           SMOKE_MICROPHONE: 1
           SMOKE_BUSY: ${{ inputs.busy && '1' || '' }}
           VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      # Live dictation with the real model: its inner loops are written per processor.
+      - run: node scripts/smoke/live.mjs src-tauri/target/debug/vibetranslate.exe smoke-out
+        if: always()
       # Every Windows sound the user can pick must take another volume (sound.rs).
       - run: cargo test --manifest-path src-tauri/Cargo.toml --bin vibetranslate system_sound -- --nocapture
         if: always()
@@ -93,6 +96,9 @@ jobs:
         env:
           SMOKE_MICROPHONE: 1
           VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      # Live dictation with the real model: its inner loops are written per processor.
+      - run: node scripts/smoke/live.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: always()
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -145,6 +151,9 @@ jobs:
           export SMOKE_MICROPHONE=1 XDG_SESSION_TYPE=x11
           xvfb-run -s "-screen 0 1440x900x24" dbus-run-session -- sh -c \
             'openbox & sleep 2; exec node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate smoke-out'
+      # Live dictation with the real model: its inner loops are written per processor.
+      - run: node scripts/smoke/live.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: always()
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:

@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.104',
+    date: '2026-12-23',
+    changes: [
+      { en: 'Live dictation can stick to one language, Indonesian or English, so the text no longer turns into another one while you speak (Settings, Voice)', id: 'Dikte langsung bisa dipatok ke satu bahasa, Indonesia atau Inggris, jadi teksnya tidak lagi berubah ke bahasa lain saat Anda bicara (Pengaturan, Suara)' },
+      { en: 'With one language, the words change less while you speak, the download is only about 35 MB, and dictation needs far less memory', id: 'Dengan satu bahasa, kata-katanya lebih tenang saat Anda bicara, unduhannya hanya sekitar 35 MB, dan memori yang dipakai jauh lebih kecil' },
+    ],
+  },
+  {
     version: '1.0.103',
     date: '2026-12-23',
     changes: [

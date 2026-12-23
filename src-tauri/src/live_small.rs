@@ -1,0 +1,309 @@
+//! Live dictation with a small model for ONE language (TinyASR, https://github.com/dkaraush/tinyasr).
+//!
+//! The older live model (stt_stream.rs) knows eight languages and cannot be told which one is
+//! spoken, so Indonesian was now and then shown as English or Vietnamese. These know only their
+//! own. Measured on the same public recordings, words wrong: Indonesian 11.9% -> 7.7%, English
+//! 28.7% -> 8.0%; a 30MB download instead of 340MB.
+//!
+//! Three things are added to what the library gives:
+//! - `Calm`: it re-reads the open sentence up to three times a second and changes its mind often.
+//!   Shown as is, 108 words per 100 were replaced on screen (older model: 31); calmed, 5.
+//! - `Voice`: a word with no voice near it is left out. The model turns the silence after a sentence
+//!   into "Terima kasih." (their issue #29): in 45 of 160 test endings, none with this rule.
+//! - the end of a dictation is not read again when the last sentence is already final.
+use tinyasr::{Event, Files, Models, Options, Session, Vad, VadState, Word};
+
+/// A new word is shown once it has stood this long, in ms of audio.
+const ADD_AFTER_MS: u64 = 400;
+/// The last word heard waits longer: its sound may not be complete yet ("video" for "aplikasi").
+/// Also what keeps the text calm on a slow computer, where the sentence is re-read less often.
+const LAST_AFTER_MS: u64 = 1200;
+/// A shown word is replaced only once its replacement has stood this long.
+const REPLACE_AFTER_MS: u64 = 900;
+
+/// How far from a voice a word may be, in seconds. Measured over 3896 words: real ones at most
+/// 0.34 (the detector hears a first word a little late), invented ones at least 0.9.
+const VOICE_WITHIN: f32 = 0.7;
+/// Voice from this probability on. Low, so that a soft voice counts.
+const VOICE_FROM: f32 = 0.2;
+
+/// The files of a small model's folder.
+pub const VAD_FILE: &str = "silero_vad.onnx.gz";
+
+pub struct SmallLive {
+    models: &'static Models,
+    lang: &'static str,
+    session: Session<'static>,
+    done: Vec<Word>,
+    open: Vec<Word>,
+    calm: Calm,
+    voice: Voice,
+    samples: u64,
+}
+
+/// Where in the audio somebody speaks.
+struct Voice {
+    vad: Vad,
+    state: VadState,
+    rest: Vec<f32>,
+    /// One per 512 samples (32 ms).
+    heard: Vec<bool>,
+}
+
+impl Voice {
+    fn renew(&mut self) {
+        self.state = VadState::new();
+        self.rest.clear();
+        self.heard.clear();
+    }
+
+    fn push(&mut self, samples: &[f32]) {
+        self.rest.extend_from_slice(samples);
+        let whole = self.rest.len() / 512 * 512;
+        for chunk in self.rest[..whole].chunks_exact(512) {
+            self.heard.push(self.vad.chunk(&mut self.state, chunk) > VOICE_FROM);
+        }
+        self.rest.drain(..whole);
+    }
+}
+
+fn near_voice(heard: &[bool], start: f32, end: f32) -> bool {
+    let at = |s: f32| ((s.max(0.0) * 16_000.0 / 512.0) as usize).min(heard.len());
+    heard[at(start - VOICE_WITHIN)..(at(end + VOICE_WITHIN) + 1).min(heard.len())].contains(&true)
+}
+
+fn unzip(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(file), &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(out)
+}
+
+fn new_session(models: &'static Models, lang: &str) -> Session<'static> {
+    let t0 = std::time::Instant::now();
+    let options = Options {
+        clock: Some(Box::new(move || t0.elapsed().as_secs_f64())),
+        beam: 1,
+        // Not low_cpu: it re-reads half as often, so wrong guesses stand long enough to be shown
+        // (12 words per 100 replaced instead of 5). It would save about half the processor
+        // time: 0.17s instead of 0.31s for a second of speech; the older model takes 0.23s.
+        ..Default::default()
+    };
+    Session::new(models, &[lang], options)
+}
+
+impl SmallLive {
+    pub fn load(dir: &std::path::Path, model_file: &str, lang: &'static str) -> Result<Self, String> {
+        let (asr, vad) = (unzip(&dir.join(model_file))?, unzip(&dir.join(VAD_FILE))?);
+        let voice = Voice { vad: Vad::from_onnx(&vad).map_err(|e| format!("voice detector: {e}"))?, state: VadState::new(), rest: vec![], heard: vec![] };
+        let mut models = Models::load(Files { asr: &asr, vad: &vad }).map_err(|e| format!("live model: {e}"))?;
+        models.set_threads(2);
+        // Kept for as long as this process runs: a worker loads one live model in its life, and
+        // its memory goes back to the machine when it exits.
+        let models: &'static Models = Box::leak(Box::new(models));
+        Ok(Self { models, lang, session: new_session(models, lang), done: vec![], open: vec![], calm: Calm::default(), voice, samples: 0 })
+    }
+
+    /// Start the next dictation, or the next segment of one.
+    pub fn renew(&mut self) {
+        self.session = new_session(self.models, self.lang);
+        self.done.clear();
+        self.open.clear();
+        self.calm = Calm::default();
+        self.voice.renew();
+        self.samples = 0;
+    }
+
+    fn take(&mut self, events: Vec<Event>) {
+        for event in events {
+            match event {
+                Event::Commit(words) => {
+                    self.done.extend(words);
+                    self.open.clear();
+                }
+                Event::Replace(words) => {
+                    self.done = words;
+                    self.open.clear();
+                }
+                Event::Partial { open, tail } => {
+                    self.open = open;
+                    self.open.extend(tail);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Feed 16 kHz mono audio; returns the text to show now.
+    pub fn push(&mut self, samples: &[f32]) -> String {
+        let events = self.session.push(samples);
+        self.take(events);
+        self.voice.push(samples);
+        self.samples += samples.len() as u64;
+        let words = self.spoken(&self.done);
+        let done = words.len();
+        let words = [words, self.spoken(&self.open)].concat();
+        self.calm.step(&words, done, self.samples / 16)
+    }
+
+    fn spoken<'a>(&self, words: &'a [Word]) -> Vec<&'a Word> {
+        words.iter().filter(|w| near_voice(&self.voice.heard, w.start, w.end)).collect()
+    }
+
+    /// The whole text, once the speaker is done.
+    pub fn finish(&mut self) -> String {
+        if !self.open.is_empty() {
+            let events = self.session.finish();
+            self.take(events);
+        }
+        join(&[self.spoken(&self.done), self.spoken(&self.open)].concat())
+    }
+}
+
+fn join(words: &[&Word]) -> String {
+    let mut out = String::new();
+    for w in words {
+        if !w.join && !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&w.text);
+    }
+    out
+}
+
+/// The word without case and punctuation: those may change without it being another word.
+fn key(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Decides which of the words heard so far are shown, so that the text grows instead of flickering.
+#[derive(Default)]
+struct Calm {
+    /// Keys of the words heard last time, with the time each has stood in its place since.
+    heard: Vec<(String, u64)>,
+    shown: Vec<Word>,
+}
+
+impl Calm {
+    /// `words`: all words heard so far, the first `done` of them final. `now`: ms of audio.
+    fn step(&mut self, words: &[&Word], done: usize, now: u64) -> String {
+        self.heard = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let k = key(&w.text);
+                let since = self.heard.get(i).filter(|(old, _)| *old == k).map_or(now, |(_, since)| *since);
+                (k, since)
+            })
+            .collect();
+        let stood = |i: usize, ms: u64| {
+            let ms = if i + 1 == words.len() { ms.max(LAST_AFTER_MS) } else { ms };
+            i < done || now.saturating_sub(self.heard[i].1) >= ms
+        };
+        let same = self.shown.iter().zip(&self.heard).take_while(|(s, (k, _))| key(&s.text) == *k).count();
+        let upto = |ms: u64| (same..words.len()).take_while(|&i| stood(i, ms)).last().map_or(same, |i| i + 1);
+        let keep = if same == self.shown.len() {
+            upto(ADD_AFTER_MS)
+        } else {
+            let n = upto(REPLACE_AFTER_MS);
+            // Not while the new reading is still much shorter than what is on screen, unless
+            // all of it has settled.
+            if n > same && (n + 1 >= self.shown.len() || n == words.len()) { n } else { 0 }
+        };
+        if keep > 0 {
+            self.shown = words[..keep].iter().map(|w| (*w).clone()).collect();
+        } else {
+            // The same words may have got their capitals and commas meanwhile.
+            for (s, w) in self.shown.iter_mut().zip(words).take(same) {
+                s.text.clone_from(&w.text);
+            }
+        }
+        let text = join(&self.shown.iter().collect::<Vec<_>>());
+        // The model ends every guess with a full stop, which then hops along with the last word.
+        if self.shown.len() > done { text.trim_end_matches(['.', ',', '…']).to_string() } else { text }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str) -> Vec<Word> {
+        text.split_whitespace().map(|t| Word { text: t.into(), start: 0.0, end: 0.0, join: false }).collect()
+    }
+
+    fn step(calm: &mut Calm, text: &str, done: usize, now: u64) -> String {
+        let w = words(text);
+        calm.step(&w.iter().collect::<Vec<_>>(), done, now)
+    }
+
+    #[test]
+    fn a_word_needs_a_voice_near_it() {
+        // Three seconds of audio, a voice from 1.0 to 2.0.
+        let heard: Vec<bool> = (0..94).map(|i| (31..63).contains(&i)).collect();
+        assert!(near_voice(&heard, 0.6, 0.64));
+        assert!(near_voice(&heard, 1.5, 1.54));
+        assert!(near_voice(&heard, 2.4, 2.44));
+        assert!(!near_voice(&heard, 0.0, 0.04));
+        assert!(!near_voice(&heard, 2.9, 2.94));
+        assert!(!near_voice(&heard, 9.0, 9.04));
+        assert!(!near_voice(&[], 0.0, 0.04));
+    }
+
+    #[test]
+    fn a_word_shows_once_it_has_stood() {
+        let mut c = Calm::default();
+        assert_eq!(step(&mut c, "Oke.", 0, 100), "");
+        assert_eq!(step(&mut c, "Oke, tolong.", 0, 400), "");
+        assert_eq!(step(&mut c, "Oke, tolong.", 0, 500), "Oke");
+        assert_eq!(step(&mut c, "Oke, tolong update.", 0, 900), "Oke, tolong");
+    }
+
+    #[test]
+    fn the_last_word_waits_for_the_next_one_or_a_pause() {
+        let mut c = Calm::default();
+        step(&mut c, "tolong update video", 0, 0);
+        assert_eq!(step(&mut c, "tolong update video", 0, 600), "tolong update");
+        assert_eq!(step(&mut c, "tolong update aplikasi", 0, 700), "tolong update");
+        assert_eq!(step(&mut c, "tolong update aplikasi", 0, 1800), "tolong update");
+        assert_eq!(step(&mut c, "tolong update aplikasi", 0, 1900), "tolong update aplikasi");
+    }
+
+    #[test]
+    fn a_shown_word_is_replaced_only_by_a_settled_one() {
+        let mut c = Calm::default();
+        step(&mut c, "saya makan nasi", 0, 0);
+        assert_eq!(step(&mut c, "saya makan nasi", 0, 400), "saya makan");
+        assert_eq!(step(&mut c, "saya minum teh", 0, 500), "saya makan");
+        assert_eq!(step(&mut c, "saya makan nasi", 0, 800), "saya makan");
+        step(&mut c, "saya minum teh", 0, 900);
+        assert_eq!(step(&mut c, "saya minum teh", 0, 1700), "saya makan");
+        assert_eq!(step(&mut c, "saya minum teh", 0, 1800), "saya minum");
+    }
+
+    #[test]
+    fn a_shorter_reading_wins_once_it_has_settled() {
+        let mut c = Calm::default();
+        step(&mut c, "terima kasih banyak ya pak", 0, 0);
+        assert_eq!(step(&mut c, "terima kasih banyak ya pak", 0, 400), "terima kasih banyak ya");
+        step(&mut c, "halo", 0, 500);
+        assert_eq!(step(&mut c, "halo", 0, 1600), "terima kasih banyak ya");
+        assert_eq!(step(&mut c, "halo", 0, 1700), "halo");
+    }
+
+    #[test]
+    fn final_words_show_at_once_with_their_full_stop() {
+        let mut c = Calm::default();
+        assert_eq!(step(&mut c, "Selamat pagi.", 2, 100), "Selamat pagi.");
+        assert_eq!(step(&mut c, "Selamat pagi. Apa", 2, 200), "Selamat pagi.");
+        assert_eq!(step(&mut c, "Selamat pagi. Apa kabar?", 2, 600), "Selamat pagi. Apa");
+    }
+
+    #[test]
+    fn capitals_and_commas_follow_without_waiting() {
+        let mut c = Calm::default();
+        step(&mut c, "oke tolong ini", 0, 0);
+        assert_eq!(step(&mut c, "oke tolong ini", 0, 400), "oke tolong");
+        assert_eq!(step(&mut c, "Oke, tolong itu", 0, 500), "Oke, tolong");
+    }
+}

@@ -97,7 +97,11 @@ OpenAI-compatible endpoint.
 | Omnilingual ASR 300M | 348 MB | Speech → text · 1,600+ languages incl. Indonesian |
 | Whisper large-v3-turbo | 987 MB | Speech → text · highest accuracy, with punctuation |
 | Parakeet TDT v3 | 640 MB | Speech → text · English/European specialist |
-| Streaming Zipformer | 340 MB | Live dictation — the words appear while you speak · 8 languages incl. Indonesian. With an online engine, the finished recording is transcribed once more on the server for accuracy |
+| TinyASR Indonesian / English | 33 / 35 MB | Live dictation in one language — the words appear while you speak, and never turn into another language |
+| Streaming Zipformer | 340 MB | Live dictation that guesses among 8 languages incl. Indonesian |
+
+Live dictation is a preview: with an online engine, the finished recording is transcribed once
+more on the server for accuracy.
 
 Speech-to-text therefore works with no internet at all. (Offline *text* translation via
 NLLB-200 exists in the code but has no installer yet — the option only appears once the
@@ -219,7 +223,8 @@ merging. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 🧱 Stack
 
-Tauri 2 · React 19 + TypeScript · Rust · Tailwind CSS · sherpa-onnx (offline speech).
+Tauri 2 · React 19 + TypeScript · Rust · Tailwind CSS · sherpa-onnx (offline speech) ·
+[TinyASR](https://github.com/dkaraush/tinyasr) (live dictation, GPL-3.0-or-later).
 
 ## 📄 License
 

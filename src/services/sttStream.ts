@@ -1,11 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { LiveModel } from '@/utils/liveModels';
 
 // Live dictation: text appears while you speak, and is inserted into your app ONCE, at the end.
 // Not a typing-as-you-speak feature — see the note at the top of src-tauri/src/stt_stream.rs
 // for why that is a trap for an app that pastes via the clipboard.
-
-export const LIVE_MODEL_ID = 'streaming-multi';
 
 export interface PartialTranscript {
   text: string;
@@ -14,8 +13,8 @@ export interface PartialTranscript {
   seg: number;
 }
 
-export async function startLive(): Promise<void> {
-  await invoke('stream_stt_start', { modelId: LIVE_MODEL_ID });
+export async function startLive(model: LiveModel): Promise<void> {
+  await invoke('stream_stt_start', { modelId: model });
 }
 
 export async function pushLive(pcm: Int16Array): Promise<void> {
@@ -45,8 +44,8 @@ export async function cancelLive(): Promise<void> {
  * every later one. Without this the first dictation pays several seconds of model loading —
  * and a user who is already speaking loses those words.
  */
-export async function warmLive(): Promise<void> {
-  await invoke('stream_stt_start', { modelId: LIVE_MODEL_ID });
+export async function warmLive(model: LiveModel): Promise<void> {
+  await invoke('stream_stt_warm', { modelId: model });
 }
 
 /**
@@ -54,8 +53,8 @@ export async function warmLive(): Promise<void> {
  * the microphone opens instead of after. Never starts a dictation by itself; a no-op when the
  * model is already loaded (or not downloaded: the start reports that).
  */
-export function warmLiveAtPress(): void {
-  void invoke('stream_stt_warm', { modelId: LIVE_MODEL_ID }).catch(() => { /* the start reports it */ });
+export function warmLiveAtPress(model: LiveModel): void {
+  void invoke('stream_stt_warm', { modelId: model }).catch(() => { /* the start reports it */ });
 }
 
 /** Free the model when live dictation is switched off. It holds a few hundred megabytes. */

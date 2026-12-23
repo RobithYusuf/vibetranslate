@@ -21,6 +21,9 @@ enum ModelKind {
     /// Listed here so it reuses the download, progress, status and SHA-256 verification the
     /// other models already get; it is driven by stt_stream.rs, not by transcribe_local.
     StreamingTransducer,
+    /// A small live model for one language (live_small.rs): the recogniser and a voice detector,
+    /// both gzipped. Its first file is the recogniser.
+    SmallLive { lang: &'static str },
 }
 
 /// One downloadable file of a model.
@@ -147,6 +150,42 @@ const MODELS: &[ModelSpec] = &[
             },
         ],
     },
+    ModelSpec {
+        id: "live-id",
+        kind: ModelKind::SmallLive { lang: "id" },
+        files: &[
+            ModelFile {
+                name: "id-ms.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/id-ms.tzf.gz?download=true",
+                sha256: "5f4dc3a9a59b4ffbac3dfcef3cbd487c1859cb3967f38c1400e7a85230ae7eac",
+                size_hint: 31_307_736,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "live-en",
+        kind: ModelKind::SmallLive { lang: "en" },
+        files: &[
+            ModelFile {
+                name: "en-ru-uk.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/en-ru-uk.tzf.gz?download=true",
+                sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+                size_hint: 33_400_935,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
 ];
 
 fn spec_for(id: &str) -> Result<&'static ModelSpec, String> {
@@ -154,6 +193,14 @@ fn spec_for(id: &str) -> Result<&'static ModelSpec, String> {
         .iter()
         .find(|m| m.id == id)
         .ok_or_else(|| format!("model tidak dikenal: {id}"))
+}
+
+/// The recogniser file and language of a small live model; None for the other models.
+pub(crate) fn small_live(model_id: &str) -> Option<(&'static str, &'static str)> {
+    match spec_for(model_id).ok()? {
+        ModelSpec { kind: ModelKind::SmallLive { lang }, files, .. } => Some((files[0].name, lang)),
+        _ => None,
+    }
 }
 
 fn model_dir(app: &tauri::AppHandle, id: &str) -> Result<std::path::PathBuf, String> {
@@ -377,7 +424,7 @@ fn offline_model_config(
             num_threads: 4,
             ..Default::default()
         },
-        ModelKind::StreamingTransducer => {
+        ModelKind::StreamingTransducer | ModelKind::SmallLive { .. } => {
             // Wrong entry point: this model is decoded incrementally by stt_stream.rs. Loading
             // it as an offline recogniser would fail deep inside sherpa with an unhelpful error.
             return Err("model ini untuk mode live, bukan transkripsi sekali jalan".into());
@@ -481,7 +528,7 @@ pub async fn prewarm_stt(
     language: Option<String>,
 ) -> Result<(), String> {
     let spec = spec_for(&model_id)?;
-    if matches!(spec.kind, ModelKind::StreamingTransducer) {
+    if matches!(spec.kind, ModelKind::StreamingTransducer | ModelKind::SmallLive { .. }) {
         return Ok(());
     }
     let dir = model_dir(&app, spec.id)?;

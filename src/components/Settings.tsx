@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { warmLive, releaseLive } from '@/services/sttStream';
+import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
 import {
   KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal, ArrowRight, ScanSearch,
@@ -307,10 +308,10 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     'omnilingual-300m': { size: '348 MB' },
     'whisper-turbo': { size: '987 MB' },
     'parakeet-v3': { size: '640 MB' },
-    // The live-dictation model. Listed here so it shares the status check and the download
-    // progress plumbing; it is not offered in the one-shot engine dropdown because it is a
-    // streaming model driven by the live path, not by transcribe_local.
-    'streaming-multi': { size: '340 MB' },
+    // The live-dictation models. Listed here so they share the status check and the download
+    // progress plumbing; they are not offered in the one-shot engine dropdown because they are
+    // streaming models driven by the live path, not by transcribe_local.
+    ...Object.fromEntries(LIVE_MODELS.map(({ id, size }) => [id, { size }])),
   };
   // Live macOS permission state. Polled rather than read once: the user grants permission in
   // System Settings — another app — so there is no event to listen for, and a card that
@@ -1171,6 +1172,37 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     });
   };
 
+  // Live text. The model in use stays in use until another one is on disk, so choosing a language
+  // never leaves the user without live text while it downloads.
+  const [liveWanted, setLiveWanted] = useState<LiveModel | null>(null);
+  const liveChosen = liveModelOf(prefs.voiceLiveModel);
+  const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(sourceLang) : liveChosen;
+  const liveShown = liveWanted ?? liveUsed;
+  const switchLive = useCallback((model: LiveModel) => {
+    setLiveWanted(null);
+    setPref('voiceLiveModel', model);
+    if (voiceLiveMode) void warmLive(model).catch(() => { /* first use will load it */ });
+  }, [setPref, voiceLiveMode]);
+  useEffect(() => {
+    if (liveWanted && sttReady[liveWanted]) switchLive(liveWanted);
+  }, [liveWanted, sttReady, switchLive]);
+  const liveDownload = (
+    sttDl[liveShown] ? (
+      <span className="text-[12px] text-ink-2 tabular-nums">
+        {t('sttDownloading')} {Math.round((sttDl[liveShown].received / Math.max(1, sttDl[liveShown].total)) * 100)}%
+      </span>
+    ) : (
+      <button type="button" onClick={() => { setLiveWanted(liveShown); downloadStt(liveShown); }} className={btnSecondary}>
+        <Download size={14} /> {t('voiceLiveDownload').replace('{size}', LOCAL_STT_MODELS[liveShown].size)}
+      </button>
+    )
+  );
+  const liveOptions = [
+    { value: 'live-id', label: languageName('id', uiLanguage), description: t('voiceLiveOneDesc'), icon: <Languages size={14} />, aside: localStatus('live-id') },
+    { value: 'live-en', label: languageName('en', uiLanguage), description: t('voiceLiveOneDesc'), icon: <Languages size={14} />, aside: localStatus('live-en') },
+    { value: 'streaming-multi', label: t('voiceLiveMulti'), description: t('voiceLiveMultiDesc'), icon: <Languages size={14} />, aside: localStatus('streaming-multi') },
+  ];
+
   const dimmed = appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none';
   const isServer = provider === 'server';
   // Also with "My own API key" chosen, for as long as the field is empty.
@@ -1502,41 +1534,52 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           })()}
           {voiceEnabled && (
             <>
-              {/* Live dictation (Beta). The toggle only arms once its model is on disk: 340MB is
-                  not something to fetch silently on a toggle flip. */}
+              {/* Live dictation (Beta). The toggle only arms once a model for it is on disk. */}
               <Row
                 title={<span title={t('voiceLiveHint')}>{t('voiceLiveShort')}</span>}
                 badge={<Badge>Beta</Badge>}
                 desc={t('voiceLiveShortDesc')}
                 aside={
-                  sttReady['streaming-multi'] !== true ? (
-                    sttDl['streaming-multi'] ? (
-                      <span className="text-[12px] text-ink-2 tabular-nums">
-                        {t('sttDownloading')} {Math.round((sttDl['streaming-multi'].received / Math.max(1, sttDl['streaming-multi'].total)) * 100)}%
-                      </span>
-                    ) : sttReady['streaming-multi'] === undefined ? (
-                      // Status check still in flight: a Toggle here would arm live mode with no model.
-                      <Loader2 size={14} className="text-ink-3 animate-spin" />
-                    ) : (
-                      <button type="button" onClick={() => downloadStt('streaming-multi')} className={btnSecondary}>
-                        <Download size={14} /> {t('voiceLiveDownload')}
-                      </button>
-                    )
-                  ) : (
+                  sttReady[liveUsed] === undefined ? (
+                    // Status check still in flight: a Toggle here would arm live mode with no model.
+                    <Loader2 size={14} className="text-ink-3 animate-spin" />
+                  ) : !sttReady[liveUsed] ? liveDownload : (
                     <Toggle
                       enabled={voiceLiveMode}
                       label={t('voiceLiveShort')}
                       onChange={(on) => {
+                        setPref('voiceLiveModel', liveUsed);
                         setVoiceLiveMode(on);
                         // Load now, while the user is still in Settings, rather than on the
                         // first shortcut press when they are already talking.
-                        if (on) void warmLive().catch(() => { /* first use will load it */ });
+                        if (on) void warmLive(liveUsed).catch(() => { /* first use will load it */ });
                         else void releaseLive().catch(() => { /* */ });
                       }}
                     />
                   )
                 }
               />
+              <Row
+                title={t('voiceLiveLang')}
+                desc={liveOptions.find((o) => o.value === liveShown)?.description}
+                aside={
+                  <Select
+                    value={liveShown}
+                    onChange={(v) => {
+                      const model = liveModelOf(v);
+                      if (sttReady[model]) switchLive(model);
+                      else setLiveWanted(model === liveUsed ? null : model);
+                    }}
+                    options={liveOptions}
+                    className="w-[220px]"
+                    maxHeight={300}
+                    menuWidth={400}
+                  />
+                }
+              >
+                {/* Another language chosen, its model not here yet. */}
+                {sttReady[liveUsed] && sttReady[liveShown] === false && <div className="mt-2.5">{liveDownload}</div>}
+              </Row>
             </>
           )}
         </Group>

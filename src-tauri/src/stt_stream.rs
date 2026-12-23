@@ -34,6 +34,8 @@ struct Session {
     /// The model runs in its own process (speech_worker.rs) so that unloading it gives the
     /// memory back to the machine.
     worker: Worker,
+    /// Which live model it holds; another one chosen in Settings replaces it.
+    model: String,
     last_emitted: String,
     last_emit_at: std::time::Instant,
     /// When this session last saw audio or a lifecycle call. Drives the idle eviction below.
@@ -130,7 +132,15 @@ fn model_dir(app: &tauri::AppHandle, id: &str) -> Result<std::path::PathBuf, Str
 
 fn live_model_dir(app: &tauri::AppHandle, model_id: &str) -> Result<std::path::PathBuf, String> {
     let dir = model_dir(app, model_id)?;
-    config_from_dir(&dir)?; // reports a missing file here, before a worker is started
+    // Report a missing file here, before a worker is started.
+    match crate::stt::small_live(model_id) {
+        Some((file, _)) => {
+            if let Some(gone) = [file, crate::live_small::VAD_FILE].into_iter().find(|f| !dir.join(f).exists()) {
+                return Err(format!("model belum lengkap: {gone}"));
+            }
+        }
+        None => { config_from_dir(&dir)?; }
+    }
     Ok(dir)
 }
 
@@ -167,30 +177,39 @@ pub(crate) fn config_from_dir(dir: &std::path::Path) -> Result<OnlineRecognizerC
     Ok(cfg)
 }
 
-/// Load the recognizer unless a session already holds one. Runs on a blocking thread, under
+/// Is this model loaded? A session with another one is ended: its worker exits.
+fn loaded(guard: &mut Option<Session>, model_id: &str) -> bool {
+    if guard.as_ref().is_some_and(|s| s.model != model_id) {
+        *guard = None;
+    }
+    guard.is_some()
+}
+
+/// Load the recognizer unless a session already holds it. Runs on a blocking thread, under
 /// LOAD_LOCK (never under SESSION, see stream_stt_start), and installs the session before the
 /// lock is released, so a caller waiting on it always finds the model. false: already there.
-async fn load_if_absent(dir: std::path::PathBuf, accepting: bool) -> Result<bool, String> {
+async fn load_if_absent(model_id: String, dir: std::path::PathBuf, accepting: bool) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _load = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        if SESSION.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        if loaded(&mut SESSION.lock().unwrap_or_else(|e| e.into_inner()), &model_id) {
             return Ok(false);
         }
         let t0 = std::time::Instant::now();
         let mut worker = Worker::spawn()?;
-        worker.call(&json!({ "op": "load", "dir": dir.to_string_lossy() }), LOAD_TIMEOUT)?;
+        worker.call(&json!({ "op": "load", "model": model_id, "dir": dir.to_string_lossy() }), LOAD_TIMEOUT)?;
         dlog!("[LiveSTT] model loaded in {}ms (worker {})", t0.elapsed().as_millis(), worker.pid());
-        crate::diag::log("live", &format!("model loaded in {}ms (own process)", t0.elapsed().as_millis()));
-        install_session(worker, accepting);
+        crate::diag::log("live", &format!("model {model_id} loaded in {}ms (own process)", t0.elapsed().as_millis()));
+        install_session(worker, model_id, accepting);
         Ok(true)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn install_session(worker: Worker, accepting: bool) {
+fn install_session(worker: Worker, model: String, accepting: bool) {
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(Session {
         worker,
+        model,
         last_emitted: String::new(),
         last_emit_at: std::time::Instant::now() - std::time::Duration::from_secs(1),
         last_used: std::time::Instant::now(),
@@ -205,12 +224,15 @@ fn install_session(worker: Worker, accepting: bool) {
 /// stream_stt_start that follows picks the loaded model up.
 #[tauri::command]
 pub async fn stream_stt_warm(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
-    if let Some(s) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        s.last_used = std::time::Instant::now();
-        return Ok(());
+    {
+        let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = guard.as_mut().filter(|s| s.model == model_id) {
+            s.last_used = std::time::Instant::now();
+            return Ok(());
+        }
     }
     let dir = live_model_dir(&app, &model_id)?;
-    load_if_absent(dir, false).await?;
+    load_if_absent(model_id, dir, false).await?;
     Ok(())
 }
 
@@ -221,7 +243,7 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
 
     {
         let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(s) = guard.as_mut() {
+        if let Some(s) = guard.as_mut().filter(|s| s.model == model_id) {
             s.renew(); // already warm: nothing to load, the shortcut is ready at once
             s.last_used = std::time::Instant::now();
             s.accepting = true;
@@ -232,7 +254,7 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
     // Load OUTSIDE the lock. Holding it across the multi-second 340MB load parked every
     // other command on the mutex — pressing Esc during a cold start left stream_stt_cancel
     // blocked for the whole load, so the cancel visibly did nothing.
-    if load_if_absent(dir, true).await? {
+    if load_if_absent(model_id, dir, true).await? {
         return Ok(());
     }
 

@@ -9,6 +9,7 @@ import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTO
 import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, loadWebRecorder, usingNative } from '@/services/recorder';
 import { onLiveTranscript } from '@/services/sttStream';
 import { dropForeignGuess, latinOnlySource } from '@/utils/liveScript';
+import { writesCase } from '@/utils/liveModels';
 import { LiveSession } from '@/services/liveSession';
 import { LiveEditor } from '@/services/liveEditor';
 import { transcribe, prewarmTranscription, QuotaExceededError, type DictationQuota } from '@/services/transcription';
@@ -925,7 +926,7 @@ export default function RecordingOverlay() {
       // header comment there before changing the ordering here.
       const wantLive = !!payload.config.voiceLiveMode;
       const tBegin = Date.now();
-      diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} audio=${nativeAudio ? 'native' : 'web'} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}`);
+      diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} audio=${nativeAudio ? 'native' : 'web'} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}${wantLive ? ` livemodel=${payload.config.voiceLiveModel}` : ''}`);
       // Pasting needs Accessibility. Say so NOW, not after the user has dictated for a minute:
       // the recording still works and the text ends up on the clipboard (see the paste catch).
       void invoke<{ accessibility: boolean }>('permission_status').then((p) => {
@@ -943,11 +944,11 @@ export default function RecordingOverlay() {
         void invoke('dev_log', { msg: `voice-start wantLive=${wantLive} engine=${payload.config.voiceSttEngine} mic=${payload.config.micDeviceId || 'default'} boost=${payload.config.micAutoGain}` }).catch(() => {});
       }
       liveRef.current = null;
-      editorRef.current.reset();
+      editorRef.current.reset(writesCase(payload.config.voiceLiveModel));
       livePartialsRef.current = 0;
       setLiveText('');
       if (wantLive) {
-        const session = new LiveSession();
+        const session = new LiveSession(payload.config.voiceLiveModel);
         liveRef.current = session;
         session.begin((e) => {
           if (import.meta.env.DEV) void invoke('dev_log', { msg: `live unavailable: ${e}` }).catch(() => {});
@@ -1133,12 +1134,13 @@ export default function RecordingOverlay() {
   // part still being recognised, plus whether edit keys will actually reach us right now.
   const publishView = () => {
     const v = editorRef.current.view();
-    // The live model is English-leaning and spells an Indonesian "hai" as "high". Display only:
+    // The eight-language live model is English-leaning and spells an Indonesian "hai" as "high". Display only:
     // what is pasted comes from the whole-recording pass.
     // It is also multilingual and now and then hears Indonesian as Vietnamese: such a guess is
     // left off the screen (utils/liveScript.ts).
     const lang = configRef.current?.sourceLang;
     const shown = (t: string) => {
+      if (writesCase(configRef.current?.voiceLiveModel)) return t;
       const kept = latinOnlySource(lang) ? dropForeignGuess(t) : t;
       return lang === 'id' ? kept.replace(/\bhigh\b/gi, (m) => (m === m.toUpperCase() ? 'HAI' : 'hai')) : kept;
     };

@@ -9,6 +9,8 @@ import { humanizeTranscript } from '@/utils/humanizeTranscript';
  * stream_stt_commit), and only frozen text is ever edited. The text after that comes from a new
  * segment; partials still in flight from the old one carry an older `seg` and are ignored.
  *
+ * `cased`: the model writes capitals and punctuation itself, so its text is kept as it is.
+ *
  * `committed` is stored already humanized, so the word Backspace removes is exactly the last
  * word the user can see.
  */
@@ -17,10 +19,12 @@ export class LiveEditor {
   committed = '';
   /** Raw partial of the segment currently being recognised. */
   live = '';
+  private cased = false;
   private minSeg = 0;
   private undoStack: string[] = [];
 
-  reset(): void {
+  reset(cased = false): void {
+    this.cased = cased;
     this.committed = '';
     this.live = '';
     this.minSeg = 0;
@@ -42,7 +46,7 @@ export class LiveEditor {
 
   /** Freeze the flushed text of the segment that just ended; `seg` is the new segment's id. */
   absorb(flushed: string, seg: number): void {
-    this.committed = humanizeTranscript(join(this.committed, flushed), true);
+    this.committed = this.join(this.committed, flushed);
     this.live = '';
     this.minSeg = seg;
   }
@@ -72,7 +76,7 @@ export class LiveEditor {
 
   /** Split for display: frozen text, then the part still being recognised. */
   view(): { committed: string; live: string; full: string } {
-    const full = humanizeTranscript(join(this.committed, this.live), true);
+    const full = this.join(this.committed, this.live);
     if (!this.committed) return { committed: '', live: full, full };
     if (full.startsWith(this.committed)) {
       return { committed: this.committed, live: full.slice(this.committed.length).trim(), full };
@@ -84,7 +88,15 @@ export class LiveEditor {
 
   /** Final text once the recogniser has flushed its last segment. */
   finalText(flushedLast: string): string {
-    return humanizeTranscript(join(this.committed, flushedLast), true);
+    return this.join(this.committed, flushedLast);
+  }
+
+  private join(a: string, b: string): string {
+    if (!this.cased) return humanizeTranscript(join(a, b), true);
+    // Every segment starts with a capital, also one that goes on after an edit mid-sentence.
+    const goesOn = a.trim() !== '' && !/[.!?…]$/.test(a.trim());
+    const next = b.trim();
+    return join(a, goesOn && /^\p{Lu}\p{Ll}/u.test(next) ? next[0].toLowerCase() + next.slice(1) : next);
   }
 }
 

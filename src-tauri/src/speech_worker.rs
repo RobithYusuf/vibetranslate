@@ -23,6 +23,8 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer, OnlineStream};
 
+use crate::live_small::SmallLive;
+
 pub const WORKER_ARG: &str = "--speech-worker";
 const MARK: &str = "@@vt ";
 
@@ -145,10 +147,17 @@ pub fn run() -> ! {
     std::process::exit(0)
 }
 
+enum Live {
+    /// Eight languages in one model.
+    Multi(OnlineRecognizer, OnlineStream),
+    /// One language.
+    Small(Box<SmallLive>),
+}
+
 #[derive(Default)]
 struct State {
     /// The live model and its current stream.
-    online: Option<(OnlineRecognizer, OnlineStream)>,
+    online: Option<Live>,
     /// The offline model, with the key (model, folder, language) it was built for.
     offline: Option<(String, OfflineRecognizer)>,
 }
@@ -169,24 +178,37 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
     match req.get("op").and_then(|o| o.as_str()).unwrap_or("") {
         "load" => {
             let dir = req.get("dir").and_then(|d| d.as_str()).ok_or("load: no dir")?;
-            let cfg = crate::stt_stream::config_from_dir(std::path::Path::new(dir))?;
+            let dir = std::path::Path::new(dir);
+            let id = req.get("model").and_then(|m| m.as_str()).unwrap_or("");
             let t0 = std::time::Instant::now();
-            let rec = OnlineRecognizer::create(&cfg).ok_or("gagal memuat model live")?;
-            let stream = rec.create_stream();
-            *model = Some((rec, stream));
+            *model = Some(if let Some((file, lang)) = crate::stt::small_live(id) {
+                Live::Small(Box::new(SmallLive::load(dir, file, lang)?))
+            } else {
+                let cfg = crate::stt_stream::config_from_dir(dir)?;
+                let rec = OnlineRecognizer::create(&cfg).ok_or("gagal memuat model live")?;
+                let stream = rec.create_stream();
+                Live::Multi(rec, stream)
+            });
             Ok(json!({ "ms": t0.elapsed().as_millis() as u64 }))
         }
         "renew" => {
             // A NEW stream, never reset(): once input_finished() has been called the stream is
             // done, and reusing it handed the next dictation the previous one's text.
-            let (rec, stream) = model.as_mut().ok_or("model not loaded")?;
-            *stream = rec.create_stream();
+            match model.as_mut().ok_or("model not loaded")? {
+                Live::Multi(rec, stream) => *stream = rec.create_stream(),
+                Live::Small(small) => small.renew(),
+            }
             Ok(json!({}))
         }
         "push" => {
-            let (rec, stream) = model.as_mut().ok_or("model not loaded")?;
+            let model = model.as_mut().ok_or("model not loaded")?;
             let rate = req.get("rate").and_then(|r| r.as_i64()).unwrap_or(16000) as i32;
             let samples = pcm_from_b64(req.get("pcm").and_then(|p| p.as_str()).unwrap_or(""))?;
+            let (rec, stream) = match model {
+                Live::Multi(rec, stream) => (rec, stream),
+                Live::Small(_) if rate != 16000 => return Err(format!("live: {rate} Hz audio")),
+                Live::Small(small) => return Ok(json!({ "text": small.push(&samples) })),
+            };
             stream.accept_waveform(rate, &samples);
             while rec.is_ready(stream) {
                 rec.decode(stream);
@@ -195,7 +217,10 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
             Ok(json!({ "text": text }))
         }
         "finish" => {
-            let (rec, stream) = model.as_mut().ok_or("model not loaded")?;
+            let (rec, stream) = match model.as_mut().ok_or("model not loaded")? {
+                Live::Multi(rec, stream) => (rec, stream),
+                Live::Small(small) => return Ok(json!({ "text": small.finish() })),
+            };
             let tail = vec![0f32; 16000 * TAIL_SILENCE_MS / 1000];
             stream.accept_waveform(16000, &tail);
             stream.input_finished();

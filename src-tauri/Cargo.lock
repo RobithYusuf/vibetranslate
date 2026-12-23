@@ -5625,6 +5625,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "535bb570b41437c9e33f180bcd2a36182c0c6a312b115cfb6cdaa7f48ab85a22"
+
+[[package]]
 name = "tinystr"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6068,7 +6074,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vibetranslate"
-version = "1.0.103"
+version = "1.0.104"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -6079,6 +6085,7 @@ dependencies = [
  "core-graphics 0.25.0",
  "cpal",
  "enigo",
+ "flate2",
  "futures-util",
  "keyring",
  "objc",
@@ -6100,6 +6107,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-store",
  "tauri-plugin-updater",
+ "tinyasr",
  "windows 0.58.0",
  "x11rb",
 ]
