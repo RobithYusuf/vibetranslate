@@ -231,10 +231,92 @@ pub async fn stt_model_status(app: tauri::AppHandle, model_id: String) -> Result
     Ok(spec.files.iter().all(|f| dir.join(f.name).exists()))
 }
 
+/// Why a file did not arrive, and whether that may be over in a moment.
+struct FetchError {
+    passing: bool,
+    message: String,
+}
+
+impl FetchError {
+    fn passing(e: impl std::fmt::Display) -> Self {
+        Self { passing: true, message: e.to_string() }
+    }
+    fn lasting(e: impl std::fmt::Display) -> Self {
+        Self { passing: false, message: e.to_string() }
+    }
+}
+
+/// Fetch one file into `dir`, checked. `progress` hears how many bytes have come.
+async fn fetch_file(
+    client: &reqwest::Client,
+    spec_file: &ModelFile,
+    dir: &std::path::Path,
+    progress: &(dyn Fn(u64) + Sync),
+) -> Result<(), FetchError> {
+    use futures_util::StreamExt;
+
+    let name = spec_file.name;
+    let resp = client.get(spec_file.url).send().await.map_err(FetchError::passing)?;
+    let status = resp.status();
+    if !status.is_success() {
+        let message = format!("unduh {name}: HTTP {status}");
+        let passing = status.is_server_error() || matches!(status.as_u16(), 408 | 429);
+        return Err(FetchError { passing, message });
+    }
+    let part = dir.join(format!("{name}.part"));
+    let mut file = std::fs::File::create(&part).map_err(FetchError::lasting)?;
+    // Hashed while streaming: these files reach 675MB, so reading them a second time
+    // just to check them would double the wait on a slow connection.
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    let mut received = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(FetchError::passing)?;
+        std::io::Write::write_all(&mut file, &chunk).map_err(FetchError::lasting)?;
+        sha2::Digest::update(&mut hasher, &chunk);
+        received += chunk.len() as u64;
+        progress(received);
+    }
+    drop(file);
+    // Verify BEFORE the file is put into place. A mismatch means the bytes are not the
+    // reviewed model — the .part is deleted rather than left behind, so a retry starts
+    // clean instead of resuming a file that is already wrong.
+    let got = format!("{:x}", sha2::Digest::finalize(hasher));
+    if got != spec_file.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err(FetchError::lasting(format!(
+            "{name}: berkas tidak cocok dengan yang seharusnya (sha256 {} != {}) - unduhan dibatalkan",
+            &got[..16],
+            &spec_file.sha256[..16]
+        )));
+    }
+    std::fs::rename(&part, dir.join(name)).map_err(FetchError::lasting)
+}
+
+/// The same, up to three times. The server the models come from stumbles now and then (a trial run
+/// on 2026-12-23 got one file and not the next), and one stumble is no reason to send somebody back
+/// to the button.
+async fn fetch_patiently(
+    client: &reqwest::Client,
+    spec_file: &ModelFile,
+    dir: &std::path::Path,
+    progress: &(dyn Fn(u64) + Sync),
+    pause: std::time::Duration,
+) -> Result<(), String> {
+    let mut tries = 1;
+    while let Err(e) = fetch_file(client, spec_file, dir, progress).await {
+        if tries == 3 || !e.passing {
+            return Err(e.message);
+        }
+        let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(pause * tries)).await;
+        tries += 1;
+    }
+    Ok(())
+}
+
 /// Download a model's files (streamed; progress on `stt-download-progress`).
 #[tauri::command]
 pub async fn download_stt_model(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
-    use futures_util::StreamExt;
     use tauri::Emitter;
 
     let spec = spec_for(&model_id)?;
@@ -257,56 +339,31 @@ pub async fn download_stt_model(app: tauri::AppHandle, model_id: String) -> Resu
         let grand_total: u64 = spec.files.iter().map(|f| f.size_hint).sum();
         let mut grand_received: u64 = 0;
         for spec_file in spec.files {
-            let (name, url, est) = (spec_file.name, spec_file.url, spec_file.size_hint);
-            let dest = dir.join(name);
-            if dest.exists() {
+            let (name, est) = (spec_file.name, spec_file.size_hint);
+            if dir.join(name).exists() {
                 grand_received += est;
                 continue;
             }
-            let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
-                return Err(format!("unduh {name}: HTTP {}", resp.status()));
-            }
-            let part = dir.join(format!("{name}.part"));
-            let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-            // Hashed while streaming: these files reach 675MB, so reading them a second time
-            // just to check them would double the wait on a slow connection.
-            let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
-            let mut last_emit = std::time::Instant::now();
-            let mut stream = resp.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| e.to_string())?;
-                std::io::Write::write_all(&mut file, &chunk).map_err(|e| e.to_string())?;
-                sha2::Digest::update(&mut hasher, &chunk);
-                grand_received += chunk.len() as u64;
-                if last_emit.elapsed().as_millis() > 200 {
-                    last_emit = std::time::Instant::now();
-                    let _ = app.emit(
-                        "stt-download-progress",
-                        SttDownloadProgress {
-                            model: spec.id.to_string(),
-                            file: name.to_string(),
-                            received: grand_received,
-                            total: grand_total,
-                            done: false,
-                        },
-                    );
+            let last_emit = std::sync::Mutex::new(std::time::Instant::now());
+            let progress = |received: u64| {
+                let Ok(mut last) = last_emit.lock() else { return };
+                if last.elapsed().as_millis() <= 200 {
+                    return;
                 }
-            }
-            drop(file);
-            // Verify BEFORE the file is put into place. A mismatch means the bytes are not the
-            // reviewed model — the .part is deleted rather than left behind, so a retry starts
-            // clean instead of resuming a file that is already wrong.
-            let got = format!("{:x}", sha2::Digest::finalize(hasher));
-            if got != spec_file.sha256 {
-                let _ = std::fs::remove_file(&part);
-                return Err(format!(
-                    "{name}: berkas tidak cocok dengan yang seharusnya (sha256 {} != {}) - unduhan dibatalkan",
-                    &got[..16],
-                    &spec_file.sha256[..16]
-                ));
-            }
-            std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+                *last = std::time::Instant::now();
+                let _ = app.emit(
+                    "stt-download-progress",
+                    SttDownloadProgress {
+                        model: spec.id.to_string(),
+                        file: name.to_string(),
+                        received: grand_received + received,
+                        total: grand_total,
+                        done: false,
+                    },
+                );
+            };
+            fetch_patiently(&client, spec_file, &dir, &progress, std::time::Duration::from_secs(2)).await?;
+            grand_received += est;
         }
         let _ = app.emit(
             "stt-download-progress",
@@ -603,5 +660,78 @@ mod split_tests {
         assert!(pieces.iter().all(|p| p.len() <= rate * 28));
         let first_cut = pieces[0].len();
         assert!(first_cut >= rate * 26 && first_cut <= rate * 27, "cut at {first_cut}");
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A server on this computer that gives one answer after the other; how often it was asked.
+    fn server(answers: Vec<&'static str>) -> (&'static str, std::thread::JoinHandle<usize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.bin", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let count = std::thread::spawn(move || {
+            let mut asked = 0;
+            let quiet = std::time::Duration::from_millis(700);
+            let mut last = std::time::Instant::now();
+            while last.elapsed() < quiet {
+                let Ok((mut c, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                c.set_nonblocking(false).unwrap();
+                let _ = c.read(&mut [0u8; 2048]);
+                c.write_all(answers[asked.min(answers.len() - 1)].as_bytes()).unwrap();
+                asked += 1;
+                last = std::time::Instant::now();
+            }
+            asked
+        });
+        (Box::leak(url.into_boxed_str()), count)
+    }
+
+    fn fetch(answers: Vec<&'static str>) -> (Result<(), String>, usize, bool) {
+        let (url, count) = server(answers);
+        let file = ModelFile { name: "model.bin", url, sha256: SUARA, size_hint: 5 };
+        let dir = std::env::temp_dir().join(format!("vt-fetch-{}", url.rsplit(':').next().unwrap().replace('/', "-")));
+        std::fs::create_dir_all(&dir).unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let pause = std::time::Duration::from_millis(10);
+        let got = tauri::async_runtime::block_on(fetch_patiently(&client, &file, &dir, &|_| {}, pause));
+        let there = std::fs::read(dir.join("model.bin")).is_ok_and(|b| b == b"suara");
+        let _ = std::fs::remove_dir_all(&dir);
+        (got, count.join().unwrap(), there)
+    }
+
+    /// sha256 of "suara"
+    const SUARA: &str = "543a04a084af5d27b4991822b7f6c3a2d700f1ab86a2b656e5179d963c5b5fdd";
+    const GOOD: &str = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsuara";
+    const BUSY: &str = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy";
+    const CUT_OFF: &str = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsu";
+    const GONE: &str = "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone";
+    const OTHER: &str = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsuarA";
+
+    #[test]
+    fn a_stumble_of_the_server_is_tried_again() {
+        assert_eq!(fetch(vec![BUSY, CUT_OFF, GOOD]), (Ok(()), 3, true));
+    }
+
+    #[test]
+    fn it_gives_up_after_three_times() {
+        let (got, asked, there) = fetch(vec![BUSY]);
+        assert!(got.unwrap_err().contains("503"));
+        assert_eq!((asked, there), (3, false));
+    }
+
+    #[test]
+    fn a_missing_or_wrong_file_is_refused_at_once() {
+        for (answer, says) in [(GONE, "404"), (OTHER, "tidak cocok")] {
+            let (got, asked, there) = fetch(vec![answer]);
+            assert!(got.unwrap_err().contains(says));
+            assert_eq!((asked, there), (1, false));
+        }
     }
 }

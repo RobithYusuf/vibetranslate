@@ -29,7 +29,15 @@ const spec = list.slice(list.indexOf('id: "live-id"')).split('ModelSpec {')[0];
 const files = [...spec.matchAll(/url: "([^"]+)",\s*sha256: "([0-9a-f]{64})"/g)].map(([, url, sha]) => ({ url, sha }));
 const dir = mkdtempSync(join(tmpdir(), 'vt-live-'));
 for (const { url, sha } of files) {
-  const body = Buffer.from(await (await fetch(url)).arrayBuffer());
+  // As the app does: the server stumbles now and then.
+  let answer;
+  for (let i = 1; i <= 3; i++) {
+    answer = await fetch(url);
+    if (answer.ok) break;
+    say(`     ${new URL(url).pathname.split('/').pop()}: HTTP ${answer.status}, time ${i}`);
+    await new Promise((r) => setTimeout(r, 5000 * i));
+  }
+  const body = Buffer.from(await answer.arrayBuffer());
   const name = new URL(url).pathname.split('/').pop();
   check(createHash('sha256').update(body).digest('hex') === sha, `${name} is the file the app expects (${(body.length / 1e6).toFixed(1)} MB)`);
   writeFileSync(join(dir, name), body);
