@@ -22,6 +22,10 @@ static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 const FLAG_COMMAND: u64 = 0x0010_0000;
 /// "The LEFT command key", as a real press carries it: some apps look at this bit.
 const FLAG_LEFT_COMMAND: u64 = 0x8;
+const FLAG_CONTROL: u64 = 0x0004_0000;
+const FLAG_LEFT_CONTROL: u64 = 0x1;
+const RIGHT_ARROW: u16 = 124;
+const BACKSPACE: u16 = 51;
 const SESSION_STATE: i32 = 0; // kCGEventSourceStateCombinedSessionState
 const HID_TAP: u32 = 0; // kCGHIDEventTap
 
@@ -110,15 +114,20 @@ fn ask_main(ch: char) -> Option<OnMain> {
     rx.recv_timeout(Duration::from_millis(200)).ok()
 }
 
-unsafe fn key_event(source: CFTypeRef, code: u16, down: bool) -> CFTypeRef {
+unsafe fn key_event(source: CFTypeRef, code: u16, down: bool, flags: u64) -> CFTypeRef {
     let event = CGEventCreateKeyboardEvent(source, code, down);
     if !event.is_null() {
-        CGEventSetFlags(event, FLAG_COMMAND | FLAG_LEFT_COMMAND);
+        CGEventSetFlags(event, flags);
     }
     event
 }
 
 fn post_command(code: u16) -> bool {
+    post(code, FLAG_COMMAND | FLAG_LEFT_COMMAND, 8)
+}
+
+/// Press one key and let it go after `held` ms.
+fn post(code: u16, flags: u64, held: u64) -> bool {
     unsafe {
         let source = CGEventSourceCreate(SESSION_STATE);
         if source.is_null() {
@@ -126,11 +135,11 @@ fn post_command(code: u16) -> bool {
         }
         // Do not swallow what the user types right after this.
         CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
-        let (down, up) = (key_event(source, code, true), key_event(source, code, false));
+        let (down, up) = (key_event(source, code, true, flags), key_event(source, code, false, flags));
         let ok = !down.is_null() && !up.is_null();
         if ok {
             CGEventPost(HID_TAP, down);
-            std::thread::sleep(Duration::from_millis(8));
+            std::thread::sleep(Duration::from_millis(held));
             CGEventPost(HID_TAP, up);
         }
         for e in [down, up, source] {
@@ -155,6 +164,38 @@ pub fn command(ch: char) -> bool {
 /// Press ⌘ + `ch` only when no window of ours would receive it. False when nothing was sent.
 pub fn command_outside(ch: char) -> bool {
     enabled() && ask_main(ch).filter(|m| !m.we_have_keyboard).and_then(|m| m.code).map_or(false, post_command)
+}
+
+/// Take the last `n` characters of what was typed in a terminal back, and paste. None when nothing
+/// was pressed, so that the caller can go another way; false when `there` (asked again and again)
+/// said that the terminal is no longer in front, and nothing was pasted.
+///
+/// Right arrow first: some terminals give the next key to the selection. Then ⌃E, the end of the
+/// line in every shell and agent (the End key only scrolls the window of a Mac terminal). Never ⌃U,
+/// which also takes what stood before the selected text, and never ⌃C, which ends the program.
+pub fn replace_typed(n: usize, there: impl Fn() -> bool) -> Option<bool> {
+    if !enabled() {
+        return None;
+    }
+    let (end, paste) = (ask_main('e').filter(|m| !m.we_have_keyboard)?.code?, ask_main('v')?.code?);
+    let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+    if n > 0 {
+        post(RIGHT_ARROW, 0, 8);
+        pause(30);
+        post(end, FLAG_CONTROL | FLAG_LEFT_CONTROL, 8);
+        pause(50);
+        for i in 0..n {
+            if i % 40 == 0 && !there() {
+                return Some(false);
+            }
+            post(BACKSPACE, 0, 1);
+        }
+        pause(80);
+    }
+    if !there() {
+        return Some(false);
+    }
+    Some(post_command(paste))
 }
 
 /// A window of ours has the keyboard. True as well when the main thread does not say.

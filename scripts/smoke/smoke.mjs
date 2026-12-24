@@ -94,7 +94,7 @@ if (mac) {
   if (r.status !== 0) { console.error(r.stderr); process.exit(1); }
   console.log(`may press keys: ${run(tool, ['trusted']).stdout.trim()}`);
 }
-const keys = (k) => (win || mac ? run(tool, ['keys', k]) : run('xdotool', ['key', '--delay', '30', k.replace('end', 'End').replace('esc', 'Escape')]));
+const keys = (k) => (win || mac ? run(tool, ['keys', k]) : run('xdotool', ['key', '--delay', '30', k.replace('end', 'End').replace('esc', 'Escape').replace('enter', 'Return')]));
 const shot = (name) => (mac ? run('screencapture', ['-x', path.join(out, `${name}.png`)]) : win ? run(tool, ['shot', path.join(out, `${name}.png`)]) : run('import', ['-window', 'root', path.join(out, `${name}.png`)]));
 const setClip = (t) => (win || mac ? run(tool, ['clip', t]) : run('sh', ['-c', 'printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1', '_', t]));
 const getClip = () => (win || mac ? run(tool, ['getclip']) : run('xclip', ['-selection', 'clipboard', '-o'])).stdout;
@@ -345,7 +345,7 @@ try {
   // Windows: the notch, a black shape at the top edge of the screen. Its window is see-through,
   // which it can only be from the start: switching the position builds it again.
   if (win && process.env.SMOKE_MICROPHONE) {
-    const press = (name) => run(tool, ['press', name], { timeout: 40_000 }).stdout;
+    const press = (name, nth = 1) => run(tool, ['press', name, String(nth)], { timeout: 40_000 }).stdout;
     // The first press by a tool that has only just found the page is sometimes lost on the way.
     for (let i = 1; i <= 3; i++) {
       const skip = press('^(Skip|Lewati)$'); await sleep(1500);
@@ -440,6 +440,21 @@ try {
     check('back to the pill', back === 'pressed' && look()[0] === before[0], `${back} ${before} -> ${look()}`);
     keys(DICTATE); await until(10_000, () => speech() > n); await sleep(3500);
     check('dictation works from the pill again', read(text).toLowerCase().split('this was spoken').length === had + 1, `text "${read(text)}"`);
+
+    // The big popup: first the window that is there gets larger, then the notch. (The
+    // sizes of the text are named "A Large" and so on, so there is one "Large".)
+    for (const [name, button] of [['pill', '^(Large|Besar)$'], ['notch', '^Notch$']]) {
+      const there = press(button); await sleep(3500);
+      n = speech();
+      had = read(text).toLowerCase().split('this was spoken').length;
+      await listen(DICTATE);
+      shot(`12-big-${name}`);
+      const low = run(tool, ['pixels', `${middle - 200},90`]).stdout.trim();
+      if (name === 'notch') check('the big notch reaches down to its wave', low === '000000', `${there}, ${low}`);
+      keys(DICTATE); await until(10_000, () => speech() > n); await sleep(3500);
+      check(`dictation works from the big ${name}`, there === 'pressed' && read(text).toLowerCase().split('this was spoken').length === had + 1, `${there}, text "${read(text)}"`);
+    }
+    press('^(Compact|Ringkas)$'); press('^(Top|Atas)$'); await sleep(2500);
     ed3.kill();
   }
 
@@ -461,6 +476,91 @@ try {
     check('the text selected there is translated', asked[0]?.text === 'kucing', JSON.stringify(asked));
     check('and the program still runs', !existsSync(hit));
     term.kill();
+  }
+
+  // The same in what is being typed there: the selected word is taken back and the translation
+  // takes its place. An answer further up cannot be changed, so that one is shown.
+  ed.kill();
+  const inTerminal = async (kind, open, where) => {
+    const lines = [1, 2].map((n) => path.join(out, `typed-${kind}-${n}.txt`));
+    for (const f of lines) rmSync(f, { force: true });
+    const write = (t) => (win || mac ? run(tool, ['type', t]) : run('xdotool', ['type', '--delay', '30', t]));
+    const select = (word) => {
+      const [x, y] = where(word) ?? [];
+      if (!x) return console.log(`     "${word}" is not on the screen`);
+      if (win || mac) run(tool, ['doubleclick', String(x), String(y)]); else run('xdotool', ['mousemove', String(x), String(y), 'click', '--repeat', '2', '--delay', '80', '1']);
+    };
+    // The old Windows console takes the first Enter for itself while something is marked.
+    const enter = async (file) => { for (let i = 0; i < 3 && !existsSync(file); i++) { keys('enter'); await until(1500, () => existsSync(file)); } await sleep(300); return read(file).trim(); };
+    open(...lines);
+    await until(25_000, () => where('anjing')); await sleep(win || mac ? 1500 : 4000);
+    shot(`13-${kind}-open`);
+    setClip('OLD CLIPBOARD'); await sleep(300);
+    write('Keep kucing'); await sleep(700);
+    asked.length = 0;
+    if (win || mac) {
+      keys(TRANSLATE); await sleep(5500);
+      check(`${kind}: with nothing selected, nothing is sent`, asked.length === 0, JSON.stringify(asked));
+    }
+    select('kucing'); await sleep(500);
+    keys(TRANSLATE); await until(8000, () => asked.length > 0); await sleep(4500);
+    shot(`13-${kind}-replaced`);
+    check(`${kind}: the word selected in the prompt is translated`, asked[0]?.text === 'kucing', JSON.stringify(asked));
+    const first = await enter(lines[0]);
+    check(`${kind}: and takes its place`, first === 'Keep [KUCING]', first);
+    if (!win && !mac) return; // the screen of a terminal cannot be read there
+    await sleep(1500);
+    asked.length = 0;
+    write('Draft'); await sleep(700);
+    select('anjing'); await sleep(500);
+    const filled = read(logs).split('popup filled').length;
+    keys(TRANSLATE); await until(8000, () => asked.length > 0); await until(6000, popup); await sleep(1500);
+    shot(`13-${kind}-shown`);
+    check(`${kind}: a word further up is shown in its window`, asked[0]?.text === 'anjing' && !!popup(), `${JSON.stringify(asked)} ${read(logs).split('popup filled').length - filled}`);
+    const second = await enter(lines[1]);
+    check(`${kind}: and what was being typed stays`, second === 'Draft', second);
+    keys('enter'); await sleep(1500); // the script ends, and its window closes
+    // It would lie over the next terminal.
+    const shown = popup();
+    if (shown) pressIn(shown, 138);
+    await sleep(800);
+    check(`${kind}: the window can be closed`, !!shown && !popup());
+  };
+  const find = (word) => { const at = run(tool, ['find', word]).stdout.trim(); return at ? at.split(' ').map(Number) : null; };
+  if (win) {
+    const batch = (one, two) => {
+      const f = path.join(out, 'typed.bat');
+      writeFileSync(f, ['@echo off', 'title Smoke terminal', 'echo anjing', 'set /p "one=$ "', `>"${one}" echo %one%`, 'set /p "two=$ "', `>"${two}" echo %two%`, 'pause >nul', ''].join('\r\n'));
+      return f;
+    };
+    // (Without quotes: the old console does not start with them. There are no spaces in the path.)
+    const open = (program) => (one, two) => run('powershell', ['-NoProfile', '-Command', `Start-Process ${program} 'cmd.exe /c ${batch(one, two)}'`]);
+    let up = null;
+    const first = (word) => {
+      if (up) return find(word);
+      const front = run(tool, ['bring', 'Smoke terminal']);
+      up = front.status === 0 ? find(word) : null;
+      if (!up) console.log(`     no terminal yet, in front: ${front.stdout}`);
+      return up;
+    };
+    await inTerminal('console', open('conhost.exe'), first);
+    up = null;
+    await inTerminal('windows-terminal', open('wt.exe'), first);
+  } else {
+    const script = (one, two) => {
+      const f = path.join(out, 'typed.command');
+      writeFileSync(f, ['#!/bin/bash', 'echo anjing', `read -e -r -p '> ' one; printf %s "$one" > "${one}"`, `read -e -r -p '> ' two; printf %s "$two" > "${two}"`, 'read -r', ''].join('\n'), { mode: 0o755 });
+      return f;
+    };
+    if (mac) {
+      await inTerminal('terminal', (one, two) => run('open', ['-a', 'Terminal', script(one, two)]), find);
+      run('killall', ['Terminal']);
+    } else {
+      let term;
+      const rows = { anjing: [25, 55], kucing: [100, 74] };
+      await inTerminal('terminal', (one, two) => { term = spawn('xfce4-terminal', ['--disable-server', '-x', script(one, two)]); }, (word) => rows[word]);
+      term.kill();
+    }
   }
 
   // 5. The translation in its own window: the text stays, and so does the user's place in it.
@@ -598,6 +698,34 @@ try {
       await until(10_000, () => read(text) === 'halo'); await sleep(1200);
       await smallNotch('cmd+alt+shift+v');
       ed6.kill();
+    }
+  }
+
+  // The big popup, on a Mac also in the notch (Windows had both above).
+  if (!win && process.env.SMOKE_MICROPHONE) {
+    const DICTATE = `${ctrl}+alt+shift+v`;
+    for (const place of mac ? ['center', 'notch'] : ['center']) {
+      child.kill(); await sleep(1500);
+      const file = path.join(data, 'settings.json');
+      const saved = JSON.parse(read(file) || '{}');
+      saved.settings = { ...saved.settings, voicePopupPosition: place, prefs: { ...saved.settings?.prefs, voicePopupSize: 'big', welcomeDone: true } };
+      writeFileSync(file, JSON.stringify(saved));
+      start(); await sleep(8000);
+      if (place === 'center') shot('12-settings');
+      const ed7 = editor('halo');
+      await until(10_000, () => read(text) === 'halo'); await sleep(1200);
+      const n = asked.length;
+      await listen(DICTATE);
+      shot(`12-big-${place}`);
+      if (!mac) check('the big popup is in the middle', ...middle(460));
+      else {
+        const size = run(tool, ['window', place === 'notch' ? '484' : '460']).stdout.trim();
+        const high = Number(size.split(' ')[3]);
+        check(`the big popup has its size (${place})`, place === 'notch' ? high > 96 : high === 114, size);
+      }
+      keys(DICTATE); await until(10_000, () => asked.length > n); await sleep(3500);
+      check(`dictation works from the big popup (${place})`, read(text).toLowerCase().includes('this was spoken'), `text "${read(text)}"`);
+      ed7.kill(); await sleep(500);
     }
   }
 

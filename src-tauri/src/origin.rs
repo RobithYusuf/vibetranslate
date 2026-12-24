@@ -105,6 +105,28 @@ fn orca_cli(pid: i32) -> Option<PathBuf> {
     cli.is_file().then_some(cli)
 }
 
+pub fn is_orca(pid: i32) -> bool {
+    orca_cli(pid).is_some()
+}
+
+/// What the Orca terminal in use shows. None when it is not a terminal that is in use.
+pub fn screen(pid: i32) -> Option<String> {
+    let cli = orca_cli(pid)?;
+    let handle = orca_terminal(&cli)?;
+    let Reply::Json(v) = orca(&cli, &["terminal", "read", "--terminal", &handle, "--screen", "--json"]) else { return None };
+    rendered(&v)
+}
+
+/// Only the screen as it is drawn: what a program wrote over time has every redrawn row in it.
+fn rendered(reply: &Value) -> Option<String> {
+    let terminal = &reply["result"]["terminal"];
+    if terminal["source"] != "screen" {
+        return None;
+    }
+    let rows: Vec<&str> = terminal["tail"].as_array()?.iter().filter_map(Value::as_str).collect();
+    Some(rows.join("\n"))
+}
+
 enum Reply {
     Json(Value),
     /// No answer in time, or none that can be read.
@@ -233,6 +255,14 @@ mod tests {
         assert_eq!(on_screen(group("a file")), None, "the tab in use is not a terminal");
         assert_eq!(on_screen(json!({ "type": "split", "children": [group("t1"), group("t2")] })), None, "two groups side by side");
         assert_eq!(terminal_on_screen(&json!({}), &json!({})), None);
+    }
+
+    #[test]
+    fn only_a_drawn_screen_counts() {
+        let reply = |source: &str| json!({ "result": { "terminal": { "source": source, "tail": ["● selesai", "❯ halo"] } } });
+        assert_eq!(rendered(&reply("screen")).as_deref(), Some("● selesai\n❯ halo"));
+        assert_eq!(rendered(&reply("screen-unavailable")), None);
+        assert_eq!(rendered(&json!({ "error": { "code": "unknown_flag" } })), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen } from '@tauri-apps/api/event';
-import { useAppStore } from '@/stores/appStore';
+import { useAppStore, voiceLanguages } from '@/stores/appStore';
 import { VoiceMode, AIProvider } from '@/types';
 import { captureForegroundHwnd } from '@/services/keyboard';
 import { DEFAULT_VOICE_MAX_MINUTES, DEFAULT_VOICE_SILENCE_SEC } from '@/utils/constants';
@@ -12,13 +12,15 @@ import { warmLiveAtPress } from '@/services/sttStream';
 import { liveModelOf, type LiveModel } from '@/utils/liveModels';
 import { readSelection, type Selection } from '@/services/selection';
 
+const bigPopup = () => useAppStore.getState().prefs.voicePopupSize === 'big';
+
 /** Build the overlay if it is not there; true = just built (and its page is ready, or 3s passed). */
 async function prepareOverlay(position: string): Promise<boolean> {
   let ready = () => {};
   const readyP = new Promise<void>((r) => { ready = r; });
   const un = await listen('recording-ready', () => ready());
   try {
-    const created = await invoke<boolean>('prepare_recording_window', { position });
+    const created = await invoke<boolean>('prepare_recording_window', { position, big: bigPopup() });
     if (created) {
       const t0 = performance.now();
       const ok = await Promise.race([readyP.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]);
@@ -133,8 +135,9 @@ export function useVoiceInput() {
   }, [endSession]);
 
   const toggleVoice = useCallback(async (mode: VoiceMode) => {
-    const { isRecording, apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voicePopupPosition, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, customBaseURL, customModel, voiceShortcut, voiceOriginalShortcut, voiceHoldToTalk } =
+    const { isRecording, apiKeys, provider, model, voiceAutoStop, soundEnabled, voiceSoundEnabled, voicePopupPosition, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, customBaseURL, customModel, voiceShortcut, voiceOriginalShortcut, voiceHoldToTalk } =
       useAppStore.getState();
+    const { from: sourceLang, to: targetLang } = voiceLanguages(useAppStore.getState());
     const finishKey = formatShortcut(mode === 'translate' ? voiceShortcut : mode === 'edit' ? useAppStore.getState().prefs.voiceEditShortcut : voiceOriginalShortcut);
     // Per-user cap from Settings (minutes -> ms); falls back to the built-in default.
     const voiceMaxMs = (voiceMaxMinutes && voiceMaxMinutes >= 1 ? voiceMaxMinutes : DEFAULT_VOICE_MAX_MINUTES) * 60_000;
@@ -198,7 +201,7 @@ export function useVoiceInput() {
     // Show the overlay FIRST. Only mark recording + hand off if it actually showed —
     // otherwise isRecording would be stuck true and the next press would misfire as a stop.
     try {
-      await invoke('show_recording', { position: voicePopupPosition });
+      await invoke('show_recording', { position: voicePopupPosition, big: bigPopup() });
     } catch (e) {
       console.error('[Voice] show_recording failed, aborting voice start:', e);
       return;

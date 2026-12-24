@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react';
 import { Check, ChevronsUpDown, Search } from 'lucide-react';
+import { useI18n } from '@/i18n';
 
 interface Option {
   value: string;
@@ -20,10 +21,12 @@ interface SelectProps {
   minWidth?: number;
   dropUp?: boolean; // Force dropdown to open upward
   searchable?: boolean; // show a filter box when there are many options
+  ariaLabel?: string;   // what is chosen here, when no visible label says it
   menuWidth?: number;   // the menu can be wider than the trigger; it then lines up on the right
 }
 
-export function Select({ value, onChange, options, className = '', maxHeight = 200, minWidth, dropUp = false, searchable = false, menuWidth }: SelectProps) {
+export function Select({ value, onChange, options, className = '', maxHeight = 200, minWidth, dropUp = false, searchable = false, menuWidth, ariaLabel }: SelectProps) {
+  const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [openDirection, setOpenDirection] = useState<'up' | 'down'>('down');
   const [query, setQuery] = useState('');
@@ -93,6 +96,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
         type="button"
         onClick={() => { setIsOpen(!isOpen); setQuery(''); }}
         aria-haspopup="listbox"
+        aria-label={ariaLabel && `${ariaLabel}: ${selectedOption?.label ?? ''}`}
         aria-expanded={isOpen}
         className={`w-full h-7 flex items-center justify-between gap-2 pl-2.5 pr-2 text-[13px] text-left text-ink bg-field border rounded-control shadow-control focus:outline-none transition-colors whitespace-nowrap ${
           isOpen ? 'border-accent ring-[3px] ring-accent/20' : 'border-line-strong hover:border-ink-3/50'
@@ -100,7 +104,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
       >
         <span className="flex items-center gap-2 min-w-0">
           {selectedOption?.icon && <span className="shrink-0 inline-flex text-ink-2">{selectedOption.icon}</span>}
-          <span className="truncate">{selectedOption?.label || 'Select...'}</span>
+          <span className="truncate">{selectedOption?.label || t('selectNone')}</span>
         </span>
         <ChevronsUpDown size={13} className="flex-shrink-0 text-ink-2" />
       </button>
@@ -122,14 +126,15 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search models…"
+                placeholder={t('selectSearch')}
+                aria-label={t('selectSearch')}
                 className="w-full bg-transparent text-[12px] text-ink placeholder:text-ink-3 focus:outline-none"
               />
             </div>
           )}
           <div className="overflow-y-auto overflow-x-hidden">
             {filteredOptions.length === 0 ? (
-              <div className="px-3 py-2 text-[12px] text-ink-3">No matches</div>
+              <div className="px-3 py-2 text-[12px] text-ink-3">{t('selectNoMatch')}</div>
             ) : filteredOptions.map((option, i) => {
               const selected = option.value === value;
               const heading = option.group && option.group !== filteredOptions[i - 1]?.group ? option.group : null;

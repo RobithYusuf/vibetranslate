@@ -580,6 +580,9 @@ pub async fn paste_from_popup(app: AppHandle, text: String) -> Result<Option<Str
     }
     if let Some(window) = app.get_webview_window("popup") {
         window.hide().map_err(|e| e.to_string())?;
+        // Hiding is only asked for; this waits for the answer, so it is gone before the other app
+        // is brought to the front.
+        let _ = window.is_visible();
     }
     // Offered, so that it is known whether a text field took it (Linux cannot tell).
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -988,14 +991,14 @@ fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str)
             .flatten();
             LOADING_IN_NOTCH.store(got.is_some(), Ordering::Relaxed);
             if let Some((nw, nh, drawn)) = got {
-                layout = RecordingLayout { notch: true, notch_width: nw, notch_height: nh, wing: LOADING_WING, drawn };
+                layout = RecordingLayout { notch: true, notch_width: nw, notch_height: nh, wing: LOADING_WING, drawn, ..PILL_LAYOUT };
             }
         }
     }
     #[cfg(target_os = "windows")]
     {
         if position == "notch" {
-            layout = win_notch::place(window, LOADING_WING).unwrap_or(PILL_LAYOUT);
+            layout = win_notch::place(window, LOADING_WING, 0.0).unwrap_or(PILL_LAYOUT);
         }
         LOADING_IN_NOTCH.store(layout.notch, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1050,7 +1053,7 @@ pub async fn set_loading_expanded(app: AppHandle, expanded: bool) -> Result<(), 
     {
         let l = loading_layout();
         if let (true, Some(win)) = (l.notch, app.get_webview_window("loading")) {
-            let height = l.notch_height + if expanded { NOTCH_MESSAGE_ROW } else { 0.0 };
+            let height = l.notch_height + l.panel + if expanded { NOTCH_MESSAGE_ROW } else { 0.0 };
             win.set_size(tauri::Size::Logical(tauri::LogicalSize { width: l.notch_width + 2.0 * l.wing, height }))
                 .map_err(|e| e.to_string())?;
         }
@@ -1235,10 +1238,17 @@ fn window_size_in_space(window: &tauri::WebviewWindow) -> (f64, f64) {
     #[cfg(target_os = "linux")]
     if let Some((w, h)) = match window.label() {
         "loading" => Some((LOADING_W, LOADING_H)),
-        "recording" => Some(PILL_SIZE),
+        "recording" => Some(pill_size()),
         _ => None,
     } {
         let s = window.scale_factor().unwrap_or(1.0).max(0.5);
+        return (w * s, h * s);
+    }
+    // A popup that was just given its other size does not say so at once.
+    #[cfg(not(target_os = "linux"))]
+    if window.label() == "recording" && !recording_layout().notch {
+        let (w, h) = pill_size();
+        let s = if cfg!(target_os = "macos") { 1.0 } else { window.scale_factor().unwrap_or(1.0).max(0.5) };
         return (w * s, h * s);
     }
     let size = window.outer_size().unwrap_or(tauri::PhysicalSize {
@@ -1344,6 +1354,30 @@ const NOTCH_WING: f64 = 128.0;
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 const NOTCH_MESSAGE_ROW: f64 = 26.0;
 const PILL_SIZE: (f64, f64) = (286.0, 46.0);
+/// The big popup (Settings › Appearance): the sound of the voice across its whole width, for a
+/// stream, a recording of the screen, or a screen far away.
+const BIG_PILL_SIZE: (f64, f64) = (460.0, 114.0);
+/// The same in the notch: this much more black under it.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+const NOTCH_PANEL: f64 = 74.0;
+static RECORDING_BIG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn recording_big() -> bool {
+    RECORDING_BIG.load(std::sync::atomic::Ordering::SeqCst)
+}
+fn pill_size() -> (f64, f64) {
+    if recording_big() { BIG_PILL_SIZE } else { PILL_SIZE }
+}
+/// The words are larger in the big one.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn notch_wing() -> f64 {
+    if recording_big() { 152.0 } else { NOTCH_WING }
+}
+/// How much the notch reaches below its bar all the time.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn notch_panel() -> f64 {
+    if recording_big() { NOTCH_PANEL } else { 0.0 }
+}
 
 /// What the overlay should draw. Sent on every show (event "recording-layout") and readable
 /// on mount (recording_layout), so the webview never guesses its window's shape.
@@ -1356,9 +1390,12 @@ pub struct RecordingLayout {
     wing: f64,
     /// No camera housing here: the page draws the notch, and brings it in from the screen's edge.
     drawn: bool,
+    /// The big popup; in the notch, `panel` is how much it reaches below its bar.
+    big: bool,
+    panel: f64,
 }
 
-const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0, drawn: false };
+const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0, drawn: false, big: false, panel: 0.0 };
 static RECORDING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
 /// While in the notch: the window's frame (top-left x, y, width, base height) and the primary
 /// screen's height for AppKit's bottom-left coordinates. None while it is a pill.
@@ -1639,7 +1676,8 @@ mod win_notch {
     }
 
     /// At the top edge of the screen being worked on (under a taskbar that sits up there).
-    pub fn place(window: &WebviewWindow, wing: f64) -> Option<RecordingLayout> {
+    /// `panel`: how much it reaches below its bar.
+    pub fn place(window: &WebviewWindow, wing: f64, panel: f64) -> Option<RecordingLayout> {
         let monitor = active_monitor(window)?;
         let scale = monitor.scale_factor().max(0.5);
         let area = monitor.work_area();
@@ -1648,9 +1686,9 @@ mod win_notch {
         let at = tauri::Position::Physical(tauri::PhysicalPosition { x, y: area.position.y });
         // Placed twice: arriving on a screen with another scale, Windows resizes the window.
         let _ = window.set_position(at);
-        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize { width: w as u32, height: (HEIGHT * scale).round() as u32 }));
+        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize { width: w as u32, height: ((HEIGHT + panel) * scale).round() as u32 }));
         let _ = window.set_position(at);
-        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true })
+        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, panel })
     }
 }
 
@@ -1659,7 +1697,7 @@ mod win_notch {
 /// the "top" pill everywhere else.
 fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, position: &str) {
     #[allow(unused_mut)]
-    let mut layout = PILL_LAYOUT;
+    let mut layout = RecordingLayout { big: recording_big(), ..PILL_LAYOUT };
     #[cfg(target_os = "macos")]
     {
         let want = position == "notch";
@@ -1669,6 +1707,7 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
         if let (true, Ok(ptr), Some(r)) = (want || in_notch(), window.ns_window(), mon) {
             let ns = ptr as usize;
             let (rx, ry, rw, rh) = (r.x, r.y, r.w, r.h);
+            let (wing, panel) = (notch_wing(), notch_panel());
             let frame = on_main(app, move || unsafe {
                 let (screens, primary_h) = notch_native::notch_screens();
                 let near = |a: f64, b: f64| (a - b).abs() < 2.0;
@@ -1685,13 +1724,13 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
                 };
                 match hit.map(|i| &screens[i]) {
                     Some(s) => {
-                        let w = s.notch_w + 2.0 * NOTCH_WING;
+                        let w = s.notch_w + 2.0 * wing;
                         let x = s.x + (s.w - w) / 2.0;
-                        notch_native::enter(ns as cocoa::base::id, x, s.y, w, s.notch_h, primary_h);
-                        Some((x, s.y, w, s.notch_h, primary_h, s.notch_w, s.drawn))
+                        notch_native::enter(ns as cocoa::base::id, x, s.y, w, s.notch_h + panel, primary_h);
+                        Some((x, s.y, w, s.notch_h + panel, primary_h, s.notch_w, s.drawn))
                     }
                     None => {
-                        notch_native::leave(ns as cocoa::base::id, PILL_SIZE);
+                        notch_native::leave(ns as cocoa::base::id, pill_size());
                         None
                     }
                 }
@@ -1701,22 +1740,41 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
                 *g = frame.map(|(x, y, w, h, ph, ..)| (x, y, w, h, ph));
             }
             if let Some((_, _, _, h, _, notch_w, drawn)) = frame {
-                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h, wing: NOTCH_WING, drawn };
+                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h - panel, wing, drawn, big: panel > 0.0, panel };
             }
             crate::diag::log("voice", &format!("popup position={position} notch={}", layout.notch));
         }
     }
     #[cfg(target_os = "windows")]
     if position == "notch" {
-        layout = win_notch::place(window, NOTCH_WING).unwrap_or(PILL_LAYOUT);
+        layout = win_notch::place(window, notch_wing(), notch_panel()).unwrap_or(layout);
     }
-    if !layout.notch {
-        position_recording_window(window, if position == "notch" { "top" } else { position });
-    }
+    // First, because placing it reads the size it has.
     if let Ok(mut g) = RECORDING_LAYOUT.lock() {
         *g = layout;
     }
+    if !layout.notch {
+        fit_pill(window);
+        position_recording_window(window, if position == "notch" { "top" } else { position });
+    }
     let _ = app.emit_to("recording", "recording-layout", layout);
+}
+
+/// Give the popup the size chosen for it, when it still has the other one.
+fn fit_pill(window: &tauri::WebviewWindow) {
+    let (width, height) = pill_size();
+    let size = tauri::LogicalSize { width, height };
+    let has = window.inner_size().map(|s| s.to_logical::<f64>(window.scale_factor().unwrap_or(1.0)));
+    if has.is_ok_and(|h| (h.width - width).abs() < 1.0 && (h.height - height).abs() < 1.0) {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Its limits hold it at one size (fixed_size): the larger limit first.
+        let _ = window.set_max_size(Some(size));
+        let _ = window.set_min_size(Some(size));
+    }
+    let _ = window.set_size(size);
 }
 
 #[tauri::command]
@@ -1742,7 +1800,7 @@ pub async fn set_recording_expanded(app: AppHandle, expanded: bool) -> Result<()
     {
         let l = recording_layout();
         if let (true, Some(win)) = (l.notch, app.get_webview_window("recording")) {
-            let height = l.notch_height + if expanded { NOTCH_MESSAGE_ROW } else { 0.0 };
+            let height = l.notch_height + l.panel + if expanded { NOTCH_MESSAGE_ROW } else { 0.0 };
             win.set_size(tauri::Size::Logical(tauri::LogicalSize { width: l.notch_width + 2.0 * l.wing, height }))
                 .map_err(|e| e.to_string())?;
         }
@@ -2281,7 +2339,8 @@ pub fn start_overlay_reaper(app: AppHandle) {
 /// true = it was just built: the caller waits for the page's 'recording-ready' before showing
 /// it and sending 'voice-start'. Also marks the overlay in use, so the reaper leaves it alone.
 #[tauri::command]
-pub async fn prepare_recording_window(app: AppHandle, position: Option<String>) -> Result<bool, String> {
+pub async fn prepare_recording_window(app: AppHandle, position: Option<String>, big: Option<bool>) -> Result<bool, String> {
+    RECORDING_BIG.store(big.unwrap_or(false), std::sync::atomic::Ordering::SeqCst);
     *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     #[cfg(target_os = "windows")]
     win_notch::fit(&app, "recording", position.as_deref() == Some("notch")).await;
@@ -2319,7 +2378,7 @@ pub fn ensure_recording_window(app: &AppHandle) {
         // 'voice-start' then waited for it to wake. See the settings window in tauri.conf.json.
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .title("")
-        .inner_size(PILL_SIZE.0, PILL_SIZE.1)
+        .inner_size(pill_size().0, pill_size().1)
         .resizable(false)
         .decorations(false)
         .always_on_top(true)
@@ -2336,7 +2395,7 @@ pub fn ensure_recording_window(app: &AppHandle) {
     }
     #[cfg(target_os = "linux")]
     {
-        builder = fixed_size(builder, PILL_SIZE.0, PILL_SIZE.1);
+        builder = fixed_size(builder, pill_size().0, pill_size().1);
     }
     #[cfg(target_os = "windows")]
     {
@@ -2557,7 +2616,8 @@ pub async fn hide_transcript(app: AppHandle) -> Result<(), String> {
 // Recording overlay: small non-activating indicator. `position` = "top" | "center" | "bottom"
 // | "notch" (see apply_recording_layout).
 #[tauri::command]
-pub async fn show_recording(app: AppHandle, position: Option<String>) -> Result<(), String> {
+pub async fn show_recording(app: AppHandle, position: Option<String>, big: Option<bool>) -> Result<(), String> {
+    RECORDING_BIG.store(big.unwrap_or(false), std::sync::atomic::Ordering::SeqCst);
     *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     #[cfg(target_os = "windows")]
     win_notch::fit(&app, "recording", position.as_deref() == Some("notch")).await;

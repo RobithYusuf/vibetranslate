@@ -79,8 +79,3 @@ export async function textTakenLater(): Promise<boolean> {
 export async function getTerminalSelection(): Promise<string> {
   return await invoke('get_terminal_selection');
 }
-
-// Debug terminal info - returns detailed info about detected terminal type
-export async function debugTerminalInfo(): Promise<string> {
-  return await invoke('debug_terminal_info');
-}

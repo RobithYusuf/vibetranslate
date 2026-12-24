@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.111',
+    date: '2026-12-25',
+    changes: [
+      { en: 'Settings open on Home: every feature with its keys and a short example, and separate languages for text and voice', id: 'Pengaturan terbuka di Beranda: semua fitur dengan tombol dan contohnya, dan bahasa untuk teks dan suara kini terpisah' },
+      { en: 'Translate & replace also works in terminals and AI agents such as Claude Code; the separate terminal shortcut is gone', id: 'Terjemahkan & ganti juga jalan di terminal dan agen AI seperti Claude Code; pintasan khusus terminal dihapus' },
+      { en: 'The recording popup can be Large, with a wide wave of your voice: choose it in Appearance', id: 'Popup rekaman bisa dibuat Besar, dengan gelombang suara yang lebar: pilih di Tampilan' },
+    ],
+  },
+  {
     version: '1.0.110',
     date: '2026-12-25',
     changes: [

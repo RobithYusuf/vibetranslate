@@ -29,12 +29,12 @@ import { useApplyTheme } from './components/settings/theme';
 import BootScreen, { firstOpen } from './components/BootScreen';
 
 function App() {
-  const { shortcut, popupShortcut, terminalShortcut, enhanceShortcut, appEnabled,
+  const { shortcut, popupShortcut, enhanceShortcut, appEnabled,
     voiceEnabled, voiceShortcut, voiceOriginalShortcut, uiFont, uiScale, recordingShortcut,
     voiceLiveMode, prefs, settingsLoaded, autoUpdateCheck, skippedUpdateVersion } = useAppStore();
   const translateScreenshot = useScreenshotTranslate();
   const screenshotOn = readsPictures() && prefs.screenshotEnabled;
-  const { translate, translatePopup, translateTerminal, enhance } = useTranslation();
+  const { translate, translatePopup, enhance } = useTranslation();
   const { voiceTranslate, voiceOriginal, voiceEdit, startVoice, stopVoice } = useVoiceInput();
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
   const [paywallDismissed, setPaywallDismissed] = useState(false);
@@ -94,7 +94,6 @@ function App() {
     switch (action) {
       case 'translate': void translate(); break;
       case 'popup': void translatePopup(); break;
-      case 'terminal': void translateTerminal(); break;
       case 'enhance': void enhance(); break;
       case 'voice':
         if (s.voiceEnabled) { if (hold) void startVoice('translate'); else void voiceTranslate(); }
@@ -147,13 +146,13 @@ function App() {
   useEffect(() => {
     if (!(isMainWindow || isBrain) || !settingsLoaded) return;
     const bindings = buildBindings({
-      appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut,
+      appEnabled, shortcut, popupShortcut, enhanceShortcut,
       voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, pasteLastShortcut: prefs.pasteLastShortcut, screenshotOn,
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
       autoUpdateCheck, skippedUpdateVersion,
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, autoUpdateCheck, skippedUpdateVersion]);
+  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, autoUpdateCheck, skippedUpdateVersion]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {

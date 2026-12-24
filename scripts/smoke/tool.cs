@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Diagnostics;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using System.Windows.Forms;
 
 static class Tool {
@@ -19,6 +20,7 @@ static class Tool {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string title);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -45,6 +47,21 @@ static class Tool {
         Array.Reverse(ks);
         foreach (string k in ks) { keybd_event(Vk(k), 0, 2, UIntPtr.Zero); Thread.Sleep(25); }
         return 0;
+      case "type": SendKeys.SendWait(a[1]); return 0;
+      case "doubleclick":
+        for (int i = 0; i < 2; i++) { Main(new string[] { "click", a[1], a[2] }); Thread.Sleep(60); }
+        return 0;
+      // find <text>: where the last such text stands in the terminal in front, "x y" of its middle.
+      case "find": {
+        object p;
+        if (!AutomationElement.FocusedElement.TryGetCurrentPattern(TextPattern.Pattern, out p)) return 1;
+        TextPatternRange there = ((TextPattern)p).DocumentRange.FindText(a[1], true, false);
+        if (there == null) return 1;
+        System.Windows.Rect[] boxes = there.GetBoundingRectangles();
+        if (boxes.Length == 0) return 1;
+        Console.Out.Write((int)(boxes[0].X + boxes[0].Width / 2) + " " + (int)(boxes[0].Y + boxes[0].Height / 2));
+        return 0;
+      }
       case "clip": Clipboard.SetDataObject(a[1], true, 10, 100); return 0;
       case "drag": {
         int x0 = int.Parse(a[1]), y0 = int.Parse(a[2]), x1 = int.Parse(a[3]), y1 = int.Parse(a[4]);
@@ -78,9 +95,24 @@ static class Tool {
         if (there != IntPtr.Zero && IsWindowVisible(there) && GetWindowRect(there, out box)) Console.Out.Write(box.L + " " + box.T + " " + (box.R - box.L) + " " + (box.B - box.T));
         return 0;
       }
+      // bring <title>: a click on the title bar of the window whose title has this in it. A new
+      // window does not always get the keyboard by itself. Prints what is in front afterwards.
+      case "bring": {
+        IntPtr wanted = IntPtr.Zero; StringBuilder all = new StringBuilder();
+        EnumWindows(delegate(IntPtr wnd, IntPtr more) {
+          if (!IsWindowVisible(wnd) || Title(wnd) == "") return true;
+          all.Append(Title(wnd)).Append(" | ");
+          if (wanted == IntPtr.Zero && Title(wnd).Contains(a[1])) wanted = wnd;
+          return true;
+        }, IntPtr.Zero);
+        Rect at;
+        if (wanted == IntPtr.Zero || !GetWindowRect(wanted, out at)) { Console.Out.Write("not among: " + all); return 1; }
+        Main(new string[] { "click", (at.L + (at.R - at.L) * 6 / 10).ToString(), (at.T + 14).ToString() }); Thread.Sleep(300);
+        Console.Out.Write(Title(GetForegroundWindow())); return 0;
+      }
       case "size": Console.Out.Write(Screen.PrimaryScreen.WorkingArea.Left + Screen.PrimaryScreen.WorkingArea.Width / 2); return 0;
-      // press <regex>: the button of the app's window with this name, as a screen reader does it.
-      case "press": return Press(new Regex(a[1]));
+      // press <regex> [n]: the (n-th) button of the app's window with this name, as a screen reader does it.
+      case "press": return Press(new Regex(a[1]), a.Length > 2 ? int.Parse(a[2]) : 1);
       // burn <threads> <seconds>: a computer with too much to do, all of it ordinary programs.
       case "burn":
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal;
@@ -160,11 +192,11 @@ static class Tool {
     Console.Out.Write(Title(GetForegroundWindow())); return 0;
   }
 
-  static int Press(Regex name) {
+  static int Press(Regex name, int nth) {
     DateTime end = DateTime.UtcNow.AddSeconds(12);
     StringBuilder seen = new StringBuilder();
     while (DateTime.UtcNow < end) {
-      seen.Clear();
+      seen.Clear(); int found = 0;
       foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, "VibeTranslate")))
         foreach (AutomationElement b in w.FindAll(TreeScope.Descendants, new OrCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
@@ -172,7 +204,7 @@ static class Tool {
           string n; object p;
           try { n = b.Current.Name.Trim(); } catch (ElementNotAvailableException) { continue; }
           seen.Append(n).Append('|');
-          if (!name.IsMatch(n)) continue;
+          if (!name.IsMatch(n) || ++found < nth) continue;
           if (b.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
           else if (b.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
           else if (b.TryGetCurrentPattern(TogglePattern.Pattern, out p)) ((TogglePattern)p).Toggle();

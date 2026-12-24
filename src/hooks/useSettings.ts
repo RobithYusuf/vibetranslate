@@ -8,7 +8,7 @@ import { sanitizeCorrections } from '@/utils/voiceCorrections';
 import { isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
 import { encodeMouseShortcut } from '@/utils/mouseShortcut';
 import { emit, listen } from '@tauri-apps/api/event';
-import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_TERMINAL_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT } from '@/utils/constants';
+import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT } from '@/utils/constants';
 
 // Validate shortcut format - modifier + key, OR a single function key (F1–F24).
 // Mouse shortcuts ("Mouse3", "Hold3+Mouse0", "Alt+Mouse4") are valid too. A plain "Mouse3" is a
@@ -45,7 +45,6 @@ export function useSettings() {
     model,
     shortcut,
     popupShortcut,
-    terminalShortcut,
     sourceLang,
     targetLang,
     autoStart,
@@ -86,7 +85,6 @@ export function useSettings() {
     setCustomModel,
     setShortcut,
     setPopupShortcut,
-    setTerminalShortcut,
     setSourceLang,
     setTargetLang,
     setAutoStart,
@@ -184,7 +182,6 @@ export function useSettings() {
           // Validate shortcuts before applying - reset to default if invalid
           const savedShortcut = settings.shortcut;
           const savedPopupShortcut = (settings as { popupShortcut?: string }).popupShortcut;
-          const savedTerminalShortcut = (settings as { terminalShortcut?: string }).terminalShortcut;
           
           if (savedShortcut && isValidShortcut(savedShortcut)) {
             setShortcut(savedShortcut);
@@ -198,13 +195,6 @@ export function useSettings() {
           } else if (savedPopupShortcut) {
             console.warn(`[Settings] Invalid popupShortcut "${savedPopupShortcut}", resetting to default`);
             setPopupShortcut(DEFAULT_POPUP_SHORTCUT);
-          }
-          
-          if (savedTerminalShortcut && isValidShortcut(savedTerminalShortcut)) {
-            setTerminalShortcut(savedTerminalShortcut);
-          } else if (savedTerminalShortcut) {
-            console.warn(`[Settings] Invalid terminalShortcut "${savedTerminalShortcut}", resetting to default`);
-            setTerminalShortcut(DEFAULT_TERMINAL_SHORTCUT);
           }
           if (settings.sourceLang) setSourceLang(settings.sourceLang);
           if (settings.targetLang) setTargetLang(settings.targetLang);
@@ -330,7 +320,7 @@ export function useSettings() {
         t = setTimeout(() => { t = null; void load(); }, 250);
       });
     }
-  }, [setApiKey, setProvider, setModel, setShortcut, setPopupShortcut, setTerminalShortcut, setSourceLang, setTargetLang, setAutoStart, setEnhanceShortcut, setVoiceEnabled, setVoiceAutoStop, setVoiceHoldToTalk, setVoicePopupPosition, setVoiceSoundEnabled, setMicAutoGain, setVoiceMaxMinutes, setVoiceSilenceSec, setVoiceCorrections, setUiFont, setUiScale, setVoiceShortcut, setVoiceOriginalShortcut, setSoundEnabled, setLoadingEnabled, setAutoUpdateCheck, setSkippedUpdateVersion, setAppEnabled, setUiLanguage, setLicenseKey, setLicenseStatus, setCustomBaseURL, setCustomModel, setSettingsLoaded]);
+  }, [setApiKey, setProvider, setModel, setShortcut, setPopupShortcut, setSourceLang, setTargetLang, setAutoStart, setEnhanceShortcut, setVoiceEnabled, setVoiceAutoStop, setVoiceHoldToTalk, setVoicePopupPosition, setVoiceSoundEnabled, setMicAutoGain, setVoiceMaxMinutes, setVoiceSilenceSec, setVoiceCorrections, setUiFont, setUiScale, setVoiceShortcut, setVoiceOriginalShortcut, setSoundEnabled, setLoadingEnabled, setAutoUpdateCheck, setSkippedUpdateVersion, setAppEnabled, setUiLanguage, setLicenseKey, setLicenseStatus, setCustomBaseURL, setCustomModel, setSettingsLoaded]);
 
   const save = useCallback(async () => {
     // Written to the OS credential store, deliberately NOT into the settings file below.
@@ -352,8 +342,7 @@ export function useSettings() {
       customModel,
       shortcut,
       popupShortcut,
-      terminalShortcut,
-      sourceLang,
+        sourceLang,
       targetLang,
       autoStart,
       enhanceShortcut,
@@ -384,7 +373,7 @@ export function useSettings() {
     await saveSettings(settings as unknown as Settings);
     void emit('settings-changed').catch(() => {});
     console.log('[Settings] Saved successfully');
-  }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
+  }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
 
   return { save };
 }

@@ -3,6 +3,8 @@ import { listen, emit, emitTo } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
+import VoiceWave, { type WaveMode } from '@/components/VoiceWave';
+import { Cap, finishCaps } from '@/components/KeyCaps';
 import { NotchShape, NO_NOTCH, NOTCH_FOLD_LIMIT_MS, smallNotchWidth, type NotchLayout } from '@/components/NotchShape';
 import { VoiceStatus, VoiceMode } from '@/types';
 import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTODETECT_FALLBACK_LANG } from '@/utils/constants';
@@ -28,7 +30,7 @@ import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/servic
 import logoMark from '@/assets/logo-mark.png';
 import { translations, useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { clockTime, isMac } from '@/utils/helpers';
+import { clockTime, isLinux, isMac } from '@/utils/helpers';
 import { withoutActingChars } from '@/utils/targetApp';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
@@ -229,6 +231,7 @@ export default function RecordingOverlay() {
   const [message, setMessage] = useState<string>(VOICE_STATUS_MESSAGES.starting);
   const [bars, setBars] = useState<number[]>(EMPTY_BARS);
   const idleRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const levelRef = useRef(0); // the sound as one number, for the big popup's wave
 
   // Current run's context (set on 'voice-start'). Refs so the event listeners
   // (registered once) always see the latest values.
@@ -323,6 +326,7 @@ export default function RecordingOverlay() {
     hideTimerRef.current = null;
     cancelAnimationFrame(openingRef.current); // cancelled before it even opened
     setLeaving(true);
+    levelRef.current = 0;
     if (!layoutRef.current.notch) { void invoke('hide_recording').catch(() => {}); return; }
     setNotchOpen(false);
     hideTimerRef.current = setTimeout(folded, NOTCH_FOLD_LIMIT_MS);
@@ -1024,7 +1028,7 @@ export default function RecordingOverlay() {
               void process(true); // VAD-decided stop -> apply the no-speech guard
             }
           },
-          onLevel: (b) => { setBars(b); }, // local only — this window renders the bars
+          onLevel: (b) => { if (layoutRef.current.big) levelRef.current = b.reduce((sum, v) => sum + v, 0) / b.length; else setBars(b); }, // local only — this window renders the bars
           onPcmChunk: wantLive ? (pcm) => liveRef.current?.feed(pcm) : undefined,
         });
         // Cancel may have landed while startRecording() was opening the mic (cancelRecording()
@@ -1128,9 +1132,9 @@ export default function RecordingOverlay() {
   // and the shape shrinks back when the next session starts.
   const notchMessageRow = layout.notch && (status === 'error' || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done));
   useEffect(() => {
-    if (!layout.notch) return;
+    if (!layout.notch || layout.big) return; // the big one has room for it
     void invoke('set_recording_expanded', { expanded: notchMessageRow }).catch(() => { /* cosmetic */ });
-  }, [layout.notch, notchMessageRow]);
+  }, [layout.notch, layout.big, notchMessageRow]);
   // Provisional text while speaking. Kept separate from `message` so the status line and the
   // transcript never fight over the same slot.
   const [liveText, setLiveText] = useState('');
@@ -1204,7 +1208,7 @@ export default function RecordingOverlay() {
 
   // Idle shimmer so bars never look frozen before the first signal.
   useEffect(() => {
-    if (status !== 'recording' || !recStartedAt) {
+    if (status !== 'recording' || !recStartedAt || layout.big) {
       if (idleRef.current) { clearInterval(idleRef.current); idleRef.current = null; }
       return;
     }
@@ -1212,7 +1216,7 @@ export default function RecordingOverlay() {
       setBars((prev) => prev.map((v, i) => (v < 0.06 ? 0.05 + Math.abs(Math.sin(Date.now() / 220 + i)) * 0.08 : v)));
     }, 120);
     return () => { if (idleRef.current) clearInterval(idleRef.current); idleRef.current = null; };
-  }, [status, recStartedAt]);
+  }, [status, recStartedAt, layout.big]);
 
   const recording = status === 'recording';
   const processing = status === 'transcribing' || status === 'translating' || status === 'pasting';
@@ -1227,8 +1231,9 @@ export default function RecordingOverlay() {
   const procLabel = `${(procTenths / 10).toFixed(1)}s`;
   const busy = recording || processing; // cancel (Esc) is available the whole time
   const copied = status === 'done' && message === COPIED;
-  // The notch has a row of its own for it, so there is room to say what to do.
-  const inRow = layout.notch && (copied ? 'vsNoField' : message === UNSURE ? 'lnUnsure' : null);
+  // The notch has a row of its own for it, and the big popup has the wave's place: there is room
+  // to say what to do.
+  const inRow = (layout.notch || layout.big) && (copied ? 'vsNoField' : message === UNSURE ? 'lnUnsure' : null);
   const words = inRow ? t(inRow) : VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
   const shownMessage = isMac() ? words : words.replace('⌘V', 'Ctrl+V');
 
@@ -1335,7 +1340,7 @@ export default function RecordingOverlay() {
     return () => clearTimeout(timer);
   }, [recStartedAt]);
   const seen = recStartedAt > 0 && seenRun === recStartedAt;
-  const resting = layout.notch && notchOpen && seen && (recording || working) && !notchMessageRow;
+  const resting = layout.notch && !layout.big && notchOpen && seen && (recording || working) && !notchMessageRow;
   const smallRef = useRef(false);
   if (!leaving) smallRef.current = resting && !pointedAt;
   useEffect(() => {
@@ -1355,17 +1360,24 @@ export default function RecordingOverlay() {
   // the timer back to 0:00), and that jump read as a stutter. Only the mark moves on, to its check.
   const mark = (size: number, check: string) => <span key="bloom" className="flex shrink-0"><VoiceBloom done={status === 'done'} size={size} checkClassName={check} /></span>;
 
+  // Windows draws an edge around the window itself; on Linux there may be none at all.
+  const frame = isMac() ? 'rounded-[14px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : isLinux() ? 'shadow-[inset_0_0_0_1px_var(--hud-line)]' : '';
+
+  // The big popup: the sound of the voice runs across all of it.
+  const waveMode: WaveMode = recording ? 'hears' : processing || status === 'cleaning' ? 'works' : status === 'done' ? 'done' : 'waits';
+  const wave = <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />;
+
   if (layout.notch) {
     if (!leaving) {
-      heldWordsRef.current = recording ? null : (
-        <span key={`msg-${status}`} className="vt-swap min-w-0 text-[11.5px] font-medium tracking-[-0.01em] text-[#F5F5F7]" title={shownMessage}>
+      heldWordsRef.current = recording && !layout.big ? null : (
+        <span key={`msg-${status}`} className={'vt-swap min-w-0 font-medium tracking-[-0.01em] text-[#F5F5F7] ' + (layout.big ? 'text-[13px]' : 'text-[11.5px]')} title={shownMessage}>
           <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : copied ? t('vsCopied') : notchMessageRow ? t('vsDone') : shownMessage}</span>
         </span>
       );
       heldRef.current = (
         <>
           {(recording || processing) && (
-            <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{recording ? elapsedLabel : procLabel}</span>
+            <span className={'shrink-0 tabular-nums text-[#A3A3A9] ' + (layout.big ? 'text-[13px]' : 'text-[11.5px]')}>{recording ? elapsedLabel : procLabel}</span>
           )}
           {notchActions}
         </>
@@ -1380,17 +1392,74 @@ export default function RecordingOverlay() {
         smallRight={<span className="text-[11px] tabular-nums text-[#D4D4D8]">{smallTimeRef.current}</span>}
         onFolded={folded}
         message={notchMessageRow ? shownMessage : null}
+        panel={layout.big ? wave : undefined}
         failed={status === 'error'}
         // No logo tile here: on hardware black it read as a sticker. The red dot says
         // "recording", the bloom says "working".
         left={<>
-          {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{levelBars}</span>
+          {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{!layout.big && levelBars}</span>
             : working ? mark(22, 'text-white')
             : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(true)}</span>}
           {heldWordsRef.current}
         </>}
         right={heldRef.current}
       />
+    );
+  }
+
+  if (layout.big) {
+    const config = configRef.current;
+    // What could not be put in place, or went wrong, needs the room the wave had.
+    const said = status === 'error' || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done);
+    if (!leaving) {
+      const button = 'flex h-[28px] cursor-pointer items-center gap-1.5 rounded-[8px] pl-2.5 pr-1 text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ';
+      const caps = config?.holdToTalk ? [] : finishCaps(config?.finishKey ?? '');
+      heldRef.current = (
+        <>
+          <span key={`msg-${status}`} className={'vt-swap min-w-0 truncate text-[13px] font-medium' + (processing ? ' vt-shimmer' : '')}>{shownMessage}</span>
+          {busy && <span className="shrink-0 text-[12.5px] tabular-nums text-hud-2">{recording ? elapsedLabel : procLabel}</span>}
+          <span className="flex-1" />
+          {busy && (
+            <button type="button" onClick={() => cancelHandlerRef.current()} className={button + 'text-hud-2 hover:bg-hud-ink/[0.06] hover:text-hud-ink'}>
+              {t('bigCancel')}<Cap>esc</Cap>
+            </button>
+          )}
+          {recording && (
+            <button type="button" onClick={() => processHandlerRef.current()} title={t('voiceDoneTitle')} className={button + 'bg-accent-soft text-accent-ink hover:brightness-95' + (caps.length ? '' : ' pr-2.5')}>
+              {config?.holdToTalk ? t('bigRelease') : t('bigFinish')}
+              {caps.length > 0 && <span className="flex gap-0.5">{caps.map((c, i) => <Cap key={i}>{c}</Cap>)}</span>}
+            </button>
+          )}
+        </>
+      );
+    }
+    return (
+      <div className={`relative flex h-screen w-screen flex-col overflow-hidden bg-hud-solid px-4 pb-3 pt-3 text-hud-ink select-none ${frame}`}>
+        {said ? (
+          <div role="alert" className="vt-swap grid h-full content-center justify-items-center gap-1.5 px-6 text-center">
+            <div className="flex items-center gap-2 text-[14px] font-medium">
+              {status === 'error' ? icon(false) : mark(20, 'text-hud-ink')}
+              {status === 'error' ? t('vsError') : copied ? t('vsCopied') : t('vsDone')}
+            </div>
+            <div className="text-balance text-[13px] leading-[1.4] text-hud-2">{shownMessage}</div>
+            {copied && (
+              <button type="button" onClick={dismiss} title={t('updateClose')} aria-label={t('updateClose')} className="absolute right-2.5 top-2.5 grid h-6 w-6 cursor-pointer place-items-center rounded-full text-hud-2 transition-colors hover:bg-hud-ink/[0.08] hover:text-hud-ink">
+                <X size={14} strokeWidth={2.2} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="min-h-0 flex-1">{wave}</div>
+            <div className="mt-2 flex h-[28px] shrink-0 items-center gap-2">
+              {recording ? <span className="vt-swap mx-0.5 h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />
+                : working ? mark(18, 'text-hud-ink')
+                : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}
+              {heldRef.current}
+            </div>
+          </>
+        )}
+      </div>
     );
   }
 
@@ -1420,7 +1489,7 @@ export default function RecordingOverlay() {
     );
   }
   return (
-    <div className={`relative flex h-screen w-screen items-center gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none ${isMac() ? 'rounded-[14px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
+    <div className={`relative flex h-screen w-screen items-center gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none ${frame}`}>
       {logo}
       {recording ? <div className="vt-swap ml-0.5">{levelBars}</div>
         : working ? mark(20, 'text-hud-ink')

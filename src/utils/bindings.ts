@@ -4,7 +4,6 @@ import { encodeMouseShortcut, withShift } from '@/utils/mouseShortcut';
 export type BrainActionName =
   | 'translate'
   | 'popup'
-  | 'terminal'
   | 'enhance'
   | 'voice'
   | 'voiceOriginal'
@@ -25,7 +24,6 @@ export interface BindingsSpec {
   tray: {
     translate: string;
     popup: string;
-    terminal: string;
     enhance: string;
     voice: string;
     voiceOriginal: string;
@@ -40,7 +38,6 @@ export interface BindingsInput {
   appEnabled: boolean;
   shortcut: string;
   popupShortcut: string;
-  terminalShortcut: string;
   enhanceShortcut: string;
   voiceEnabled: boolean;
   voiceShortcut: string;
@@ -76,7 +73,6 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
     active.push(
       [s.shortcut, 'translate'],
       [s.popupShortcut, 'popup'],
-      [s.terminalShortcut, 'terminal'],
       [s.enhanceShortcut, 'enhance'],
       [s.pasteLastShortcut, 'pasteLast'],
     );
@@ -104,7 +100,6 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
     tray: {
       translate: s.shortcut,
       popup: s.popupShortcut,
-      terminal: s.terminalShortcut,
       enhance: s.enhanceShortcut,
       voice: s.voiceShortcut,
       voiceOriginal: s.voiceOriginalShortcut,

@@ -12,9 +12,9 @@ import { foregroundContext, recordHistory, type ForegroundContext } from '@/serv
 import { beginning, endLoading, hideLoading, setLoading, showLoading, showLoadingIfSlow, type LoadingState } from '@/services/loading';
 import { openPopup, updatePopup, type PopupData } from '@/services/popup';
 import { screenshotDirection } from './useScreenshotTranslate';
-import { copySelection, copyTerminalSelection } from '@/services/selection';
-import { detectAppType, isMacTerminalApp, isTerminalApp, sanitizeForTerminal, type AppType } from '@/utils/targetApp';
-import { captureForegroundHwnd, debugTerminalInfo, offerText, type Landed } from '@/services/keyboard';
+import { replaceTyped, selectedText, type Selected } from '@/services/terminal';
+import { detectAppType, isTerminalApp, sanitizeForTerminal, type AppType } from '@/utils/targetApp';
+import { captureForegroundHwnd, offerText, type Landed } from '@/services/keyboard';
 import type { TranslationKey } from '@/i18n';
 
 // Debug mode - set to false in production to hide sensitive logs
@@ -289,10 +289,9 @@ export function useTranslation() {
 
   // Full translate with simulate copy/paste
   // forcePopup: if true, show popup instead of replacing text
-  // forceTerminal: if true, use terminal-specific paste (Ctrl+C to clear, then Ctrl+V)
   // fallback: the app cannot take a replacement, so the window shows it and says why
-  const translate = useCallback(async (forcePopup = false, forceTerminal = false, fallback = false) => {
-    const effectiveMode = forcePopup ? 'popup' : 'replace';
+  const translate = useCallback(async (forcePopup = false, fallback = false) => {
+    let effectiveMode: 'popup' | 'replace' = forcePopup ? 'popup' : 'replace';
     
     console.log('🚀 [Translate] ====== START ======');
     console.log(`[Translate] Platform: ${PLATFORM} | Mode: ${effectiveMode}`);
@@ -381,9 +380,8 @@ export function useTranslation() {
         b => capturedApp.toLowerCase().includes(b)
       );
       
-      // Terminal detection - ONLY for replace mode, NOT for popup mode
-      // Popup mode just needs to copy text, no special terminal handling needed
-      const isTerminal_detected = (effectiveMode === 'replace') ? await isTerminalApp(capturedApp) : false;
+      // A terminal is recognised by itself: text is taken from it and put back in another way.
+      const isTerminal_detected = await isTerminalApp(capturedApp);
       
       if (effectiveMode === 'replace' && capturedApp && !isTerminal_detected) {
         if (appDetection.type === 'non_replaceable') {
@@ -394,7 +392,7 @@ export function useTranslation() {
           console.log('[Translate] Switching to Popup mode...');
           // await: a bare return let this call's finally run immediately and clear the abort
           // controller the popup run had just installed, so Esc/Cancel stopped working.
-          return await translate(true, false, true); // forcePopup = true
+          return await translate(true, true); // forcePopup = true
         }
         // For browsers (readonly or editable), try replace with verification fallback
         if (isBrowser) {
@@ -402,45 +400,25 @@ export function useTranslation() {
         }
       }
       
-      // Terminal mode: ONLY if forced via shortcut OR (replace mode AND detected terminal)
-      // Never auto-enable terminal mode for popup - just use normal copy
-      const isTerminal = forceTerminal || (effectiveMode === 'replace' && isTerminal_detected);
-      if (isTerminal) {
-        console.log(`[Translate] Terminal mode ENABLED (forced: ${forceTerminal}, detected: ${isTerminal_detected})`);
-        // Debug: Show detailed terminal detection info
-        try {
-          const debugInfo = await debugTerminalInfo();
-          console.log('[Translate] DEBUG TERMINAL:\n' + debugInfo);
-        } catch (e) {
-          console.warn('[Translate] Debug info failed:', e);
-        }
+      // Step 1: Read the selection.
+      let selected: Selected;
+      try {
+        selected = await selectedText(capturedApp, clipboardBefore);
+      } catch (copyErr) {
+        const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
+        console.error('❌ [Translate] Copy FAILED: ' + msg);
+        throw new Error(`Copy failed: ${msg}`);
       }
-      
-      // Step 1: Read the selection. (A Mac terminal copies with Cmd+C like any other app.)
-      if (isTerminal && !IS_MAC) {
-        textToTranslate = await copyTerminalSelection(clipboardBefore);
-        logContent('Translate', 'Selected in the terminal', textToTranslate);
-        // Also on the clipboard, as after a normal copy.
-        if (textToTranslate.trim()) await writeClipboard(textToTranslate);
-      } else {
-        // For normal apps: use Cmd/Ctrl+C (standard copy).
-        console.log('▶️ [Translate] Step 1: Copy the selection...');
-        try {
-          textToTranslate = await copySelection(clipboardBefore, IS_MAC ? 1500 : 800);
-        } catch (copyErr) {
-          const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
-          console.error('❌ [Translate] Copy FAILED: ' + msg);
-          throw new Error(`Copy failed: ${msg}`);
-        }
-        logContent('Translate', 'Copied', textToTranslate);
-        // In a Mac terminal "nothing was copied" usually means it had already copied the
-        // selection by itself (copy on select): what was on the clipboard IS the selection.
-        // Anywhere else an unchanged clipboard is old text, never to be pasted over anything.
-        if (!textToTranslate && isMacTerminalApp(capturedApp) && clipboardBefore?.trim()) {
-          textToTranslate = clipboardBefore;
-        }
+      const typed = selected.typed;
+      textToTranslate = selected.text;
+      logContent('Translate', 'Selected', textToTranslate);
+      // Selected in a terminal, but not something that was just typed there: Backspace would eat
+      // the message the user is writing. It is an answer to be read, so it is shown.
+      if (effectiveMode === 'replace' && typed?.text.trim() && !(await Promise.race([typed.replaceable, sleep(700).then(() => true)]))) {
+        effectiveMode = 'popup';
+        fallback = true;
+        if (loadingEnabled) copied = hideLoading;
       }
-
 
       if (!textToTranslate?.trim()) {
         console.error('❌ [Translate] ERROR: Clipboard is empty! Nothing was copied.');
@@ -467,7 +445,7 @@ export function useTranslation() {
         : { from: sourceLang, to: targetLang };
       if (effectiveMode === 'popup') {
         if (abortController.signal.aborted) throw new Error('Cancelled');
-        const inPlace = !fallback && (appDetection.type === 'replaceable' || appDetection.type === 'browser_editable') && !(await isTerminalApp(capturedApp));
+        const inPlace = !fallback && (appDetection.type === 'replaceable' || appDetection.type === 'browser_editable') && !typed;
         const data: PopupData = {
           stage: 'translating',
           original: textToTranslate,
@@ -525,34 +503,31 @@ export function useTranslation() {
       // Closed, or cancelled: what is on the clipboard stays as it is.
       if (abortController.signal.aborted) throw new Error('Cancelled');
 
+      // The same, on a computer that was too busy to say so before.
+      if (effectiveMode === 'replace' && typed && !(await typed.replaceable)) {
+        if (loadingEnabled) await hideLoading();
+        return await translate(true, true);
+      }
+
       // Step 4: Write to clipboard. For terminal mode, sanitize first so a newline in the
       // (untrusted) translation can't execute as a command when pasted into a shell.
       console.log('▶️ [Translate] Step 4: Write translated text to clipboard...');
       // For a paste into an app it is offered, so that it is known whether a text field took it.
-      if (isTerminal) await writeClipboard(sanitizeForTerminal(result.translatedText));
+      if (typed && effectiveMode === 'replace') await writeClipboard(sanitizeForTerminal(result.translatedText));
       else if (effectiveMode === 'replace') await offerText(result.translatedText);
       else await writeClipboard(result.translatedText);
       let landed: Landed = null;
       console.log('✅ [Translate] Clipboard updated with translation');
 
       if (effectiveMode === 'replace') {
-        if (isTerminal) {
-          // Terminal: Send Escape to clear line, then Ctrl+V to paste
-          console.log('▶️ [Translate] Step 5: Terminal mode - Escape + Ctrl+V...');
+        if (typed) {
+          console.log('▶️ [Translate] Step 5: Take the text back in the terminal, then paste...');
           setTranslationStatus('pasting');
-          
-          // IMPORTANT: Hide loading BEFORE terminal replace!
-          // Otherwise Escape key gets captured by loading overlay's cancel handler
-          if (loadingEnabled) {
-            console.log('[Translate] Hiding loading before terminal replace...');
-            await hideLoading();
-          }
-          
+          // The keys are for the terminal: put our own window away first.
+          if (loadingEnabled) await hideLoading();
           await sleep(150);
           try {
-            // clearChars: lets the Rust side backspace the original text away even in prompts
-            // whose keymap ignores Ctrl+U (Claude Code mid-task, some AI TUIs).
-            await invoke('simulate_terminal_replace', { clearChars: textToTranslate.length });
+            await replaceTyped(typed);
             console.log('✅ [Translate] Terminal replace OK');
           } catch (pasteErr) {
             const msg = pasteErr instanceof Error ? pasteErr.message : String(pasteErr);
@@ -648,7 +623,7 @@ export function useTranslation() {
       // Say that it worked. (In popup mode the window with the result does.)
       if (loadingEnabled && effectiveMode === 'replace') {
         const done: LoadingState = { status: 'done', what: 'translate', note: same ? 'lnSame' : landed === 'unsure' ? 'lnUnsure' : undefined, text: beginning(result.translatedText) };
-        if (isTerminal) await showLoading(done); // it was put away before the keys were pressed
+        if (typed) await showLoading(done); // it was put away before the keys were pressed
         await endLoading(done);
       }
     } catch (err) {
@@ -709,11 +684,6 @@ export function useTranslation() {
     return translate(true);
   }, [translate]);
 
-  // Translate for terminal - same as normal but uses terminal paste
-  const translateTerminal = useCallback(async () => {
-    return translate(false, true); // forcePopup=false, forceTerminal=true
-  }, [translate]);
-
   const copyResult = useCallback(async () => {
     if (currentTranslation?.translated) {
       await writeClipboard(currentTranslation.translated);
@@ -726,7 +696,7 @@ export function useTranslation() {
   // forcePopup: if true, show popup instead of replacing text
   // fallback: see translate
   const enhance = useCallback(async (forcePopup = false, fallback = false) => {
-    const effectiveMode = forcePopup ? 'popup' : 'replace';
+    let effectiveMode: 'popup' | 'replace' = forcePopup ? 'popup' : 'replace';
     
     console.log('🚀 [Enhance] ====== START ======');
     console.log(`[Enhance] Platform: ${PLATFORM} | Mode: ${effectiveMode}`);
@@ -805,7 +775,7 @@ export function useTranslation() {
         else await showLoading({ status: 'loading', what: 'enhance' });
       }
       
-      // Detect if target is a terminal app - use terminal methods even for replace/popup mode
+      // See translate.
       const isTerminal_detected = await isTerminalApp(capturedApp);
       
       // Check if target app is non-replaceable (PDF viewers, etc.)
@@ -827,33 +797,24 @@ export function useTranslation() {
         }
       }
       
-      const isTerminal = isTerminal_detected;
-      
-      // Step 1: Read the selection. (A Mac terminal copies with Cmd+C like any other app.)
-      if (isTerminal && !IS_MAC) {
-        textToEnhance = await copyTerminalSelection(clipboardBefore);
-        logContent('Enhance', 'Selected in the terminal', textToEnhance);
-        // Also on the clipboard, as after a normal copy.
-        if (textToEnhance.trim()) await writeClipboard(textToEnhance);
-      } else {
-        // For normal apps: use Cmd/Ctrl+C (standard copy).
-        console.log('▶️ [Enhance] Step 1: Copy the selection...');
-        try {
-          textToEnhance = await copySelection(clipboardBefore, IS_MAC ? 1500 : 800);
-        } catch (copyErr) {
-          const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
-          console.error('❌ [Enhance] Copy FAILED: ' + msg);
-          throw new Error(`Copy failed: ${msg}`);
-        }
-        logContent('Enhance', 'Copied', textToEnhance);
-        // In a Mac terminal "nothing was copied" usually means it had already copied the
-        // selection by itself (copy on select): what was on the clipboard IS the selection.
-        // Anywhere else an unchanged clipboard is old text, never to be pasted over anything.
-        if (!textToEnhance && isMacTerminalApp(capturedApp) && clipboardBefore?.trim()) {
-          textToEnhance = clipboardBefore;
-        }
+      // Step 1: Read the selection.
+      let selected: Selected;
+      try {
+        selected = await selectedText(capturedApp, clipboardBefore);
+      } catch (copyErr) {
+        const msg = copyErr instanceof Error ? copyErr.message : String(copyErr);
+        console.error('❌ [Enhance] Copy FAILED: ' + msg);
+        throw new Error(`Copy failed: ${msg}`);
       }
-
+      const typed = selected.typed;
+      textToEnhance = selected.text;
+      logContent('Enhance', 'Selected', textToEnhance);
+      // See translate.
+      if (effectiveMode === 'replace' && typed?.text.trim() && !(await Promise.race([typed.replaceable, sleep(700).then(() => true)]))) {
+        effectiveMode = 'popup';
+        fallback = true;
+        if (loadingEnabled) copied = hideLoading;
+      }
 
       if (!textToEnhance?.trim()) {
         console.error('❌ [Enhance] ERROR: Clipboard is empty! Nothing was copied.');
@@ -884,7 +845,7 @@ export function useTranslation() {
           sourceLang: 'auto',
           targetLang,
           improved: true,
-          replaceable: !fallback && !isTerminal && (appDetection.type === 'replaceable' || appDetection.type === 'browser_editable'),
+          replaceable: !fallback && !typed && (appDetection.type === 'replaceable' || appDetection.type === 'browser_editable'),
           note: fallback ? 'popupNotReplaced' : undefined,
         };
         await openPopup(data);
@@ -932,11 +893,17 @@ export function useTranslation() {
         targetLang, // was hardcoded 'en' — use the actual target so state matches the popup
       });
 
+      // See translate.
+      if (effectiveMode === 'replace' && typed && !(await typed.replaceable)) {
+        if (loadingEnabled) await hideLoading();
+        return await enhance(true, true);
+      }
+
       // Step 4: Write to clipboard. Terminal mode → sanitize so an embedded newline can't
       // execute as a command when pasted into a shell.
       console.log('▶️ [Enhance] Step 4: Write enhanced text to clipboard...');
       // For a paste into an app it is offered, so that it is known whether a text field took it.
-      if (isTerminal) await writeClipboard(sanitizeForTerminal(result.translatedText));
+      if (typed && effectiveMode === 'replace') await writeClipboard(sanitizeForTerminal(result.translatedText));
       else if (effectiveMode === 'replace') await offerText(result.translatedText);
       else await writeClipboard(result.translatedText);
       let landed: Landed = null;
@@ -947,17 +914,13 @@ export function useTranslation() {
         // Popup mode - into the window that is open, don't paste
         if (popup) await updatePopup({ ...popup, stage: undefined, translated: result.translatedText, copied: true, note: same ? 'lnSame' : popup.note });
         console.log('✅ [Enhance] Popup shown');
-      } else if (isTerminal) {
-        // Terminal: Ctrl+A to select line, then Ctrl+V to paste
-        console.log('▶️ [Enhance] Step 5: Terminal mode - Ctrl+A then paste...');
-        // IMPORTANT: Hide loading BEFORE terminal replace!
-        if (loadingEnabled) {
-          await hideLoading();
-        }
+      } else if (typed) {
+        console.log('▶️ [Enhance] Step 5: Take the text back in the terminal, then paste...');
+        if (loadingEnabled) await hideLoading();
         setTranslationStatus('pasting');
         await sleep(150);
         try {
-          await invoke('simulate_terminal_replace', { clearChars: textToEnhance.length });
+          await replaceTyped(typed);
           console.log('✅ [Enhance] Terminal replace OK');
         } catch (pasteErr) {
           const msg = pasteErr instanceof Error ? pasteErr.message : String(pasteErr);
@@ -1049,7 +1012,7 @@ export function useTranslation() {
       // Say that it worked. (In popup mode the window with the result does.)
       if (loadingEnabled && effectiveMode === 'replace') {
         const done: LoadingState = { status: 'done', what: 'enhance', note: same ? 'lnSame' : landed === 'unsure' ? 'lnUnsure' : undefined, text: beginning(result.translatedText) };
-        if (isTerminal) await showLoading(done); // it was put away before the keys were pressed
+        if (typed) await showLoading(done); // it was put away before the keys were pressed
         await endLoading(done);
       }
     } catch (err) {
@@ -1104,7 +1067,6 @@ export function useTranslation() {
   return {
     translate,
     translatePopup,
-    translateTerminal,
     enhance,
     translateFromClipboard,
     testApiKey,

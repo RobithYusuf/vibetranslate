@@ -4,9 +4,9 @@ import ShortcutStage from './ShortcutStage';
 import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
 import {
   KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
-  Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal, ArrowRight, ScanSearch,
+  Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon, SquareTerminal, Globe, Info, ExternalLink, Power,
+  History as HistoryIcon, SquareTerminal, Globe, House, Info, ExternalLink, Power,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -14,7 +14,7 @@ import { useSettings } from '@/hooks/useSettings';
 import { useAppStatus } from '@/hooks/useAppStatus';
 import { useServerModels } from '@/hooks/useServerModels';
 import toast, { Toaster } from 'react-hot-toast';
-import { MAX_TRANSLATE_CHARS, LANGUAGES, AI_PROVIDERS, FONT_OPTIONS, UI_SCALE_OPTIONS } from '@/utils/constants';
+import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, FONT_OPTIONS, UI_SCALE_OPTIONS } from '@/utils/constants';
 import { CHANGELOG } from '@/utils/changelog';
 import { AIProvider } from '@/types';
 import { invoke } from '@tauri-apps/api/core';
@@ -28,6 +28,8 @@ import APP_CONFIG from '@/config';
 import { diag, diagReport, diagClear, diagOpenFolder } from '@/services/diag';
 import { getDeviceId } from '@/utils/deviceId';
 import Toggle from './Toggle';
+import HomeTab from './settings/HomeTab';
+import { VoiceLanguageRows } from './settings/Languages';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
@@ -48,7 +50,7 @@ import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
 
 
-type TabType = 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
+type TabType = 'home' | 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -78,7 +80,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     prefs,
     setPref,
     popupShortcut,
-    terminalShortcut,
     voiceEnabled,
     voiceShortcut,
     voiceOriginalShortcut,
@@ -108,12 +109,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     setCustomBaseURL,
     setCustomModel,
     setShortcut,
-    setSourceLang,
-    setTargetLang,
     setAutoStart,
     setEnhanceShortcut,
     setPopupShortcut,
-    setTerminalShortcut,
     setVoiceEnabled,
     setVoiceAutoStop,
     setVoiceHoldToTalk,
@@ -135,7 +133,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     setVoiceOriginalShortcut,
     setSoundEnabled,
     setLoadingEnabled,
-    swapLanguages,
     setRecordingShortcut,
   } = useAppStore();
   
@@ -226,11 +223,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       }
     }
   }, [provider, serverAvailable, serverDefaultModel, serverModels, model, setModel]);
-  const [activeTab, setActiveTab] = useState<TabType>('general');
+  const [activeTab, setActiveTab] = useState<TabType>('home');
   const panelScrollRef = useRef<HTMLDivElement>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot' | null>(null);
+  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot' | null>(null);
   const [savedShortcut, setSavedShortcut] = useState<{ which: string; shortcut: string } | null>(null);
 
   // Microphone list for the voice-input device picker. Labels only appear once the app has mic
@@ -554,7 +551,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     saveTimeoutRef.current = setTimeout(() => autoSave(), 500);
     return () => { if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current); };
-  }, [settingsLoaded, apiKey, provider, model, customBaseURL, customModel, shortcut, popupShortcut, terminalShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, uiFont, uiScale, soundEnabled, loadingEnabled, appEnabled, uiLanguage, autoSave]);
+  }, [settingsLoaded, apiKey, provider, model, customBaseURL, customModel, shortcut, popupShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, uiFont, uiScale, soundEnabled, loadingEnabled, appEnabled, uiLanguage, autoSave]);
 
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -620,7 +617,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const newShortcut = keys.join('+');
     if (which === 'translate') setShortcut(newShortcut);
     else if (which === 'popup') setPopupShortcut(newShortcut);
-    else if (which === 'terminal') setTerminalShortcut(newShortcut);
     else if (which === 'enhance') setEnhanceShortcut(newShortcut);
     else if (which === 'voice') setVoiceShortcut(newShortcut);
     else if (which === 'voiceOriginal') setVoiceOriginalShortcut(newShortcut);
@@ -635,7 +631,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     // Ctrl+Alt+letter on Windows, or a combo the OS usually reserves.
     const macNow = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
     const others = ([
-      ['translate', shortcut], ['popup', popupShortcut], ['terminal', terminalShortcut],
+      ['translate', shortcut], ['popup', popupShortcut],
       ['enhance', enhanceShortcut], ['voice', voiceShortcut], ['voiceOriginal', voiceOriginalShortcut],
       ['voiceEdit', prefs.voiceEditShortcut], ['pasteLast', prefs.pasteLastShortcut], ['screenshot', prefs.screenshotShortcut],
     ] as const).filter(([k]) => k !== which).map(([, v]) => v);
@@ -668,7 +664,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     } else {
       toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut)));
     }
-  }, [isRecording, setShortcut, setPopupShortcut, setTerminalShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, prefs.voiceEditShortcut, prefs.pasteLastShortcut, setPref, t]);
+  }, [isRecording, setShortcut, setPopupShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, prefs.voiceEditShortcut, prefs.pasteLastShortcut, setPref, t]);
 
   // Modifier tokens (used to tell whether the combo already has a "real" key).
   const MODIFIER_TOKENS = ['CommandOrControl', 'Control', 'Super', 'Alt', 'Shift'];
@@ -918,7 +914,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const st = useAppStore.getState();
     return [
       `provider=${st.provider} engine=${st.voiceSttEngine} live=${st.voiceLiveMode} hold=${st.voiceHoldToTalk} autostop=${st.voiceAutoStop}`,
-      `lang=${st.sourceLang}->${st.targetLang} ui=${st.uiLanguage}`,
+      `lang=${st.sourceLang}->${st.targetLang} voice=${st.prefs.voiceFrom || 'same'}->${st.prefs.voiceTo || 'same'} ui=${st.uiLanguage}`,
       perms ? `accessibility=${perms.accessibility ? 'granted' : 'missing'} mic=${perms.microphone}` : '',
     ].filter(Boolean).join('\n');
   };
@@ -1083,7 +1079,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     if (on) void askScreen();
   };
 
-  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot';
+  type RecKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot';
   const stopRecordingShortcut = () => { setIsRecording(null); setRecordedKeys([]); };
   // The shortcut as key caps in a well, and Rekam; while recording, the well turns into the
   // "press keys" target and the button into Batal.
@@ -1173,7 +1169,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // never leaves the user without live text while it downloads.
   const [liveWanted, setLiveWanted] = useState<LiveModel | null>(null);
   const liveChosen = liveModelOf(prefs.voiceLiveModel);
-  const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(sourceLang) : liveChosen;
+  const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(prefs.voiceFrom || sourceLang) : liveChosen;
   const liveShown = liveWanted ?? liveUsed;
   const switchLive = useCallback((model: LiveModel) => {
     setLiveWanted(null);
@@ -1206,6 +1202,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const onFreeServer = engineInUse(provider, apiKey) === 'server';
 
   const NAV: { id: TabType; label: string; icon: typeof Mic; tint: Tint }[] = [
+    { id: 'home', label: t('tabHome'), icon: House, tint: 'green' },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
     { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'red' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
@@ -1242,7 +1239,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
       {/* Translation engine: free built-in vs own key, then what that choice needs. */}
       <div className={`space-y-6 transition-opacity ${dimmed}`}>
-        <Section title={t('sectionEngine')}>
+        <Section title={t('sectionEngine')} footnote={t('maxCharsInfo').replace('{max}', MAX_TRANSLATE_CHARS.toLocaleString(uiLanguage))}>
           <Group>
             <div className="p-2.5 grid grid-cols-2 gap-2">
               {([
@@ -1404,49 +1401,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           </Group>
         </Section>
 
-        <Section
-          title={t('languages')}
-          footnote={`${t('tipAutoDetectDesc')} ${t('maxCharsInfo').replace('{max}', MAX_TRANSLATE_CHARS.toLocaleString(uiLanguage))}`}
-        >
-          <Group>
-            <div className="p-3.5 grid grid-cols-[1fr_auto_1fr] items-end gap-2.5">
-              <label className="block min-w-0">
-                <span className="block text-[11.5px] text-ink-2 mb-1.5">{t('fromLang')}</span>
-                <Select
-                  value={sourceLang}
-                  onChange={(value) => { console.log('[Settings] Source Lang:', value); setSourceLang(value); }}
-                  options={LANGUAGES.map((lang) => ({
-                    value: lang.code,
-                    label: lang.code === 'auto' ? t('autoDetect') : languageName(lang.code, uiLanguage),
-                    icon: lang.code === 'auto' ? <ScanSearch size={14} /> : <Languages size={14} />,
-                  }))}
-                  maxHeight={220}
-                  minWidth={140}
-                />
-              </label>
-              <button
-                onClick={swapLanguages}
-                disabled={sourceLang === 'auto'}
-                title={t('swapLanguages')}
-                aria-label={t('swapLanguages')}
-                className="h-7 w-7 grid place-items-center rounded-control bg-group-2 text-ink-2 hover:text-ink disabled:hover:text-ink-2 transition-colors"
-              >
-                <ArrowRight size={14} />
-              </button>
-              <label className="block min-w-0">
-                <span className="block text-[11.5px] text-ink-2 mb-1.5">{t('toLang')}</span>
-                <Select
-                  value={targetLang}
-                  onChange={(value) => { console.log('[Settings] Target Lang:', value); setTargetLang(value); }}
-                  options={LANGUAGES.filter((l) => l.code !== 'auto').map((lang) => ({ value: lang.code, label: languageName(lang.code, uiLanguage), icon: <Languages size={14} /> }))}
-                  maxHeight={220}
-                  minWidth={140}
-                />
-              </label>
-            </div>
-          </Group>
-        </Section>
-
         <Section title={t('sectionApp')}>
         <Group>
           <Row
@@ -1465,14 +1419,20 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
   const voiceTab = (
     <div className={`space-y-6 transition-opacity ${dimmed}`}>
-      <Section footnote={t('voiceLangFollowNote')}>
+      <Section>
         <Group>
           <Row
             title={t('voiceInput')}
             desc={t('voiceInputDesc')}
             aside={<Toggle enabled={voiceEnabled} onChange={setVoiceEnabled} label={t('voiceInput')} />}
           />
-          {voiceEnabled && (
+          {voiceEnabled && <VoiceLanguageRows />}
+        </Group>
+      </Section>
+
+      {voiceEnabled && (
+      <Section title={t('sectionSpeech')}>
+        <Group>
             <Row
               title={t('sttEngine')}
               desc={sttOptions.find((o) => o.value === voiceSttEngine)?.description}
@@ -1509,8 +1469,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 />
               )}
             </Row>
-          )}
-          {voiceEnabled && (
             <>
               {/* Live dictation (Beta). The toggle only arms once a model for it is on disk. */}
               <Row
@@ -1537,7 +1495,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   )
                 }
               />
-              <Row
+              {(voiceLiveMode || !sttReady[liveUsed]) && <Row
                 title={t('voiceLiveLang')}
                 desc={liveOptions.find((o) => o.value === liveShown)?.description}
                 aside={
@@ -1557,11 +1515,11 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               >
                 {/* Another language chosen, its model not here yet. */}
                 {sttReady[liveUsed] && sttReady[liveShown] === false && <div className="mt-2.5">{liveDownload}</div>}
-              </Row>
+              </Row>}
             </>
-          )}
         </Group>
       </Section>
+      )}
 
       {voiceEnabled && (
         <>
@@ -1854,7 +1812,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         <Group>
           <Row title={t('translateReplace')} desc={t('translateReplaceDesc')} aside={shortcutControl('translate', shortcut)}>{shortcutStage('translate')}</Row>
           <Row title={t('translatePopup')} desc={t('translatePopupDesc')} aside={shortcutControl('popup', popupShortcut)}>{shortcutStage('popup')}</Row>
-          <Row title={t('terminalMode')} desc={t('terminalModeDesc')} aside={shortcutControl('terminal', terminalShortcut)}>{shortcutStage('terminal')}</Row>
           <Row title={t('enhanceMode')} desc={t('enhanceModeOff')} aside={shortcutControl('enhance', enhanceShortcut)}>{shortcutStage('enhance')}</Row>
           <Row title={t('pasteLastLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('pasteLastDesc')} aside={shortcutControl('pasteLast', prefs.pasteLastShortcut)}>{shortcutStage('pasteLast')}</Row>
         </Group>
@@ -1946,6 +1903,15 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     ...(notchAvailable || voicePopupPosition === 'notch' ? [{ value: 'notch', label: t('positionNotch') }] : []),
   ];
 
+  const big = prefs.voicePopupSize === 'big';
+  const tinyWave = (place: string) => (
+    <span className={`absolute flex items-center justify-between ${place}`}>
+      {[30, 55, 90, 60, 35, 70, 100, 65, 40, 80, 50, 25, 60, 85, 45, 30].map((tall, i) => (
+        <i key={i} className="w-px rounded-full bg-white" style={{ height: `${tall}%` }} />
+      ))}
+    </span>
+  );
+
   const scaleNames: Record<string, TranslationKey> = { sm: 'scaleSm', md: 'scaleMd', lg: 'scaleLg', xl: 'scaleXl' };
   const scaleGlyph: Record<string, string> = { sm: 'text-[13px]', md: 'text-[15px]', lg: 'text-[17px]', xl: 'text-[19px]' };
 
@@ -2016,11 +1982,25 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       </Group>
 
       <Section
-        title={t('voicePopupPosition')}
-        footnote={voicePopupPosition === 'notch' ? t(isMac ? 'positionNotchHint' : 'positionNotchHintWin') : undefined}
+        title={t('sectionVoicePopup')}
+        footnote={voicePopupPosition !== 'notch' ? undefined
+          : prefs.voicePopupSize === 'big' ? t(isMac ? 'positionNotchHintBig' : 'positionNotchHintBigWin')
+          : t(isMac ? 'positionNotchHint' : 'positionNotchHintWin')}
       >
         <Group>
-          <div className="p-2.5 grid gap-2" style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
+          <Row
+            title={t('voicePopupSize')}
+            desc={t('voicePopupSizeDesc')}
+            aside={
+              <Segmented
+                className="w-[200px]"
+                value={prefs.voicePopupSize}
+                onChange={(v) => setPref('voicePopupSize', v)}
+                options={[{ value: 'compact', label: t('sizeCompact') }, { value: 'big', label: t('sizeBig') }]}
+              />
+            }
+          />
+          <div className="p-2.5 grid gap-2" role="radiogroup" aria-label={t('voicePopupPosition')} style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
             {positions.map((p) => {
               const on = voicePopupPosition === p.value;
               const notch = p.value === 'notch';
@@ -2038,17 +2018,17 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   {/* A tiny screen showing where the pill appears. */}
                   <div className="relative aspect-[2] rounded-[5px] overflow-hidden bg-gradient-to-b from-[#2f5e50] to-[#8fbfaa]">
                     {(notch || isMac) && (
-                      <div className={`absolute left-1/2 top-0 -translate-x-1/2 bg-black rounded-b-[4px] ${notch ? 'w-[46%] h-[11%]' : 'w-[25%] h-[6%]'}`}>
-                        {notch && <span className="absolute left-[12%] top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-rec" />}
+                      <div className={`absolute left-1/2 top-0 -translate-x-1/2 bg-black rounded-b-[4px] ${!notch ? 'w-[25%] h-[6%]' : big ? 'w-[62%] h-[30%]' : 'w-[46%] h-[11%]'}`}>
+                        {notch && (big ? tinyWave('inset-x-[8%] bottom-[14%] h-[50%]') : <span className="absolute left-[12%] top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-rec" />)}
                       </div>
                     )}
                     {!notch && (
                       <div
-                        className={`absolute left-1/2 -translate-x-1/2 w-[41%] h-[11%] rounded-full bg-[#1c1c1e]/90 flex items-center pl-[6%] ${
+                        className={`absolute left-1/2 -translate-x-1/2 bg-[#1c1c1e]/90 ${big ? 'w-[62%] h-[28%] rounded-[4px]' : 'w-[41%] h-[11%] rounded-full flex items-center pl-[6%]'} ${
                           p.value === 'top' ? 'top-[11%]' : p.value === 'center' ? 'top-1/2 -translate-y-1/2' : 'bottom-[9%]'
                         }`}
                       >
-                        <span className="w-1 h-1 rounded-full bg-rec" />
+                        {big ? tinyWave('inset-x-[8%] inset-y-[18%]') : <span className="w-1 h-1 rounded-full bg-rec" />}
                       </div>
                     )}
                   </div>
@@ -2366,7 +2346,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 {g.items.map((n) => {
                   const on = activeTab === n.id;
                   const num = NAV.findIndex((x) => x.id === n.id) + 1;
-                  const flagged = (n.id === 'general' && permsNeedAttention) || (n.id === 'voice' && voiceEnabled && isMac && !!perms && !micOk);
+                  const flagged = (n.id === 'home' && permsNeedAttention) || (n.id === 'voice' && voiceEnabled && isMac && !!perms && !micOk);
                   const Icon = n.icon;
                   return (
                     <button
@@ -2444,7 +2424,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 </span>
               ) : appEnabled && permsNeedAttention ? (
                 <button
-                  onClick={() => setActiveTab('general')}
+                  onClick={() => setActiveTab('home')}
                   className="block max-w-full text-left text-[11px] font-medium text-warn leading-snug hover:underline"
                 >
                   {t('permBadge')} →
@@ -2483,13 +2463,13 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             </Banner>
           )}
 
-          {problems.wayland && (activeTab === 'general' || activeTab === 'shortcuts') && (
+          {problems.wayland && (activeTab === 'home' || activeTab === 'general' || activeTab === 'shortcuts') && (
             <Banner tone="warn" icon={AlertTriangle}>{t('waylandNote')}</Banner>
           )}
 
           {/* Missing permissions, pinned above the content on every tab but Umum (which shows
               the full card at its top). One line per problem. */}
-          {isMac && permsNeedAttention && activeTab !== 'general' && (
+          {isMac && permsNeedAttention && activeTab !== 'general' && activeTab !== 'home' && (
             <div className="space-y-2">
               {!perms.accessibility && (
                 <Banner
@@ -2535,6 +2515,16 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
           {/* Keyed on the tab so each switch replays the entrance (see .vt-tab). */}
           <div key={activeTab} className="vt-tab space-y-6">
+          {activeTab === 'home' && (
+            <>
+              {permsNeedAttention && permissionsSection}
+              <HomeTab
+                onShortcuts={() => setActiveTab('shortcuts')}
+                onPractise={() => setPractising(true)}
+                onScreenshots={setScreenshotEnabled}
+              />
+            </>
+          )}
           {activeTab === 'general' && generalTab}
           {activeTab === 'voice' && voiceTab}
           {activeTab === 'shortcuts' && shortcutsTab}

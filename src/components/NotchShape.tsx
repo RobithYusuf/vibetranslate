@@ -9,6 +9,9 @@ export interface NotchLayout {
   wing: number;
   /** No camera housing on this display: the notch is drawn, and comes out of the screen's edge. */
   drawn: boolean;
+  /** The big popup; in the notch it reaches `panel` below the bar. */
+  big?: boolean;
+  panel?: number;
 }
 
 export const NO_NOTCH: NotchLayout = { notch: false, notchWidth: 0, notchHeight: 0, wing: 0, drawn: false };
@@ -30,7 +33,7 @@ export const NOTCH_FOLD_LIMIT_MS = 900;
  * The window must stay until `onFolded`: hiding it on a timer cut the movement off whenever the
  * Mac was busy.
  */
-export function NotchShape({ layout, open, small = false, smallLeft, smallRight, left, right, message, failed, onFolded }: {
+export function NotchShape({ layout, open, small = false, smallLeft, smallRight, left, right, message, panel, failed, onFolded }: {
   layout: NotchLayout;
   open: boolean;
   /** Drawn small, so that it covers less of what is under it, with only these two on it. */
@@ -41,6 +44,8 @@ export function NotchShape({ layout, open, small = false, smallLeft, smallRight,
   right: ReactNode;
   /** A row of its own under the notch; the wings only have room for a word. */
   message?: string | null;
+  /** What stands below the bar all the time (layout.panel); a message takes its place. */
+  panel?: ReactNode;
   failed?: boolean;
   onFolded: () => void;
 }) {
@@ -58,7 +63,7 @@ export function NotchShape({ layout, open, small = false, smallLeft, smallRight,
 
   return (
     <div
-      className={'vt-notch' + (open ? ' is-open' : '') + (small ? ' is-small' : '') + (message ? ' has-row' : '') + (layout.drawn ? ' is-drawn' : '')}
+      className={'vt-notch' + (open ? ' is-open' : '') + (small ? ' is-small' : '') + (message || panel ? ' has-row' : '') + (panel ? ' has-panel' : '') + (layout.drawn ? ' is-drawn' : '')}
       style={cut}
       onTransitionEnd={(e) => {
         if (!open && e.propertyName === 'transform' && e.target === last()) onFolded();
@@ -79,11 +84,19 @@ export function NotchShape({ layout, open, small = false, smallLeft, smallRight,
           </div>
         )}
       </div>
-      {message && (
+      {(message || panel) && (
         <div className="vt-notch-drop" style={{ width: layout.notchWidth + 2 * layout.wing }}>
-          <div role="alert" className={'vt-notch-row px-4 text-center text-[11.5px] font-medium leading-tight ' + (failed ? 'text-[#F0565B]' : 'text-[#D4D4D8]')}>
-            {message}
-          </div>
+          {panel ? (
+            <div className="vt-notch-row px-4 pb-3 pt-1.5 text-white">
+              {message
+                ? <div role="alert" className={'vt-swap grid h-full place-items-center text-balance px-2 text-center text-[13px] font-medium leading-[1.4] ' + (failed ? 'text-[#F0565B]' : 'text-[#E4E4E7]')}>{message}</div>
+                : panel}
+            </div>
+          ) : (
+            <div role="alert" className={'vt-notch-row px-4 text-center text-[11.5px] font-medium leading-tight ' + (failed ? 'text-[#F0565B]' : 'text-[#D4D4D8]')}>
+              {message}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -55,7 +55,7 @@ func menu() -> NSMenu {
   return bar
 }
 
-let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "l": 37, "end": 119, "esc": 53]
+let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "l": 37, "end": 119, "esc": 53, "enter": 36]
 let mods: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "alt": (58, .maskAlternate), "shift": (56, .maskShift), "ctrl": (59, .maskControl)]
 
 switch a[1] {
@@ -74,6 +74,26 @@ case "keys":
   }
   flags = []
   for k in down.reversed() { press(k, false) }
+case "type":
+  for c in a[2] {
+    for down in [true, false] {
+      let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
+      e.flags = []; e.keyboardSetUnicodeString(stringLength: c.utf16.count, unicodeString: Array(c.utf16)); e.post(tap: .cghidEventTap); usleep(20_000)
+    }
+  }
+// find <text>: where the last such text stands in the Terminal app, "x y" of its middle.
+case "find":
+  guard let term = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Terminal").first else { exit(1) }
+  func ask(_ e: AXUIElement, _ name: String) -> CFTypeRef? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil }
+  guard let field = ask(AXUIElementCreateApplication(term.processIdentifier), kAXFocusedUIElementAttribute) else { exit(1) }
+  let area = field as! AXUIElement
+  guard let all = ask(area, kAXValueAttribute) as? String else { exit(1) }
+  let r = (all as NSString).range(of: a[2], options: .backwards)
+  if r.location == NSNotFound { exit(1) }
+  var range = CFRange(location: r.location, length: r.length), box = CGRect.zero, v: CFTypeRef?
+  AXUIElementCopyParameterizedAttributeValue(area, kAXBoundsForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &range)!, &v)
+  if let v { AXValueGetValue(v as! AXValue, .cgRect, &box) }
+  if box.width > 0 { print("\(Int(box.midX)) \(Int(box.midY))") }
 case "clip": board.clearContents(); board.setString(a[2], forType: .string)
 case "getclip": print(board.string(forType: .string) ?? "", terminator: "")
 case "kinds": print((board.types ?? []).map(\.rawValue).joined(separator: " "))
@@ -99,6 +119,15 @@ case "click":
   let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
   for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
     CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(120_000)
+  }
+case "doubleclick":
+  let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(120_000)
+  for n in 1...2 {
+    for t in [CGEventType.leftMouseDown, .leftMouseUp] {
+      let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!
+      e.setIntegerValueField(.mouseEventClickState, value: Int64(n)); e.post(tap: .cghidEventTap); usleep(40_000)
+    }
   }
 case "size": print(Int(CGDisplayBounds(CGMainDisplayID()).width / 2))
 case "point":

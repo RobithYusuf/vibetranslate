@@ -158,10 +158,11 @@ fn is_linux_terminal(class: &str) -> bool {
 fn linux_clear_line(chars: usize) -> Result<(), String> {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
-    let mut enigo = Enigo::new(&Settings::default())
+    // The usual 12 ms after every key would take a minute for a long text.
+    let mut enigo = Enigo::new(&Settings { linux_delay: 2, ..Settings::default() })
         .map_err(|e| format!("Failed to init Linux keyboard: {e}"))?;
     enigo.key(Key::End, Direction::Click).map_err(|e| e.to_string())?;
-    for _ in 0..chars.min(500) {
+    for _ in 0..chars {
         enigo.key(Key::Backspace, Direction::Click).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -247,7 +248,7 @@ static LAST_ACTIVE_WIN_POS: Lazy<Mutex<Option<(i32, i32)>>> = Lazy::new(|| Mutex
 static LAST_ACTIVE_PID: Lazy<Mutex<Option<i32>>> = Lazy::new(|| Mutex::new(None));
 
 #[cfg(target_os = "macos")]
-fn last_target_pid() -> Option<i32> {
+pub(crate) fn last_target_pid() -> Option<i32> {
     LAST_ACTIVE_PID.lock().ok().and_then(|g| *g)
 }
 
@@ -793,6 +794,19 @@ pub(crate) mod pid_focus {
         text
     }
 
+    /// What a terminal shows and what is selected in it. Terminal, iTerm2 and Ghostty say so; None
+    /// for the others.
+    pub fn terminal_text(pid: i32) -> (Option<String>, Option<String>) {
+        unsafe {
+            let Some(el) = focused_element(pid) else { return (None, None) };
+            AXUIElementSetMessagingTimeout(el, AX_TIMEOUT_SECS);
+            let is_text = text_attr(el, "AXRole").as_deref() == Some("AXTextArea");
+            let seen = if is_text { (text_attr(el, "AXValue"), text_attr(el, "AXSelectedText")) } else { (None, None) };
+            CFRelease(el);
+            seen
+        }
+    }
+
     /// The program file of a running app.
     pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
         autoreleasepool(|| unsafe {
@@ -1322,6 +1336,15 @@ fn windows_app_name(exe: &str) -> Option<String> {
     })
 }
 
+/// The program of the window the text came from ("code.exe"). Empty when it cannot be told.
+#[cfg(target_os = "windows")]
+pub(crate) fn target_process() -> String {
+    match LAST_ACTIVE_HWND.lock().map(|g| *g).unwrap_or(0) {
+        0 => String::new(),
+        hwnd => get_process_name_from_hwnd(windows::Win32::Foundation::HWND(hwnd as *mut std::ffi::c_void)),
+    }
+}
+
 /// Helper function to get process name from HWND.
 /// 
 /// Uses Windows APIs: GetWindowThreadProcessId → OpenProcess → QueryFullProcessImageNameW
@@ -1378,7 +1401,7 @@ unsafe fn process_exe_name(handle: windows::Win32::Foundation::HANDLE) -> Option
 ///
 /// VS Code and its forks are NOT terminals here: the window is mostly an editor, and that same
 /// path ate the end of the user's line and pasted the translation without its line breaks. Their
-/// built-in terminal has the terminal shortcut.
+/// built-in terminal is told apart after the copy (terminal::copied_in_editor_terminal).
 #[tauri::command]
 pub async fn target_is_terminal() -> bool {
     #[cfg(target_os = "windows")]
@@ -1773,6 +1796,35 @@ fn restore_foreground_window() -> Result<(), String> {
     }
 }
 
+/// The app we paste into, in front, and still there a moment later. Hiding a window of ours that had
+/// the keyboard makes Windows hand it on, and that can come after we have asked for the app: then
+/// our own Settings window was in front, and the text went nowhere (a trial run, 2026-12-24).
+#[cfg(target_os = "windows")]
+fn bring_target_to_front(target: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let process = |hwnd: HWND| {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        pid
+    };
+    let wanted = if target == 0 { 0 } else { process(HWND(target as *mut std::ffi::c_void)) };
+    for again in 0..8 {
+        if let Err(e) = restore_foreground_window() {
+            dlog!("[simulate_paste] Could not restore foreground ({}), proceeding anyway", e);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        // Any window of that app will do: it may have a dialog of its own in front.
+        if wanted == 0 || process(unsafe { GetForegroundWindow() }) == wanted {
+            if again > 0 {
+                crate::diag::log("keys", &format!("the app to paste into came to the front at try {}", again + 1));
+            }
+            return;
+        }
+    }
+    crate::diag::log("keys", "the app to paste into did not come to the front");
+}
+
 #[cfg(target_os = "windows")]
 fn get_frontmost_app_windows() -> Result<String, String> {
     use std::os::windows::process::CommandExt;
@@ -2135,72 +2187,54 @@ pub async fn get_target_app() -> Result<String, String> {
     }
 }
 
-// Terminal replace: Paste translated text, using appropriate shortcut for each terminal type
 // =============================================================================
 // TERMINAL REPLACE/PASTE COMMAND
 // =============================================================================
 
-/// Simulates paste operation in terminal windows using smart detection.
-/// 
-/// # Strategy by Terminal Type:
-/// - **VS Code**: Standard Ctrl+V
-/// - **Windows Terminal**: Ctrl+Shift+V (avoids bracket paste mode issues)
-/// - **Legacy Console**: Ctrl+C (clear line) + Ctrl+V (paste)
-/// 
-/// # Why Ctrl+C + Ctrl+V for Legacy Console?
-/// After Right-Click copy, the original text selection is cleared from the terminal.
-/// We need to clear the input line first (Ctrl+C = SIGINT = new prompt),
-/// then paste the translated text.
+/// The longest text that is taken back from a prompt, as long as the longest that is translated.
+const MOST_BACKSPACES: usize = 5000;
+
+/// Replaces the end of what was typed in a terminal: the last `clear_chars` characters go, and
+/// the clipboard is pasted.
+///
+/// Backspace is the one key that every shell and every agent takes the same way, and it cannot
+/// stop a running program. Tried in Claude Code, Codex, OpenCode, omp, zsh and bash (2026-12-25):
+/// what stands before the selected text stays. Never ⌃C: that is SIGINT, and with a task running it
+/// kills the task. Never ⌃U: it takes the whole line.
 #[tauri::command]
 pub async fn simulate_terminal_replace(clear_chars: Option<usize>) -> Result<(), String> {
+    let n = clear_chars.unwrap_or(0).min(MOST_BACKSPACES);
     #[cfg(target_os = "macos")]
     {
         use std::process::Command;
         // Hold-to-talk and mouse "⌥+Back" stops can reach the paste while Cmd/Opt are still
-        // physically held, and the target then gets Cmd+Opt+V, which is not paste. The copy
-        // path already waits; the paste paths did not.
+        // physically held, and the target then gets Cmd+Opt+V, which is not paste.
         wait_modifiers_released(800);
-        // Activate the SAVED target terminal first — without this, the Ctrl+C + Cmd+V lands on
-        // whatever is frontmost (e.g. our own settings window while the user watches the console).
         let app_name = LAST_ACTIVE_APP.lock().ok().and_then(|g| g.clone());
+        let pid = last_target_pid();
+        let pos = LAST_ACTIVE_WIN_POS.lock().ok().and_then(|g| *g);
         resume_tracker(); // pinned target consumed — let the tracker resume
+        // Without this the keys land on whatever is in front. Not needed when it is the terminal,
+        // which is the usual case: our windows do not take the focus.
+        let in_front = pid.is_some() && frontmost_pid_fast() == pid && pid.and_then(pid_focus::front_window_pos) == pos;
         let activate = match app_name {
-            // Window-precise: raise the exact captured window, not just the app.
-            Some(ref app) if !app.trim().is_empty() => activate_target_prelude(app.trim()),
+            Some(ref app) if !in_front && !app.trim().is_empty() => activate_target_prelude(app.trim()),
             _ => String::new(),
         };
-        // Right-arrow FIRST to drop any active terminal selection (some terminals swallow the
-        // next key while a selection is active). Then Ctrl+U — the readline/zle "kill line"
-        // that clears the input in every shell (bash/zsh/fish) AND TUI prompts (Claude Code,
-        // REPLs) — then paste. NEVER Ctrl+C here: that is SIGINT, and with a task running in
-        // the prompt (Claude Code mid-run, a foreground process) it KILLS the task instead of
-        // clearing the line.
-        // Binding-independent mop-up: Ctrl+U depends on the prompt's keymap (Claude Code
-        // mid-task and some AI TUIs ignore it -> the paste DUPLICATED after the old text).
-        // Backspace is honored by every input, and on an already-cleared line it's a no-op —
-        // so after Ctrl+U we backspace exactly the original text's length (capped) and the
-        // line is clean either way.
-        let n = clear_chars.unwrap_or(0).min(500);
-        let mop_up = if n > 0 {
-            format!(
-                "repeat {} times\n                    key code 51\n                end repeat\n                delay 0.05\n                ",
-                n
-            )
+        if activate.is_empty() {
+            match crate::mac_keys::replace_typed(n, || pid.is_none() || frontmost_pid_fast() == pid) {
+                Some(true) => return Ok(()),
+                Some(false) => return Err("Terminal replace failed: another window came in front".to_string()),
+                None => crate::diag::log("keys", "terminal: the keys go through AppleScript"),
+            }
+        }
+        // The same keys, through System Events.
+        let take_back = if n > 0 {
+            format!("key code 124\n delay 0.05\n keystroke \"e\" using control down\n delay 0.05\n repeat {n} times\n key code 51\n end repeat\n delay 0.08\n")
         } else {
             String::new()
         };
-        let script = format!(
-            r#"
-            {}tell application "System Events"
-                key code 124
-                delay 0.05
-                keystroke "u" using control down
-                delay 0.08
-                {}keystroke "v" using command down
-            end tell
-        "#,
-            activate, mop_up
-        );
+        let script = format!("{activate}tell application \"System Events\"\n{take_back}keystroke \"v\" using command down\nend tell");
 
         let output = Command::new("osascript")
             .arg("-e")
@@ -2259,29 +2293,25 @@ pub async fn simulate_terminal_replace(clear_chars: Option<usize>) -> Result<(),
         let mut enigo = Enigo::new(&Settings::default())
             .map_err(|e| format!("Failed to init keyboard: {}", e))?;
 
-        // --- Step 4a: Clear the prompt line, the same way macOS does ---
-        //
-        // This used to differ badly by branch. VS Code and Windows Terminal simply pasted, so
-        // the original text stayed and the translation was appended to it. The legacy branch
-        // sent Ctrl+C to "clear the line" — but Ctrl+C is SIGINT: it kills whatever is running
-        // in that terminal. This is a CLI-agent feature; interrupting a running Claude Code or
-        // Droid task to paste a prompt is the worst thing it could do. macOS was fixed for
-        // exactly this reason and Windows was left behind.
-        //
-        // End collapses any selection to the end of the input, then a bounded, character-exact
-        // run of backspaces removes it. Backspace is universal across PowerShell, cmd.exe,
-        // Windows Terminal, the VS Code terminal and WSL, and it cannot signal a process.
-        if let Some(n) = clear_chars {
-            let n = n.min(500); // same cap as macOS: never hold the keyboard hostage
-            if n > 0 {
-                dlog!("[terminal_replace] clearing {} chars with End + backspace", n);
-                enigo.key(Key::End, Direction::Click).map_err(|e| e.to_string())?;
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                for _ in 0..n {
-                    enigo.key(Key::Backspace, Direction::Click).map_err(|e| e.to_string())?;
+        // --- Step 4a: Take the selected text back, the same way macOS does ---
+        // End drops any selection and goes to the end of the input; then one Backspace for
+        // every character.
+        if n > 0 {
+            dlog!("[terminal_replace] clearing {} chars with End + backspace", n);
+            enigo.key(Key::End, Direction::Click).map_err(|e| e.to_string())?;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            for i in 0..n {
+                // The user may have gone elsewhere: there these keys would eat other text.
+                if i % 40 == 0 {
+                    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
+                    if hwnd_val != 0 && front != hwnd_val {
+                        return Err("Terminal replace failed: another window came in front".to_string());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(30));
+                enigo.key(Key::Backspace, Direction::Click).map_err(|e| e.to_string())?;
             }
+            std::thread::sleep(std::time::Duration::from_millis(30));
         }
 
         match terminal_type {
@@ -2330,8 +2360,8 @@ pub async fn simulate_terminal_replace(clear_chars: Option<usize>) -> Result<(),
     }
     #[cfg(target_os = "linux")]
     {
-        if let Some(chars) = clear_chars {
-            linux_clear_line(chars)?;
+        if n > 0 {
+            linux_clear_line(n)?;
         }
         // Terminals paste with Ctrl+Shift+V; plain Ctrl+V is readline's quoted-insert, so the
         // line was cleared and nothing was pasted (GNOME Terminal, Konsole, xterm-likes).
@@ -3078,15 +3108,7 @@ async fn paste_here() -> Result<(), String> {
         
         dlog!("[simulate_paste] Terminal type: {:?}", terminal_type);
         
-        // Restore focus to the previously active window
-        dlog!("[simulate_paste] Restoring foreground window...");
-        match restore_foreground_window() {
-            Ok(_) => dlog!("[simulate_paste] Foreground window restored"),
-            Err(e) => dlog!("[simulate_paste] Could not restore foreground ({}), proceeding anyway", e),
-        }
-        
-        // Wait for focus to settle
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        bring_target_to_front(hwnd_val);
         
         let mut enigo = Enigo::new(&Settings::default())
             .map_err(|e| format!("Failed to init keyboard: {}", e))?;
@@ -3186,89 +3208,6 @@ pub async fn get_terminal_selection() -> Result<String, String> {
         linux_x11::selected_text().ok_or_else(|| "Nothing is selected in the terminal".to_string())
     }
 }
-
-// Debug command to get detailed terminal info - returns to TypeScript for logging
-#[tauri::command]
-pub async fn debug_terminal_info() -> Result<String, String> {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-            
-        let mut info = String::new();
-        info.push_str("=== DEBUG TERMINAL INFO ===\n");
-        
-        // Get saved HWND
-        let saved_hwnd = {
-            let guard = LAST_ACTIVE_HWND.lock().map_err(|e| e.to_string())?;
-            *guard
-        };
-        info.push_str(&format!("Saved HWND: {}\n", saved_hwnd));
-        
-        // Get current foreground
-        let current_hwnd = unsafe { GetForegroundWindow() };
-        info.push_str(&format!("Current foreground HWND: {:?}\n", current_hwnd.0));
-        
-        // Get saved HWND info
-        if saved_hwnd != 0 {
-            let hwnd = HWND(saved_hwnd as *mut std::ffi::c_void);
-            let title = get_window_title_windows(hwnd).unwrap_or_default();
-            info.push_str(&format!("Saved window title: '{}'\n", title));
-            
-            // Get process name
-            let process_name: String = unsafe {
-                let mut process_id: u32 = 0;
-                GetWindowThreadProcessId(hwnd, Some(&mut process_id));
-                
-                if process_id == 0 {
-                    "unknown".to_string()
-                } else {
-                    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id);
-                    if let Ok(h) = handle {
-                        let name = process_exe_name(h);
-                        let _ = windows::Win32::Foundation::CloseHandle(h);
-                        name.unwrap_or_else(|| "unknown".to_string())
-                    } else {
-                        "unknown".to_string()
-                    }
-                }
-            };
-            info.push_str(&format!("Process name: '{}'\n", process_name));
-            
-            // Detect terminal type
-            let terminal_type = detect_terminal_type(hwnd);
-            info.push_str(&format!("Terminal type: {:?}\n", terminal_type));
-            
-            // Check what copy method will be used
-            let copy_method = match terminal_type {
-                TerminalType::VSCode => "Ctrl+C",
-                TerminalType::WindowsTerminal => "Ctrl+Shift+C",
-                TerminalType::LegacyConsole | TerminalType::Unknown => "Right-Click (QuickEdit mode)",
-            };
-            info.push_str(&format!("Copy method: {}\n", copy_method));
-            
-            // Check what paste method will be used
-            let paste_method = match terminal_type {
-                TerminalType::VSCode => "Ctrl+V",
-                TerminalType::WindowsTerminal => "Ctrl+Shift+V",
-                TerminalType::LegacyConsole | TerminalType::Unknown => "Ctrl+C (clear) + Ctrl+V (paste)",
-            };
-            info.push_str(&format!("Paste method: {}\n", paste_method));
-        } else {
-            info.push_str("No saved HWND - cannot detect terminal type\n");
-        }
-        
-        info.push_str("=== END DEBUG ===");
-        Ok(info)
-    }
-    
-    #[cfg(not(target_os = "windows"))]
-    {
-        Ok("Debug terminal info only available on Windows".to_string())
-    }
-}
-
 
 /// Where a translation happened: the frontmost app and its focused window's title (a browser's
 /// is the tab title). Kept with the history entry so it can say "Slack · #design". Read only;

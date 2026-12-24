@@ -4,21 +4,10 @@ import { emitTo, listen } from '@tauri-apps/api/event';
 import { onLiveTranscript } from '@/services/sttStream';
 import { useI18n } from '@/i18n';
 import { isMac } from '@/utils/helpers';
+import { Cap, finishCaps } from '@/components/KeyCaps';
 
 const IS_MAC = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
 const MOD = IS_MAC ? '⌘' : 'Ctrl';
-
-// finishKey arrives formatted ("Cmd + Option + V"); show it as key caps.
-const CAP: Record<string, string> = IS_MAC
-  ? { Cmd: '⌘', Option: '⌥', Shift: '⇧', Ctrl: '⌃' }
-  : { Shift: '⇧' };
-const finishCaps = (k: string) => k.split(' + ').map((p) => CAP[p] ?? p);
-
-const Cap = ({ children }: { children: React.ReactNode }) => (
-  <kbd className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] border border-key-line bg-key px-1 font-sans text-[11px] font-medium leading-none text-hud-ink">
-    {children}
-  </kbd>
-);
 
 /**
  * Live transcript, in its own window under the listening pill.

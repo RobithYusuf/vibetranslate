@@ -7,7 +7,6 @@ const IS_LINUX = typeof navigator !== 'undefined' && /linux/i.test(navigator.pla
 export const DEFAULT_SHORTCUT = IS_LINUX ? 'CommandOrControl+Alt+R' : 'CommandOrControl+Alt+T';
 export const DEFAULT_POPUP_SHORTCUT = 'CommandOrControl+Alt+P';
 export const DEFAULT_ENHANCE_SHORTCUT = 'CommandOrControl+Alt+E';
-export const DEFAULT_TERMINAL_SHORTCUT = 'CommandOrControl+Alt+Shift+T';
 // Voice-to-Text shortcuts: press to start recording, press again to stop & process
 export const DEFAULT_VOICE_SHORTCUT = 'CommandOrControl+Alt+V'; // voice → translate
 export const DEFAULT_VOICE_ORIGINAL_SHORTCUT = 'CommandOrControl+Alt+Shift+V'; // voice → raw transcription

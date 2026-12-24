@@ -18,7 +18,6 @@ static UPDATE_VERSION: Mutex<Option<String>> = Mutex::new(None);
 struct TrayShortcuts {
     translate: String,
     popup: String,
-    terminal: String,
     enhance: String,
     voice: String,
     #[serde(rename = "voiceOriginal")]
@@ -36,7 +35,6 @@ impl Default for TrayShortcuts {
             // Ctrl+Alt+T opens a terminal on most Linux desktops (constants.ts has the same rule).
             translate: if cfg!(target_os = "linux") { "CommandOrControl+Alt+R" } else { "CommandOrControl+Alt+T" }.into(),
             popup: "CommandOrControl+Alt+P".into(),
-            terminal: "CommandOrControl+Alt+Shift+T".into(),
             enhance: "CommandOrControl+Alt+E".into(),
             voice: "CommandOrControl+Alt+V".into(),
             voice_original: "CommandOrControl+Alt+Shift+V".into(),
@@ -71,7 +69,6 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     let sep1 = PredefinedMenuItem::separator(app)?;
     let f_translate = MenuItem::with_id(app, "f_translate", "Translate & Replace", false, acc(&s.translate))?;
     let f_popup = MenuItem::with_id(app, "f_popup", "Popup Translate", false, acc(&s.popup))?;
-    let f_terminal = MenuItem::with_id(app, "f_terminal", "CLI Translate (Replace)", false, acc(&s.terminal))?;
     let f_enhance = MenuItem::with_id(app, "f_enhance", "Improve Text", false, acc(&s.enhance))?;
     let f_voice = MenuItem::with_id(app, "f_voice", "Voice → Translate", false, acc(&s.voice))?;
     let f_voice_orig = MenuItem::with_id(app, "f_voice_orig", "Voice → Dictation", false, acc(&s.voice_original))?;
@@ -87,7 +84,7 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     let open = MenuItem::with_id(app, "settings", "Open Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
-    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&title, &sep1, &f_translate, &f_popup, &f_terminal, &f_enhance];
+    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&title, &sep1, &f_translate, &f_popup, &f_enhance];
     if s.voice_enabled {
         items.push(&f_voice);
         items.push(&f_voice_orig);

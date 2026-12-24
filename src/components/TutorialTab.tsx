@@ -9,7 +9,7 @@ interface Props {
   /** What macOS has to allow, each with the way to its switch. `ok` is null while not known. */
   permissions: { name: string; ok: boolean | null; open: () => void }[];
   /** Jump to another Settings tab. */
-  onOpenTab: (tab: 'general' | 'shortcuts' | 'about') => void;
+  onOpenTab: (tab: 'home' | 'shortcuts' | 'about') => void;
   /** Open the first-run practice again. */
   onPractise: () => void;
 }
@@ -39,7 +39,6 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
   const shortcuts: { title: string; desc: string; keys: string }[] = [
     { title: t('translateReplace'), desc: t('translateReplaceDesc'), keys: s.shortcut },
     { title: t('translatePopup'), desc: t('translatePopupDesc'), keys: s.popupShortcut },
-    { title: t('terminalMode'), desc: t('terminalModeDesc'), keys: s.terminalShortcut },
   ];
   if (s.voiceEnabled) {
     shortcuts.push(
@@ -100,7 +99,7 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
                 <div className="text-[13px] leading-[1.45] text-ink-2">{t('tutStepLang')}</div>
                 <div className="flex items-center gap-2 mt-1.5 text-[12px] text-ink-2">
                   {t('tutStepLangNow')} <Badge tone="accent" size="md">{targetName}</Badge>
-                  <button onClick={() => onOpenTab('general')} className={`${btnLink} ml-1`}>{t('tutChange')}</button>
+                  <button onClick={() => onOpenTab('home')} className={`${btnLink} ml-1`}>{t('tutChange')}</button>
                 </div>
               </div>
             </div>

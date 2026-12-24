@@ -59,7 +59,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   accessibility: boolean | null;
   permsOk: boolean;
   onAllow: () => void;
-  onDone: (openTab?: 'general' | 'shortcuts') => void;
+  onDone: (openTab?: 'home' | 'shortcuts') => void;
 }) {
   const { t, language } = useI18n();
   const s = useAppStore();
@@ -322,7 +322,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
           {at > 0 && <button type="button" onClick={() => setStep(steps[at - 1])} className={btnGhost}>{t('welBack')}</button>}
           {step === 'done' ? (
             <>
-              <button type="button" onClick={() => onDone('general')} className={btnGhost}>{t('welSettings')}</button>
+              <button type="button" onClick={() => onDone('home')} className={btnGhost}>{t('welSettings')}</button>
               <button
                 type="button"
                 onClick={() => { onDone(); void invoke('hide_settings_window').catch(() => {}); }}

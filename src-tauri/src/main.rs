@@ -7,6 +7,7 @@ mod dlog;
 mod secrets;
 mod commands;
 mod keyboard;
+mod terminal;
 #[cfg(target_os = "windows")]
 mod own_windows;
 mod tray;
@@ -249,8 +250,10 @@ fn main() {
             handover::text_taken_later,
             keyboard::restore_focus_to_app,
             keyboard::simulate_terminal_replace,
+            terminal::terminal_seen,
+            terminal::copied_in_editor_terminal,
+            terminal::copied_from_page,
             keyboard::get_terminal_selection,
-            keyboard::debug_terminal_info,
             keyboard::clipboard_serial,
             keyboard::target_is_terminal,
             mac_rounded_corners::enable_rounded_corners,

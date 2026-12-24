@@ -9,7 +9,6 @@ import {
   DEFAULT_TARGET_LANG,
   DEFAULT_MODE,
   DEFAULT_ENHANCE_SHORTCUT,
-  DEFAULT_TERMINAL_SHORTCUT,
   DEFAULT_VOICE_SHORTCUT,
   DEFAULT_VOICE_ORIGINAL_SHORTCUT,
   DEFAULT_VOICE_HOLD_TO_TALK,
@@ -55,6 +54,12 @@ export interface Prefs {
   welcomeDone: boolean;
   /** Name of the microphone chosen in Settings (the native audio engine selects by name). */
   micDeviceName: string;
+  /** The language spoken to the voice features and the one 'Speak and translate' writes;
+   *  '' = the same as for text (sourceLang, targetLang). */
+  voiceFrom: string;
+  voiceTo: string;
+  /** The recording popup: 'compact', or 'big' with the sound of the voice across it. */
+  voicePopupSize: 'compact' | 'big';
   /** The model that writes live text (utils/liveModels.ts); '' = never chosen. */
   voiceLiveModel: string;
 }
@@ -75,6 +80,9 @@ export const DEFAULT_PREFS: Prefs = {
   voiceEndPeriod: 'asis',
   welcomeDone: false,
   micDeviceName: '',
+  voiceFrom: '',
+  voiceTo: '',
+  voicePopupSize: 'compact',
   voiceLiveModel: '',
 };
 
@@ -88,11 +96,18 @@ export function sanitizePrefs(raw: unknown): Prefs {
   });
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
   if (out.historyView !== 'cards' && out.historyView !== 'list') out.historyView = 'cards';
+  if (out.voicePopupSize !== 'compact' && out.voicePopupSize !== 'big') out.voicePopupSize = 'compact';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
   if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;
   if (!(out.historyDays >= 1 && out.historyDays <= 3650)) out.historyDays = DEFAULT_PREFS.historyDays;
   return out;
 }
+
+/** From which language to which the voice features go. */
+export const voiceLanguages = (s: { sourceLang: string; targetLang: string; prefs: Prefs }) => ({
+  from: s.prefs.voiceFrom || s.sourceLang,
+  to: s.prefs.voiceTo || s.targetLang,
+});
 
 interface AppState {
   // License
@@ -121,7 +136,6 @@ interface AppState {
   customModel: string;
   shortcut: string;
   popupShortcut: string;
-  terminalShortcut: string;
   sourceLang: string;
   targetLang: string;
   autoStart: boolean;
@@ -198,7 +212,6 @@ interface AppState {
   setCustomModel: (model: string) => void;
   setShortcut: (shortcut: string) => void;
   setPopupShortcut: (shortcut: string) => void;
-  setTerminalShortcut: (shortcut: string) => void;
   setSourceLang: (lang: string) => void;
   setTargetLang: (lang: string) => void;
   setAutoStart: (enabled: boolean) => void;
@@ -278,7 +291,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   customModel: '',
   shortcut: DEFAULT_SHORTCUT,
   popupShortcut: DEFAULT_POPUP_SHORTCUT,
-  terminalShortcut: DEFAULT_TERMINAL_SHORTCUT,
   sourceLang: DEFAULT_SOURCE_LANG,
   targetLang: DEFAULT_TARGET_LANG,
   autoStart: false,
@@ -355,7 +367,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCustomModel: (customModel) => set({ customModel }),
   setShortcut: (shortcut) => set({ shortcut }),
   setPopupShortcut: (popupShortcut) => set({ popupShortcut }),
-  setTerminalShortcut: (terminalShortcut) => set({ terminalShortcut }),
   setSourceLang: (lang) => set({ sourceLang: lang }),
   setTargetLang: (lang) => set({ targetLang: lang }),
   setAutoStart: (enabled) => set({ autoStart: enabled }),
