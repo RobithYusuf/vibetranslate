@@ -5,8 +5,9 @@ import { useAppStore } from './stores/appStore';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
 import { configureHistory } from './services/history';
+import { pasteLast } from './services/pasteLast';
 import { diag } from './services/diag';
-import { isMac } from './utils/helpers';
+import { readsPictures } from './utils/helpers';
 import { useTranslation } from './hooks/useTranslation';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { useAppStatus } from './hooks/useAppStatus';
@@ -32,7 +33,7 @@ function App() {
     voiceEnabled, voiceShortcut, voiceOriginalShortcut, uiFont, uiScale, recordingShortcut,
     voiceLiveMode, prefs, settingsLoaded, autoUpdateCheck, skippedUpdateVersion } = useAppStore();
   const translateScreenshot = useScreenshotTranslate();
-  const screenshotOn = isMac() && prefs.screenshotEnabled;
+  const screenshotOn = readsPictures() && prefs.screenshotEnabled;
   const { translate, translatePopup, translateTerminal, enhance } = useTranslation();
   const { voiceTranslate, voiceOriginal, voiceEdit, startVoice, stopVoice } = useVoiceInput();
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
@@ -103,14 +104,15 @@ function App() {
         break;
       // Always press to start, press to finish: the text is copied first, so there is no moment
       // at which holding the key could mean "I am speaking".
+      case 'pasteLast': void pasteLast(); break;
       case 'voiceEdit':
         if (s.voiceEnabled) void voiceEdit();
         break;
       case 'screenshot':
-        if (isMac() && s.prefs.screenshotEnabled) void translateScreenshot(s.prefs.screenshotOnePress ? 'window' : 'region');
+        if (readsPictures() && s.prefs.screenshotEnabled) void translateScreenshot(s.prefs.screenshotOnePress ? 'window' : 'region');
         break;
       case 'screenshotRegion':
-        if (isMac() && s.prefs.screenshotEnabled) void translateScreenshot('region');
+        if (readsPictures() && s.prefs.screenshotEnabled) void translateScreenshot('region');
         break;
     }
   };
@@ -146,12 +148,12 @@ function App() {
     if (!(isMainWindow || isBrain) || !settingsLoaded) return;
     const bindings = buildBindings({
       appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut,
-      voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, screenshotOn,
+      voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, pasteLastShortcut: prefs.pasteLastShortcut, screenshotOn,
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
       autoUpdateCheck, skippedUpdateVersion,
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, autoUpdateCheck, skippedUpdateVersion]);
+  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, autoUpdateCheck, skippedUpdateVersion]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {

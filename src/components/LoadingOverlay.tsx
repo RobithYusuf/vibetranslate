@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { listen, emit } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { X } from 'lucide-react';
+import { TextCursor, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { VoiceBloom } from '@/components/VoiceBloom';
@@ -27,7 +27,6 @@ export default function LoadingOverlay() {
   // Bumped on every show: re-keys the capsule so its entrance plays each time (the window is reused).
   const [showKey, setShowKey] = useState(0);
   const startRef = useRef<number>(Date.now());
-  const endedRef = useRef(false);
   // What show_loading made of the window: the capsule, or a shape in the notch.
   const [layout, setLayout] = useState<NotchLayout | null>(null); // null: not told yet, nothing is drawn
   // In the notch: open while it is shown, folded back in before the window hides.
@@ -58,23 +57,19 @@ export default function LoadingOverlay() {
     return () => cancelAnimationFrame(id);
   }, [showKey, known]);
 
-  // Tenths of a second while working.
+  // Seconds, while working.
   useEffect(() => {
     if (status !== 'loading') return;
-    const id = setInterval(() => {
-      setElapsed(Math.floor((Date.now() - startRef.current) / 100) / 10);
-    }, 100);
+    const id = setInterval(() => setElapsed((Date.now() - startRef.current) / 1000), 250);
     return () => clearInterval(id);
   }, [status]);
 
   useEffect(() => {
     const apply = (next: LoadingState | null, start = false) => {
       if (!next?.status) return;
-      if (start) { startRef.current = Date.now(); endedRef.current = false; setElapsed(0); }
-      // Only the first time: said again a moment later, it did not take longer.
-      if (next.status === 'done' && !endedRef.current) setElapsed(Math.floor((Date.now() - startRef.current) / 100) / 10);
-      endedRef.current = next.status !== 'loading';
-      setState(next);
+      if (start) { startRef.current = Date.now(); setElapsed(0); }
+      // Said again without its text (done, and then done with a hint): the text stays.
+      setState((was) => ({ ...next, text: next.text ?? (start || next.status === 'error' ? undefined : was.text) }));
     };
     const unStatus = listen<LoadingState>('loading-status', (e) => apply(e.payload));
     const unShow = listen<LoadingState>('loading-show', (e) => {
@@ -111,15 +106,23 @@ export default function LoadingOverlay() {
   const isLoading = status === 'loading';
   const isError = status === 'error';
   const targetName = targetLang ? languageName(targetLang, language) : '';
-  const secs = `${elapsed.toFixed(1)}s`;
+  // Only once it takes longer than usual: a running clock beside every short translation made it
+  // seem slow.
+  const secs = isLoading && elapsed >= 3 ? `${Math.floor(elapsed)}s` : '';
 
-  const title = isError ? t('loadingFailed')
-    : status === 'done' ? t(what === 'enhance' ? 'loadingDoneEnhance' : 'loadingDone')
+  // Nothing was selected: that is no failure, and the line under it says what to do.
+  const nothing = state.note === 'leNoSelection' || state.note === 'lnNothingYet';
+  // It came back as it was: "Translated" above "nothing to change" said two things.
+  const same = state.note === 'lnSame';
+  const title = nothing ? t(state.note === 'lnNothingYet' ? 'loadingNothingYet' : 'loadingNoText') : same ? t('lnSame') : isError ? t('loadingFailed')
+    : status === 'done' ? t(what === 'enhance' ? 'loadingDoneEnhance' : what === 'copy' ? 'vsCopied' : what === 'paste' ? 'vsDone' : 'loadingDone')
+    : what === 'translate' && targetName && !layout?.notch ? t('loadingTranslatingTo').replace('{lang}', targetName)
     : t(what === 'enhance' ? 'loadingEnhancing' : what === 'read' ? 'loadingReading' : 'loadingTranslating');
 
-  // Second line: what to do or what went wrong; otherwise where it is going and how long it took.
-  const note = state.note ? (isMac() ? t(state.note) : t(state.note).replace('⌘V', 'Ctrl+V')) : '';
-  const detail = note || (isError ? '' : [what === 'translate' ? targetName : '', elapsed < 0.3 ? '' : secs].filter(Boolean).join(' · '));
+  // Second line: what to do or what went wrong; otherwise the text itself, so that it is seen that
+  // the right one was taken, and what came of it.
+  const note = state.note && !same ? (isMac() ? t(state.note) : t(state.note).replace('⌘V', 'Ctrl+V')).replace('{lang}', targetName) : '';
+  const detail = note || state.text || '';
 
   // The notch's wings hold a word; a sentence gets a row of its own underneath.
   const notchRow = !!layout?.notch && !!note;
@@ -135,7 +138,7 @@ export default function LoadingOverlay() {
         layout={layout}
         open={open}
         message={notchRow ? note : null}
-        failed={isError}
+        failed={isError && !nothing}
         onFolded={() => {
           if (hideIdRef.current === null) return;
           void invoke('hide_loading', { folded: hideIdRef.current }).catch(() => {});
@@ -143,18 +146,18 @@ export default function LoadingOverlay() {
         }}
         left={<>
           {isError ? (
-            <span className="vt-badge grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full bg-danger text-white">
-              <X size={13} strokeWidth={2.75} />
+            <span className={`vt-badge grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full text-white ${nothing ? 'bg-white/20' : 'bg-danger'}`}>
+              {nothing ? <TextCursor size={13} strokeWidth={2.25} /> : <X size={13} strokeWidth={2.75} />}
             </span>
           ) : (
             <span className="flex shrink-0"><VoiceBloom done={status === 'done'} size={22} checkClassName="text-white" /></span>
           )}
           <span key={status} className="vt-swap min-w-0 text-[11.5px] font-medium tracking-[-0.01em] text-[#F5F5F7]">
-            <span className={`block truncate ${isError ? 'text-[#FF6B6B]' : isLoading ? 'vt-shimmer' : ''}`}>{title}</span>
+            <span className={`block truncate ${isError && !nothing ? 'text-[#FF6B6B]' : isLoading ? 'vt-shimmer' : ''}`}>{title}</span>
           </span>
         </>}
         right={<>
-          {!isError && elapsed >= 0.3 && <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{secs}</span>}
+          {secs && <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{secs}</span>}
           {/* Cancel makes its own room when it comes (and gives it back), so the time sits at the
               edge for the usual short translation and never jumps. */}
           {!isError && (
@@ -180,8 +183,8 @@ export default function LoadingOverlay() {
       <div key={showKey} className="vt-hud-in flex h-full w-full items-center gap-3.5 pl-4 pr-3">
         <span className="relative grid h-10 w-10 shrink-0 place-items-center">
           {isError ? (
-            <span className="vt-badge grid h-9 w-9 place-items-center rounded-full bg-danger text-white">
-              <X size={18} strokeWidth={2.75} />
+            <span className={`vt-badge grid h-9 w-9 place-items-center rounded-full ${nothing ? 'bg-hud-ink/[0.08] text-hud-ink' : 'bg-danger text-white'}`}>
+              {nothing ? <TextCursor size={18} strokeWidth={2} /> : <X size={18} strokeWidth={2.75} />}
             </span>
           ) : (
             <VoiceBloom done={status === 'done'} size={40} checkClassName="text-hud-ink" />
@@ -189,12 +192,13 @@ export default function LoadingOverlay() {
         </span>
 
         <span className="flex min-w-0 flex-1 flex-col leading-tight">
-          <span key={status} className={`vt-swap truncate text-[15px] font-semibold tracking-[-0.01em] ${isError ? 'text-danger' : ''}`}>
+          <span key={status} className={`vt-swap truncate text-[15px] font-semibold tracking-[-0.01em] ${isError && !nothing ? 'text-danger' : ''}`}>
             {title}
           </span>
-          {detail && (
-            <span className="mt-1 truncate text-[12.5px] tabular-nums text-hud-2" title={note || undefined}>
-              {detail}
+          {(detail || secs) && (
+            <span className="mt-1 flex gap-2 text-[12.5px] text-hud-2" title={note || undefined}>
+              {detail && <span key={status} dir="auto" className="vt-fade min-w-0 truncate">{detail}</span>}
+              {secs && <span className="shrink-0 tabular-nums">{secs}</span>}
             </span>
           )}
         </span>

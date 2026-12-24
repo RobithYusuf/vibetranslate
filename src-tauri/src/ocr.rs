@@ -1,11 +1,11 @@
 //! Screenshot → text: the user drags a region, the text in it is read on this device.
 //!
-//! macOS only for now. The region is picked with the system's own `screencapture -i` (the
-//! same crosshair as ⌘⇧4, every display, Esc cancels), and read with Apple's Vision text
-//! recognizer: offline, free, Latin scripts plus Chinese, Japanese and Korean on macOS 13+.
+//! macOS: the region is picked with the system's own `screencapture -i` (the same crosshair as
+//! ⌘⇧4, every display, Esc cancels), and read with Apple's Vision text recognizer: offline,
+//! free, Latin scripts plus Chinese, Japanese and Korean on macOS 13+. Windows: ocr/win.rs.
 //! Nothing leaves the machine until the text is translated like any other selection.
 //!
-//! It needs the Screen Recording permission. Without it macOS hands screencapture only the
+//! On the Mac it needs the Screen Recording permission. Without it macOS hands screencapture only the
 //! wallpaper, so the grant is checked first and requested (once) instead of reading nothing.
 
 /// What a capture gave: the text read, and the image kept for the history entry (a bare
@@ -230,17 +230,92 @@ pub fn assemble(lines: Vec<Line>, w: f64, h: f64) -> String {
     out
 }
 
+/// One word as the reader of Windows returns it: its box is drawn tight around the ink, in pixels.
+#[cfg(any(target_os = "windows", test))]
+pub struct Word {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// A line of words as `assemble` knows lines from Vision: one box as tall as the type, whichever
+/// letters are in it ("sama" is half as tall as "Gajah", and neither would continue the other), and
+/// split where a wide gap says that these are two buttons or two columns.
+#[cfg(any(target_os = "windows", test))]
+fn from_words(words: &[Word], width: f64, height: f64) -> Vec<Line> {
+    let cjk = |c: char| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff);
+    // How far the letters reach above and below the line they stand on, in parts of the type size.
+    let reach = |text: &str| {
+        let (mut up, mut down) = (0.0f64, 0.0f64);
+        for c in text.chars() {
+            up = up.max(if cjk(c) {
+                0.84
+            } else if c.is_uppercase() || c.is_ascii_digit() || "bdfhklijt!?()[]{}/\\|@#$%&\"'".contains(c) {
+                0.72
+            } else if c.is_alphanumeric() {
+                0.52
+            } else {
+                0.0
+            });
+            down = down.max(if "gjpqy()[]{}|@Q".contains(c) { 0.2 } else if ",;".contains(c) || cjk(c) { 0.1 } else { 0.0 });
+        }
+        (up, down)
+    };
+    let middle = |mut v: Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        v.get(v.len() / 2).copied()
+    };
+    let known: Vec<(&Word, f64, f64)> = words.iter().map(|w| (w, reach(&w.text))).filter(|(_, r)| r.0 > 0.0).map(|(w, (up, down))| (w, up, down)).collect();
+    let tallest = words.iter().map(|w| w.h).fold(1.0, f64::max);
+    let size = middle(known.iter().map(|(w, up, down)| w.h / (up + down)).collect()).unwrap_or(tallest);
+    let stands = middle(known.iter().map(|(w, _, down)| w.y + w.h - down * size).collect());
+    let mut lines: Vec<Line> = Vec::new();
+    let mut right = f64::MIN;
+    for w in words.iter().filter(|w| !w.text.trim().is_empty()) {
+        let near = lines.last().is_some() && w.x - right < 1.5 * size;
+        right = w.x + w.w;
+        match lines.last_mut().filter(|_| near) {
+            Some(l) => {
+                let joined = (l.text.chars().last().is_some_and(cjk) && w.text.chars().next().is_some_and(cjk))
+                    || w.text.chars().all(|c| ".,)".contains(c)); // in type of one width it stands alone
+                if !joined {
+                    l.text.push(' ');
+                }
+                l.text.push_str(&w.text);
+                l.w = right / width - l.x;
+            }
+            None => {
+                let base = stands.unwrap_or(w.y + w.h);
+                lines.push(Line { text: w.text.clone(), conf: 1.0, x: w.x / width, y: (base - 0.9 * size) / height, w: w.w / width, h: 1.15 * size / height });
+            }
+        }
+    }
+    lines
+}
+
 /// The language of `text` in the app's codes, when the system is fairly sure.
 pub fn detect_language(text: &str) -> String {
     #[cfg(target_os = "macos")]
     {
         mac::dominant_language(text)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        win::language(text)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = text;
         String::new()
     }
+}
+
+/// The same, for the page: which way to translate a text that is only read (the popup).
+#[tauri::command]
+pub async fn text_language(text: String) -> String {
+    detect_language(&text)
 }
 
 /// The capture kept for the translation popup: one file, the latest only, removed when the
@@ -265,7 +340,54 @@ pub fn screenshot_preview(app: tauri::AppHandle) -> Result<tauri::ipc::Response,
 
 #[cfg(test)]
 mod assemble_tests {
-    use super::{assemble, Line};
+    use super::{assemble, from_words, Line, Word};
+
+    /// Words of 20 px type, set `pitch` px apart, with their boxes tight around the letters.
+    fn typed(lines: &[&str], pitch: f64) -> Vec<Vec<Word>> {
+        let mut out = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let (mut x, base) = (30.0, 50.0 + i as f64 * pitch);
+            out.push(line.split(' ').map(|t| {
+                let up = if t.chars().any(|c| c.is_uppercase() || "bdfhklijt".contains(c)) { 14.4 } else { 10.4 };
+                let down = if t.chars().any(|c| "gjpqy".contains(c)) { 4.0 } else { 0.0 };
+                let w = Word { text: t.into(), x, y: base - up, w: t.chars().count() as f64 * 10.0, h: up + down };
+                x += w.w + 6.0;
+                w
+            }).collect());
+        }
+        out
+    }
+
+    /// Tight boxes of different heights are still lines of one paragraph.
+    #[test]
+    fn windows_words_become_paragraphs() {
+        let mut lines = typed(&["Rapat besok pagi", "sama semua orang", "di ruang yang biasa."], 30.0);
+        lines.extend(typed(&["", "", "", "", "Bawa laptop sendiri ya."], 30.0).pop());
+        let lines = lines.iter().flat_map(|l| from_words(l, 700.0, 400.0)).collect();
+        assert_eq!(assemble(lines, 700.0, 400.0), "Rapat besok pagi sama semua orang di ruang yang biasa.\n\nBawa laptop sendiri ya.");
+    }
+
+    #[test]
+    fn a_wide_gap_is_two_buttons() {
+        let mut line = typed(&["Batal Simpan perubahan"], 30.0).remove(0);
+        for w in &mut line[1..] {
+            w.x += 60.0;
+        }
+        let texts: Vec<String> = from_words(&line, 700.0, 400.0).into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, ["Batal", "Simpan perubahan"]);
+    }
+
+    #[test]
+    fn a_full_stop_belongs_to_its_word() {
+        let line = typed(&["another process . Close it (code 5) ."], 30.0).remove(0);
+        assert_eq!(from_words(&line, 700.0, 400.0)[0].text, "another process. Close it (code 5).");
+    }
+
+    #[test]
+    fn no_spaces_between_japanese_characters() {
+        let line = typed(&["設 定 を 開 く Wi-Fi"], 30.0).remove(0);
+        assert_eq!(from_words(&line, 700.0, 400.0)[0].text, "設定を開く Wi-Fi");
+    }
 
     fn l(text: &str, conf: f32, x: f64, y: f64, w: f64, h: f64) -> Line {
         Line { text: text.into(), conf, x, y, w, h }
@@ -376,27 +498,38 @@ mod tests {
 
 /// Ok(None) = the user cancelled the selection, or pressed the shortcut again for a new one. An
 /// empty text = the region held none. Err("permission") = Screen Recording is not granted yet;
-/// macOS has been asked. The event `screenshot-taken` says that there is a picture and reading it
-/// begins: from there on the app shows that it is busy (before, that would be in the picture).
+/// macOS has been asked. The event `screenshot-taken` says that the choice is made and reading
+/// begins: from there on the app shows that it is busy (before, that would be in the picture). Its
+/// value is whether the picture can be shown already (`screenshot_preview`).
 #[tauri::command]
 /// `mode` "window": no crosshair, the window under the mouse pointer is taken at once (falls
 /// back to the region picker when there is none). Anything else: drag a region.
-pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>) -> Result<Option<Shot>, String> {
-    #[cfg(target_os = "macos")]
+///
+/// `hint`: what to do, in the user's language. Windows shows it while the region is chosen.
+pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>, hint: Option<String>) -> Result<Option<Shot>, String> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let keep = crate::history::image_dir_if_enabled(&app);
         let preview = preview_path(&app);
         let one_press = mode.as_deref() == Some("window");
-        let taken = move || {
-            let _ = tauri::Emitter::emit(&app, "screenshot-taken", ());
+        let taken = move |picture: bool| {
+            let _ = tauri::Emitter::emit(&app, "screenshot-taken", picture);
         };
-        tauri::async_runtime::spawn_blocking(move || mac::capture_and_read(keep, preview, one_press, taken))
-            .await
-            .map_err(|e| e.to_string())?
+        tauri::async_runtime::spawn_blocking(move || {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = hint; // the system's own crosshair
+                mac::capture_and_read(keep, preview, one_press, taken)
+            }
+            #[cfg(target_os = "windows")]
+            win::capture_and_read(keep, preview, one_press, hint.as_deref().unwrap_or(""), taken)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = (app, mode);
+        let _ = (app, mode, hint);
         Err("unsupported".into())
     }
 }
@@ -405,7 +538,9 @@ pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>) -> Res
 pub fn choosing() -> bool {
     #[cfg(target_os = "macos")]
     return mac::SELECTING.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    return win::choosing();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     false
 }
 
@@ -434,6 +569,9 @@ pub fn request_screen_recording() -> bool {
     #[cfg(not(target_os = "macos"))]
     true
 }
+
+#[cfg(target_os = "windows")]
+mod win;
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -623,7 +761,7 @@ mod mac {
         keep: Option<std::path::PathBuf>,
         preview: Option<std::path::PathBuf>,
         one_press: bool,
-        taken: impl Fn(),
+        taken: impl Fn(bool),
     ) -> Result<Option<super::Shot>, String> {
         unsafe {
             if !CGPreflightScreenCaptureAccess() {
@@ -646,7 +784,7 @@ mod mac {
         let mut cmd = std::process::Command::new("/usr/sbin/screencapture");
         match window {
             Some(id) => {
-                taken(); // only that window is in the picture, so nothing of ours can be
+                taken(false); // only that window is in the picture, so nothing of ours can be
                 cmd.args(["-x", "-o"]).arg(format!("-l{id}"))
             }
             None => cmd.args(["-i", "-x", "-o"]),
@@ -660,10 +798,17 @@ mod mac {
             crate::diag::log("screenshot", "nothing selected (Esc, or the shortcut again)");
             return Ok(None);
         }
-        if window.is_none() {
-            taken();
-        }
         let took = started.elapsed().as_millis();
+        // For the popup, which shows it while it is being read (it replaces the last one).
+        let shown = preview.is_some_and(|p| {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            std::fs::copy(&path, &p).is_ok()
+        });
+        if shown || window.is_none() {
+            taken(shown);
+        }
         let reading = std::time::Instant::now();
         let text = recognize(path.to_string_lossy().as_ref()).map(|(l, w, h)| super::assemble(l, w, h));
         let how = if window.is_some() { "window taken in" } else { "region chosen in" };
@@ -678,14 +823,6 @@ mod mac {
                     image = name;
                 }
             }
-        }
-        // The crop the popup shows beside the translation (moved; it replaces the last one).
-        let mut shown = false;
-        if let (true, Some(p)) = (found, preview) {
-            if let Some(dir) = p.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            shown = std::fs::rename(&path, &p).is_ok() || std::fs::copy(&path, &p).is_ok();
         }
         let _ = std::fs::remove_file(&path);
         let text = text?;

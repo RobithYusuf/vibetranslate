@@ -49,7 +49,7 @@ in a private repository. The live website is public; its source is not part of t
 | 🎙️ **Voice → Translate** | Speak Indonesian, get English pasted at your cursor |
 | 📝 **Voice → Dictation** | Speak, get your words as-is (optional AI cleanup for mishearings) |
 | ✍️ **Enhance** | Fix grammar and clarity without translating |
-| 🖼️ **Screenshot Translate** *(macOS)* | Drag over any part of the screen — an image, a video, a PDF, an app that won't let you select — and its text is read on your Mac and translated in the popup |
+| 🖼️ **Screenshot Translate** *(macOS, Windows)* | Drag over any part of the screen — an image, a video, a PDF, an app that won't let you select — and its text is read on your computer and translated in the popup |
 | 🕘 **History** | Every translation, kept on this device with the app and window it came from; search it, pin it, and reopen a screenshot's crop |
 
 Also: 11 languages with auto-detect, a recording indicator that can sit in the MacBook notch,
@@ -119,7 +119,8 @@ Defaults (all customizable in **Settings → Shortcuts**):
 | Enhance & Replace | `Cmd+Alt+E` | `Ctrl+Alt+E` |
 | Voice → Translate | `Cmd+Alt+V` | `Ctrl+Alt+V` |
 | Voice → Dictation | `Cmd+Alt+Shift+V` | `Ctrl+Alt+Shift+V` |
-| Screenshot Translate | `Cmd+Alt+O` | — (macOS only) |
+| Screenshot Translate | `Cmd+Alt+O` | `Ctrl+Alt+O` (not on Linux) |
+| Paste the Last Result Again | `Cmd+Alt+Shift+L` | `Ctrl+Alt+Shift+L` |
 
 A shortcut can also be a mouse button, a double-tap of one modifier, or a single key. A single
 key fires every time it is pressed, in any app, so pick one you never type with (F13–F24).
@@ -202,7 +203,7 @@ An app that holds Accessibility permission owes you a straight answer:
 | **Built-in free engine** | that request's text or audio → our API → the AI provider → back to you |
 | **Your own API key** | the same, but straight to your provider — our servers are not involved |
 | **An offline speech model** | nothing — *unless* the model fails to load, in which case the audio falls back to your configured engine |
-| **Screenshot Translate** | not the picture: macOS reads the text on your Mac (Vision), and only that text goes to your engine |
+| **Screenshot Translate** | not the picture: macOS (Vision) or Windows reads the text on your computer, and only that text goes to your engine |
 | **History** | nothing — it is a file on your device (`history.json`, crops in `history-images/`), deleted after the period you pick |
 
 Plus a status check on launch and on focus (at most once per 5 minutes), and the updater's

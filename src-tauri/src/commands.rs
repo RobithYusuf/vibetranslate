@@ -479,16 +479,135 @@ fn popup_height(app: &AppHandle) -> f64 {
         .iter()
         .map(|m| m.size().height as f64 / m.scale_factor().max(0.5))
         .fold(f64::INFINITY, f64::min);
-    (lowest - 130.0).clamp(400.0, 620.0)
+    (lowest - 130.0).clamp(400.0, POPUP_TALLEST)
+}
+
+const POPUP_W: f64 = 560.0;
+const POPUP_TALLEST: f64 = 620.0;
+/// The bar, one line and the buttons.
+const POPUP_LOWEST: f64 = 170.0;
+
+/// About as tall as what it will show, for its first frame. The page measures it and says so
+/// (popup_fit); without this a sentence began in a window made for a page.
+fn popup_first_height(result: &serde_json::Value) -> f64 {
+    let text = ["translated", "original"].iter().filter_map(|k| result[*k].as_str()).find(|t| !t.is_empty()).unwrap_or("");
+    let lines: usize = text.lines().map(|l| l.chars().count() / 56 + 1).sum();
+    let picture = if result["shot"].is_object() { 210.0 } else { 0.0 };
+    165.0 + picture + lines.max(1) as f64 * 27.0
+}
+
+/// In the middle, with its top edge where the tallest one would have it: a short translation and a
+/// long one begin at the same place, and it grows downwards while it is being read.
+fn place_popup(app: &AppHandle, window: &tauri::WebviewWindow) {
+    if let Some(monitor) = active_monitor(window) {
+        let r = monitor_rect(&monitor);
+        let (ww, _) = window_size_in_space(window);
+        #[cfg(target_os = "macos")]
+        let tallest = popup_height(app);
+        #[cfg(not(target_os = "macos"))]
+        let tallest = popup_height(app) * monitor.scale_factor();
+        set_window_pos(window, r.x + ((r.w - ww) / 2.0).max(0.0), r.y + ((r.h - tallest) / 2.0).max(0.0));
+    }
+}
+
+/// Make the popup as tall as its text, which the page measured. Its top edge stays; near the
+/// bottom of the screen it moves up. Returns the height it has now (the page tells by it whether
+/// the user changed the size, and then leaves it alone).
+#[tauri::command]
+pub async fn popup_fit(app: AppHandle, height: f64) -> Result<f64, String> {
+    let window = app.get_webview_window("popup").ok_or("no popup")?;
+    let height = height.clamp(POPUP_LOWEST, popup_height(&app)).round();
+    #[cfg(target_os = "macos")]
+    window
+        .with_webview(move |webview| unsafe {
+            use cocoa::base::{id, nil, YES};
+            use cocoa::foundation::NSRect;
+            use objc::{msg_send, sel, sel_impl};
+            let ns = webview.ns_window() as id;
+            if ns == nil {
+                return;
+            }
+            // The page fills the whole window here: its bar is the title bar.
+            let mut frame: NSRect = msg_send![ns, frame];
+            frame.origin.y += frame.size.height - height;
+            frame.size.height = height;
+            let screen: id = msg_send![ns, screen];
+            if screen != nil {
+                let free: NSRect = msg_send![screen, visibleFrame];
+                frame.origin.y = frame.origin.y.max(free.origin.y + 8.0).min(free.origin.y + free.size.height - height);
+            }
+            let _: () = msg_send![ns, setFrame: frame display: YES];
+        })
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+        let width = window.inner_size().map(|s| s.width as f64 / scale).unwrap_or(POPUP_W);
+        window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
+        if let (Ok(Some(m)), Ok(at)) = (window.current_monitor(), window.outer_position()) {
+            let area = m.work_area();
+            // The title bar comes on top of the page here.
+            let whole = ((height + 40.0) * scale) as i32;
+            let lowest = (area.position.y + area.size.height as i32 - whole).max(area.position.y);
+            if at.y > lowest {
+                let _ = window.set_position(tauri::PhysicalPosition::new(at.x, lowest));
+            }
+        }
+    }
+    Ok(height)
+}
+
+/// Show something else in the popup that is open: how far it is, the translation, or what went
+/// wrong. False when it is not open (any more); it is never opened again by this.
+#[tauri::command]
+pub fn update_popup(app: AppHandle, result: serde_json::Value) -> bool {
+    let mut shown = POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner());
+    if shown.is_none() {
+        return false;
+    }
+    *shown = Some(result.clone());
+    drop(shown);
+    let _ = app.emit_to("popup", "translation-result", result);
+    true
+}
+
+/// "Replace the text": put `text` where the selection was that the popup translated, in the app
+/// it was taken from. Returns what became of it, like simulate_paste.
+#[tauri::command]
+pub async fn paste_from_popup(app: AppHandle, text: String) -> Result<Option<String>, String> {
+    if !crate::keyboard::aim_again() {
+        return Err("Paste failed: no target".to_string());
+    }
+    if let Some(window) = app.get_webview_window("popup") {
+        window.hide().map_err(|e| e.to_string())?;
+    }
+    // Offered, so that it is known whether a text field took it (Linux cannot tell).
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let offered = crate::handover::offer_text(app.clone(), text.clone()).await;
+    #[cfg(target_os = "linux")]
+    let offered = false;
+    if !offered {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        app.clipboard().write_text(text).map_err(|e| e.to_string())?;
+    }
+    let landed = crate::keyboard::simulate_paste(app.clone()).await;
+    crate::diag::log("ui", &format!("popup text put in place: {}", match &landed { Ok(None) => "yes", Ok(Some(how)) => how, Err(_) => "failed" }));
+    // Not taken: the page shows it again and says so.
+    if !matches!(&landed, Err(_)) && !matches!(&landed, Ok(Some(how)) if how == "untaken") {
+        hide_popup(app).await?;
+    }
+    landed
 }
 
 #[tauri::command]
 pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(), String> {
+    let first_height = popup_first_height(&result).clamp(POPUP_LOWEST, popup_height(&app));
     *POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
     // For a page that is already there; one still loading finds it with popup_result.
     let _ = app.emit_to("popup", "translation-result", result);
     // Popup mode ends here (no paste step follows) — release the target pin set at capture,
     // so the tracker resumes following the user instead of staying frozen for the full 60s.
+    crate::keyboard::keep_aim();
     crate::keyboard::resume_tracker();
     mark_hidden(&POPUP_HIDDEN_AT, false);
     if let Some(window) = app.get_webview_window("popup") {
@@ -505,7 +624,7 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
             #[cfg(not(target_os = "macos"))]
             let (wx, wy) = (win_pos.x as f64, win_pos.y as f64);
             if !r.contains(wx, wy) {
-                center_on_active_monitor(&window);
+                place_popup(&app, &window);
             }
         }
         #[cfg(target_os = "macos")]
@@ -522,11 +641,11 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
             // WebKit freezes a hidden page after ~30 s by default (see keep_page_awake).
             .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .title("Translation")
-            .inner_size(560.0, popup_height(&app))
+            .inner_size(POPUP_W, first_height)
             .resizable(true)
             // Enough for a short paragraph plus the action buttons; anything narrower wraps
             // the buttons out of reach.
-            .min_inner_size(320.0, 280.0)
+            .min_inner_size(360.0, POPUP_LOWEST)
             .decorations(true)
             .always_on_top(true)
             .focused(false)
@@ -543,7 +662,7 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
         }
 
         let window = build_behind(|| builder.build()).map_err(|e: tauri::Error| e.to_string())?;
-        center_on_active_monitor(&window); // .center() targets the primary display
+        place_popup(&app, &window); // .center() targets the primary display
         #[cfg(not(target_os = "macos"))]
         dress_window(&window);
         #[cfg(target_os = "macos")]
@@ -671,12 +790,26 @@ pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("popup") {
         window.hide().map_err(|e| e.to_string())?;
         mark_hidden(&POPUP_HIDDEN_AT, true);
+        // Empty for the next one, which otherwise began with a glimpse of this one.
+        let _ = app.emit_to("popup", "popup-closed", ());
     }
     // The screenshot shown beside a translation goes with it.
     if let Ok(dir) = app.path().app_cache_dir() {
         let _ = std::fs::remove_file(dir.join(SCREENSHOT_PREVIEW_FILE));
     }
     Ok(())
+}
+
+/// The popup's own close button: whatever it was still waiting for is not wanted any more.
+pub fn popup_dismissed(app: &AppHandle) {
+    let working = POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| matches!(r["stage"].as_str(), Some("reading" | "translating")));
+    if working {
+        let _ = app.emit("translation-cancel", ());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = hide_popup(app).await;
+    });
 }
 
 #[tauri::command]
@@ -933,7 +1066,7 @@ pub fn loading_layout() -> RecordingLayout {
 }
 
 /// The translating HUD: a capsule, not a square box.
-const LOADING_W: f64 = 312.0;
+const LOADING_W: f64 = 340.0;
 const LOADING_H: f64 = 70.0;
 #[cfg(target_os = "macos")]
 const LOADING_RADIUS: f64 = 20.0;

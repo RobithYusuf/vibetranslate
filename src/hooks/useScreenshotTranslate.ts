@@ -6,8 +6,10 @@ import { translateText } from '@/services/openai';
 import { notify } from '@/services/notify';
 import { diag, errorKind } from '@/services/diag';
 import { foregroundContext, recordHistory } from '@/services/history';
-import { endLoading, hideLoading, setLoading, showLoading, type LoadingState } from '@/services/loading';
-import type { TranslationKey } from '@/i18n';
+import { endLoading, hideLoading, showLoading, type LoadingState } from '@/services/loading';
+import { openPopup, updatePopup, type PopupData } from '@/services/popup';
+import { failureNote } from '@/utils/failure';
+import { translations, type TranslationKey } from '@/i18n';
 import { LANGUAGE_MAP } from '@/utils/constants';
 
 interface Shot {
@@ -37,8 +39,8 @@ export function screenshotDirection(detected: string, source: string, target: st
 }
 
 /**
- * Screenshot → translate: drag a region (the system crosshair), the text in it is read on
- * this device (ocr.rs), translated, and shown in the translation popup. macOS only.
+ * Screenshot → translate: drag a region, the text in it is read on this device (ocr.rs),
+ * translated, and shown in the translation popup. macOS and Windows.
  */
 export function useScreenshotTranslate() {
   // The latest press. One that comes while an earlier one still waits for its region replaces it.
@@ -58,32 +60,45 @@ export function useScreenshotTranslate() {
     const st = useAppStore.getState();
     // Every press ends in something to see. The indicator says it where the user is looking; the
     // system's own notification may be switched off, or lost among others.
-    let shown: Promise<void> | null = null;
+    let shown = false;
     const say = async (note: TranslationKey, title: string, body: string) => {
       void notify(title, body);
       if (!st.loadingEnabled) return;
       const state: LoadingState = { status: 'error', note };
-      if (shown) await shown;
-      else await (shown = showLoading(state));
+      shown = true;
+      await showLoading(state);
       if (mine()) stepRef.current = 'idle'; // trying again need not wait until this is read
       await endLoading(state);
     };
-    // From the moment there is a picture: reading a full window takes a second or more on a busy
-    // Mac, and with nothing on the screen the shortcut seemed dead.
-    const un = await listen('screenshot-taken', () => {
-      if (!mine() || shown) return;
+    // The app in front before the crosshair appears: where the text was.
+    const place = foregroundContext();
+    // The window with the result opens as soon as the choice is made, and shows the picture and how
+    // far it is: reading a full window takes a second or more on a busy Mac, and with nothing on the
+    // screen the shortcut seemed dead. (All that changes it goes through `popup`, one by one.)
+    const id = Date.now();
+    let data: PopupData | null = null;
+    let popup: Promise<unknown> = Promise.resolve();
+    const tell = (next: Partial<PopupData>) => {
+      const first = !data;
+      const now: PopupData = data = { original: '', translated: '', sourceLang: st.sourceLang, targetLang: st.targetLang, ...data, ...next };
+      popup = popup.then<unknown>(() => (first ? openPopup(now) : updatePopup(now))).catch((e) => { diag('screenshot', `window: ${errorKind(String(e))}`); });
+      return popup;
+    };
+    const un = await listen<boolean>('screenshot-taken', async (e) => {
+      if (!mine()) return;
       stepRef.current = 'working';
-      if (st.loadingEnabled) shown = showLoading({ status: 'loading', what: 'read' });
+      const { app } = await place;
+      if (!mine() || (data && data.stage !== 'reading')) return; // read already
+      void tell({ stage: 'reading', shot: { id, app: app || undefined, at: id, preview: e.payload } });
     });
-    // The indicator's cancel button.
+    // The window's cancel button.
     const cancel = new AbortController();
     const unCancel = await listen('translation-cancel', () => cancel.abort());
     try {
-      // The app in front before the crosshair appears: where the text was.
-      const ctx = await foregroundContext();
+      const ctx = await place;
       let shot: Shot | null;
       try {
-        shot = await invoke<Shot | null>('screenshot_text', { mode });
+        shot = await invoke<Shot | null>('screenshot_text', { mode, hint: translations[st.uiLanguage].shotHint });
       } catch (e) {
         if (String(e).includes('permission')) {
           diag('screenshot', 'screen recording not granted');
@@ -98,16 +113,14 @@ export function useScreenshotTranslate() {
       const text = shot.text;
       if (!text.trim()) {
         diag('screenshot', `no text found by=${shot.mode}`);
-        await say('leNoTextInPicture', 'No text found', 'There was no readable text in that area. Try a larger or sharper region.');
+        await tell({ stage: 'failed', note: 'leNoTextInPicture', shot: { id, app: ctx.app || undefined, at: id, preview: shot.preview } });
         return;
       }
       const { from, to } = screenshotDirection(shot.lang, st.sourceLang, st.targetLang);
       diag('screenshot', `read chars=${text.length} lang=${shot.lang || '?'} ${from}->${to} by=${shot.mode}`);
 
-      if (shown) {
-        await shown;
-        await setLoading({ status: 'loading', what: 'translate' });
-      }
+      const origin = { kind: 'screenshot' as const, app: ctx.app, window: ctx.window, image: shot.image };
+      void tell({ stage: 'translating', original: text, sourceLang: from, targetLang: to, from: origin, shot: { id, app: ctx.app || undefined, at: id, preview: shot.preview } });
       const t0 = performance.now();
       const model = st.provider === 'custom' ? st.customModel : st.model;
       const result = await translateText({
@@ -122,23 +135,13 @@ export function useScreenshotTranslate() {
       });
       if (cancel.signal.aborted) return;
       recordHistory({
-        kind: 'screenshot',
+        ...origin,
         source: text,
         result: result.translatedText,
         sourceLang: result.detectedLang || from,
         targetLang: to,
-        app: ctx.app,
-        window: ctx.window,
-        image: shot.image,
       });
-      const data = {
-        original: text,
-        translated: result.translatedText,
-        sourceLang: result.detectedLang || from,
-        targetLang: to,
-        shot: { id: Date.now(), app: ctx.app || undefined, at: Date.now(), preview: shot.preview },
-      };
-      await invoke('show_popup', { result: data });
+      await tell({ stage: undefined, translated: result.translatedText, sourceLang: result.detectedLang || from });
       diag('screenshot', `translated in ${Math.round(performance.now() - t0)}ms, shown`);
       if (st.soundEnabled) void invoke('play_sound', { soundType: 'success' }).catch(() => {});
     } catch (e) {
@@ -146,8 +149,9 @@ export function useScreenshotTranslate() {
       const msg = e instanceof Error ? e.message : String(e);
       diag('screenshot', `failed: ${errorKind(msg)}`);
       if (st.soundEnabled) void invoke('play_sound', { soundType: 'error' }).catch(() => {});
-      await say(/unavailable|unreachable|load failed|connection/i.test(msg) ? 'leUnreachable' : /quota/i.test(msg) ? 'leQuota' : /busy|rate limit/i.test(msg) ? 'leBusy' : 'leOther',
-        'Screenshot translation failed', msg.substring(0, 160));
+      // Read, but not translated: the window has the text, and a button to try once more.
+      if (data) await tell({ stage: 'failed', note: failureNote(msg) });
+      else await say(failureNote(msg), 'Screenshot translation failed', msg.substring(0, 160));
     } finally {
       un();
       unCancel();

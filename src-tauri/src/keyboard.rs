@@ -329,6 +329,42 @@ pub fn resume_tracker() {
     }
 }
 
+/// Where a text was taken from: app, window position, process, window handle.
+type Aim = (Option<String>, Option<(i32, i32)>, Option<i32>, isize);
+/// The target of the translation in the popup. Its "Replace the text" is pressed later, when the
+/// user may have been in other apps since.
+static POPUP_AIM: Mutex<Option<Aim>> = Mutex::new(None);
+
+pub fn keep_aim() {
+    fn now<T: Clone>(slot: &Mutex<T>) -> T {
+        slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    #[cfg(target_os = "macos")]
+    let (pid, hwnd) = (last_target_pid(), 0);
+    #[cfg(target_os = "windows")]
+    let (pid, hwnd) = (None, now(&LAST_ACTIVE_HWND));
+    #[cfg(target_os = "linux")]
+    let (pid, hwnd) = (None, 0);
+    *POPUP_AIM.lock().unwrap_or_else(|e| e.into_inner()) = Some((now(&LAST_ACTIVE_APP), now(&LAST_ACTIVE_WIN_POS), pid, hwnd));
+}
+
+/// Aim at that place again, for the paste that follows. False when there is none.
+pub fn aim_again() -> bool {
+    let Some((app, pos, pid, hwnd)) = POPUP_AIM.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return false };
+    pause_tracker(10);
+    *LAST_ACTIVE_APP.lock().unwrap_or_else(|e| e.into_inner()) = app;
+    *LAST_ACTIVE_WIN_POS.lock().unwrap_or_else(|e| e.into_inner()) = pos;
+    #[cfg(target_os = "macos")]
+    set_last_target_pid(pid);
+    #[cfg(target_os = "windows")]
+    {
+        *LAST_ACTIVE_HWND.lock().unwrap_or_else(|e| e.into_inner()) = hwnd;
+    }
+    // Linux keeps the window itself (linux_x11), and only a shortcut changes it.
+    let _ = (pid, hwnd);
+    true
+}
+
 fn tracker_is_paused() -> bool {
     TRACKER_RESUME_AT
         .lock()

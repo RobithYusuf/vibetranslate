@@ -62,6 +62,24 @@ export function applyVoiceCorrections(text: string, corrections: VoiceCorrection
   return result;
 }
 
+/** Whether these words are in the text, as whole words (what applyVoiceCorrections would replace). */
+export function hasWords(text: string, words: string): boolean {
+  let found = false;
+  replaceWords(text, escapeRegex(words), (match) => { found = true; return match; });
+  return found;
+}
+
+/**
+ * The dictionary with one more entry, newest first. An older one for the same mishearing goes, and
+ * one that wrote what is now called wrong writes the right word instead: it runs after the new one,
+ * and would bring the mistake back.
+ */
+export function rememberCorrection(list: VoiceCorrection[], from: string, to: string): VoiceCorrection[] {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const rest = list.filter((c) => !same(c.from, from)).map((c) => (c.from && same(c.to, from) ? { ...c, to } : c));
+  return [{ from, to }, ...rest.filter((c) => c.from !== c.to)].slice(0, MAX_CORRECTIONS);
+}
+
 // The app's own name, which Whisper never knows: "Vapetranslate", "Vibe translate", "Vaib
 // translate". A prompt naming it changed nothing (tested on the user's recording, 2026-12-17),
 // so it is fixed here like a correction every user has. Narrow on purpose: one short v/b/f/w

@@ -23,6 +23,11 @@ export function isMac(): boolean {
   return navigator.platform.toUpperCase().indexOf('MAC') >= 0;
 }
 
+/** The text in a picture can be read here: macOS and Windows bring a reader of their own (ocr.rs). */
+export function readsPictures(): boolean {
+  return isMac() || /win/i.test(navigator.platform);
+}
+
 export function isLinux(): boolean {
   return /linux/i.test(navigator.platform);
 }

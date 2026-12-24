@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.109',
+    date: '2026-12-24',
+    changes: [
+      { en: 'The translation popup opens at once, fits its text, and can replace the text you selected', id: 'Popup terjemahan langsung terbuka, pas dengan teksnya, dan bisa mengganti teks yang kamu pilih' },
+      { en: 'Windows: translate the text in a picture with Ctrl+Alt+O', id: 'Windows: terjemahkan teks di dalam gambar dengan Ctrl+Alt+O' },
+      { en: 'Paste the last result again with a shortcut, and fix a misheard word once in History', id: 'Tempel lagi hasil terakhir dengan pintasan, dan betulkan kata yang salah dengar sekali saja di Riwayat' },
+    ],
+  },
+  {
     version: '1.0.108',
     date: '2026-12-24',
     changes: [

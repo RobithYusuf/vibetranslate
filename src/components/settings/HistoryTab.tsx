@@ -3,12 +3,13 @@ import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import {
   Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, Sparkles, AppWindow, X,
-  History as HistoryIcon, LayoutGrid, List, Maximize2, Settings2,
+  History as HistoryIcon, LayoutGrid, List, Maximize2, PencilLine, Settings2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Toggle from '../Toggle';
 import Select from '../Select';
 import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass } from './ui';
+import FixWords from './FixWords';
 import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -174,8 +175,23 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
   const k = kindOf(e.kind);
   const where = whereOf(e);
   const pair = langPair(e);
+  // What was heard: the dictation itself, or the words that were then translated.
+  const heard = e.kind === 'voice-original' ? 'result' : e.kind === 'voice' ? 'source' : null;
+  const [fixing, setFixing] = useState<string | null>(null); // what was selected when it was opened
+  const fixButton = (
+    <button
+      type="button"
+      onClick={() => {
+        const marked = (window.getSelection()?.toString() ?? '').trim();
+        setFixing(marked.length <= 60 && !marked.includes('\n') ? marked : '');
+      }}
+      className={btnGhost}
+    >
+      <PencilLine size={13} /> {t('fixButton')}
+    </button>
+  );
   return (
-    <div className="vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
+    <div className="vt-fade fixed inset-0 z-[60] !mt-0 flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -220,17 +236,27 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
               <span className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-ink-3">
                 {e.kind === 'voice-original' ? t('histKindVoiceOriginal') : e.kind === 'enhance' ? t('histKindEnhance') : t('histTranslation')}
               </span>
-              <CopyButton text={e.result} t={t} />
+              <span className="flex items-center gap-1">
+                {heard === 'result' && fixing === null && fixButton}
+                <CopyButton text={e.result} t={t} />
+              </span>
             </div>
-            <ReadableText text={e.result} className="text-[15px] leading-[1.6] text-ink" />
+            {heard === 'result' && fixing !== null
+              ? <FixWords entry={e} text={e.result} picked={fixing} onDone={() => setFixing(null)} />
+              : <ReadableText text={e.result} className="text-[15px] leading-[1.6] text-ink" />}
           </div>
           {e.source && e.source !== e.result && (
             <div className="rounded-[10px] bg-group-2/70 px-3 py-2.5">
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-ink-3">{t('histOriginal')}</span>
-                <CopyButton text={e.source} t={t} />
+                <span className="flex items-center gap-1">
+                  {heard === 'source' && fixing === null && fixButton}
+                  <CopyButton text={e.source} t={t} />
+                </span>
               </div>
-              <ReadableText text={e.source} className="text-[13px] leading-[1.6] text-ink-2" />
+              {heard === 'source' && fixing !== null
+                ? <FixWords entry={e} text={e.source} picked={fixing} onDone={() => setFixing(null)} />
+                : <ReadableText text={e.source} className="text-[13px] leading-[1.6] text-ink-2" />}
             </div>
           )}
           {where && (

@@ -6,10 +6,15 @@ import { loadingPosition } from '@/services/history';
 export interface LoadingState {
   status: 'loading' | 'done' | 'error';
   /** What it is busy with, or what is done. */
-  what?: 'translate' | 'enhance' | 'read';
+  what?: 'translate' | 'enhance' | 'read' | 'copy' | 'paste';
   /** The second line: what went wrong, or what to do. */
   note?: TranslationKey;
+  /** The text it is about, or what came of it: the second line when there is no note. */
+  text?: string;
 }
+
+/** The beginning of a text, for that one line. */
+export const beginning = (text: string) => text.slice(0, 160).replace(/\s+/g, ' ').trim();
 
 /** Long enough to read "Translated", a hint under it, or what went wrong. */
 const DONE_MS = 900;
@@ -29,6 +34,21 @@ export async function showLoading(state: LoadingState): Promise<void> {
 
 export async function setLoading(state: LoadingState): Promise<void> {
   await invoke('set_loading_state', { state }).catch(() => {});
+}
+
+/** For work that soon shows itself elsewhere (the result window): the indicator only comes when
+ *  that takes longer than usual. Call what it returns as soon as there is something to see. */
+export function showLoadingIfSlow(state: LoadingState, afterMs = 350): () => Promise<void> {
+  let shown: Promise<void> | null = null;
+  const timer = setTimeout(() => { shown = showLoading(state); }, afterMs);
+  return async () => {
+    clearTimeout(timer);
+    const was = shown;
+    shown = null; // the second time it may be somebody else's
+    if (!was) return;
+    await was;
+    await hideLoading();
+  };
 }
 
 export async function hideLoading(): Promise<void> {

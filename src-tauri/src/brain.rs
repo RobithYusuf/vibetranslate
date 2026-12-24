@@ -195,6 +195,12 @@ fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
     ensure(app);
 }
 
+/// "Take it again" in the popup of a screenshot: as if the shortcut for a region was pressed.
+#[tauri::command]
+pub fn retake_screenshot(app: AppHandle) {
+    dispatch(&app, "screenshotRegion", true);
+}
+
 /// Build the brain (hidden) unless it is there or on its way. Never blocks the caller: the mouse
 /// hook calls this from the event tap, which macOS disables when it stalls.
 fn ensure(app: &AppHandle) {

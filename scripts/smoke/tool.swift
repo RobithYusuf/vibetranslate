@@ -55,7 +55,7 @@ func menu() -> NSMenu {
   return bar
 }
 
-let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "end": 119, "esc": 53]
+let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "l": 37, "end": 119, "esc": 53]
 let mods: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "alt": (58, .maskAlternate), "shift": (56, .maskShift), "ctrl": (59, .maskControl)]
 
 switch a[1] {
@@ -88,6 +88,18 @@ case "drag":
   mouse(.mouseMoved, 0); usleep(200_000); mouse(.leftMouseDown, 0)
   for i in 1...12 { mouse(.leftMouseDragged, Double(i) / 12) }
   usleep(200_000); mouse(.leftMouseUp, 1)
+// The app's window that is about this wide: "x y width height", from the top left of the screen.
+case "window":
+  let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for w in all where (w[kCGWindowOwnerName as String] as? String)?.lowercased() == "vibetranslate" {
+    guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { continue }
+    if abs(r.width - Double(a[2])!) < 4 { print("\(Int(r.minX)) \(Int(r.minY)) \(Int(r.width)) \(Int(r.height))"); break }
+  }
+case "click":
+  let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
+  for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(120_000)
+  }
 case "trusted": print(AXIsProcessTrusted())
 default: exit(2)
 }

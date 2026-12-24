@@ -299,6 +299,9 @@ pub fn history_add(app: AppHandle, entry: NewEntry) -> Option<String> {
     if entry.source.trim().is_empty() && entry.result.trim().is_empty() {
         return None;
     }
+    if !entry.result.trim().is_empty() {
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(LastResult { kind: entry.kind.clone(), text: entry.result.clone() });
+    }
     let id = {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         if !st.enabled {
@@ -331,6 +334,43 @@ pub fn history_add(app: AppHandle, entry: NewEntry) -> Option<String> {
     };
     changed(&app);
     Some(id)
+}
+
+/// The last result, for "paste the last result again". In memory only, so it is there when no
+/// history is kept, and gone when the app quits.
+static LAST: Mutex<Option<LastResult>> = Mutex::new(None);
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct LastResult {
+    kind: String,
+    text: String,
+}
+
+/// After a restart: the newest entry of the history, if one is kept.
+#[tauri::command(async)]
+pub fn last_result(app: AppHandle) -> Option<LastResult> {
+    if let Some(last) = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Some(last);
+    }
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if !st.enabled {
+        return None;
+    }
+    load(&app, &mut st);
+    newest(st.store.as_ref()?)
+}
+
+fn newest(store: &Store) -> Option<LastResult> {
+    let live = store.entries.iter().filter(|e| !e.deleted && !e.result.trim().is_empty());
+    live.max_by_key(|e| e.created_at).map(|e| LastResult { kind: e.kind.clone(), text: e.result.clone() })
+}
+
+/// Deleted from the history: then it is not pasted again either.
+fn forget_last(text: Option<&str>) {
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if text.is_none() || last.as_ref().is_some_and(|l| Some(l.text.as_str()) == text) {
+        *last = None;
+    }
 }
 
 #[derive(Serialize)]
@@ -382,7 +422,27 @@ pub fn history_delete(app: AppHandle, id: String) {
         load(&app, &mut st);
         let now = now_ms();
         if let Some(e) = st.store.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.id == id)) {
+            forget_last(Some(&e.result));
             tombstone(e, now);
+        }
+        save(&st);
+    }
+    changed(&app);
+}
+
+/// A misheard word was put right: the entry, and what "paste the last result again" pastes.
+#[tauri::command(async)]
+pub fn history_correct(app: AppHandle, id: String, source: String, result: String) {
+    {
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        load(&app, &mut st);
+        if let Some(e) = st.store.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.id == id && !e.deleted)) {
+            if let Some(last) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|l| l.text == e.result) {
+                last.text = result.clone();
+            }
+            e.source = clip(&source);
+            e.result = clip(&result);
+            e.updated_at = now_ms();
         }
         save(&st);
     }
@@ -416,6 +476,7 @@ pub fn history_clear(app: AppHandle) {
                 tombstone(e, now);
             }
         }
+        forget_last(None);
         save(&st);
     }
     changed(&app);
@@ -456,7 +517,20 @@ pub fn merge(app: &AppHandle, remote: Vec<Entry>) {
 
 #[cfg(test)]
 mod tests {
-    use super::read_store;
+    use super::{newest, read_store, tombstone, Entry, Store};
+
+    #[test]
+    fn the_last_result_after_a_restart_is_the_newest_that_was_kept() {
+        let entry = |at: i64, result: &str| -> Entry {
+            serde_json::from_value(serde_json::json!({ "id": at.to_string(), "createdAt": at, "updatedAt": at, "kind": "voice-original", "source": "", "result": result })).unwrap()
+        };
+        let mut store = Store { version: 1, device_id: "a".into(), entries: vec![entry(1, "first"), entry(3, "third"), entry(2, "second"), entry(4, " ")] };
+        assert_eq!(newest(&store).unwrap().text, "third");
+        tombstone(&mut store.entries[1], 9);
+        assert_eq!(newest(&store).unwrap().text, "second");
+        store.entries.clear();
+        assert_eq!(newest(&store), None);
+    }
 
     #[test]
     fn a_damaged_history_is_kept_aside_not_replaced() {

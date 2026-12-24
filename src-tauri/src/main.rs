@@ -131,6 +131,9 @@ fn main() {
                     } else {
                         let _ = window.hide();
                     }
+                } else if label == "popup" {
+                    api.prevent_close();
+                    commands::popup_dismissed(tauri::Manager::app_handle(window));
                 }
             }
         })
@@ -179,6 +182,9 @@ fn main() {
             commands::show_popup,
             commands::popup_result,
             commands::hide_popup,
+            commands::popup_fit,
+            commands::update_popup,
+            commands::paste_from_popup,
             commands::show_loading,
             commands::hide_loading,
             commands::show_recording,
@@ -192,12 +198,16 @@ fn main() {
             commands::set_loading_expanded,
             history::history_configure,
             history::history_add,
+            history::last_result,
+            history::history_correct,
             history::history_list,
             history::history_delete,
             history::history_set_pinned,
             history::history_clear,
             ocr::screenshot_text,
             ocr::screenshot_preview,
+            ocr::text_language,
+            brain::retake_screenshot,
             ocr::open_screen_recording_settings,
             ocr::screen_recording_status,
             ocr::request_screen_recording,

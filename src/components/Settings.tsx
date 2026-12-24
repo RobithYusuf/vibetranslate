@@ -42,7 +42,7 @@ import {
 import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { isLinux, languageName } from '@/utils/helpers';
+import { isLinux, languageName, readsPictures } from '@/utils/helpers';
 import { formatModifierTap, sideModifierFromCode, withShift } from '@/utils/mouseShortcut';
 import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
@@ -230,7 +230,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const panelScrollRef = useRef<HTMLDivElement>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'screenshot' | null>(null);
+  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot' | null>(null);
   const [savedShortcut, setSavedShortcut] = useState<{ which: string; shortcut: string } | null>(null);
 
   // Microphone list for the voice-input device picker. Labels only appear once the app has mic
@@ -625,6 +625,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     else if (which === 'voice') setVoiceShortcut(newShortcut);
     else if (which === 'voiceOriginal') setVoiceOriginalShortcut(newShortcut);
     else if (which === 'voiceEdit') setPref('voiceEditShortcut', newShortcut);
+    else if (which === 'pasteLast') setPref('pasteLastShortcut', newShortcut);
     else if (which === 'screenshot') setPref('screenshotShortcut', newShortcut);
     setSavedShortcut({ which, shortcut: newShortcut });
     setIsRecording(null);
@@ -636,7 +637,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const others = ([
       ['translate', shortcut], ['popup', popupShortcut], ['terminal', terminalShortcut],
       ['enhance', enhanceShortcut], ['voice', voiceShortcut], ['voiceOriginal', voiceOriginalShortcut],
-      ['voiceEdit', prefs.voiceEditShortcut], ['screenshot', prefs.screenshotShortcut],
+      ['voiceEdit', prefs.voiceEditShortcut], ['pasteLast', prefs.pasteLastShortcut], ['screenshot', prefs.screenshotShortcut],
     ] as const).filter(([k]) => k !== which).map(([, v]) => v);
     const reserved = macNow
       ? ['CommandOrControl+Space', 'CommandOrControl+Tab', 'CommandOrControl+Q', 'CommandOrControl+W', 'CommandOrControl+H', 'CommandOrControl+M', 'CommandOrControl+C', 'CommandOrControl+V', 'CommandOrControl+X', 'CommandOrControl+Z', 'CommandOrControl+A']
@@ -667,7 +668,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     } else {
       toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut)));
     }
-  }, [isRecording, setShortcut, setPopupShortcut, setTerminalShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, prefs.voiceEditShortcut, setPref, t]);
+  }, [isRecording, setShortcut, setPopupShortcut, setTerminalShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, terminalShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, prefs.voiceEditShortcut, prefs.pasteLastShortcut, setPref, t]);
 
   // Modifier tokens (used to tell whether the combo already has a "real" key).
   const MODIFIER_TOKENS = ['CommandOrControl', 'Control', 'Super', 'Alt', 'Shift'];
@@ -1082,7 +1083,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     if (on) void askScreen();
   };
 
-  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'screenshot';
+  type RecKind = 'translate' | 'popup' | 'terminal' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot';
   const stopRecordingShortcut = () => { setIsRecording(null); setRecordedKeys([]); };
   // The shortcut as key caps in a well, and Rekam; while recording, the well turns into the
   // "press keys" target and the button into Batal.
@@ -1855,6 +1856,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           <Row title={t('translatePopup')} desc={t('translatePopupDesc')} aside={shortcutControl('popup', popupShortcut)}>{shortcutStage('popup')}</Row>
           <Row title={t('terminalMode')} desc={t('terminalModeDesc')} aside={shortcutControl('terminal', terminalShortcut)}>{shortcutStage('terminal')}</Row>
           <Row title={t('enhanceMode')} desc={t('enhanceModeOff')} aside={shortcutControl('enhance', enhanceShortcut)}>{shortcutStage('enhance')}</Row>
+          <Row title={t('pasteLastLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('pasteLastDesc')} aside={shortcutControl('pasteLast', prefs.pasteLastShortcut)}>{shortcutStage('pasteLast')}</Row>
         </Group>
       </Section>
 
@@ -1875,7 +1877,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         )}
       </Section>
 
-      {isMac && (
+      {readsPictures() && (
         <Section title={t('screenshotSection')} footnote={t('screenshotNote')}>
           <Group>
             <Row

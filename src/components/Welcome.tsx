@@ -7,7 +7,7 @@ import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
 import { diag, errorKind } from '@/services/diag';
 import { LANGUAGES } from '@/utils/constants';
-import { isMac, languageName } from '@/utils/helpers';
+import { isMac, languageName, readsPictures } from '@/utils/helpers';
 import Select from '@/components/Select';
 import logoMark from '@/assets/logo-mark.png';
 import { Banner, Segmented, btnGhost, btnLink, btnPrimary, btnSecondary } from '@/components/settings/ui';
@@ -276,7 +276,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
     { title: t('translateReplace'), desc: t('translateReplaceDesc'), keys: s.shortcut },
     { title: t('translatePopup'), desc: t('translatePopupDesc'), keys: s.popupShortcut },
     ...(s.voiceEnabled ? [{ title: t('voiceOriginalLabel'), desc: t('welDictateDesc'), keys: s.voiceOriginalShortcut }] : []),
-    ...(mac && s.prefs.screenshotEnabled ? [{ title: t('screenshotTranslate'), desc: t('screenshotTranslateDesc'), keys: s.prefs.screenshotShortcut }] : []),
+    ...(readsPictures() && s.prefs.screenshotEnabled ? [{ title: t('screenshotTranslate'), desc: t('screenshotTranslateDesc'), keys: s.prefs.screenshotShortcut }] : []),
   ];
   const blocked = mac && accessibility === false;
   const doneStep = (

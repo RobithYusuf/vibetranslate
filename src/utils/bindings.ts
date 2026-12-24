@@ -9,6 +9,7 @@ export type BrainActionName =
   | 'voice'
   | 'voiceOriginal'
   | 'voiceEdit'
+  | 'pasteLast'
   | 'screenshot'
   | 'screenshotRegion';
 
@@ -45,6 +46,7 @@ export interface BindingsInput {
   voiceShortcut: string;
   voiceOriginalShortcut: string;
   voiceEditShortcut: string;
+  pasteLastShortcut: string;
   screenshotOn: boolean;
   screenshotShortcut: string;
   screenshotOnePress: boolean;
@@ -76,6 +78,7 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       [s.popupShortcut, 'popup'],
       [s.terminalShortcut, 'terminal'],
       [s.enhanceShortcut, 'enhance'],
+      [s.pasteLastShortcut, 'pasteLast'],
     );
     if (s.voiceEnabled) active.push([s.voiceShortcut, 'voice'], [s.voiceOriginalShortcut, 'voiceOriginal'], [s.voiceEditShortcut, 'voiceEdit']);
     if (s.screenshotOn) {
@@ -87,10 +90,10 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
   }
   const keys: BindingsSpec['keys'] = [];
   const mouse: BindingsSpec['mouse'] = [];
-  // Edit by voice came later, with a default some people already gave to something else: theirs wins.
-  const taken = active.some(([shortcut, action]) => action !== 'voiceEdit' && shortcut === s.voiceEditShortcut);
+  // These came later, with a default some people already gave to something else: theirs wins.
+  const later: BrainActionName[] = ['voiceEdit', 'pasteLast'];
   for (const [shortcut, action] of active) {
-    if (taken && action === 'voiceEdit') continue;
+    if (later.includes(action) && active.some(([other, does]) => other === shortcut && does !== action)) continue;
     const key = encodeMouseShortcut(shortcut);
     if (key !== null) mouse.push({ key, action });
     else if (isKeyboardShortcut(shortcut)) keys.push({ shortcut, action });

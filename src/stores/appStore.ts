@@ -39,7 +39,7 @@ export interface Prefs {
   historyEnabled: boolean;
   historyDays: number;
   historyView: 'cards' | 'list';
-  /** Translate the text in a screenshot region (macOS). */
+  /** Translate the text in a screenshot region (macOS and Windows). */
   screenshotEnabled: boolean;
   screenshotShortcut: string;
   /** One press: the shortcut takes the window under the pointer at once (no region to drag);
@@ -47,6 +47,8 @@ export interface Prefs {
   screenshotOnePress: boolean;
   /** Edit by voice: change the selected text the way the user says. */
   voiceEditShortcut: string;
+  /** Paste the last result once more, where the user is now. */
+  pasteLastShortcut: string;
   /** The final full stop of a dictation: 'asis' as heard, 'add' always, 'remove' never. */
   voiceEndPeriod: 'asis' | 'add' | 'remove';
   /** The first-run welcome was finished or skipped. */
@@ -69,6 +71,7 @@ export const DEFAULT_PREFS: Prefs = {
   screenshotShortcut: 'CommandOrControl+Alt+O',
   screenshotOnePress: false,
   voiceEditShortcut: 'CommandOrControl+Alt+Shift+E',
+  pasteLastShortcut: 'CommandOrControl+Alt+Shift+L',
   voiceEndPeriod: 'asis',
   welcomeDone: false,
   micDeviceName: '',

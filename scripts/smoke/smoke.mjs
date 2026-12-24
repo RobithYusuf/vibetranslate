@@ -41,6 +41,7 @@ const check = (name, ok, more = '') => {
 const asked = [];
 let typed = ''; // what the page to write in holds
 let focused = false; // whether the keyboard is with one of the two pages, as the page itself sees it
+let thinks = 1500; // how long a translation takes
 let refuse = false; // answer translations with "busy", as the free server does when it is full
 http.createServer((req, res) => {
   const parts = [];
@@ -65,7 +66,7 @@ http.createServer((req, res) => {
     } else if (req.url === '/api/translate' && req.method === 'POST') {
       const q = JSON.parse(body.toString());
       asked.push({ kind: 'translate', text: q.text });
-      await sleep(refuse ? 200 : 1500);
+      await sleep(refuse ? 200 : thinks);
       if (refuse) code = 429;
       reply = refuse ? { error: 'Server busy' } : { success: true, translatedText: `[${q.text.toUpperCase()}]`, provider: 'smoke' };
     } else if (req.url === '/api/transcribe' && req.method === 'POST') {
@@ -101,6 +102,21 @@ const editor = (t) => {
   rmSync(`${text}.blur`, { force: true });
   return win || mac ? spawn(tool, ['edit', text, t]) : spawn('python3', [path.join(here, 'editor.py'), text, t], { stdio: 'inherit' });
 };
+const click = (x, y) => (win || mac ? run(tool, ['click', String(x), String(y)]) : run('xdotool', ['mousemove', String(x), String(y), 'click', '1']));
+// The window with the translation, if it is on the screen.
+const popup = () => {
+  let at;
+  if (win || mac) at = run(tool, ['window', win ? 'Translation' : '560']).stdout.trim();
+  else {
+    const id = run('xdotool', ['search', '--onlyvisible', '--name', '^Translation$']).stdout.trim().split('\n')[0];
+    const g = id ? run('xdotool', ['getwindowgeometry', '--shell', id]).stdout : '';
+    at = ['X', 'Y', 'WIDTH', 'HEIGHT'].map((k) => g.match(new RegExp(`^${k}=(-?\\d+)`, 'm'))?.[1]).join(' ').trim();
+  }
+  const [x, y, w, h] = at.split(' ').map(Number);
+  return w ? { x, y, w, h } : null;
+};
+// One of its buttons, as far from the right as it stands. (xdotool counts the title bar twice.)
+const pressIn = (at, fromRight) => click(at.x + at.w - fromRight, at.y + at.h - (win || mac ? 32 : 50));
 const copies = () => (win
   ? run('tasklist', ['/fi', `imagename eq ${path.basename(app)}`, '/fo', 'csv', '/nh']).stdout.split('\n').filter((l) => l.includes(path.basename(app))).length
   : run('pgrep', ['-xc', path.basename(app).slice(0, 15)]).stdout.trim() | 0);
@@ -196,7 +212,7 @@ try {
   await until(8000, () => { if (!win && !mac) seen.add(active()); return asked.length > 0; });
   for (let i = 0; i < 7; i++) { await sleep(100); if (!win && !mac) seen.add(active()); }
   shot('2-translating');
-  const centred = win || mac ? null : middle(312);
+  const centred = win || mac ? null : middle(340);
   const kept = win || mac ? !existsSync(`${text}.blur`) : [...seen].join() === 'Smoke editor';
   const replaced = await until(12_000, () => read(text) === '[HALO DUNIA]');
   check('the selected text is replaced by its translation', replaced, `asked ${JSON.stringify(asked)}, text "${read(text)}"`);
@@ -426,11 +442,46 @@ try {
   const ed2 = editor('selamat pagi');
   await until(10_000, () => read(text) === 'selamat pagi'); await sleep(1500);
   asked.length = 0;
-  keys(`${ctrl}+alt+p`); await until(8000, () => asked.length > 0); await sleep(4000);
+  thinks = 6000; // the first one also has to build the window
+  keys(`${ctrl}+alt+p`); await until(8000, () => asked.length > 0);
+  check('the popup is there while it is being translated', await until(5500, () => read(logs).includes('popup translating')));
+  await sleep(600);
+  shot('7-popup-translating');
+  await until(12_000, () => read(logs).includes('popup filled chars=14')); await sleep(1500);
+  thinks = 1500;
   shot('7-popup');
   check('the popup asks for the translation', asked[0]?.text === 'selamat pagi', JSON.stringify(asked));
   check('shows it', read(logs).includes('popup filled chars=14'));
   check('and leaves the text alone', read(text) === 'selamat pagi', read(text));
+  let at = popup();
+  check('no taller than its text needs', at && at.h < 330, JSON.stringify(at));
+
+  // Read, liked, and put in the place of the original after all.
+  if (at) pressIn(at, 173);
+  await until(8000, () => read(text) === '[SELAMAT PAGI]'); await sleep(1500);
+  shot('7-popup-replaced');
+  check('"Replace" puts it where the text was', read(text) === '[SELAMAT PAGI]', read(text));
+  check('and the popup leaves', !popup(), JSON.stringify(popup()));
+
+  // The last result once more, at the end of the text.
+  keys('end'); await sleep(300);
+  keys(`${ctrl}+alt+shift+l`);
+  await until(8000, () => read(text) === '[SELAMAT PAGI][SELAMAT PAGI]'); await sleep(800);
+  check('the last result is pasted again', read(text) === '[SELAMAT PAGI][SELAMAT PAGI]', read(text));
+
+  // Cancelled in the popup: it stays away when the answer comes.
+  keys(`${ctrl}+a`); await sleep(300);
+  asked.length = 0;
+  thinks = 6000;
+  keys(`${ctrl}+alt+p`); await until(8000, () => asked.length > 0);
+  await until(3000, popup); await sleep(700);
+  at = popup();
+  shot('7-popup-to-cancel');
+  const filledBefore = read(logs).split('popup filled').length;
+  if (at) pressIn(at, 45);
+  await sleep(7500);
+  thinks = 1500;
+  check('cancelled in the popup, nothing comes any more', at && !popup() && read(logs).split('popup filled').length === filledBefore, JSON.stringify([at, popup()]));
   ed2.kill();
 
   // A browser takes what is pasted whether there is a text field or not, so there the app says
@@ -466,11 +517,16 @@ try {
     }
   }
 
-  // Mac: text in a picture. Esc, pressed twice, a region, and then the whole window at once.
-  if (mac) {
-    const SHOT = 'cmd+alt+o';
+  // Text in a picture. Esc, pressed twice, a region, and then the whole window at once.
+  if (mac || win) {
+    const SHOT = `${ctrl}+alt+o`;
     const count = (t) => read(logs).split(t).length - 1;
-    // Short: the window with the last result is still open and covers what is right of it.
+    at = popup();
+    if (at) {
+      if (mac) click(at.x + 22, at.y + 23); else click(at.x + at.w - 30, at.y + 16);
+      await sleep(800);
+      check('the window\'s own button closes the popup', !popup(), JSON.stringify([at, popup()]));
+    }
     const ed4 = editor('selamat pagi');
     await until(10_000, () => read(text) === 'selamat pagi'); await sleep(1200);
     asked.length = 0;
@@ -480,7 +536,7 @@ try {
     check('screenshot: Esc ends it', count('nothing selected') === 1 && asked.length === 0, `asked ${JSON.stringify(asked)}`);
     keys(SHOT); await sleep(2000);
     keys(SHOT); await sleep(2000);
-    run(tool, ['drag', '50', '420', '690', '130']);
+    run(tool, ['drag', ...(mac ? ['50', '420', '690', '130'] : ['50', '410', '690', '560', path.join(out, '11-dragging.png')])]);
     // Reading a picture takes a rented Mac up to half a minute: it has no Neural Engine.
     await until(60_000, () => count('chars=') && asked.length > 0); await sleep(300);
     shot('11-translating');

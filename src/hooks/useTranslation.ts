@@ -8,8 +8,10 @@ import { useKeyboard } from './useKeyboard';
 import { translateText, enhanceText } from '@/services/openai';
 import { AI_PROVIDERS, MAX_TRANSLATE_CHARS } from '@/utils/constants';
 import { engineInUse } from '@/services/engine';
-import { foregroundContext, recordHistory } from '@/services/history';
-import { endLoading, hideLoading, setLoading, showLoading, type LoadingState } from '@/services/loading';
+import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
+import { beginning, endLoading, hideLoading, setLoading, showLoading, showLoadingIfSlow, type LoadingState } from '@/services/loading';
+import { openPopup, updatePopup, type PopupData } from '@/services/popup';
+import { screenshotDirection } from './useScreenshotTranslate';
 import { copySelection, copyTerminalSelection } from '@/services/selection';
 import { detectAppType, isMacTerminalApp, isTerminalApp, sanitizeForTerminal, type AppType } from '@/utils/targetApp';
 import { captureForegroundHwnd, debugTerminalInfo, offerText, type Landed } from '@/services/keyboard';
@@ -39,7 +41,7 @@ function sleep(ms: number) {
 // For missing Accessibility permission, also open the exact System Settings pane (once per
 // session) so the user lands where the fix is.
 let accessibilityPaneOpened = false;
-async function reportFailure(context: 'Translation' | 'Enhance', msg: string): Promise<TranslationKey> {
+async function reportFailure(context: 'Translation' | 'Enhance', msg: string, saidElsewhere = false): Promise<TranslationKey> {
   const st = useAppStore.getState();
   diag('translate', `${context.toLowerCase()} failed: ${errorKind(msg)} provider=${st.provider} model=${st.provider === 'custom' ? 'custom' : st.model}`);
   let title = `${context} Failed`;
@@ -79,7 +81,7 @@ async function reportFailure(context: 'Translation' | 'Enhance', msg: string): P
     title = 'Copy Failed';
     hint = 'leCopy';
   }
-  await notify(title, body);
+  if (!saidElsewhere) await notify(title, body);
   return hint;
 }
 
@@ -98,6 +100,16 @@ async function reportMissingEngine(loadingEnabled: boolean): Promise<void> {
   await showLoading(state);
   await endLoading(state);
   await hideLoading();
+}
+
+/**
+ * Which way to translate a text that is only read. "From" is automatic for most people, and text
+ * already in the target language came back as a copy of itself: as for a screenshot, it then goes
+ * to the other language. A language chosen in Settings stands, unless that is the case.
+ */
+async function readingDirection(text: string, source: string, target: string): Promise<{ from: string; to: string }> {
+  const found = await invoke<string>('text_language', { text }).catch(() => '');
+  return screenshotDirection(source === 'auto' || found === target ? found : '', source, target);
 }
 
 // Send system notification for errors/warnings
@@ -278,7 +290,8 @@ export function useTranslation() {
   // Full translate with simulate copy/paste
   // forcePopup: if true, show popup instead of replacing text
   // forceTerminal: if true, use terminal-specific paste (Ctrl+C to clear, then Ctrl+V)
-  const translate = useCallback(async (forcePopup = false, forceTerminal = false) => {
+  // fallback: the app cannot take a replacement, so the window shows it and says why
+  const translate = useCallback(async (forcePopup = false, forceTerminal = false, fallback = false) => {
     const effectiveMode = forcePopup ? 'popup' : 'replace';
     
     console.log('🚀 [Translate] ====== START ======');
@@ -322,9 +335,12 @@ export function useTranslation() {
       }
     }
 
-    // IMPORTANT: Do NOT show loading before copy!
-    // Loading window steals focus and Ctrl+C goes to wrong window
-    
+    // The window with the result, once it is open: it shows the text while it is being translated.
+    let popup: PopupData | null = null;
+    let contextPromise: Promise<ForegroundContext> = Promise.resolve({ app: '', window: '' });
+    // Puts the indicator away that stands in for that window when copying takes long.
+    let copied: () => Promise<void> = async () => {};
+
     try {
       setTranslationStatus('copying');
       
@@ -345,19 +361,20 @@ export function useTranslation() {
         console.warn('[Translate] Could not capture foreground:', e);
       }
       // Where this happens, for the history entry (read now, while that app is still in front).
-      const contextPromise = foregroundContext();
+      contextPromise = foregroundContext();
 
       // Show the loading overlay NOW - instant feedback that the shortcut fired. It is
       // non-activating (focused(false) + overlay level), so it can no longer steal the
       // copy's focus - which was the old reason to defer it until after the copy. On slow
       // copies (long selection, busy terminal) the user used to stare at nothing for 1-2s
       // and assume the shortcut was dead.
+      const appDetection = capturedApp ? detectAppType(capturedApp) : { type: 'replaceable' as AppType, reason: '' };
       if (loadingEnabled) {
-        await showLoading({ status: 'loading', what: 'translate' });
+        // In popup mode the window itself follows at once, so only a slow copy needs it.
+        if (effectiveMode === 'popup' || appDetection.type === 'non_replaceable') copied = showLoadingIfSlow({ status: 'loading', what: 'translate' });
+        else await showLoading({ status: 'loading', what: 'translate' });
       }
       
-      // Detect app type for smart handling
-      const appDetection = capturedApp ? detectAppType(capturedApp) : { type: 'replaceable' as AppType, reason: '' };
       // Check if target app is non-replaceable (PDF viewers, etc.)
       // For browsers, ALWAYS try replace first - verification will catch failures
       const isBrowser = ['chrome', 'firefox', 'brave', 'safari', 'edge', 'opera', 'arc'].some(
@@ -373,11 +390,11 @@ export function useTranslation() {
           // Only force popup for truly non-replaceable apps (PDF, image viewers)
           console.warn(`⚠️ [Translate] Non-replaceable app detected: ${capturedApp}`);
           console.warn(`⚠️ [Translate] Reason: ${appDetection.reason}`);
-          await notify('Replace Mode Not Supported', appDetection.reason);
+          await copied();
           console.log('[Translate] Switching to Popup mode...');
           // await: a bare return let this call's finally run immediately and clear the abort
           // controller the popup run had just installed, so Esc/Cancel stopped working.
-          return await translate(true, false); // forcePopup = true
+          return await translate(true, false, true); // forcePopup = true
         }
         // For browsers (readonly or editable), try replace with verification fallback
         if (isBrowser) {
@@ -435,15 +452,36 @@ export function useTranslation() {
             notifyMessage = 'Text selection not detected. This app may not support copy. Try using Popup mode (Ctrl+Alt+P).';
           }
         }
-        await notify('No Text Detected', notifyMessage);
+        if (!loadingEnabled) await notify('No Text Detected', notifyMessage);
         throw new Error('No text selected');
       }
 
       // Check character limit
       if (textToTranslate.length > MAX_TRANSLATE_CHARS) {
         console.error(`❌ [Translate] ERROR: Text too long! ${textToTranslate.length} > ${MAX_TRANSLATE_CHARS}`);
-        await notify('Text Too Long', `Maximum ${MAX_TRANSLATE_CHARS} characters. Your text has ${textToTranslate.length} characters.`);
         throw new Error(`Text too long (${textToTranslate.length}/${MAX_TRANSLATE_CHARS} chars)`);
+      }
+
+      const { from, to } = effectiveMode === 'popup'
+        ? await readingDirection(textToTranslate, sourceLang, targetLang)
+        : { from: sourceLang, to: targetLang };
+      if (effectiveMode === 'popup') {
+        if (abortController.signal.aborted) throw new Error('Cancelled');
+        const inPlace = !fallback && (appDetection.type === 'replaceable' || appDetection.type === 'browser_editable') && !(await isTerminalApp(capturedApp));
+        const data: PopupData = {
+          stage: 'translating',
+          original: textToTranslate,
+          translated: '',
+          sourceLang: from,
+          targetLang: to,
+          replaceable: inPlace,
+          note: fallback ? 'popupNotReplaced' : undefined,
+        };
+        await openPopup(data);
+        popup = data;
+        await copied();
+      } else if (loadingEnabled) {
+        void setLoading({ status: 'loading', what: 'translate', text: beginning(textToTranslate) });
       }
 
       // Step 3: Translate
@@ -451,8 +489,8 @@ export function useTranslation() {
       setTranslationStatus('translating');
       const result = await translateText({
         text: textToTranslate,
-        sourceLang,
-        targetLang,
+        sourceLang: from,
+        targetLang: to,
         apiKey: apiKey || '',
         provider,
         model: (provider === 'custom' ? customModel : model) === 'auto' ? undefined : (provider === 'custom' ? customModel : model),
@@ -464,26 +502,28 @@ export function useTranslation() {
         kind: effectiveMode === 'popup' ? 'popup' : 'translate',
         source: textToTranslate,
         result: result.translatedText,
-        sourceLang: result.detectedLang || sourceLang,
-        targetLang,
+        sourceLang: result.detectedLang || from,
+        targetLang: to,
         app: capturedApp || ctx.app,
         window: ctx.window,
       }));
       
       // Check if source and target language are the same
-      const detectedLang = result.detectedLang || sourceLang;
-      if (detectedLang === targetLang || 
-          (detectedLang === 'auto' && result.translatedText === textToTranslate)) {
-        console.warn(`⚠️ [Translate] Same language detected: ${detectedLang} → ${targetLang}`);
-        await notify('Already in Target Language', `Text is already in ${targetLang.toUpperCase()}. No translation needed, or change target language in Settings.`);
+      const detectedLang = result.detectedLang || from;
+      const same = detectedLang === to || result.translatedText.trim() === textToTranslate.trim();
+      if (same) {
+        console.warn(`⚠️ [Translate] Same language detected: ${detectedLang} → ${to}`);
+        if (!popup && !loadingEnabled) await notify('Already in Target Language', `Text is already in ${to.toUpperCase()}. No translation needed, or change target language in Settings.`);
       }
 
       setTranslation({
         original: textToTranslate,
         translated: result.translatedText,
         sourceLang: detectedLang,
-        targetLang,
+        targetLang: to,
       });
+      // Closed, or cancelled: what is on the clipboard stays as it is.
+      if (abortController.signal.aborted) throw new Error('Cancelled');
 
       // Step 4: Write to clipboard. For terminal mode, sanitize first so a newline in the
       // (untrusted) translation can't execute as a command when pasted into a shell.
@@ -529,12 +569,14 @@ export function useTranslation() {
             console.log('✅ [Translate] Paste OK');
             // Text on a page that is only for reading: nothing took the translation, so show it.
             if (landed === 'untaken') {
-              await invoke('show_popup', { result: {
+              await openPopup({
                 original: textToTranslate,
                 translated: result.translatedText,
-                sourceLang: result.detectedLang || sourceLang,
+                sourceLang: detectedLang,
                 targetLang,
-              } });
+                copied: true,
+                note: 'popupNotReplaced',
+              });
               setTranslationStatus('done');
               setTranslating(false);
               return;
@@ -546,7 +588,7 @@ export function useTranslation() {
             const needsVerification = (isBrowser && appDetection.type === 'browser_readonly') || appDetection.type === 'messaging_app'
               || (landed === 'unsure' && appDetection.type !== 'browser_editable');
             // The text is on the page by now: say so before looking a second time.
-            if (loadingEnabled) void setLoading({ status: 'done', what: 'translate', note: landed === 'unsure' && !needsVerification ? 'lnUnsure' : undefined });
+            if (loadingEnabled) void setLoading({ status: 'done', what: 'translate', note: same ? 'lnSame' : landed === 'unsure' && !needsVerification ? 'lnUnsure' : undefined, text: beginning(result.translatedText) });
             if (needsVerification) {
               console.log('[Translate] Verifying paste (may lose selection)...');
               await sleep(400);
@@ -559,13 +601,14 @@ export function useTranslation() {
               if (pasteDefinitelyFailed) {
                 console.log('[Translate] Paste FAILED - got original text, showing popup');
                 await writeClipboard(result.translatedText);
-                const translationData = {
+                await openPopup({
                   original: textToTranslate,
                   translated: result.translatedText,
-                  sourceLang: result.detectedLang || sourceLang,
+                  sourceLang: detectedLang,
                   targetLang,
-                };
-                await invoke('show_popup', { result: translationData });
+                  copied: true,
+                  note: 'popupNotReplaced',
+                });
                 console.log('✅ [Translate] Fallback to popup');
                 setTranslationStatus('done');
                 setTranslating(false);
@@ -587,16 +630,10 @@ export function useTranslation() {
         setTranslationStatus('done');
         setTimeout(() => reset(), 2000);
       } else {
-        // Popup mode: show popup
-        console.log('▶️ [Translate] Step 5: Showing popup window...');
+        // Popup mode: the translation takes the place of the text in the open window
+        console.log('▶️ [Translate] Step 5: Into the popup window...');
         setTranslationStatus('done');
-        const translationData = {
-          original: textToTranslate,
-          translated: result.translatedText,
-          sourceLang: result.detectedLang || sourceLang,
-          targetLang,
-        };
-        await invoke('show_popup', { result: translationData });
+        if (popup) await updatePopup({ ...popup, stage: undefined, translated: result.translatedText, sourceLang: detectedLang, copied: true, note: same ? 'popupSame' : popup.note });
       }
       
       console.log('✅ [Translate] ====== POPUP SUCCESS ======');
@@ -610,7 +647,7 @@ export function useTranslation() {
       }
       // Say that it worked. (In popup mode the window with the result does.)
       if (loadingEnabled && effectiveMode === 'replace') {
-        const done: LoadingState = { status: 'done', what: 'translate', note: landed === 'unsure' ? 'lnUnsure' : undefined };
+        const done: LoadingState = { status: 'done', what: 'translate', note: same ? 'lnSame' : landed === 'unsure' ? 'lnUnsure' : undefined, text: beginning(result.translatedText) };
         if (isTerminal) await showLoading(done); // it was put away before the keys were pressed
         await endLoading(done);
       }
@@ -627,7 +664,7 @@ export function useTranslation() {
         setError(msg);
         // Actionable notification + short reason on the loading overlay (linger so it's readable
         // before finally{} hides it — the overlay needs no OS notification permission).
-        const hint = await reportFailure('Translation', msg);
+        const hint = await reportFailure('Translation', msg, !!popup);
         // Play error sound only for real errors
         if (soundEnabled) {
           try {
@@ -637,11 +674,21 @@ export function useTranslation() {
           }
         }
         reset(); // before the message, so that trying again need not wait for it to go
-        if (loadingEnabled) await endLoading({ status: 'error', note: hint });
+        await copied();
+        if (popup) {
+          // Said in the window, which has the text and can try once more.
+          await updatePopup({ ...popup, stage: 'failed', note: hint, from: { kind: 'popup', ...(await contextPromise) } });
+        } else if (loadingEnabled) {
+          const state: LoadingState = { status: 'error', note: hint };
+          if (effectiveMode === 'popup') await showLoading(state);
+          await endLoading(state);
+        }
         return;
       }
+      if (popup) await invoke('hide_popup').catch(() => {});
       reset();
     } finally {
+      await copied();
       // Clear abort controller, unless the shortcut was pressed again while the message was read
       const latest = useAppStore.getState().abortController === abortController;
       if (latest) setAbortController(null);
@@ -677,7 +724,8 @@ export function useTranslation() {
 
   // Enhance text (improve/rewrite)
   // forcePopup: if true, show popup instead of replacing text
-  const enhance = useCallback(async (forcePopup = false) => {
+  // fallback: see translate
+  const enhance = useCallback(async (forcePopup = false, fallback = false) => {
     const effectiveMode = forcePopup ? 'popup' : 'replace';
     
     console.log('🚀 [Enhance] ====== START ======');
@@ -721,9 +769,11 @@ export function useTranslation() {
       }
     }
 
-    // IMPORTANT: Do NOT show loading before copy!
-    // Loading window steals focus and Ctrl+C goes to wrong window
-    
+    // See translate.
+    let popup: PopupData | null = null;
+    let contextPromise: Promise<ForegroundContext> = Promise.resolve({ app: '', window: '' });
+    let copied: () => Promise<void> = async () => {};
+
     try {
       setTranslationStatus('copying');
       
@@ -742,22 +792,22 @@ export function useTranslation() {
       } catch (e) {
         console.warn('[Enhance] Could not capture foreground:', e);
       }
-      const contextPromise = foregroundContext();
+      contextPromise = foregroundContext();
 
       // Show the loading overlay NOW - instant feedback that the shortcut fired. It is
       // non-activating (focused(false) + overlay level), so it can no longer steal the
       // copy's focus - which was the old reason to defer it until after the copy. On slow
       // copies (long selection, busy terminal) the user used to stare at nothing for 1-2s
       // and assume the shortcut was dead.
+      const appDetection = capturedApp ? detectAppType(capturedApp) : { type: 'replaceable' as AppType, reason: '' };
       if (loadingEnabled) {
-        await showLoading({ status: 'loading', what: 'enhance' });
+        if (effectiveMode === 'popup' || appDetection.type === 'non_replaceable') copied = showLoadingIfSlow({ status: 'loading', what: 'enhance' });
+        else await showLoading({ status: 'loading', what: 'enhance' });
       }
       
       // Detect if target is a terminal app - use terminal methods even for replace/popup mode
       const isTerminal_detected = await isTerminalApp(capturedApp);
       
-      // Detect app type for smart handling
-      const appDetection = capturedApp ? detectAppType(capturedApp) : { type: 'replaceable' as AppType, reason: '' };
       // Check if target app is non-replaceable (PDF viewers, etc.)
       // For browsers, ALWAYS try replace first - verification will catch failures
       const isBrowser_enhance = ['chrome', 'firefox', 'brave', 'safari', 'edge', 'opera', 'arc'].some(
@@ -768,8 +818,8 @@ export function useTranslation() {
         if (appDetection.type === 'non_replaceable') {
           // Only force popup for truly non-replaceable apps (PDF, image viewers)
           console.warn(`⚠️ [Enhance] Non-replaceable app detected: ${capturedApp}`);
-          await notify('Replace Mode Not Supported', appDetection.reason);
-          return await enhance(true); // forcePopup = true (await: see translate)
+          await copied();
+          return await enhance(true, true); // forcePopup = true (await: see translate)
         }
         // For browsers (readonly or editable), try replace with verification fallback
         if (isBrowser_enhance) {
@@ -815,15 +865,33 @@ export function useTranslation() {
             notifyMessage = 'Text selection not detected. This app may not support copy. Try using Popup mode (Ctrl+Alt+Shift+E).';
           }
         }
-        await notify('No Text Detected', notifyMessage);
+        if (!loadingEnabled) await notify('No Text Detected', notifyMessage);
         throw new Error('No text selected');
       }
 
       // Check character limit
       if (textToEnhance.length > MAX_TRANSLATE_CHARS) {
         console.error(`❌ [Enhance] ERROR: Text too long! ${textToEnhance.length} > ${MAX_TRANSLATE_CHARS}`);
-        await notify('Text Too Long', `Maximum ${MAX_TRANSLATE_CHARS} characters. Your text has ${textToEnhance.length} characters.`);
         throw new Error(`Text too long (${textToEnhance.length}/${MAX_TRANSLATE_CHARS} chars)`);
+      }
+
+      if (effectiveMode === 'popup') {
+        if (abortController.signal.aborted) throw new Error('Cancelled');
+        const data: PopupData = {
+          stage: 'translating',
+          original: textToEnhance,
+          translated: '',
+          sourceLang: 'auto',
+          targetLang,
+          improved: true,
+          replaceable: !fallback && !isTerminal && (appDetection.type === 'replaceable' || appDetection.type === 'browser_editable'),
+          note: fallback ? 'popupNotReplaced' : undefined,
+        };
+        await openPopup(data);
+        popup = data;
+        await copied();
+      } else if (loadingEnabled) {
+        void setLoading({ status: 'loading', what: 'enhance', text: beginning(textToEnhance) });
       }
 
       // Step 3: Enhance
@@ -850,10 +918,12 @@ export function useTranslation() {
       }));
       
       // Check if text was unchanged (nothing to enhance)
-      if (result.translatedText.trim() === textToEnhance.trim()) {
+      const same = result.translatedText.trim() === textToEnhance.trim();
+      if (same) {
         console.warn('⚠️ [Enhance] Text unchanged after enhancement');
-        await notify('No Changes', 'Text is already well-written. No enhancement needed.');
+        if (!popup && !loadingEnabled) await notify('No Changes', 'Text is already well-written. No enhancement needed.');
       }
+      if (abortController.signal.aborted) throw new Error('Cancelled');
 
       setTranslation({
         original: textToEnhance,
@@ -874,19 +944,8 @@ export function useTranslation() {
 
       // Step 5: Popup or Replace
       if (effectiveMode === 'popup') {
-        // Popup mode - just show the popup, don't paste
-        try {
-          const enhanceData = {
-            original: textToEnhance,
-            translated: result.translatedText,
-            sourceLang: 'auto',
-            targetLang,
-            improved: true,
-          };
-          await invoke('show_popup', { result: enhanceData });
-        } catch (popupErr) {
-          console.error('❌ [Enhance] Could not show popup:', popupErr);
-        }
+        // Popup mode - into the window that is open, don't paste
+        if (popup) await updatePopup({ ...popup, stage: undefined, translated: result.translatedText, copied: true, note: same ? 'lnSame' : popup.note });
         console.log('✅ [Enhance] Popup shown');
       } else if (isTerminal) {
         // Terminal: Ctrl+A to select line, then Ctrl+V to paste
@@ -916,13 +975,15 @@ export function useTranslation() {
           console.log('✅ [Enhance] Paste OK');
           // See translate: nothing took it, so show it.
           if (landed === 'untaken') {
-            await invoke('show_popup', { result: {
+            await openPopup({
               original: textToEnhance,
               translated: result.translatedText,
               sourceLang: 'auto',
               targetLang,
               improved: true,
-            } });
+              copied: true,
+              note: 'popupNotReplaced',
+            });
             setTranslationStatus('done');
             setTranslating(false);
             return;
@@ -934,7 +995,7 @@ export function useTranslation() {
           const needsVerification_enhance = (isBrowser_enhance && appDetection.type === 'browser_readonly') || appDetection.type === 'messaging_app'
             || (landed === 'unsure' && appDetection.type !== 'browser_editable');
           // The text is on the page by now: say so before looking a second time.
-          if (loadingEnabled) void setLoading({ status: 'done', what: 'enhance', note: landed === 'unsure' && !needsVerification_enhance ? 'lnUnsure' : undefined });
+          if (loadingEnabled) void setLoading({ status: 'done', what: 'enhance', note: same ? 'lnSame' : landed === 'unsure' && !needsVerification_enhance ? 'lnUnsure' : undefined, text: beginning(result.translatedText) });
           if (needsVerification_enhance) {
             console.log('[Enhance] Verifying paste (may lose selection)...');
             await sleep(400);
@@ -947,14 +1008,15 @@ export function useTranslation() {
             if (pasteDefinitelyFailed) {
               console.log('[Enhance] Paste FAILED - got original text, showing popup');
               await writeClipboard(result.translatedText);
-              const enhanceData = {
+              await openPopup({
                 original: textToEnhance,
                 translated: result.translatedText,
                 sourceLang: 'auto',
                 targetLang,
                 improved: true,
-              };
-              await invoke('show_popup', { result: enhanceData });
+                copied: true,
+                note: 'popupNotReplaced',
+              });
               console.log('✅ [Enhance] Fallback to popup');
               setTranslationStatus('done');
               setTranslating(false);
@@ -986,7 +1048,7 @@ export function useTranslation() {
       }
       // Say that it worked. (In popup mode the window with the result does.)
       if (loadingEnabled && effectiveMode === 'replace') {
-        const done: LoadingState = { status: 'done', what: 'enhance', note: landed === 'unsure' ? 'lnUnsure' : undefined };
+        const done: LoadingState = { status: 'done', what: 'enhance', note: same ? 'lnSame' : landed === 'unsure' ? 'lnUnsure' : undefined, text: beginning(result.translatedText) };
         if (isTerminal) await showLoading(done); // it was put away before the keys were pressed
         await endLoading(done);
       }
@@ -1002,7 +1064,7 @@ export function useTranslation() {
         console.error('❌ [Enhance] Error: ' + msg);
         setError(msg);
         // Actionable notification + short reason on the loading overlay (see the Translate catch).
-        const hint = await reportFailure('Enhance', msg);
+        const hint = await reportFailure('Enhance', msg, !!popup);
         // Play error sound only for real errors
         if (soundEnabled) {
           try {
@@ -1012,11 +1074,20 @@ export function useTranslation() {
           }
         }
         reset(); // before the message, so that trying again need not wait for it to go
-        if (loadingEnabled) await endLoading({ status: 'error', note: hint });
+        await copied();
+        if (popup) {
+          await updatePopup({ ...popup, stage: 'failed', note: hint, from: { kind: 'enhance', ...(await contextPromise) } });
+        } else if (loadingEnabled) {
+          const state: LoadingState = { status: 'error', note: hint };
+          if (effectiveMode === 'popup') await showLoading(state);
+          await endLoading(state);
+        }
         return;
       }
+      if (popup) await invoke('hide_popup').catch(() => {});
       reset();
     } finally {
+      await copied();
       // Clear abort controller, unless the shortcut was pressed again while the message was read
       const latest = useAppStore.getState().abortController === abortController;
       if (latest) setAbortController(null);

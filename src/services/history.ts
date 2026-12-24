@@ -76,6 +76,8 @@ export function listHistory(opts: { query?: string; kind?: string; offset?: numb
   });
 }
 
+/** The same entry with its words put right (settings/FixWords.tsx). */
+export const correctHistory = (id: string, source: string, result: string) => invoke('history_correct', { id, source, result });
 export const deleteHistory = (id: string) => invoke('history_delete', { id });
 export const setHistoryPinned = (id: string, pinned: boolean) => invoke('history_set_pinned', { id, pinned });
 export const clearHistory = () => invoke('history_clear');

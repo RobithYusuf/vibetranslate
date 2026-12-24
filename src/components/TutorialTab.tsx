@@ -2,7 +2,7 @@ import { Check, AlertTriangle } from 'lucide-react';
 import ShortcutGuide from './KeyboardHint';
 import { useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/i18n';
-import { isMac, languageName } from '@/utils/helpers';
+import { isMac, languageName, readsPictures } from '@/utils/helpers';
 import { Section, Group, Row, Badge, Keys, btnLink, btnSecondary } from './settings/ui';
 
 interface Props {
@@ -48,7 +48,8 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
       { title: t('voiceEditLabel'), desc: t('voiceEditRowDesc'), keys: s.prefs.voiceEditShortcut },
     );
   }
-  if (isMac() && s.prefs.screenshotEnabled) {
+  shortcuts.push({ title: t('pasteLastLabel'), desc: t('pasteLastDesc'), keys: s.prefs.pasteLastShortcut });
+  if (readsPictures() && s.prefs.screenshotEnabled) {
     shortcuts.push({ title: t('screenshotTranslate'), desc: t('screenshotTranslateDesc'), keys: s.prefs.screenshotShortcut });
   }
 

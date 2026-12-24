@@ -22,6 +22,9 @@ static class Tool {
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string title);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  struct Rect { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
 
   static byte Vk(string k) {
     switch (k) {
@@ -43,6 +46,15 @@ static class Tool {
         foreach (string k in ks) { keybd_event(Vk(k), 0, 2, UIntPtr.Zero); Thread.Sleep(25); }
         return 0;
       case "clip": Clipboard.SetDataObject(a[1], true, 10, 100); return 0;
+      case "drag": {
+        int x0 = int.Parse(a[1]), y0 = int.Parse(a[2]), x1 = int.Parse(a[3]), y1 = int.Parse(a[4]);
+        Cursor.Position = new Point(x0, y0); Thread.Sleep(200); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+        for (int i = 1; i <= 12; i++) {
+          Thread.Sleep(30); Cursor.Position = new Point(x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12); mouse_event(1, 0, 0, 0, UIntPtr.Zero);
+          if (i == 8 && a.Length > 5) Main(new string[] { "shot", a[5] });
+        }
+        Thread.Sleep(200); mouse_event(4, 0, 0, 0, UIntPtr.Zero); return 0;
+      }
       case "click":
         Cursor.Position = new Point(int.Parse(a[1]), int.Parse(a[2]));
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); return 0;
@@ -50,6 +62,12 @@ static class Tool {
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
       case "inner": return Inner();
+      // The window with this title, if it is on the screen: "x y width height".
+      case "window": {
+        IntPtr there = FindWindow(null, a[1]); Rect box;
+        if (there != IntPtr.Zero && IsWindowVisible(there) && GetWindowRect(there, out box)) Console.Out.Write(box.L + " " + box.T + " " + (box.R - box.L) + " " + (box.B - box.T));
+        return 0;
+      }
       case "size": Console.Out.Write(Screen.PrimaryScreen.WorkingArea.Left + Screen.PrimaryScreen.WorkingArea.Width / 2); return 0;
       // press <regex>: the button of the app's window with this name, as a screen reader does it.
       case "press": return Press(new Regex(a[1]));
@@ -148,6 +166,8 @@ static class Tool {
     public Editor(string file, string text) {
       Text = "Smoke editor"; Width = 640; Height = 300; StartPosition = FormStartPosition.Manual; Location = new Point(60, 420);
       TextBox box = new TextBox { Multiline = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16), Text = text };
+      // Such a field does not know Ctrl+A by itself.
+      box.KeyDown += delegate(object o, KeyEventArgs k) { if (k.Control && !k.Alt && k.KeyCode == Keys.A) { box.SelectAll(); k.SuppressKeyPress = true; } };
       Controls.Add(box);
       box.TextChanged += delegate { File.WriteAllText(file, box.Text); };
       // Like a menu or an inline edit: leaving the window is noted, so a stolen focus shows up.
