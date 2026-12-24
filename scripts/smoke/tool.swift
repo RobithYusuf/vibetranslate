@@ -100,6 +100,30 @@ case "click":
   for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
     CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(120_000)
   }
+case "size": print(Int(CGDisplayBounds(CGMainDisplayID()).width / 2))
+case "point":
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: Double(a[2])!, y: Double(a[3])!), mouseButton: .left)!.post(tap: .cghidEventTap); usleep(120_000)
+// probe <x> <y>: does a click there reach a window of ours, or does something above take it?
+case "probe":
+  final class Spot: NSView {
+    var hit = false
+    override func mouseDown(with event: NSEvent) { hit = true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  }
+  let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!), spot = Spot()
+  NSApplication.shared.setActivationPolicy(.accessory)
+  let panel = NSPanel(contentRect: NSRect(x: p.x - 20, y: CGDisplayBounds(CGMainDisplayID()).height - p.y - 6, width: 40, height: 12), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  panel.level = .statusBar // over the menu bar, under the notch
+  panel.backgroundColor = .systemPink
+  panel.contentView = spot
+  panel.orderFrontRegardless()
+  DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) {
+    for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+      CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(120_000)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { print(spot.hit ? "yes" : "no"); exit(0) }
+  }
+  NSApplication.shared.run()
 case "trusted": print(AXIsProcessTrusted())
 default: exit(2)
 }

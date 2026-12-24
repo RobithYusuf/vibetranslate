@@ -176,6 +176,7 @@ fn main() {
             commands::resize_transcript_window,
             commands::recording_layout,
             commands::set_recording_expanded,
+            commands::set_recording_small,
             commands::notch_available,
             stt_stream::stream_stt_release,
             stt_stream::stream_stt_warm,

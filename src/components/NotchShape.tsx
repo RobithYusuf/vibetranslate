@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, type CSSProperties, type ReactNode } from 'react';
 
 /** A window's shape, decided natively on every show (RecordingLayout in commands.rs). */
 export interface NotchLayout {
@@ -13,6 +13,13 @@ export interface NotchLayout {
 
 export const NO_NOTCH: NotchLayout = { notch: false, notchWidth: 0, notchHeight: 0, wing: 0, drawn: false };
 
+/** The small notch: what it draws on each side of the housing, or its whole width where there is
+ *  none, and how much lower than the whole one it is there. */
+const SMALL_WING = 58;
+const SMALL_DRAWN = 112;
+const SMALL_LOWER = 6;
+export const smallNotchWidth = (l: NotchLayout) => (l.drawn ? SMALL_DRAWN : l.notchWidth + 2 * SMALL_WING);
+
 /** The longest the window waits for `onFolded` before it hides anyway (a shape closed before its
  *  first frame has nothing to fold, and never says so). */
 export const NOTCH_FOLD_LIMIT_MS = 900;
@@ -23,9 +30,13 @@ export const NOTCH_FOLD_LIMIT_MS = 900;
  * The window must stay until `onFolded`: hiding it on a timer cut the movement off whenever the
  * Mac was busy.
  */
-export function NotchShape({ layout, open, left, right, message, failed, onFolded }: {
+export function NotchShape({ layout, open, small = false, smallLeft, smallRight, left, right, message, failed, onFolded }: {
   layout: NotchLayout;
   open: boolean;
+  /** Drawn small, so that it covers less of what is under it, with only these two on it. */
+  small?: boolean;
+  smallLeft?: ReactNode;
+  smallRight?: ReactNode;
   left: ReactNode;
   right: ReactNode;
   /** A row of its own under the notch; the wings only have room for a word. */
@@ -38,9 +49,17 @@ export function NotchShape({ layout, open, left, right, message, failed, onFolde
   const wingRef = useRef<HTMLDivElement>(null);
   const last = () => (layout.drawn ? barRef.current : wingRef.current);
 
+  const smallWidth = smallNotchWidth(layout);
+  const cut = {
+    '--vt-cut': `${(layout.notchWidth + 2 * layout.wing - smallWidth) / 2}px`,
+    '--vt-cut-low': `${layout.drawn ? SMALL_LOWER : 0}px`,
+    '--vt-wing': `${layout.wing}px`,
+  } as CSSProperties;
+
   return (
     <div
-      className={'vt-notch' + (open ? ' is-open' : '') + (message ? ' has-row' : '') + (layout.drawn ? ' is-drawn' : '')}
+      className={'vt-notch' + (open ? ' is-open' : '') + (small ? ' is-small' : '') + (message ? ' has-row' : '') + (layout.drawn ? ' is-drawn' : '')}
+      style={cut}
       onTransitionEnd={(e) => {
         if (!open && e.propertyName === 'transform' && e.target === last()) onFolded();
       }}
@@ -53,6 +72,12 @@ export function NotchShape({ layout, open, left, right, message, failed, onFolde
         <div className="vt-notch-slot vt-notch-slot-r" style={{ width: layout.wing + 14 }}>
           <div className="vt-notch-wing vt-notch-wing-r justify-end gap-2 pr-2.5">{right}</div>
         </div>
+        {smallLeft !== undefined && (
+          <div className="vt-notch-small" style={{ width: smallWidth, height: layout.notchHeight - (layout.drawn ? SMALL_LOWER : 0) }} aria-hidden={!small}>
+            {smallLeft}
+            {smallRight}
+          </div>
+        )}
       </div>
       {message && (
         <div className="vt-notch-drop" style={{ width: layout.notchWidth + 2 * layout.wing }}>

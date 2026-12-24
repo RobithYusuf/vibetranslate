@@ -218,7 +218,25 @@ html, body, #root { height: 100%; }
   display: flex; flex-direction: column; width: 100vw; height: 100vh;
   overflow: hidden; user-select: none; -webkit-user-select: none;
 }
-.vt-notch-bar { position: relative; z-index: 1; display: flex; flex-shrink: 0; justify-content: center; }
+.vt-notch-bar {
+  position: relative; z-index: 1; display: flex; flex-shrink: 0; justify-content: center;
+  clip-path: inset(0 0 0 0 round 0 0 14px 14px); transition: clip-path 380ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.vt-notch.has-row .vt-notch-bar { clip-path: inset(0 0 0 0 round 0); }
+/* Once the wings are out there is black behind them: Windows drew their edges slightly
+   see-through after the notch had been small, a faint line along its top. */
+.vt-notch-bar::before { content: ''; position: absolute; inset: 0; background: #000; visibility: hidden; }
+.vt-notch.is-open .vt-notch-bar::before { visibility: visible; transition: visibility 0s 600ms; }
+/* Small: the shape is cut down to its middle, and the level and the time stand in for the wings. */
+.vt-notch-small {
+  position: absolute; z-index: 2; top: 0; left: 50%; transform: translateX(-50%); padding: 0 12px;
+  display: flex; align-items: center; justify-content: space-between;
+  opacity: 0; pointer-events: none; transition: opacity 120ms cubic-bezier(0.4, 0, 0.6, 1);
+}
+.vt-notch.is-small .vt-notch-bar { clip-path: inset(0 var(--vt-cut) var(--vt-cut-low) var(--vt-cut) round 0 0 12px 12px); }
+.vt-notch.is-small.is-open .vt-notch-small { opacity: 1; transition: opacity 220ms var(--vt-ease) 140ms; }
+/* From small, back into the camera housing: the cut closes on it. */
+.vt-notch.is-small:not(.is-open):not(.is-drawn) .vt-notch-bar { clip-path: inset(0 var(--vt-wing) 0 var(--vt-wing) round 0 0 10px 10px); transition: clip-path var(--vt-notch-close); }
 /* Each slot reaches 14px under the middle, so the wing fills the middle's rounded corners while
    it is out and its own corner disappears behind them on the way in: one smooth outline always. */
 .vt-notch-slot { position: relative; flex-shrink: 0; overflow: hidden; }
@@ -238,11 +256,13 @@ html, body, #root { height: 100%; }
 .vt-notch-core { position: relative; z-index: 1; flex-shrink: 0; height: 100%; background: #000; border-radius: 0 0 10px 10px; }
 .vt-notch.is-open .vt-notch-wing { transform: translate3d(0, 0, 0); transition: transform var(--vt-notch-open); }
 .vt-notch.is-open .vt-notch-wing > * { opacity: 1; transition: opacity 300ms var(--vt-ease) 160ms; }
+.vt-notch.is-open.is-small .vt-notch-wing > * { opacity: 0; transition: opacity 140ms cubic-bezier(0.4, 0, 0.6, 1); }
 /* A drawn notch has no housing to fold back into: the shape comes down from the screen's edge
    and goes back up over the end of the fold. Without this its middle was simply gone from one
    frame to the next. */
 .vt-notch.is-drawn .vt-notch-bar { transform: translate3d(0, -101%, 0); transition: transform 280ms cubic-bezier(0.4, 0, 0.4, 1) 190ms; }
-.vt-notch.is-drawn.is-open .vt-notch-bar { transform: translate3d(0, 0, 0); transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1); }
+.vt-notch.is-drawn.is-small:not(.is-open) .vt-notch-bar { transition-delay: 60ms; }
+.vt-notch.is-drawn.is-open .vt-notch-bar { transform: translate3d(0, 0, 0); transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1), clip-path 380ms cubic-bezier(0.32, 0.72, 0, 1); }
 /* The message row drops out from under the bar, and is back up before the wings move. */
 @keyframes vt-notch-row { from { transform: translate3d(0, -100%, 0); } }
 .vt-notch-drop { flex: 1; min-height: 0; overflow: hidden; align-self: center; }
@@ -378,5 +398,5 @@ html, body, #root { height: 100%; }
   .vt-breathe, .vt-shimmer { animation: none; }
   .vt-bloom, .vt-bloom-ring, .vt-bloom-spin { animation: none; }
   .vt-bloom-blob, .vt-bloom-check, .vt-bloom-ring, .vt-bloom-ring-done { transition-duration: 1ms !important; transition-delay: 0ms !important; }
-  .vt-notch-bar, .vt-notch-wing, .vt-notch-wing > *, .vt-notch-row { transition-duration: 1ms !important; transition-delay: 0ms !important; animation-duration: 1ms !important; }
+  .vt-notch-bar, .vt-notch-wing, .vt-notch-wing > *, .vt-notch-row, .vt-notch-small { transition-duration: 1ms !important; transition-delay: 0ms !important; animation-duration: 1ms !important; }
 }

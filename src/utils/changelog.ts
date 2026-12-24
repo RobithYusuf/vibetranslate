@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.110',
+    date: '2026-12-25',
+    changes: [
+      { en: 'The notch gets small while you dictate, so your tabs stay visible and clickable; point at it for its buttons', id: 'Notch mengecil saat kamu mendikte, jadi tab tetap terlihat dan bisa diklik; arahkan kursor ke sana untuk tombolnya' },
+    ],
+  },
+  {
     version: '1.0.109',
     date: '2026-12-24',
     changes: [

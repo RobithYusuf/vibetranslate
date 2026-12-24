@@ -1752,6 +1752,106 @@ pub async fn set_recording_expanded(app: AppHandle, expanded: bool) -> Result<()
     Ok(())
 }
 
+/// The notch sits over the tabs of a browser, or over the menu bar. So while dictating it draws
+/// itself small (RecordingOverlay), and clicks go through to what is under it. Pointing at it for
+/// a moment brings the whole notch back, with its buttons, until the pointer has left it.
+///
+/// Each change ends the watch before it: only the latest one may still act.
+static NOTCH_WATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NOTCH_LETS_CLICKS_THROUGH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+const NOTCH_WATCH_EVERY_MS: u64 = 80;
+/// On the way to a tab the pointer crosses the small notch; only staying on it counts.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+const NOTCH_POINTED_AT_MS: u64 = 240;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+const NOTCH_LEFT_ALONE_MS: u64 = 600;
+
+fn notch_clicks_through(window: &tauri::WebviewWindow, through: bool) {
+    if NOTCH_LETS_CLICKS_THROUGH.swap(through, std::sync::atomic::Ordering::SeqCst) == through {
+        return;
+    }
+    // Not set_ignore_cursor_events: tao shows the window again after every such change, in the way
+    // that also hands it the keyboard, away from wherever the user has gone meanwhile.
+    #[cfg(target_os = "windows")]
+    if let Ok(h) = window.hwnd() {
+        use windows::Win32::Foundation::{COLORREF, HWND};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        };
+        let h = HWND(h.0 as *mut std::ffi::c_void);
+        let both = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+        unsafe {
+            let now = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, if through { now | both } else { now & !both });
+            if through {
+                // A layered window is not drawn until it is told how.
+                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window.set_ignore_cursor_events(through);
+}
+
+/// The popup is shown or hidden: whole again, and it takes clicks.
+fn end_small_notch(window: &tauri::WebviewWindow) -> u64 {
+    let watch = NOTCH_WATCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    notch_clicks_through(window, false);
+    watch
+}
+
+/// The page draws the notch small (`width` wide, in the middle of its window), or whole again.
+#[tauri::command]
+pub async fn set_recording_small(app: AppHandle, small: bool, width: f64) {
+    let Some(window) = app.get_webview_window("recording") else { return };
+    let watch = end_small_notch(&window);
+    #[cfg(not(target_os = "linux"))]
+    if small && recording_layout().notch {
+        notch_clicks_through(&window, true);
+        std::thread::spawn(move || watch_small_notch(&app, &window, width, watch));
+    }
+    #[cfg(target_os = "linux")]
+    let _ = (small, width, watch);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn watch_small_notch(app: &AppHandle, window: &tauri::WebviewWindow, width: f64, watch: u64) {
+    let current = || NOTCH_WATCH.load(std::sync::atomic::Ordering::SeqCst) == watch;
+    let Ok(at) = window.outer_position() else { return };
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+    let (w, h) = window_size_in_space(window);
+    // The space of cursor_in_space: points on macOS, pixels on Windows.
+    let (x, y, small) = if cfg!(target_os = "macos") {
+        (at.x as f64 / scale, at.y as f64 / scale, width)
+    } else {
+        (at.x as f64, at.y as f64, width * scale)
+    };
+    let on_it = |wide: f64| {
+        cursor_in_space(window).is_some_and(|(cx, cy)| (cx - (x + w / 2.0)).abs() <= wide / 2.0 && cy >= y - 1.0 && cy < y + h)
+    };
+    let mut whole = false;
+    let mut for_ms = 0;
+    while current() {
+        std::thread::sleep(std::time::Duration::from_millis(NOTCH_WATCH_EVERY_MS));
+        // Small: is it pointed at? Whole: has the pointer left?
+        for_ms = if on_it(if whole { w } else { small }) != whole { for_ms + NOTCH_WATCH_EVERY_MS } else { 0 };
+        if for_ms < if whole { NOTCH_LEFT_ALONE_MS } else { NOTCH_POINTED_AT_MS } || !current() {
+            continue;
+        }
+        whole = !whole;
+        for_ms = 0;
+        notch_clicks_through(window, !whole);
+        // The popup went away in this very moment: it must take clicks the next time.
+        if !current() {
+            notch_clicks_through(window, false);
+            return;
+        }
+        let _ = app.emit_to("recording", "recording-pointed-at", whole);
+    }
+}
+
 /// Whether the popup can be a notch here (Settings only offers the position then): on every
 /// Windows screen, and on macOS where a display is known.
 #[tauri::command]
@@ -2463,6 +2563,7 @@ pub async fn show_recording(app: AppHandle, position: Option<String>) -> Result<
     win_notch::fit(&app, "recording", position.as_deref() == Some("notch")).await;
     ensure_recording_window(&app);
     if let Some(window) = app.get_webview_window("recording") {
+        end_small_notch(&window);
         apply_recording_layout(&app, &window, position.as_deref().unwrap_or("top"));
         let _ = window.set_always_on_top(true);
         #[cfg(target_os = "macos")]
@@ -2543,6 +2644,7 @@ pub async fn hide_recording(app: AppHandle) -> Result<(), String> {
             }
         }
         window.hide().map_err(|e| e.to_string())?;
+        end_small_notch(&window);
         *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     }
     #[cfg(target_os = "macos")]

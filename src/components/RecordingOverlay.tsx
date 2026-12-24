@@ -3,7 +3,7 @@ import { listen, emit, emitTo } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
-import { NotchShape, NO_NOTCH, NOTCH_FOLD_LIMIT_MS, type NotchLayout } from '@/components/NotchShape';
+import { NotchShape, NO_NOTCH, NOTCH_FOLD_LIMIT_MS, smallNotchWidth, type NotchLayout } from '@/components/NotchShape';
 import { VoiceStatus, VoiceMode } from '@/types';
 import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTODETECT_FALLBACK_LANG } from '@/utils/constants';
 import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, loadWebRecorder, usingNative } from '@/services/recorder';
@@ -68,6 +68,8 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   'Nothing to change': 'veNoChange',
 };
 
+/** The notch shows its words and buttons this long, then makes itself small. */
+const NOTCH_WHOLE_MS = 2200;
 const EMPTY_BARS = new Array(VOICE_BAR_COUNT).fill(0);
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
@@ -1322,6 +1324,32 @@ export default function RecordingOverlay() {
     </div>
   ) : null;
 
+  // The notch would sit over the tabs of a browser for as long as one speaks: once it has been
+  // seen it makes itself small, until it is pointed at (Rust watches that, clicks go through it)
+  // or has something to say. It leaves as it is.
+  const [seenRun, setSeenRun] = useState(0); // the recording (by its start) that has been seen
+  const [pointedAt, setPointedAt] = useState(false);
+  useEffect(() => {
+    if (!recStartedAt) return;
+    const timer = setTimeout(() => setSeenRun(recStartedAt), NOTCH_WHOLE_MS);
+    return () => clearTimeout(timer);
+  }, [recStartedAt]);
+  const seen = recStartedAt > 0 && seenRun === recStartedAt;
+  const resting = layout.notch && notchOpen && seen && (recording || working) && !notchMessageRow;
+  const smallRef = useRef(false);
+  if (!leaving) smallRef.current = resting && !pointedAt;
+  useEffect(() => {
+    if (leaving || !layout.notch) return; // hide_recording ends it
+    setPointedAt(false);
+    void invoke('set_recording_small', { small: resting, width: smallNotchWidth(layout) }).catch(() => { /* cosmetic */ });
+  }, [resting, leaving, layout]);
+  useEffect(() => {
+    const un = listen<boolean>('recording-pointed-at', (e) => setPointedAt(e.payload));
+    return () => { void un.then((f) => f()); };
+  }, []);
+  const smallTimeRef = useRef('');
+  if (busy) smallTimeRef.current = recording ? elapsedLabel : procLabel;
+
   // While the popup leaves, its words, timer and buttons stay as they last were. They used to
   // change in the very frames they were fading ("Pasting…" to "Done", the cancel button gone,
   // the timer back to 0:00), and that jump read as a stutter. Only the mark moves on, to its check.
@@ -1347,6 +1375,9 @@ export default function RecordingOverlay() {
       <NotchShape
         layout={layout}
         open={notchOpen}
+        small={smallRef.current}
+        smallLeft={recording ? levelBars : working ? mark(18, 'text-white') : null}
+        smallRight={<span className="text-[11px] tabular-nums text-[#D4D4D8]">{smallTimeRef.current}</span>}
         onFolded={folded}
         message={notchMessageRow ? shownMessage : null}
         failed={status === 'error'}

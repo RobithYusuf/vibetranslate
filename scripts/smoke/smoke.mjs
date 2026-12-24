@@ -136,12 +136,37 @@ const logs = mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.deskto
 // Starts a dictation and waits until the app says that it hears. A fixed time was not enough: the
 // first popup is built on demand, and on a slow machine the microphone opened 3.5 s after the
 // press, so that the second press came too soon and was, as it should be, ignored.
-const listen = async (combo, meanwhile) => {
+const listen = async (combo, meanwhile, settle = 1800) => {
   const opened = () => read(logs).split('capturing after').length;
   const n = opened();
   keys(combo); meanwhile?.();
   if (!await until(20_000, () => opened() > n)) console.log('     the app did not say that it listens');
-  await sleep(1800);
+  await sleep(settle);
+};
+// The notch makes itself small once it has been seen: a click beside it reaches what is under it.
+// Pointing at it brings the whole one back, with its buttons.
+const smallNotch = async (combo) => {
+  const middle = Number(run(tool, ['size']).stdout);
+  const reaches = () => run(tool, ['probe', String(middle - 150), '12']).stdout.trim();
+  const point = (y) => run(tool, ['point', String(middle), String(y)]);
+  const spoken = () => read(text).toLowerCase().split('this was spoken').length;
+  const speech = () => asked.filter((a) => a.kind === 'speech').length;
+  point(300);
+  check('without the notch a click up there arrives', reaches() === 'yes');
+  const n = speech(), had = spoken();
+  await listen(combo, undefined, 4200);
+  shot('9-notch-small');
+  check('the small notch lets it through', reaches() === 'yes');
+  point(12); await sleep(1500);
+  shot('9-notch-pointed-at');
+  check('pointed at, it is whole and takes the click', reaches() === 'no');
+  point(300); await sleep(2200);
+  check('left alone, it is small again', reaches() === 'yes');
+  point(12); await sleep(1500);
+  click(middle + 196, 16);
+  await until(10_000, () => speech() > n); await sleep(3500);
+  shot('9-notch-finished');
+  check('its button ends the dictation, and the words arrive', spoken() === had + 1, `text "${read(text)}"`);
 };
 const TRANSLATE = mac ? 'cmd+alt+t' : win ? 'ctrl+alt+t' : 'ctrl+alt+r';
 const ctrl = mac ? 'cmd' : 'ctrl';
@@ -346,15 +371,16 @@ try {
 
     let n = speech();
     let had = read(text).split('this was spoken').length;
-    await listen(DICTATE, () => film('9-notch-opens'));
-    shot('9-notch-listening');
+    await listen(DICTATE, () => film('9-notch-opens'), 700);
     const during = look();
+    shot('9-notch-listening');
     check('the notch is black, at the top edge', during[0] === '000000' && during[1] === '000000', `${before} -> ${during}`);
     check('and see-through around its corners', during[2] === before[2] && during[3] === before[3], `${before} -> ${during}`);
     keys(DICTATE); await until(10_000, () => speech() > n); await sleep(500);
     film('9-notch-closes'); await sleep(3500);
     check('dictation works from the notch', read(text).split('this was spoken').length === had + 1, `text "${read(text)}"`);
     check('and the notch is gone afterwards', look()[0] === before[0], `${before} -> ${look()}`);
+    await smallNotch(DICTATE);
 
     setClip('OLD CLIPBOARD'); await sleep(300);
     refuse = true;
@@ -550,7 +576,7 @@ try {
     child.kill(); await sleep(1500);
     const file = path.join(data, 'settings.json');
     const saved = JSON.parse(read(file) || '{}');
-    saved.settings = { ...saved.settings, prefs: { ...saved.settings?.prefs, screenshotOnePress: true } };
+    saved.settings = { ...saved.settings, ...(mac ? { voicePopupPosition: 'notch' } : {}), prefs: { ...saved.settings?.prefs, screenshotOnePress: true } };
     writeFileSync(file, JSON.stringify(saved));
     start(); await sleep(9000);
     keys('esc');
@@ -564,6 +590,15 @@ try {
     shot('11-window-translated');
     check('one press takes the window', /selamat malam lagi/i.test(asked[0]?.text ?? '') && count('translated in') === 2, JSON.stringify(asked).slice(0, 300));
     ed5.kill();
+
+    // The small notch on a Mac, drawn here for lack of a camera (Windows had it above).
+    if (mac && process.env.SMOKE_MICROPHONE) {
+      await sleep(500);
+      const ed6 = editor('halo');
+      await until(10_000, () => read(text) === 'halo'); await sleep(1200);
+      await smallNotch('cmd+alt+shift+v');
+      ed6.kill();
+    }
   }
 
   // 6. Opening it again does not start a second one.

@@ -58,6 +58,16 @@ static class Tool {
       case "click":
         Cursor.Position = new Point(int.Parse(a[1]), int.Parse(a[2]));
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); return 0;
+      case "point": Cursor.Position = new Point(int.Parse(a[1]), int.Parse(a[2])); return 0;
+      // probe <x> <y>: does a click there reach a window of ours, or does something above take it?
+      case "probe": {
+        Probe spot = new Probe(int.Parse(a[1]), int.Parse(a[2]));
+        new Thread(delegate() {
+          Thread.Sleep(500); Main(new string[] { "click", a[1], a[2] }); Thread.Sleep(400);
+          Console.Out.Write(spot.Hit ? "yes" : "no"); Console.Out.Flush(); Environment.Exit(0);
+        }).Start();
+        Application.Run(spot); return 0;
+      }
       case "kinds": Console.Out.Write(String.Join(" ", Clipboard.GetDataObject().GetFormats(false))); return 0;
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
@@ -123,6 +133,18 @@ static class Tool {
         return 0;
     }
     return 2;
+  }
+
+  // A small window that never takes the keyboard.
+  class Probe : Form {
+    public volatile bool Hit;
+    public Probe(int x, int y) {
+      FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false;
+      BackColor = Color.HotPink; Location = new Point(x - 20, y - 6); MinimumSize = Size = new Size(40, 12);
+      MouseDown += delegate { Hit = true; };
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000080; return p; } }
   }
 
   static string Title(IntPtr h) { StringBuilder s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
