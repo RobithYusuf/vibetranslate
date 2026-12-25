@@ -179,7 +179,8 @@ const pulledNotch = async (combo) => {
   await listen(combo);
   shot('12-notch-again');
   const out2 = where('460');
-  check('the next time it opens where it was left', out1.length === 4 && out2.every((n, i) => Math.abs(n - out1[i]) < 4), `${out1} -> ${out2}`);
+  // (On Windows this one is another window, with a shadow, whose frame begins some pixels further out.)
+  check('the next time it opens where it was left', out1.length === 4 && out2.length === 4 && out2.every((n, i) => Math.abs(n - out1[i]) < (win && i < 2 ? 10 : 4)), `${out1} -> ${out2}`);
   had = spoken(); keys(combo); await until(15_000, () => spoken() > had); await sleep(3000);
   check('dictation works there too', spoken() === had + 1);
 };
@@ -819,6 +820,46 @@ try {
       if (place === 'notch') await pulledNotch(DICTATE);
       ed7.kill(); await sleep(500);
     }
+  }
+
+  // The sound of the computer is off while it records and comes back whatever happens.
+  if (mac && process.env.SMOKE_MICROPHONE) {
+    const DICTATE = `${ctrl}+alt+shift+v`;
+    const off = () => run('osascript', ['-e', 'output muted of (get volume settings)']).stdout.trim() === 'true';
+    const pids = (of) => run('pgrep', ['-f', '--', of]).stdout.split(/\s+/).filter(Boolean).map(Number);
+    const back = async (ms) => { const t = Date.now(); return (await until(ms, () => !off())) && `after ${Date.now() - t} ms`; };
+    const again = async () => { await sleep(1500); start(); await sleep(8000); };
+    check('the sound is on before', !off());
+    await listen(DICTATE);
+    const guards = pids('--sound-guard');
+    check('it is off while it records, with one guard', off() && guards.length === 1, `off ${off()}, guards ${guards.length}, ${run('ps', ['-o', 'rss=', '-p', guards.join(',') || '1']).stdout.trim()} KB`);
+    keys(DICTATE); await sleep(4000);
+    check('and on again afterwards, the guard gone', !off() && !pids('--sound-guard').length);
+
+    await listen(DICTATE);
+    let was = off();
+    child.kill('SIGKILL');
+    let came = await back(5000);
+    check('killed while it records: the sound comes back at once', was && !!came, came);
+    await again();
+
+    await listen(DICTATE);
+    was = off();
+    for (const pid of pids('--sound-guard')) process.kill(pid, 'SIGKILL');
+    child.kill('SIGKILL'); await sleep(2500);
+    const still = off();
+    start();
+    came = await back(8000);
+    check('the guard killed as well: the next start gives it back', was && still && !!came, `${came}, off before ${was}, after ${still}`);
+    await sleep(8000);
+
+    // Its pages are gone, so nobody tells it to turn the sound on again.
+    await listen(DICTATE);
+    was = off();
+    for (const pid of pids('com.apple.WebKit.WebContent')) process.kill(pid, 'SIGKILL');
+    came = await back(30_000);
+    check('its pages crash while it records: the sound comes back by itself', was && !!came, came);
+    child.kill(); await again();
   }
 
   // 6. Opening it again does not start a second one.

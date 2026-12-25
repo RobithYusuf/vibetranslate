@@ -41,6 +41,7 @@ mod flac;
 mod history;
 mod settings_file;
 mod sound;
+mod sound_off;
 mod ocr;
 mod brain;
 mod quiet_apps;
@@ -55,6 +56,10 @@ fn main() {
     // (speech_worker.rs). Checked before anything else: the worker must not start Tauri.
     if std::env::args().nth(1).as_deref() == Some(speech_worker::WORKER_ARG) {
         speech_worker::run();
+    }
+    // … and as the one who gives the sound back when the app dies while it is off.
+    if std::env::args().nth(1).as_deref() == Some(sound_off::GUARD_ARG) {
+        sound_off::guard(std::env::args_os().nth(2).unwrap_or_default().into());
     }
     let builder = tauri::Builder::default();
     // Opening the app again shows the one that runs (macOS does this by itself). A second copy
@@ -88,6 +93,7 @@ fn main() {
             diag::log("app", &format!("start v{}", app.package_info().version));
             if let Ok(dir) = app.path().app_data_dir() {
                 settings_file::keep_safe(&dir);
+                sound_off::init(dir, native_audio::dictating);
             }
             tray::SUBTITLES.store(subtitles::subtitles_supported(), std::sync::atomic::Ordering::Relaxed);
             tray::setup_tray(app)?;
@@ -269,7 +275,8 @@ fn main() {
             ocr::request_screen_recording,
             history::history_image,
             history::history_open_image,
-            commands::set_audio_muted,
+            sound_off::set_audio_muted,
+            sound_off::audio_still_muted,
             commands::play_sound,
             commands::set_sound_volume,
             commands::open_accessibility_settings,
@@ -336,7 +343,7 @@ fn main() {
                     api.prevent_exit();
                     return;
                 }
-                commands::release_mute_if_held();
+                sound_off::release_mute_if_held();
             }
         });
 }

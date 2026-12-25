@@ -89,6 +89,9 @@ pub fn remember(pid: i32) {
         *held(&slot.field) = field;
         if pid_focus::bundle(pid).is_some_and(|app| crate::handover::is_browser(&app)) {
             let tab = pid_focus::selected_tab(pid);
+            if tab.is_none() {
+                crate::diag::log("voice", "started in a browser that does not name its tab");
+            }
             *held(&slot.tab) = tab;
         }
     });

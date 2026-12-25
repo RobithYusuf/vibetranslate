@@ -23,7 +23,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     changes: [
       { en: 'Dictated words go back to the very tab or session you started in, even when another one opened meanwhile (Mac: Orca, Chrome, Safari)', id: 'Hasil dikte kembali ke tab atau sesi tempat kamu mulai, walau halaman lain terbuka di tengah jalan (Mac: Orca, Chrome, Safari)' },
       { en: 'The recording popup stays in the notch with “Can be moved” on; pull it down to put it anywhere', id: 'Popup rekaman tetap di notch walau “Bisa dipindah” menyala; tarik keluar kalau mau ditaruh di tempat lain' },
-      { en: 'Choosing a position again brings a moved popup back to it', id: 'Memilih posisi lagi mengembalikan popup yang sudah digeser ke posisi itu' },
+      { en: 'The computer’s sound always comes back after a dictation, even if the app crashes or your headphones change meanwhile', id: 'Suara komputer selalu menyala lagi setelah mendikte, juga kalau aplikasinya macet atau headphone-nya berganti di tengah jalan' },
     ],
   },
   {

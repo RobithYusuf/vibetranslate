@@ -3,287 +3,6 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-// Remembers the system mute state from before we muted, so we only un-mute audio
-// the user wasn't already muting.
-#[cfg(target_os = "macos")]
-static PRIOR_MUTED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
-/// Set only when the output device could not be muted (HDMI, many USB/DAC outputs, AirPlay
-/// report no software mute) and the volume was turned to 0 instead: the level to put back.
-/// Without this fallback the mute "failed" silently on those devices, music kept playing into
-/// the microphone, and live dictation transcribed the song ("♪") instead of the user.
-#[cfg(target_os = "macos")]
-static PRIOR_VOLUME: std::sync::Mutex<Option<i64>> = std::sync::Mutex::new(None);
-
-/// Undo whatever this app did to the output: un-mute only if it was audible before we muted
-/// (never switch on sound the user had silenced), and restore a volume we zeroed. Caller holds
-/// AUDIO_OP.
-#[cfg(target_os = "macos")]
-fn restore_output_locked() {
-    let prior = PRIOR_MUTED.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let volume = PRIOR_VOLUME.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if prior == Some(false) {
-        let _ = Command::new("osascript").arg("-e").arg("set volume output muted false").output();
-    }
-    if let Some(v) = volume {
-        let _ = Command::new("osascript")
-            .arg("-e")
-            .arg(format!("set volume output volume {}", v.clamp(0, 100)))
-            .output();
-    }
-}
-
-/// The default output device's own mute switch, through CoreAudio: a few microseconds, where
-/// the osascript route below spends ~250ms starting a process. The voice start mutes the Mac
-/// while background music is still playing, so that time was heard as the music carrying on
-/// after the shortcut. None when the device has no settable mute (many HDMI/DisplayPort
-/// displays): the osascript route then turns the volume down instead.
-#[cfg(target_os = "macos")]
-mod native_mute {
-    use std::os::raw::c_void;
-    #[repr(C)]
-    struct Addr {
-        selector: u32,
-        scope: u32,
-        element: u32,
-    }
-    #[link(name = "CoreAudio", kind = "framework")]
-    extern "C" {
-        fn AudioObjectGetPropertyData(id: u32, a: *const Addr, qs: u32, qd: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
-        fn AudioObjectSetPropertyData(id: u32, a: *const Addr, qs: u32, qd: *const c_void, size: u32, data: *const c_void) -> i32;
-        fn AudioObjectIsPropertySettable(id: u32, a: *const Addr, settable: *mut u8) -> i32;
-    }
-    const SYSTEM_OBJECT: u32 = 1;
-    const DEFAULT_OUTPUT: u32 = u32::from_be_bytes(*b"dOut");
-    const SCOPE_GLOBAL: u32 = u32::from_be_bytes(*b"glob");
-    const SCOPE_OUTPUT: u32 = u32::from_be_bytes(*b"outp");
-    const MUTE: u32 = u32::from_be_bytes(*b"mute");
-
-    /// Mutes the default output. Returns whether it was already muted before.
-    pub fn mute() -> Option<bool> {
-        unsafe {
-            let a = Addr { selector: DEFAULT_OUTPUT, scope: SCOPE_GLOBAL, element: 0 };
-            let mut dev: u32 = 0;
-            let mut size = std::mem::size_of::<u32>() as u32;
-            if AudioObjectGetPropertyData(SYSTEM_OBJECT, &a, 0, std::ptr::null(), &mut size, &mut dev as *mut u32 as *mut c_void) != 0 || dev == 0 {
-                return None;
-            }
-            let m = Addr { selector: MUTE, scope: SCOPE_OUTPUT, element: 0 };
-            let mut settable: u8 = 0;
-            if AudioObjectIsPropertySettable(dev, &m, &mut settable) != 0 || settable == 0 {
-                return None;
-            }
-            let mut prior: u32 = 0;
-            let mut size = std::mem::size_of::<u32>() as u32;
-            if AudioObjectGetPropertyData(dev, &m, 0, std::ptr::null(), &mut size, &mut prior as *mut u32 as *mut c_void) != 0 {
-                return None;
-            }
-            let on: u32 = 1;
-            if AudioObjectSetPropertyData(dev, &m, 0, std::ptr::null(), std::mem::size_of::<u32>() as u32, &on as *const u32 as *const c_void) != 0 {
-                return None;
-            }
-            // Read back: a device can accept the call and ignore it.
-            let mut now: u32 = 0;
-            let mut size = std::mem::size_of::<u32>() as u32;
-            if AudioObjectGetPropertyData(dev, &m, 0, std::ptr::null(), &mut size, &mut now as *mut u32 as *mut c_void) != 0 || now == 0 {
-                return None;
-            }
-            Some(prior != 0)
-        }
-    }
-}
-
-/// Serialises every audio transition. PRIOR_MUTED and the machine's actual mute state are one
-/// piece of state, but they used to be updated through two separate short lock acquisitions
-/// with a ~120ms `osascript` in between — so two calls could both read "nothing held", or a
-/// stale un-mute could land after a newer mute and leave the flag and the speakers disagreeing
-/// forever. Held across the subprocess on purpose: these run once per voice session, and
-/// correctness here is worth more than the microseconds.
-#[cfg(target_os = "macos")]
-static AUDIO_OP: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-// Mute/unmute the laptop's system output while recording voice, so background
-// audio (music, notifications) is silenced — both to focus the user and to keep
-// the mic (and thus the VAD) from picking up speaker audio.
-#[tauri::command]
-pub async fn set_audio_muted(mute: bool) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        // Poisoning must not wedge audio control permanently — a panic elsewhere should not
-        // leave the user unable to get their sound back.
-        let _op = AUDIO_OP.lock().unwrap_or_else(|e| e.into_inner());
-        if mute {
-            // If we are ALREADY holding a mute, do not read the current state again: it would
-            // read back our own mute as the user's "prior" setting, and the later un-mute would
-            // then decide the user wanted silence and leave the audio off for good. Overlapping
-            // sessions are normal — pressing the voice shortcut again right after finishing.
-            let already_holding = PRIOR_MUTED
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_some();
-            if already_holding {
-                if native_mute::mute().is_none() {
-                    let _ = Command::new("osascript")
-                        .arg("-e")
-                        .arg("set volume output muted true")
-                        .output();
-                }
-            } else if let Some(prior) = native_mute::mute() {
-                crate::diag::log("audio", "mute ok");
-                *PRIOR_MUTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(prior);
-            } else {
-                // Read the prior state and mute in ONE osascript process. Two processes measured
-                // 233ms median (115 + 117) against 119ms combined — and this sits directly
-                // between pressing the voice shortcut and the microphone opening, so it was over
-                // a third of the delay that made the app look like it started listening late.
-                // `prev`, not `st`: `st` is reserved in AppleScript, and naming the variable
-                // that made this whole script a syntax error — so `set volume output muted
-                // true` never ran and background audio simply kept playing. It failed silently
-                // because the exit status was ignored, which is the more important half of
-                // this fix: a broken script must never again read as "muted successfully".
-                // Every step is wrapped in try: on a device without software mute, `output muted`
-                // is "missing value" and setting it throws, which used to fail the whole script.
-                // Then, only if the mute did not take, fall back to volume 0.
-                let script = r#"set prevMuted to "?"
-set prevVol to -1
-try
-	set s to (get volume settings)
-	set prevMuted to ((output muted of s) as text)
-	set prevVol to (output volume of s)
-end try
-set didMute to false
-try
-	set volume output muted true
-	if (output muted of (get volume settings)) is true then set didMute to true
-end try
-set didZero to false
-if didMute is false then
-	try
-		if (prevVol as text) is not "missing value" and prevVol > 0 then
-			set volume output volume 0
-			set didZero to true
-		end if
-	end try
-end if
-return prevMuted & "|" & (prevVol as text) & "|" & (didMute as text) & "|" & (didZero as text)"#;
-                match Command::new("osascript").arg("-e").arg(script).output() {
-                    Ok(out) if out.status.success() => {
-                        let reply = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                        let parts: Vec<&str> = reply.split('|').collect();
-                        let did_mute = parts.get(2) == Some(&"true");
-                        let did_zero = parts.get(3) == Some(&"true");
-                        crate::diag::log(
-                            "audio",
-                            if did_mute { "mute ok" } else if did_zero { "mute unsupported by output device, volume set to 0" } else { "mute failed: output can be neither muted nor turned down" },
-                        );
-                        if did_mute {
-                            let prior = parts.first() == Some(&"true");
-                            *PRIOR_MUTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(prior);
-                        } else if did_zero {
-                            // Holding a "mute" by volume: Some(true) marks it held without ever
-                            // un-muting on restore; the volume is what gets put back.
-                            *PRIOR_MUTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(true);
-                            let vol = parts.get(1).and_then(|v| v.trim().parse::<f64>().ok());
-                            *PRIOR_VOLUME.lock().unwrap_or_else(|e| e.into_inner()) =
-                                vol.map(|v| v.round() as i64);
-                        } else {
-                            return Err(format!("output device can be neither muted nor turned down ({reply})"));
-                        }
-                    }
-                    Ok(out) => {
-                        // Nothing was muted, so claim nothing: leaving PRIOR_MUTED unset keeps
-                        // the later restore from "un-muting" audio we never touched.
-                        return Err(format!(
-                            "could not mute system audio: {}",
-                            String::from_utf8_lossy(&out.stderr).trim()
-                        ));
-                    }
-                    Err(e) => return Err(format!("could not run osascript: {e}")),
-                }
-            }
-        } else {
-            // ONLY Some(false) means "we muted this, and it was audible before". `None` means
-            // we hold nothing — a second restore for the same session, or a stray call — and
-            // must be a no-op. Treating it as "unmute" un-muted machines the user had
-            // deliberately silenced themselves: the first restore consumed Some(true) and
-            // correctly left them muted, then the second saw None and turned their sound on.
-            restore_output_locked();
-        }
-        Ok(())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let mut held = win_mute::HELD.lock().unwrap_or_else(|e| e.into_inner());
-        if !mute {
-            // Only what we muted ourselves (Some(false) = it was audible before).
-            if held.take() == Some(false) {
-                win_mute::set(false);
-            }
-        } else if held.is_none() {
-            *held = win_mute::set(true);
-            crate::diag::log("audio", if held.is_some() { "mute ok" } else { "mute failed" });
-        }
-        Ok(())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = mute; // no common way across PipeWire, PulseAudio and ALSA
-        Ok(())
-    }
-}
-
-/// The default output's own mute switch, as in the Windows volume flyout.
-#[cfg(target_os = "windows")]
-mod win_mute {
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
-
-    /// Whether it was already muted before we muted it; None while we hold nothing.
-    pub static HELD: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
-
-    /// Sets the mute and returns what it was. None when there is no output device.
-    pub fn set(on: bool) -> Option<bool> {
-        unsafe {
-            let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
-            let before = (|| -> windows::core::Result<bool> {
-                let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-                let volume: IAudioEndpointVolume = devices.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)?;
-                let before = volume.GetMute()?.as_bool();
-                volume.SetMute(on, std::ptr::null())?;
-                Ok(before)
-            })();
-            if com {
-                CoUninitialize();
-            }
-            before.ok()
-        }
-    }
-}
-
-/// Give the user their audio back if we still hold the mute.
-///
-/// System mute is global state that outlives the process: quitting mid-recording used to leave
-/// the machine silent with nothing on screen to explain why, and the user would go hunting
-/// through Sound settings. Cheap enough to do on every exit path.
-#[cfg(target_os = "macos")]
-pub fn release_mute_if_held() {
-    // Same lock as set_audio_muted: without it, quitting could observe "nothing held" while a
-    // mute was mid-flight, exit, and leave the orphaned osascript to mute the whole machine
-    // after the app was gone.
-    let _op = AUDIO_OP.lock().unwrap_or_else(|e| e.into_inner());
-    restore_output_locked();
-}
-
-#[cfg(target_os = "windows")]
-pub fn release_mute_if_held() {
-    if win_mute::HELD.lock().unwrap_or_else(|e| e.into_inner()).take() == Some(false) {
-        win_mute::set(false);
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub fn release_mute_if_held() {}
-
 /// Actually leave the app. Settings > Quit used to call hide_settings_window, so choosing
 /// Quit only closed the window: the app kept running in the tray, still holding Accessibility
 /// and still answering global shortcuts. A user who picks Quit and later finds it alive
@@ -300,7 +19,7 @@ pub fn dev_log(msg: String) {
 
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
-    release_mute_if_held();
+    crate::sound_off::release_mute_if_held();
     // See the tray Quit handler: without this, Windows strands a ghost tray icon.
     app.cleanup_before_exit();
     std::process::exit(0);
@@ -1080,12 +799,28 @@ const LOADING_H: f64 = 70.0;
 #[cfg(target_os = "macos")]
 const LOADING_RADIUS: f64 = 20.0;
 
+/// A window without a title bar is still made with the room for one. The page gets that room as soon
+/// as Windows works the frame out again, which was when the window came on screen: every popup that
+/// was just built was 31 px too tall. So that is done now, and the size given again.
+#[cfg(target_os = "windows")]
+fn no_room_for_a_title(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER};
+    let (Ok(h), Ok(wanted)) = (window.hwnd(), window.inner_size()) else { return };
+    unsafe {
+        let _ = SetWindowPos(HWND(h.0 as *mut std::ffi::c_void), HWND::default(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    let _ = window.set_size(wanted);
+}
+
 /// The same care for the small windows on Windows and Linux. Their fill before the page has painted
 /// (white until then: a flash on a dark desktop), and on Windows 11 the system's own rounded corners
 /// and shadow, which a borderless window only gets by asking. Windows 10 has none and says no.
 #[cfg(not(target_os = "macos"))]
 fn dress_window(window: &tauri::WebviewWindow) {
     use tauri::window::Color;
+    #[cfg(target_os = "windows")]
+    no_room_for_a_title(window);
     #[cfg(target_os = "windows")]
     if win_notch::is_clear(window.label()) {
         return win_notch::undress(window);
@@ -3383,58 +3118,4 @@ pub async fn open_microphone_settings() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     std::process::Command::new("explorer").arg("ms-settings:privacy-microphone").spawn().map_err(|e| e.to_string())?;
     Ok(())
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod mute_behaviour {
-    //! Drives the real system mute. It restores the machine's original state before finishing.
-    //! This exists because a syntax error in the mute script shipped to users and produced
-    //! silence in the logs instead of silence in the speakers.
-    fn muted_now() -> bool {
-        let out = std::process::Command::new("osascript")
-            .arg("-e")
-            .arg("output muted of (get volume settings)")
-            .output()
-            .expect("osascript");
-        String::from_utf8_lossy(&out.stdout).trim() == "true"
-    }
-
-    /// The command is `async fn` but never awaits anything, so a one-shot poll is enough and
-    /// avoids pulling a whole async runtime in just to test it.
-    fn block_on<F: std::future::Future>(f: F) -> F::Output {
-        use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
-        fn noop(_: *const ()) {}
-        fn clone(p: *const ()) -> RawWaker { RawWaker::new(p, &VT) }
-        static VT: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
-        let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VT)) };
-        let mut cx = Context::from_waker(&waker);
-        let mut f = Box::pin(f);
-        loop {
-            if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
-                return v;
-            }
-        }
-    }
-
-    #[test]
-    fn mutes_then_restores() {
-        let original = muted_now();
-        println!("keadaan awal muted = {original}");
-
-        block_on(super::set_audio_muted(true)).expect("mute gagal");
-        let after_mute = muted_now();
-        println!("sesudah mute       = {after_mute}");
-        assert!(after_mute, "TIDAK membisukan — ini bug yang dilaporkan");
-
-        block_on(super::set_audio_muted(false)).expect("restore gagal");
-        let after_restore = muted_now();
-        println!("sesudah restore    = {after_restore}");
-        assert_eq!(after_restore, original, "tidak kembali ke keadaan semula");
-
-        // Restore kedua (jalur yang benar-benar terjadi: stopRecording lalu finishSession)
-        // harus tidak melakukan apa-apa.
-        block_on(super::set_audio_muted(false)).expect("restore kedua gagal");
-        assert_eq!(muted_now(), original, "restore kedua mengubah keadaan");
-        println!("restore kedua      = no-op: benar");
-    }
 }

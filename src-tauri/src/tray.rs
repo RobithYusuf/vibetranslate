@@ -163,7 +163,7 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
             }
             "quit" => {
                 // Same reason as commands::quit_app: never leave the machine muted.
-                crate::commands::release_mute_if_held();
+                crate::sound_off::release_mute_if_held();
                 // process::exit never unwinds, so the TrayIcon is never dropped — and on
                 // Windows dropping it is what issues Shell_NotifyIcon(NIM_DELETE). Without
                 // this, every quit stranded a ghost icon in the notification area.

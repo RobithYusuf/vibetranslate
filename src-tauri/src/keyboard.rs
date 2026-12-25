@@ -824,7 +824,7 @@ pub(crate) mod pid_focus {
 
     unsafe fn address_field(window: CFTypeRef) -> Option<String> {
         let mut field = None;
-        search_bars(window, |el, role| {
+        search_bars(window, std::time::Duration::from_millis(300), |el, role| {
             if !matches!(role, "AXTextField" | "AXComboBox") {
                 return Look::Inside;
             }
@@ -846,7 +846,7 @@ pub(crate) mod pid_focus {
     }
 
     /// Breadth first through the bars of the window, never into the page. About 60 parts in 20 ms.
-    unsafe fn search_bars(window: CFTypeRef, mut look: impl FnMut(CFTypeRef, &str) -> Look) {
+    unsafe fn search_bars(window: CFTypeRef, within: std::time::Duration, mut look: impl FnMut(CFTypeRef, &str) -> Look) {
         const MOST: usize = 300;
         let since = std::time::Instant::now();
         let mut found = false;
@@ -854,8 +854,8 @@ pub(crate) mod pid_focus {
         let mut looked = 0;
         while let Some((el, deep)) = queue.pop_front() {
             looked += 1;
-            if !found && looked <= MOST && since.elapsed().as_millis() < 300 {
-                AXUIElementSetMessagingTimeout(el, 0.1);
+            if !found && looked <= MOST && since.elapsed() < within {
+                AXUIElementSetMessagingTimeout(el, within.as_secs_f32() / 3.0);
                 let role = text_attr(el, "AXRole").unwrap_or_default();
                 let next = if role == "AXWebArea" { Look::Past } else { look(el, &role) };
                 match next {
@@ -890,8 +890,16 @@ pub(crate) mod pid_focus {
         }
     }
 
-    /// The tab in front of the front window. None when the bars do not name one.
+    /// The tab in front of the front window. None when the bars do not name one. Not on a thread that
+    /// somebody waits for: a browser on a busy Mac answers late, or not the first time.
     pub fn selected_tab(pid: i32) -> Option<Tab> {
+        (0..3).find_map(|again| {
+            std::thread::sleep(std::time::Duration::from_millis(300 * again));
+            tab_in_bars(pid)
+        })
+    }
+
+    fn tab_in_bars(pid: i32) -> Option<Tab> {
         unsafe {
             let ax = app_element(pid);
             if ax.is_null() {
@@ -909,7 +917,7 @@ pub(crate) mod pid_focus {
             let window = window?;
             AXUIElementSetMessagingTimeout(window, AX_TIMEOUT_SECS);
             let mut tab = None;
-            search_bars(window, |el, role| {
+            search_bars(window, std::time::Duration::from_secs(2), |el, role| {
                 if role != "AXRadioButton" {
                     return Look::Inside;
                 }

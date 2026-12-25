@@ -676,6 +676,10 @@ struct Active {
 }
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+/// Whether the user dictates now (a check of the microphone in Settings is none).
+pub fn dictating() -> bool {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|a| a.check.is_none())
+}
 /// The last recording's audio: full, and silence-trimmed when that helped.
 static LAST: Mutex<Option<(Vec<i16>, Option<Vec<i16>>)>> = Mutex::new(None);
 

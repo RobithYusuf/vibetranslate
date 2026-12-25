@@ -1215,6 +1215,14 @@ export default function RecordingOverlay() {
   }, [status, recStartedAt]);
   const elapsedLabel = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
 
+  // The sound of the computer is off only as long as this page says that it records: when it hangs
+  // or is gone, the sound comes back by itself (src-tauri/src/sound_off.rs).
+  useEffect(() => {
+    if (status !== 'recording') return;
+    const t = setInterval(() => { void invoke('audio_still_muted').catch(() => {}); }, 4000);
+    return () => clearInterval(t);
+  }, [status]);
+
   // Idle shimmer so bars never look frozen before the first signal.
   useEffect(() => {
     if (status !== 'recording' || !recStartedAt || layout.big) {

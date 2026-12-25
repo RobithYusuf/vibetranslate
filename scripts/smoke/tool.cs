@@ -27,6 +27,7 @@ static class Tool {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   struct Rect { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Rect r, int size);
 
   static byte Vk(string k) {
     switch (k) {
@@ -99,7 +100,7 @@ static class Tool {
       case "wide":
         EnumWindows(delegate(IntPtr wnd, IntPtr more) {
           Rect at;
-          if (!IsWindowVisible(wnd) || GetWindowText(wnd, new StringBuilder(9), 9) > 0 || !GetWindowRect(wnd, out at) || Math.Abs(at.R - at.L - int.Parse(a[1])) > 3) return true;
+          if (!IsWindowVisible(wnd) || GetWindowText(wnd, new StringBuilder(9), 9) > 0 || DwmGetWindowAttribute(wnd, 9, out at, 16) != 0 || Math.Abs(at.R - at.L - int.Parse(a[1])) > 3) return true; // as it is seen, without the frame that is not
           Console.Out.Write(at.L + " " + at.T + " " + (at.R - at.L) + " " + (at.B - at.T));
           return false;
         }, IntPtr.Zero);
