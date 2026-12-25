@@ -1724,6 +1724,56 @@ pub fn pointer_shape(window: tauri::WebviewWindow, cursor: String) {
     let _ = (window, cursor);
 }
 
+/// The window goes with the mouse until the button is let go. `grab`: where it was taken, as a part of its
+/// size.
+///
+/// On a Mac not with Tauri's own way: that hands macOS whatever event came last. When it was none of the
+/// mouse, the window jumped, its corner to the pointer (once in seven times out of the notch); its guard
+/// against that looks for event 0x15, and the one meant is 15.
+#[tauri::command]
+pub async fn move_with_mouse(app: AppHandle, window: tauri::WebviewWindow, grab: (f64, f64)) {
+    #[cfg(target_os = "macos")]
+    {
+        use cocoa::base::{id, nil};
+        use cocoa::foundation::{NSPoint, NSRect};
+        use objc::{class, msg_send, sel, sel_impl};
+        let Ok(ns) = window.ns_window().map(|ns| ns as usize) else { return };
+        on_main(&app, move || unsafe {
+            let ns = ns as id;
+            let pressed: u64 = msg_send![class!(NSEvent), pressedMouseButtons];
+            if pressed & 1 == 0 {
+                return; // let go already
+            }
+            let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+            let r: NSRect = msg_send![ns, frame];
+            // On a busy Mac the mouse is farther by now: the place that was taken comes under it again.
+            let at = NSPoint::new(r.size.width * grab.0.clamp(0.0, 1.0), r.size.height * (1.0 - grab.1.clamp(0.0, 1.0)));
+            let _: () = msg_send![ns, setFrameOrigin: NSPoint::new(mouse.x - at.x, mouse.y - at.y)];
+            let number: i64 = msg_send![ns, windowNumber];
+            let clock: id = msg_send![class!(NSProcessInfo), processInfo];
+            let now: f64 = msg_send![clock, systemUptime];
+            let pressed: id = msg_send![class!(NSEvent),
+                mouseEventWithType: 1u64 // the left button goes down
+                location: at
+                modifierFlags: 0u64
+                timestamp: now
+                windowNumber: number
+                context: nil
+                eventNumber: 0i64
+                clickCount: 1i64
+                pressure: 1.0f32];
+            if pressed != nil {
+                let _: () = msg_send![ns, performWindowDragWithEvent: pressed];
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, grab);
+        let _ = window.start_dragging();
+    }
+}
+
 /// The page draws the notch small (`width` wide, in the middle of its window), or whole again.
 #[tauri::command]
 pub async fn set_recording_small(app: AppHandle, small: bool, width: f64) {

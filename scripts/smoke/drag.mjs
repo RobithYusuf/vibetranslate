@@ -103,6 +103,17 @@ try {
         check(name, now && Math.abs(now[0] - x - dx) < 14 && Math.abs(now[1] - y - dy) < 14, `${[x, y]} -> ${now?.slice(0, 2)}, asked ${[dx, dy]}`);
       };
       for (let i = 0; i < 4; i++) await grab(`taken at once where it is clear, it moves (${i + 1} of 4)`, i);
+      // Once in some times is still a window that cannot be moved.
+      const far2 = [];
+      for (let i = 0; i < 20; i++) {
+        const [x, y, w, h] = where(620) ?? words;
+        const [dx, dy] = i % 2 ? far.map((n) => -n) : far;
+        pull(x + w * 0.4, y + h - 30, dx, dy, 60);
+        await sleep(350);
+        const now = where(620);
+        if (!now || Math.abs(now[0] - x - dx) > 3 || Math.abs(now[1] - y - dy) > 3) far2.push(`${i + 1}: ${[x, y]} -> ${now?.slice(0, 2)}`);
+      }
+      check('twenty times one after the other, always as far as the mouse', !far2.length, far2.join('; '));
       const busy = Array.from({ length: os.cpus().length * 4 }, () => spawn('sh', ['-c', 'while :; do :; done']));
       await sleep(4000);
       for (let i = 0; i < 4; i++) await grab(`and on an overloaded Mac (${i + 1} of 4, load ${os.loadavg()[0].toFixed(0)})`, i);
@@ -133,6 +144,42 @@ try {
   }
 } finally {
   child.kill();
+}
+
+// The recording popup, pulled out of the notch: it has to hang at the pointer where it was taken.
+await sleep(2000);
+const s2 = JSON.parse(read(settings) || '{}');
+s2.settings = { ...s2.settings, voicePopupPosition: 'notch', prefs: { ...s2.settings?.prefs, popupSize: 'big', voicePopupMovable: true } };
+writeFileSync(settings, JSON.stringify(s2));
+const DICTATE = 'cmd+alt+shift+v';
+const middle = Number(run('size'));
+const second = spawn(app, [], { stdio: 'inherit', env: { ...process.env, VT_FAKE_MICROPHONE: '1' } });
+try {
+  await sleep(8000);
+  const wrong = [];
+  let tried = 0;
+  for (let i = 0; i < 12; i++) {
+    run('keys', DICTATE);
+    const notch = await until(15_000, () => where(484));
+    if (!notch) { wrong.push(`${i + 1}: no notch`); run('keys', 'esc'); await sleep(1500); continue; }
+    await sleep(900);
+    tried++;
+    const [x, y, w, h] = notch, from = [w / 2 + 60, h - 14];
+    pull(x + from[0], y + from[1], -160, 260);
+    await sleep(600);
+    const now = where(460);
+    const left = x + from[0] - 160 - 460 * (from[0] / w), top = y + from[1] + 260 - 114 * (from[1] / h);
+    if (!now || Math.abs(now[0] - left) > 4 || Math.abs(now[1] - top) > 4) wrong.push(`${i + 1}: ${now?.slice(0, 2)} instead of ${[left, top].map(Math.round)}`);
+    if (i === 0) shot('14-drag-out-of-the-notch');
+    // Back to the top in the middle: the next time it is the notch again.
+    if (now) pull(now[0] + 60, now[1] + 14, middle - 230 - now[0], 2 - now[1]);
+    await sleep(500);
+    run('keys', 'esc');
+    await sleep(1200);
+  }
+  check(`pulled out of the notch ${tried} times, it hangs at the pointer where it was taken`, tried > 8 && !wrong.length, wrong.join('; '));
+} finally {
+  second.kill();
 }
 say(failed ? `${failed} of these failed` : 'the subtitle window can be used with the mouse');
 process.exit(failed ? 1 : 0);

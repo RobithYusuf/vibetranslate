@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -377,8 +377,12 @@ export default function SubtitleOverlay() {
 
   // Taken anywhere but at a button or an edge, the window is moved: on the words, beside them, and
   // where nothing is drawn (dress_subtitles).
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, [data-edge]')) return;
+    void invoke('move_with_mouse', { grab: [e.clientX / window.innerWidth, e.clientY / window.innerHeight] }).catch(() => {});
+  };
   return (
-    <div data-tauri-drag-region="deep" className="vt-subtitles relative isolate flex h-screen w-screen cursor-grab select-none items-end justify-center">
+    <div onPointerDown={move} className="vt-subtitles relative isolate flex h-screen w-screen cursor-grab select-none items-end justify-center">
       {over && <div className={`pointer-events-none absolute inset-0 -z-10 rounded-[14px] bg-black/25 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)] transition-opacity duration-150 ${here ? '' : 'opacity-0'}`}><span className="absolute left-1/2 top-[5px] h-[3px] w-8 -translate-x-1/2 rounded-full bg-white/60" /></div>}
       <div
         className={`flex items-end overflow-hidden text-white ${over && text && view.whole ? 'w-fit max-w-full' : 'w-full'} transition-colors duration-200 ${isMac() ? 'rounded-[14px]' : 'h-full'} ${boxless ? 'bg-transparent' : 'bg-[rgb(18_18_20/0.86)]'}`}
@@ -540,7 +544,7 @@ export default function SubtitleOverlay() {
       {(text || bare) && !options && EDGES.map(({ side, corner, at }) => (
         <div
           key={at}
-          data-tauri-drag-region="false"
+          data-edge
           className={`absolute ${at}`}
           onPointerDown={(e) => {
             if (e.button !== 0) return;

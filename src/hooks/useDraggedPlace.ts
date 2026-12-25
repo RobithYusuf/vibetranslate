@@ -41,16 +41,16 @@ export function useDraggedPlace(layout: NotchLayout, onLayout: (l: NotchLayout) 
   return useCallback((e: PointerEvent) => {
     if (!movable || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
     e.preventDefault();
+    const grab = [e.clientX / window.innerWidth, e.clientY / window.innerHeight];
     const go = () => {
       dragged.current = true;
-      void getCurrentWindow().startDragging().catch(() => {});
+      void invoke('move_with_mouse', { grab }).catch(() => {});
     };
     if (!notch) {
       go();
       return;
     }
     const from = { x: e.screenX, y: e.screenY };
-    const grab = [e.clientX / window.innerWidth, e.clientY / window.innerHeight];
     let held = true;
     const watch = new AbortController();
     const { signal } = watch;

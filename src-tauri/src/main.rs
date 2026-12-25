@@ -229,6 +229,7 @@ fn main() {
             commands::set_recording_expanded,
             commands::set_recording_small,
             commands::pointer_shape,
+            commands::move_with_mouse,
             commands::notch_available,
             stt_stream::stream_stt_release,
             stt_stream::stream_stt_warm,
