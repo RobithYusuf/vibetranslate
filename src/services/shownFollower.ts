@@ -50,6 +50,8 @@ export class ShownFollower {
   private led = false;
   private took: number[] = [];
   private lines = 0;
+  private windows = new Set<number>();
+  private noted = false;
 
   constructor(want: Wanted) {
     this.want = want;
@@ -94,10 +96,11 @@ export class ShownFollower {
     const part = where ? [top, Math.min(1, where.y + 1.5 * where.h) - top] : LOW;
     try {
       const at = seconds();
-      const seen = await invoke<Look>('film_lines', { only: this.want.app, window: this.window, part, languages: this.want.languages });
+      const seen = await invoke<Look>('film_lines', { only: this.want.app, window: this.window, stay: this.led, part, languages: this.want.languages });
       if (this.over) return;
       this.window = seen.window;
       if (seen.window === null) return this.next(PAUSE_MS);
+      this.windows.add(seen.window);
       const ms = performance.now() - t0;
       if (this.took.length < 5000) this.took.push(ms);
       this.catchUp();
@@ -105,6 +108,10 @@ export class ShownFollower {
       this.tell();
       this.put(now);
       const idle = !this.led && seconds() - this.began > NONE_S;
+      if (idle && !this.noted) {
+        this.noted = true;
+        diag('subtitles', `no subtitle of the film found in ${NONE_S}s: ${this.effort()}`);
+      }
       this.next(Math.max(60, (this.led ? FOLLOW_MS : idle ? SELDOM_MS : SEARCH_MS) - ms));
     } catch (e) {
       if (!this.over) diag('subtitles', `the film's window: ${errorKind(String(e))}`);
@@ -112,12 +119,17 @@ export class ShownFollower {
     }
   }
 
+  /** For the log, when it takes long: did it look at all, at the right window, and was anything heard? */
+  private effort(): string {
+    return `${this.took.length} looks, ${this.windows.size} windows, ${this.talked} sentences heard`;
+  }
+
   /** Found, or lost: true at that moment. */
   private tell(): boolean {
     const { leads } = this.subtitle;
     if (leads === this.led) return false;
     this.led = leads;
-    diag('subtitles', leads ? `the film shows a subtitle, found after ${Math.round(seconds() - this.began)}s` : 'the film shows no subtitle any more');
+    diag('subtitles', leads ? `the film shows a subtitle, found after ${Math.round(seconds() - this.began)}s: ${this.effort()}` : 'the film shows no subtitle any more');
     this.began = seconds();
     this.shown = null;
     this.fresh = leads;

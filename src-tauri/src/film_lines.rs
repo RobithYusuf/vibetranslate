@@ -24,19 +24,27 @@ pub struct Look {
     lines: Vec<Read>,
 }
 
-/// Look once. `window`: the one of the last time, as long as it is there. `only`: the app that is
-/// listened to. `part`: from where in its height, and how much of it. `languages`: the app's codes.
+/// Look once. `window`: the one of the last time. `stay`: its subtitle is followed, so it is that one
+/// as long as it is there; else the one in front, for the film may be opened only now. `only`: the app
+/// that is listened to. `part`: from where in its height, and how much of it. `languages`: the app's codes.
 #[tauri::command]
-pub async fn film_lines(only: Option<String>, window: Option<i64>, part: (f64, f64), languages: Vec<String>) -> Result<Look, String> {
+pub async fn film_lines(only: Option<String>, window: Option<i64>, stay: bool, part: (f64, f64), languages: Vec<String>) -> Result<Look, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let from = part.0.clamp(0.0, 0.95);
         let part = (from, part.1.clamp(0.05, 1.0 - from));
-        let Some((window, lines)) = imp::look(only.as_deref(), window, part, &languages)? else { return Ok(Look::default()) };
+        let Some((window, lines)) = imp::look(only.as_deref(), window, stay, part, &languages)? else { return Ok(Look::default()) };
         let lines = lines.into_iter().filter(|l| l.conf >= 0.3 && !l.text.trim().is_empty());
         Ok(Look { window: Some(window), lines: lines.map(|l| Read { text: l.text, x: l.x, y: part.0 + l.y * part.1, w: l.w, h: l.h * part.1 }).collect() })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Once it stayed with whatever was in front when the first word was heard: the film opened after that
+/// was never read.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+fn which<T>(stay: bool, last: Option<T>, front: Option<T>) -> Option<T> {
+    if stay { last.or(front) } else { front.or(last) }
 }
 
 /// A window smaller than this is no film.
@@ -102,18 +110,18 @@ mod imp {
         pids
     }
 
-    pub fn look(only: Option<&str>, window: Option<i64>, part: (f64, f64), languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
-        look_at(&players(only), window, part, languages)
+    pub fn look(only: Option<&str>, window: Option<i64>, stay: bool, part: (f64, f64), languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
+        look_at(&players(only), window, stay, part, languages)
     }
 
-    pub fn look_at(pids: &[i32], window: Option<i64>, part: (f64, f64), languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
+    pub fn look_at(pids: &[i32], window: Option<i64>, stay: bool, part: (f64, f64), languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
         // Never the question of macOS from here: that comes when the user switches this on.
         if !crate::ocr::screen_recording_status() || !there() {
             return Err("not allowed".into());
         }
         let all = crate::ocr::windows_of(pids);
         let big = |s: (f64, f64)| s.0 >= LEAST.0 && s.1 >= LEAST.1;
-        let found = all.iter().find(|w| Some(w.0) == window).or_else(|| all.iter().find(|w| big(w.1)));
+        let found = super::which(stay, all.iter().find(|w| Some(w.0) == window), all.iter().find(|w| big(w.1)));
         let Some(&(window, size)) = found else { return Ok(None) };
         autoreleasepool(|| unsafe {
             let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -208,9 +216,10 @@ mod imp {
 mod imp {
     use super::{Line, LEAST};
 
-    /// Windows does not tell which app plays: it is the window in front, for as long as it is there.
-    pub fn look(_only: Option<&str>, window: Option<i64>, part: (f64, f64), languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
-        let Some(window) = crate::ocr::film_window(window, LEAST) else { return Ok(None) };
+    /// Windows does not tell which app plays: it is the window in front.
+    pub fn look(_only: Option<&str>, window: Option<i64>, stay: bool, part: (f64, f64), languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
+        let (last, front) = crate::ocr::film_windows(window, LEAST);
+        let Some(window) = super::which(stay, last, front) else { return Ok(None) };
         Ok(Some((window, crate::ocr::read_window(window, part, languages)?)))
     }
 }
@@ -218,9 +227,22 @@ mod imp {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod imp {
     use super::Line;
-    pub fn look(_only: Option<&str>, _window: Option<i64>, _part: (f64, f64), _languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
+    pub fn look(_only: Option<&str>, _window: Option<i64>, _stay: bool, _part: (f64, f64), _languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
         let _ = super::LEAST;
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod which_window {
+    use super::which;
+
+    #[test]
+    fn the_film_opened_later_is_found_and_then_kept() {
+        assert_eq!(which(false, Some("chat"), Some("film")), Some("film"), "looked for: the one in front");
+        assert_eq!(which(true, Some("film"), Some("chat")), Some("film"), "followed: whatever comes in front of it");
+        assert_eq!(which(false, Some("film"), None), Some("film"), "a window of ours is in front");
+        assert_eq!(which(true, None, Some("chat")), Some("chat"), "closed");
     }
 }
 
@@ -241,7 +263,7 @@ mod tests {
         while std::time::Instant::now() < end {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
             let t = std::time::Instant::now();
-            let (w, lines) = super::imp::look_at(&[pid], window, part, &languages).unwrap().expect("no window");
+            let (w, lines) = super::imp::look_at(&[pid], window, true, part, &languages).unwrap().expect("no window");
             took.push(t.elapsed().as_millis());
             window = Some(w);
             let text: Vec<String> = lines.iter().map(|l| format!("{:.3} {}", part.0 + l.y * part.1, l.text)).collect();

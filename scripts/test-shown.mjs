@@ -139,17 +139,19 @@ async function to(t) {
 }
 const { ShownFollower } = await import('../src/services/shownFollower.ts');
 /** One sentence every four seconds; its subtitle stands there for three of them, and it is heard as a whole after 3.3, or `heard`. */
-async function follow(lang, { sentences = 24, until = sentences, broken = false, heard = 3300 } = {}) {
+async function follow(lang, { sentences = 24, until = sentences, broken = false, heard = 3300, front = () => 7 } = {}) {
   now = 0; due.clear();
   let standing = '', looks = 0, resting = false;
   const shown = [], said = [], before = []; // `before`: spoken by whoever listens
-  globalThis.answer = async (c, { part } = {}) => {
+  globalThis.answer = async (c, { part, window, stay } = {}) => {
     if (c !== 'film_lines') return null;
     looks++;
     await new Promise((r) => setTimeout(r, 110));
     if (broken) throw new Error('not allowed');
     const here = [...MENU, ...(standing ? [line(standing, 0.8)] : [])].filter((l) => l.y >= part[0] && l.y + l.h <= part[0] + part[1]);
-    return { window: 7, lines: here };
+    // As src-tauri/src/film_lines.rs chooses; 7 is the film, anything else a window without one.
+    const at = (stay && window) || front(Math.floor(now / 4000));
+    return { window: at, lines: at === 7 ? here : [line('Rapat besok jam sembilan', 0.8)] };
   };
   const f = new ShownFollower({
     languages: ['id', 'en'], app: null, rests: () => resting,
@@ -205,6 +207,12 @@ for (const lang of [0, 2]) for (const heard of [3300, 4600, 5500, 6500]) {
   const { shown, leads } = await follow(2, { sentences: 34, until: 20 });
   assert.equal(leads, false);
   assert.equal(shown.at(-1)[1], null, 'switched off in the film: back to what is heard');
+}
+{
+  // Another window is in front when the first words are heard, the film comes later, and is covered in the end.
+  const { said, leads } = await follow(2, { front: (i) => (i < 4 || i > 14 ? 3 : 7) });
+  assert.ok(leads && said.length >= 13, `a film opened later: ${said.length} spoken`);
+  assert.ok(said.every(([t, x]) => x === TALK[Math.floor(t / 4000) % 8][2]), 'and nothing of the other window');
 }
 assert.deepEqual((await follow(2, { broken: true })).shown, [], 'not allowed to look: nothing changes');
 Object.assign(globalThis, { setTimeout: real.set, clearTimeout: real.clear });

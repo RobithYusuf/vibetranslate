@@ -581,7 +581,7 @@ mod win;
 #[cfg(target_os = "macos")]
 pub use mac::{read_picture, windows_of};
 #[cfg(target_os = "windows")]
-pub use win::{film_window, read_window};
+pub use win::{film_windows, read_window};
 
 #[cfg(target_os = "macos")]
 mod mac {

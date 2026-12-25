@@ -692,8 +692,8 @@ pub fn capture_and_read(
 
 /* ------------------------------------------------------------------ the subtitle of a film */
 
-/// The window with the film: the one of the last time while it can be seen, else the one in front.
-pub fn film_window(last: Option<i64>, least: (f64, f64)) -> Option<i64> {
+/// Where the film may be: the window of the last time and the one in front, each while it can be seen.
+pub fn film_windows(last: Option<i64>, least: (f64, f64)) -> (Option<i64>, Option<i64>) {
     let fits = |h: HWND| unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
@@ -701,7 +701,8 @@ pub fn film_window(last: Option<i64>, least: (f64, f64)) -> Option<i64> {
         pid != std::process::id() && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && (r.right - r.left) as f64 >= least.0 && (r.bottom - r.top) as f64 >= least.1
     };
     let last = last.map(|w| HWND(w as *mut _)).filter(|h| fits(*h));
-    last.or_else(|| Some(unsafe { GetForegroundWindow() }).filter(|h| fits(*h))).map(|h| h.0 as i64)
+    let front = Some(unsafe { GetForegroundWindow() }).filter(|h| fits(*h));
+    (last.map(|h| h.0 as i64), front.map(|h| h.0 as i64))
 }
 
 /// The text in a part of the height of this window. Never from the screen: there our own subtitles

@@ -104,6 +104,9 @@ try {
     const follow = run('press', '^Follow it$', '1', program);
     check('they ask whether to follow the subtitle of the film', follow === 'pressed', follow);
     await sleep(3500);
+    // Something else is in front while the first words are heard; the film is opened later.
+    const other = spawn(tool, ['edit', path.join(out, 'other.txt'), 'halo dunia']);
+    await until(15_000, () => existsSync(path.join(out, 'other.txt')));
     const voice = speak('Good morning everyone. Today we are going to talk about the weather in the city. The water in the river is very high this year.');
     let shown = '';
     const said = /pagi|cuaca|kota|sungai|tahun/i;
@@ -114,6 +117,7 @@ try {
     say(`     shown: ${[...new Set(shown.split(/[|\n]/).map((x) => x.trim()).filter(Boolean))].join(' | ').slice(0, 1500)}`);
     check('the computer’s own sound is heard and shown in Indonesian', said.test(shown));
     await film('Indonesian', 1);
+    other.kill();
     await anew();
     await film('English', 0);
   }
