@@ -371,21 +371,22 @@ export default function SubtitleOverlay() {
   const done = stage.is === 'downloading' ? stage.done : 0;
   const pair = `${languageName(from, language)}${translate ? ` → ${languageName(to, language)}` : ''}`;
 
+  // Taken anywhere but at a button or an edge, the window is moved: on the words, beside them, and
+  // where nothing is drawn (dress_subtitles).
   return (
-    <div data-tauri-drag-region className="vt-subtitles relative isolate flex h-screen w-screen select-none items-end justify-center">
-      {over && <div className={`pointer-events-none absolute inset-0 -z-10 rounded-[14px] bg-black/25 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)] transition-opacity duration-150 ${here ? '' : 'opacity-0'}`} />}
+    <div data-tauri-drag-region="deep" className="vt-subtitles relative isolate flex h-screen w-screen cursor-grab select-none items-end justify-center">
+      {over && <div className={`pointer-events-none absolute inset-0 -z-10 rounded-[14px] bg-black/25 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)] transition-opacity duration-150 ${here ? '' : 'opacity-0'}`}><span className="absolute left-1/2 top-[5px] h-[3px] w-8 -translate-x-1/2 rounded-full bg-white/60" /></div>}
       <div
-        data-tauri-drag-region
         className={`flex items-end overflow-hidden text-white ${over && text && view.whole ? 'w-fit max-w-full' : 'w-full'} transition-colors duration-200 ${isMac() ? 'rounded-[14px]' : 'h-full'} ${boxless ? 'bg-transparent' : 'bg-[rgb(18_18_20/0.86)]'}`}
       >
-        <div data-tauri-drag-region className="min-w-0 flex-1 py-[13px]" style={over ? { paddingInline: BESIDE } : { paddingLeft: 20 }}>
+        <div className="min-w-0 flex-1 py-[13px]" style={over ? { paddingInline: BESIDE } : { paddingLeft: 20 }}>
           {options && choosing === 'app' ? (
-            <div data-tauri-drag-region className="text-[12.5px]">
-              <div data-tauri-drag-region className="flex h-7 items-center gap-1.5">
+            <div className="text-[12.5px]">
+              <div className="flex h-7 items-center gap-1.5">
                 <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
-                <span data-tauri-drag-region className="font-semibold">{t('subFrom')}</span>
+                <span className="font-semibold">{t('subFrom')}</span>
               </div>
-              <div data-tauri-drag-region className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+              <div className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
                 {[null, ...apps].map((p) => {
                   const on = (p?.id ?? null) === only;
                   return (
@@ -396,15 +397,15 @@ export default function SubtitleOverlay() {
                   );
                 })}
               </div>
-              <p data-tauri-drag-region className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{t('subFromNote')}</p>
+              <p className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{t('subFromNote')}</p>
             </div>
           ) : options && choosing ? (
-            <div data-tauri-drag-region className="text-[12.5px]">
-              <div data-tauri-drag-region className="flex h-7 items-center gap-1.5">
+            <div className="text-[12.5px]">
+              <div className="flex h-7 items-center gap-1.5">
                 <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
-                <span data-tauri-drag-region className="font-semibold">{t(choosing === 'from' ? 'subHeard' : 'subInto')}</span>
+                <span className="font-semibold">{t(choosing === 'from' ? 'subHeard' : 'subInto')}</span>
               </div>
-              <div data-tauri-drag-region className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+              <div className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
                 {listed.map((l) => {
                   const on = l === (choosing === 'from' ? from : to);
                   return (
@@ -415,10 +416,10 @@ export default function SubtitleOverlay() {
                   );
                 })}
               </div>
-              <p data-tauri-drag-region className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{choosing === 'from' && `${t('subLanguagesLight')} `}{t('subLanguagesNote')}</p>
+              <p className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{choosing === 'from' && `${t('subLanguagesLight')} `}{t('subLanguagesNote')}</p>
             </div>
           ) : options ? (
-            <div data-tauri-drag-region className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12.5px] text-white/70">
+            <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12.5px] text-white/70">
               <span>{t('subLanguages')}</span>
               <span className="flex items-center gap-1.5">
                 <button type="button" onClick={() => setChoosing('from')} aria-label={`${t('subHeard')}: ${languageName(from, language)}`} className={`${chip(false)} flex items-center gap-1`}>{languageName(from, language)}<ChevronDown size={13} className="text-white/60" /></button>
@@ -469,20 +470,20 @@ export default function SubtitleOverlay() {
             </div>
           ) : text ? (
             <>
-              <div ref={textRef} data-tauri-drag-region className={`overflow-hidden font-medium ${view.whole ? 'text-center' : ''}`} style={{ fontSize: size.px, lineHeight: LINE, minHeight: both ? Math.ceil(size.px * LINE * LINES) : undefined, maxHeight: Math.ceil(size.px * LINE * LINES) }}>
-                <div data-tauri-drag-region>
-                  {lines.map((l) => <p key={l.id} dir="auto" data-tauri-drag-region><span data-tauri-drag-region className={plain ? 'vt-over-film' : ''}>{l.text}</span></p>)}
+              <div ref={textRef} className={`overflow-hidden font-medium ${view.whole ? 'text-center' : ''}`} style={{ fontSize: size.px, lineHeight: LINE, minHeight: both ? Math.ceil(size.px * LINE * LINES) : undefined, maxHeight: Math.ceil(size.px * LINE * LINES) }}>
+                <div>
+                  {lines.map((l) => <p key={l.id} dir="auto"><span className={plain ? 'vt-over-film' : ''}>{l.text}</span></p>)}
                 </div>
               </div>
               {original && said && (
                 // Its end is what is being said now.
-                <p data-tauri-drag-region dir={from === 'ar' ? 'ltr' : 'rtl'} className={`mt-1.5 truncate ${view.whole ? 'text-center' : from === 'ar' ? 'text-right' : 'text-left'} ${plain ? 'text-white/85' : 'text-white/60'}`} style={{ fontSize: size.px * 0.62, lineHeight: 1.4 }}><bdi dir="auto" className={plain ? 'vt-over-film' : ''}>{said}</bdi></p>
+                <p dir={from === 'ar' ? 'ltr' : 'rtl'} className={`mt-1.5 truncate ${view.whole ? 'text-center' : from === 'ar' ? 'text-right' : 'text-left'} ${plain ? 'text-white/85' : 'text-white/60'}`} style={{ fontSize: size.px * 0.62, lineHeight: 1.4 }}><bdi dir="auto" className={plain ? 'vt-over-film' : ''}>{said}</bdi></p>
               )}
             </>
           ) : !bare && (
-            <div data-tauri-drag-region role="status" className="vt-fade flex min-h-[40px] items-center gap-3.5 text-[13.5px] leading-[1.45]">
+            <div role="status" className="vt-fade flex min-h-[40px] items-center gap-3.5 text-[13.5px] leading-[1.45]">
               <Captions size={20} className="pointer-events-none shrink-0 text-white/70" />
-              <span data-tauri-drag-region className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1">
                 {wrong ? (
                   <>
                     <span className="block font-semibold">{t('subOther').replace('{language}', languageName(other, language))}</span>
@@ -535,6 +536,7 @@ export default function SubtitleOverlay() {
       {(text || bare) && !options && EDGES.map(({ side, corner, at }) => (
         <div
           key={at}
+          data-tauri-drag-region="false"
           className={`absolute ${at}`}
           onPointerDown={(e) => {
             if (e.button !== 0) return;

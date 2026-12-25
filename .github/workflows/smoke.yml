@@ -16,6 +16,9 @@ on:
       busy:
         description: Windows, only time the popup while the machine is overloaded
         type: boolean
+      drag:
+        description: macOS, only the subtitle window with the mouse
+        type: boolean
 
 permissions:
   contents: read
@@ -109,9 +112,13 @@ jobs:
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
       - run: node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: ${{ !inputs.drag }}
         env:
           SMOKE_MICROPHONE: 1
           VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      # The subtitle window, moved and resized with the mouse.
+      - run: node scripts/smoke/drag.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: always()
       # Live dictation with the real model: its inner loops are written per processor.
       # One copy for all three systems, checked against the app's own list before use.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

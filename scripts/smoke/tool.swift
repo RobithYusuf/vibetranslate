@@ -92,7 +92,7 @@ func menu() -> NSMenu {
   return bar
 }
 
-let codes: [String: CGKeyCode] = ["a": 0, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "l": 37, "end": 119, "esc": 53, "enter": 36]
+let codes: [String: CGKeyCode] = ["a": 0, "u": 32, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "l": 37, "end": 119, "esc": 53, "enter": 36]
 let mods: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "alt": (58, .maskAlternate), "shift": (56, .maskShift), "ctrl": (59, .maskControl)]
 
 switch a[1] {

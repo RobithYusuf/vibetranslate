@@ -1713,6 +1713,7 @@ pub fn pointer_shape(window: tauri::WebviewWindow, cursor: String) {
         use crate::mac_pointer::Shape;
         crate::mac_pointer::shape(&window, match cursor.as_str() {
             "pointer" => Shape::Hand,
+            "grab" => Shape::Open,
             "ew-resize" => Shape::Sides,
             "nesw-resize" => Shape::Rising,
             "nwse-resize" => Shape::Falling,
@@ -2328,6 +2329,9 @@ pub fn dress_subtitles(window: &tauri::WebviewWindow) {
             if ns == nil {
                 return;
             }
+            // Said and not left as it is: else a click where nothing is drawn goes to the film, and
+            // the window can only be taken by its words.
+            let _: () = msg_send![ns, setIgnoresMouseEvents: NO];
             let known: BOOL = msg_send![ns, respondsToSelector: sel!(_setPreventsActivation:)];
             if known != NO {
                 let _: () = msg_send![ns, _setPreventsActivation: YES];

@@ -92,6 +92,8 @@ unsafe fn in_page(window: id, at: NSPoint) -> Option<(f64, f64)> {
 pub enum Shape {
     Arrow,
     Hand,
+    /// Where the window can be taken and moved.
+    Open,
     /// Over the left and right edge of what can be made wider.
     Sides,
     /// Over its corners: from the lower left to the upper right, and the other way.
@@ -168,6 +170,7 @@ fn show(shape: Shape) {
         let cursor: id = match shape {
             Shape::Arrow => msg_send![class!(NSCursor), arrowCursor],
             Shape::Hand => msg_send![class!(NSCursor), pointingHandCursor],
+            Shape::Open => msg_send![class!(NSCursor), openHandCursor],
             Shape::Sides => msg_send![class!(NSCursor), resizeLeftRightCursor],
             Shape::Rising => corner(1 | 8),  // top, right
             Shape::Falling => corner(1 | 2), // top, left

@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.116',
+    date: '2026-12-25',
+    changes: [
+      { en: 'Live subtitles can be moved again: take them anywhere, not just by the words, and drag', id: 'Subtitle langsung bisa digeser lagi: pegang di bagian mana saja, tidak harus tepat di tulisannya, lalu tarik' },
+    ],
+  },
+  {
     version: '1.0.115',
     date: '2026-12-25',
     changes: [

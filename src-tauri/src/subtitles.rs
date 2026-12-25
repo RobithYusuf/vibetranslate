@@ -252,6 +252,14 @@ pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool
             let send = move |what: &str, v: serde_json::Value| {
                 let _ = to.emit_to(LABEL, what, v);
             };
+            if let Some(line) = said_over_and_over() {
+                tell(State::Listening);
+                while RUN.load(Ordering::SeqCst) == run {
+                    say(Line { said: vec![line.clone()], open: String::new() });
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                return;
+            }
             if let Err(why) = listen(run, (&model, &lang), &dir, which.as_deref(), voice.as_deref(), only.as_deref(), &mut tell, &mut say, &send) {
                 crate::diag::log("subtitles", &format!("stopped: {}", why.chars().take(120).collect::<String>()));
                 if RUN.load(Ordering::SeqCst) == run {
@@ -261,6 +269,12 @@ pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool
         })
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Debug builds only: the Macs on which scripts/smoke tries the app are not allowed to listen, and its
+/// window has to be used there with a real mouse all the same.
+fn said_over_and_over() -> Option<String> {
+    if cfg!(debug_assertions) { std::env::var("VT_FAKE_SUBTITLES").ok() } else { None }
 }
 
 /// Did the computer sleep since the last look? By the clock on the wall: the other one of a Mac stands
