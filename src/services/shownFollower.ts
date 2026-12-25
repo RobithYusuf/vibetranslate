@@ -1,0 +1,143 @@
+import { invoke } from '@tauri-apps/api/core';
+import { diag, errorKind } from '@/services/diag';
+import type { FilmView } from '@/services/filmFollower';
+import { ShownSubtitle, same, type ReadLine, type Shown } from '@/utils/shownSubtitle';
+
+/** What src-tauri/src/film_lines.rs brings. */
+interface Look { window: number | null; lines: ReadLine[] }
+
+interface Wanted {
+  /** The languages that are spoken and wanted, as the app's codes. */
+  languages: string[];
+  translate: ((text: string) => Promise<string>) | null;
+  /** The one app that is listened to; null: all of them. */
+  app: string | null;
+  /** Somebody else knows the film better (its captions, FilmFollower): do not look. */
+  rests: () => boolean;
+  /** What to show; null: the film shows no subtitle, show what is heard. */
+  show: (view: FilmView | null) => void;
+  /** A new line, to be spoken. */
+  say: (text: string) => void;
+}
+
+/** Followed, it is read this often; looked for, less often: then it is the whole window. */
+const FOLLOW_MS = 220, SEARCH_MS = 500;
+/** So long looked for, while people spoke, and nothing found: the film has none. It may be switched on later. */
+const NONE_S = 90, SELDOM_MS = 2500;
+/** Nothing to look at, or it went wrong. */
+const PAUSE_MS = 3000;
+/** Above this there is hardly ever one, and much else. */
+const LOW = [0.25, 0.75] as const;
+
+const seconds = () => performance.now() / 1000;
+
+/**
+ * The subtitle the film itself shows, read from its window: it is there when a sentence begins. In the
+ * language wanted it only has to be spoken; in the one that is heard it is translated at once.
+ */
+export class ShownFollower {
+  private want: Wanted;
+  private subtitle = new ShownSubtitle();
+  private over = false;
+  private window: number | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private began = seconds();
+  private talked = 0;
+  private shown: Shown | null = null;
+  private said = -1;
+  private led = false;
+  private took: number[] = [];
+  private lines = 0;
+
+  constructor(want: Wanted) {
+    this.want = want;
+    this.next(SEARCH_MS);
+  }
+
+  /** The film shows a subtitle, and we follow it. */
+  get leads(): boolean {
+    return this.led && !this.want.rests();
+  }
+
+  /** A sentence was heard; `out` is our translation of it. */
+  heard(said: string, out: string): void {
+    this.talked++;
+    this.subtitle.heard(seconds(), said, out);
+    this.tell();
+  }
+
+  end(): void {
+    this.over = true;
+    clearTimeout(this.timer);
+    if (!this.took.length) return;
+    const t = this.took.sort((a, b) => a - b);
+    diag('subtitles', `the film's own subtitle: ${this.lines} lines, a look takes half ${Math.round(t[t.length >> 1])}ms, nine in ten ${Math.round(t[Math.floor(t.length * 0.9)])}ms`);
+  }
+
+  private next(ms: number): void {
+    if (!this.over) this.timer = setTimeout(() => void this.look(), ms);
+  }
+
+  private async look(): Promise<void> {
+    // Nobody has spoken yet: nothing could be proved.
+    if (this.want.rests() || !this.talked) return this.next(SEARCH_MS);
+    const { where } = this.subtitle, t0 = performance.now();
+    // It may take a line more or fewer than the last time.
+    const top = where ? Math.max(0, where.y - 5 * where.h) : LOW[0];
+    const part = where ? [top, Math.min(1, where.y + 1.5 * where.h) - top] : LOW;
+    try {
+      const at = seconds();
+      const seen = await invoke<Look>('film_lines', { only: this.want.app, window: this.window, part, languages: this.want.languages });
+      if (this.over) return;
+      this.window = seen.window;
+      if (seen.window === null) return this.next(PAUSE_MS);
+      const ms = performance.now() - t0;
+      if (this.took.length < 5000) this.took.push(ms);
+      this.put(this.subtitle.read(at, seen.lines));
+      this.tell();
+      const idle = !this.led && seconds() - this.began > NONE_S;
+      this.next(Math.max(60, (this.led ? FOLLOW_MS : idle ? SELDOM_MS : SEARCH_MS) - ms));
+    } catch (e) {
+      if (!this.over) diag('subtitles', `the film's window: ${errorKind(String(e))}`);
+      this.next(PAUSE_MS);
+    }
+  }
+
+  /** Found, or lost. */
+  private tell(): void {
+    const { leads } = this.subtitle;
+    if (leads === this.led) return;
+    this.led = leads;
+    diag('subtitles', leads ? `the film shows a subtitle, found after ${Math.round(seconds() - this.began)}s` : 'the film shows no subtitle any more');
+    this.began = seconds();
+    this.shown = null;
+    // The one that stands there now is being spoken already, as it was heard.
+    this.said = leads ? this.subtitle.latest : -1;
+    this.want.show(leads ? { id: 0, said: '', out: '' } : null);
+  }
+
+  private put(now: Shown | null): void {
+    const before = this.shown;
+    this.shown = now;
+    if (!now) {
+      if (before) this.want.show({ id: before.id, said: '', out: '' });
+      return;
+    }
+    // Read twice the same: it does not come up letter by letter, and the voice may have it.
+    if (before?.id === now.id && now.id > this.said && same(before.text, now.text)) {
+      this.said = now.id;
+      this.lines++;
+      if (now.is === 'to') this.want.say(now.text);
+      else void this.turned(now).then((out) => { if (out) this.want.say(out); });
+    }
+    if (before?.id === now.id && before.text === now.text) return;
+    // In the language wanted the film shows it itself: twice the same would only be in the way.
+    if (now.is === 'to') this.want.show({ id: now.id, said: now.text, out: '' });
+    else void this.turned(now).then((out) => { if (this.shown === now) this.want.show({ id: now.id, said: now.text, out }); });
+  }
+
+  private async turned(now: Shown): Promise<string> {
+    if (this.over) return '';
+    return this.want.translate ? this.want.translate(now.text).catch(() => '') : now.text;
+  }
+}

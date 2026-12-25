@@ -33,6 +33,8 @@ mod native_audio;
 mod computer_sound;
 mod subtitles;
 mod film_text;
+mod film_lines;
+mod internet;
 mod files;
 mod dub;
 mod mt;
@@ -186,6 +188,8 @@ fn main() {
             subtitles::subtitles_play,
             subtitles::subtitles_forget,
             subtitles::subtitles_hold,
+            film_lines::film_lines,
+            internet::internet_is_free,
             film_text::film_in_front,
             film_text::film_text,
             brain::set_bindings,

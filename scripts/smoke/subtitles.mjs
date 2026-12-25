@@ -49,14 +49,17 @@ try {
   run('keys', SUBTITLES);
   await sleep(4000);
   shot('13-subtitles-first');
-  const pressed = run('press', '^Download$', '1', program);
-  check('the subtitles open, with a Download button', pressed === 'pressed', pressed);
-  await sleep(1500);
+  // What they need comes without a button.
+  check('the subtitles open and say what they download', /One-time download, \d+ MB/.test(run('texts', program)), run('texts', program).slice(0, 300));
   shot('13-subtitles-downloading');
   const listening = await until(240_000, () => noted().includes('listening with'));
   check('what they need is downloaded, and they listen', listening, noted().split('\n').filter((l) => / subtitle /.test(l)).join(' / '));
   if (listening) {
-    await sleep(2500);
+    await sleep(1500);
+    shot('13-subtitles-ask');
+    const follow = run('press', '^Follow it$', '1', program);
+    check('they ask whether to follow the subtitle of the film', follow === 'pressed', follow);
+    await sleep(3500);
     const voice = speak('Good morning everyone. Today we are going to talk about the weather in the city. The water in the river is very high this year.');
     let shown = '';
     const said = /pagi|cuaca|kota|sungai|tahun/i;

@@ -444,23 +444,31 @@ fn window_under_pointer() -> Option<HWND> {
     look.found
 }
 
-/// The window as it is, also where something else covers it.
-fn take_window(hwnd: HWND) -> Result<Picture, String> {
-    let r = frame_of(hwnd).ok_or("the window could not be found")?;
-    let all = |w: i32, h: i32| RECT { left: 0, top: 0, right: w, bottom: h };
+/// What the window draws when it is asked to; nothing when it draws only on the screen.
+fn drawn(hwnd: HWND, r: RECT) -> Option<Picture> {
     unsafe {
         let mut o = RECT::default();
         if GetWindowRect(hwnd, &mut o).is_ok() && !IsHungAppWindow(hwnd).as_bool() {
-            let c = Canvas::new((o.right - o.left).max(1), (o.bottom - o.top).max(1))?;
+            let c = Canvas::new((o.right - o.left).max(1), (o.bottom - o.top).max(1)).ok()?;
             if PrintWindow(hwnd, c.dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool() {
                 // Windows draws an invisible border around it.
                 let p = c.cut(RECT { left: r.left - o.left, top: r.top - o.top, right: r.right - o.left, bottom: r.bottom - o.top });
                 let first = p.px.get(..4).map(<[u8]>::to_vec).unwrap_or_default();
                 if p.px.chunks_exact(4).any(|q| q != first) {
-                    return Ok(p);
+                    return Some(p);
                 }
             }
         }
+    }
+    None
+}
+
+/// The window as it is, also where something else covers it.
+fn take_window(hwnd: HWND) -> Result<Picture, String> {
+    let r = frame_of(hwnd).ok_or("the window could not be found")?;
+    let all = |w: i32, h: i32| RECT { left: 0, top: 0, right: w, bottom: h };
+    if let Some(p) = drawn(hwnd, r) {
+        return Ok(p);
     }
     // Some apps draw nothing for others: then what the screen shows there.
     let (w, h) = (r.right - r.left, r.bottom - r.top);
@@ -673,6 +681,46 @@ pub fn capture_and_read(
         preview: shown,
         mode: if window.is_some() { "window" } else { "region" }.into(),
     }))
+}
+
+/* ------------------------------------------------------------------ the subtitle of a film */
+
+/// The window with the film: the one of the last time while it can be seen, else the one in front.
+pub fn film_window(last: Option<i64>, least: (f64, f64)) -> Option<i64> {
+    let fits = |h: HWND| unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let r = frame_of(h).unwrap_or_default();
+        pid != std::process::id() && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && (r.right - r.left) as f64 >= least.0 && (r.bottom - r.top) as f64 >= least.1
+    };
+    let last = last.map(|w| HWND(w as *mut _)).filter(|h| fits(*h));
+    last.or_else(|| Some(unsafe { GetForegroundWindow() }).filter(|h| fits(*h))).map(|h| h.0 as i64)
+}
+
+/// The text in a part of the height of this window. Never from the screen: there our own subtitles
+/// may stand over it, and would be taken for those of the film.
+pub fn read_window(window: i64, part: (f64, f64), languages: &[String]) -> Result<Vec<Line>, String> {
+    let hwnd = HWND(window as *mut _);
+    let r = frame_of(hwnd).ok_or("the window could not be found")?;
+    let h = (r.bottom - r.top) as f64;
+    let strip = RECT { top: r.top + (h * part.0) as i32, bottom: r.top + (h * (part.0 + part.1)) as i32, ..r };
+    let p = drawn(hwnd, strip).ok_or("this window cannot be read")?;
+    let say = |e: windows::core::Error| format!("the text reader of Windows: {e}");
+    let bmp = (|| -> Win<SoftwareBitmap> {
+        let writer = DataWriter::new()?;
+        writer.WriteBytes(&p.px)?;
+        SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, p.w, p.h, BitmapAlphaMode::Premultiplied)
+    })()
+    .map_err(say)?;
+    // The reader for one of the two languages, where the user has it; any other for Latin letters does too.
+    let known = OcrEngine::AvailableRecognizerLanguages().map_err(say)?.into_iter().find(|l| {
+        l.LanguageTag().is_ok_and(|t| languages.iter().any(|x| t.to_string_lossy().to_ascii_lowercase().split('-').next() == Some(x.as_str())))
+    });
+    let words = match known.and_then(|l| OcrEngine::TryCreateFromLanguage(&l).ok()) {
+        Some(e) => read_with(&e, &bmp).map_err(say)?,
+        None => read(&bmp)?,
+    };
+    Ok(words.iter().flat_map(|line| from_words(line, p.w as f64, p.h as f64)).collect())
 }
 
 #[cfg(test)]

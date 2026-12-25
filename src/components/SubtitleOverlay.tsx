@@ -3,16 +3,17 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ArrowRight, Captions, ChevronDown, ChevronLeft, Download, SlidersHorizontal, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRight, Captions, ChevronDown, ChevronLeft, SlidersHorizontal, Volume2, VolumeX, X } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { useHandCursor } from '@/hooks/useHandCursor';
 import { useAppStore } from '@/stores/appStore';
 import { diag, errorKind } from '@/services/diag';
-import { FilmFollower } from '@/services/filmFollower';
+import { FilmFollower, type FilmView } from '@/services/filmFollower';
+import { ShownFollower } from '@/services/shownFollower';
 import { startTranslator } from '@/services/localTranslator';
 import { RestingTranslator } from '@/services/restingTranslator';
 import { downloadModels, missingModels, type ModelNeed } from '@/services/models';
-import { BESIDE, SIZES, dots, dragged, intoLanguage, lettersIn, readSubtitlePrefs, saveSubtitlePrefs, subtitleModels, type SubtitlePrefs } from '@/services/subtitlePrefs';
+import { BESIDE, SIZES, askToRead, dots, dragged, intoLanguage, lettersIn, popularModels, readSubtitlePrefs, rememberFetched, saveSubtitlePrefs, subtitleModels, type SubtitlePrefs } from '@/services/subtitlePrefs';
 import { SpeechCutter } from '@/utils/speechCutter';
 import { OneYou } from '@/utils/oneYou';
 import { OtherLanguage } from '@/utils/otherLanguage';
@@ -23,12 +24,12 @@ import { isMac, languageName } from '@/utils/helpers';
 
 type Stage =
   | { is: 'checking' | 'loading' | 'listening' | 'nothing' }
-  | { is: 'missing'; need: ModelNeed[] }
   | { is: 'downloading'; done: number; need: ModelNeed[] }
   | { is: 'failed'; note: TranslationKey; need?: ModelNeed[] };
 
-/** The options need this much, and the messages beside their buttons, also over a small subtitle. */
-const OPTIONS_WIDTH = 640;
+/** The options are as wide as their longest row, over a large subtitle too: wider, half of it is empty. */
+const OPTIONS_WIDTH = 520;
+/** The messages need this much beside their buttons, also over a small subtitle. */
 const MESSAGE_WIDTH = 800;
 /** The edges that can be dragged. By the corners the letters grow along. */
 const EDGES = [
@@ -49,12 +50,22 @@ const LINES = 2;
 /** Above and below the text. */
 const EDGE = 26;
 const BUTTON = 26;
+/** Over a film the buttons stand above the words: beside them they covered the end of the line. */
+const HEAD = 20;
 /** The messages with a button need this much. */
 const LEAST_HEIGHT = 88;
+/** So many rows of apps are seen at once; the others are scrolled to. */
+const APP_ROWS = 7;
 /** Nothing said for this long: the text goes, and with it the box over the picture. */
 const CLEAR_MS = 5000;
+/** Between two languages that are fetched beforehand. */
+const FETCH_EVERY_MS = 45_000;
+/** The question whether to follow the film's own subtitle goes away by itself. */
+const ASK_MS = 20_000;
 
 const EMPTY: SubtitleView = { blocks: [], open: { said: '', out: '', joins: false } };
+/** A line that comes whole, of the film's captions or its own subtitle. */
+const whole = (l: FilmView): SubtitleView => ({ blocks: l.out ? [{ ...l, joins: false }] : [], open: EMPTY.open, whole: true });
 
 /**
  * Subtitles over whatever the computer plays (src-tauri/src/subtitles.rs listens). The window only
@@ -82,6 +93,10 @@ export default function SubtitleOverlay() {
   const [canSpeak, setCanSpeak] = useState<boolean | null>(null);
   const [mute, setMute] = useState(false);
   useEffect(() => { void invoke<boolean>('subtitles_can_speak').then(setCanSpeak, () => setCanSpeak(false)); }, []);
+  // Whether we may read the film's window: macOS asks the user for that, and only when they switch it on.
+  const [maySee, setMaySee] = useState<boolean | null>(null);
+  useEffect(() => { void invoke<boolean>('screen_recording_status').then(setMaySee, () => setMaySee(false)); }, []);
+  const read = prefs.read === true && maySee === true;
   const speak = translate && prefs.voice !== 'off' && canSpeak === true && canSay(to);
   const voiceRef = useRef(prefs.voice);
   voiceRef.current = prefs.voice;
@@ -101,17 +116,18 @@ export default function SubtitleOverlay() {
     });
   };
 
-  const choice = `${from} ${translate && to} ${speak} ${only}`;
+  const choice = `${from} ${translate && to} ${speak} ${only} ${read}`;
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
 
   // Listen, for as long as these choices stand.
   useEffect(() => {
-    if (canSpeak === null) return;
+    if (canSpeak === null || maySee === null) return;
     let over = false;
     let translator: RestingTranslator | null = null;
     let flow: SubtitleFlow | null = null;
     let film: FilmFollower | null = null;
+    let own: ShownFollower | null = null;
     let quiet: ReturnType<typeof setTimeout> | undefined;
     const took: number[] = []; // each translation, in ms
     const offs: Promise<() => void>[] = [];
@@ -123,6 +139,7 @@ export default function SubtitleOverlay() {
     // The reason and the way on have to be seen: not behind the last sentence or the options.
     const halt = (why: Stage) => {
       film?.end();
+      own?.end();
       flow?.end();
       translator?.end();
       setView(EMPTY);
@@ -134,7 +151,11 @@ export default function SubtitleOverlay() {
       try {
         const need = await missingModels(subtitleModels({ from, to: translate ? to : null, speak }));
         if (over) return;
-        if (need.length) return halt({ is: 'missing', need });
+        if (need.length) {
+          // They were asked for by choosing them: no button to press for that as well.
+          halt({ is: 'downloading', done: 0, need });
+          return void downloadRef.current(need);
+        }
         setStage({ is: 'loading' });
         const t0 = performance.now();
         if (translate) {
@@ -154,7 +175,12 @@ export default function SubtitleOverlay() {
         let live = EMPTY, exact = false;
         // The text never waits for the voice: that has to say one sentence after the other, and was
         // up to ten seconds behind the film.
-        flow = new SubtitleFlow(into, (v) => { live = v; if (!exact) setView(v); });
+        let told = 0; // the last sentence the other one knows of
+        flow = new SubtitleFlow(into, (v) => {
+          live = v;
+          for (const b of v.blocks) if (b.id > told && b.out) { told = b.id; own?.heard(b.said, b.out); }
+          if (!exact && !own?.leads) setView(v);
+        });
         film = followerRef.current = new FilmFollower({
           from,
           to: translate ? to : from,
@@ -165,20 +191,35 @@ export default function SubtitleOverlay() {
           show: (l) => {
             if (l && !exact) { exact = true; flow?.restart(); }
             exact = l !== null;
-            setView(l ? { blocks: l.out ? [{ ...l, joins: false }] : [], open: EMPTY.open, whole: true } : live);
+            setView(l ? whole(l) : live);
             if (l) others.fits();
           },
           speaks: (all) => others.names(all.find((l): l is Spoken => isSpoken(l)) ?? null),
         });
         film.fits(lettersRef.current);
+        const say = (text: string) => invoke('subtitles_say', { text, lang: to, voice: voiceRef.current });
+        if (read) {
+          own = new ShownFollower({
+            languages: translate ? [to, from] : [from],
+            translate: into,
+            app: only,
+            rests: () => film?.leads ?? false,
+            show: (l) => {
+              if (exact) return;
+              setView(l ? whole(l) : live);
+              if (l) others.fits();
+            },
+            say: (text) => { if (speak && !over && !film?.leads) void say(text).catch((e) => diag('subtitles', `not said: ${errorKind(String(e))}`)); },
+          });
+        }
         const cutter = speak ? new SpeechCutter(from) : null;
         let saying: Promise<unknown> = Promise.resolve(); // one after the other, in the order they were said
         const sayAll = (parts: string[]) => parts.forEach((part) => {
           saying = saying
             .then(() => into?.(part))
             .then((text) => {
-              if (!text || over || film?.leads) return;
-              return invoke('subtitles_say', { text, lang: to, voice: voiceRef.current });
+              if (!text || over || film?.leads || own?.leads) return;
+              return say(text);
             })
             .catch((e) => diag('subtitles', `not said: ${errorKind(String(e))}`));
         });
@@ -187,7 +228,7 @@ export default function SubtitleOverlay() {
             film?.hear(payload.said, payload.open);
             if (!film?.leads) flow?.hear(payload.said, payload.open);
             const parts = cutter?.hear(payload.said, payload.open) ?? [];
-            if (!film?.voiceWaits) sayAll(parts);
+            if (!film?.voiceWaits && !own?.leads) sayAll(parts);
             clearTimeout(quiet);
             quiet = setTimeout(() => flow?.clear(), CLEAR_MS);
           }),
@@ -195,7 +236,7 @@ export default function SubtitleOverlay() {
           listen<{ language: string | null }>('subtitle-other', ({ payload }) => {
             const l = payload.language;
             // While the captions of the film fit what is heard, it is the right language.
-            others.hears(isSpoken(l) && !film?.leads ? l : null);
+            others.hears(isSpoken(l) && !film?.leads && !own?.leads ? l : null);
           }),
           listen<{ state: 'loading' | 'listening' | 'nothing' | 'mute' | 'failed'; why?: string }>('subtitle-state', ({ payload }) => {
             if (payload.state === 'failed') halt({ is: 'failed', note: 'subFailed' });
@@ -216,12 +257,13 @@ export default function SubtitleOverlay() {
       took.sort((a, b) => a - b);
       if (took.length) diag('subtitles', `translated ${took.length} times, half in ${Math.round(took[took.length >> 1])}ms, nine in ten in ${Math.round(took[Math.floor(took.length * 0.9)])}ms, at most ${Math.round(took[took.length - 1])}ms`);
       film?.end();
+      own?.end();
       flow?.end();
       translator?.end();
       offs.forEach((off) => void off.then((f) => f()));
       void invoke('subtitles_stop').catch(() => {});
     };
-  }, [from, to, translate, speak, only, canSpeak, round]);
+  }, [from, to, translate, speak, only, read, canSpeak, maySee, round]);
 
   const download = async (needed: ModelNeed[]) => {
     // Something else may be chosen meanwhile, and already be running: then it is only downloaded.
@@ -236,6 +278,31 @@ export default function SubtitleOverlay() {
     }
   };
 
+  const downloadRef = useRef(download);
+  downloadRef.current = download;
+
+  // While somebody watches, the languages most films speak come too, one after the other and with a
+  // pause between them: the film needs the internet as well.
+  useEffect(() => {
+    if (stage.is !== 'listening') return;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const next = async () => {
+      try {
+        const [m] = await missingModels(popularModels(to));
+        if (!m || over || !(await invoke<boolean>('internet_is_free')) || over) return;
+        await downloadModels([m], () => {});
+        rememberFetched(m.id);
+        diag('subtitles', `fetched beforehand: ${m.id}`);
+        if (!over) timer = setTimeout(() => void next(), FETCH_EVERY_MS);
+      } catch (e) {
+        diag('subtitles', `not fetched beforehand: ${errorKind(String(e))}`); // the next time they are open
+      }
+    };
+    timer = setTimeout(() => void next(), FETCH_EVERY_MS);
+    return () => { over = true; clearTimeout(timer); };
+  }, [stage.is, to]);
+
   // The sentence being said keeps its line when it is finished (the next id is its own).
   const lines: { id: number; text: string }[] = [];
   for (const l of [...view.blocks, { id: (view.blocks[view.blocks.length - 1]?.id ?? 0) + 1, ...view.open }]) {
@@ -247,7 +314,16 @@ export default function SubtitleOverlay() {
   const said = [...view.blocks.slice(-1).map((b) => b.said), view.open.said].filter(Boolean).reduce((a, b) => (a ? together([a, b]) : b), '');
   // Heard with the ears for another language it is nonsense: better the way out of it.
   const wrong = other !== null && other !== from && stage.is === 'listening';
-  const text = lines.length > 0 && !wrong;
+  // Asked before the first words cover it; not where the captions are read anyway (YouTube).
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (stage.is !== 'listening' || !askToRead()) return;
+    setAsking(true);
+    const timer = setTimeout(() => setAsking(false), ASK_MS);
+    return () => { clearTimeout(timer); setAsking(false); };
+  }, [stage.is]);
+  const asks = asking && prefs.read === undefined && !wrong && !view.whole;
+  const text = lines.length > 0 && !wrong && !asks;
 
   const resting = !text && !options && !wrong && stage.is === 'listening';
   const [greeted, setGreeted] = useState(false);
@@ -257,27 +333,43 @@ export default function SubtitleOverlay() {
     return () => clearTimeout(timer);
   }, [stage.is]);
   // Between two scenes only the two buttons stay, faint.
-  const bare = resting && greeted;
+  const bare = resting && greeted && !asks;
   const original = prefs.original && prefs.translate;
   const usual = Math.max(LEAST_HEIGHT, Math.ceil(size.px * LINE * LINES + EDGE + (original ? size.px * 0.62 * 1.4 + 6 : 0)));
   const voices = canSpeak && translate && canSay(to);
-  const rows = 3 + (voices ? 1 : 0) + (isMac() ? 2 : 0);
   const listed = SPOKEN.filter((l) => choosing !== 'to' || l !== from);
   // The chosen one stays in the list, also while it is closed.
   const apps = app && !players.some((p) => p.id === app.id) ? [...players, { ...app, playing: false }] : players;
-  const choices = choosing === 'app' ? apps.length + 1 : listed.length;
-  const height = !options ? usual : Math.max(usual, choosing ? EDGE + 34 + Math.ceil(choices / COLUMNS) * 34 + 22 : EDGE + rows * 34 - 6 + (speak ? 24 : 0));
-  const width = Math.max(options ? OPTIONS_WIDTH : text || bare ? 0 : MESSAGE_WIDTH, size.width);
+  const width = options ? OPTIONS_WIDTH : Math.max(text || bare ? 0 : MESSAGE_WIDTH, size.width);
   // Where the user drags it, it opens next time. Kept is the place it has with words in it; the box of
   // the messages, with which it opens, is wider and lies around that place. Without this it stood a
   // little farther to the right every time it was opened.
   const usualRef = useRef([size.width, usual]);
   usualRef.current = [size.width, usual];
-  useLayoutEffect(() => {
+  // The words have two lines, always. The options and the messages are as high as they turn out to be:
+  // how many lines a note takes depends on the language, the font and the width, and counted
+  // beforehand it was one too few, and the first row was cut off.
+  const fixed = !options && (text || bare);
+  // Over the film there is nothing but the words.
+  const over = isMac() && fixed;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const placedRef = useRef('');
+  const place = () => {
     if (!settingsLoaded) return;
+    const height = fixed ? usual + (over ? HEAD : 0) : Math.max(options ? 0 : usual, Math.ceil(boxRef.current?.getBoundingClientRect().height ?? 0));
+    if (placedRef.current === `${width} ${height}`) return;
+    placedRef.current = `${width} ${height}`;
     const at = readSubtitlePrefs().at, [w, h] = usualRef.current;
     void invoke('subtitles_show', { width, height, at: at ? [at[0] - ((width - w) / 2) * dots(), at[1] - (height - h) * dots()] : null }).catch(() => {});
-  }, [settingsLoaded, width, height]);
+  };
+  const placeRef = useRef(place);
+  useLayoutEffect(() => { placeRef.current = place; place(); });
+  // A font that comes later may break a line too.
+  useEffect(() => {
+    const look = new ResizeObserver(() => placeRef.current());
+    if (boxRef.current) look.observe(boxRef.current);
+    return () => look.disconnect();
+  }, []);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -285,7 +377,7 @@ export default function SubtitleOverlay() {
       clearTimeout(timer);
       timer = setTimeout(() => {
         void invoke<[number, number] | null>('subtitles_place').then((at) => {
-          // While the options are open the window is larger: it grew upwards and to both sides.
+          // While the options are open the window is another size: it grew upwards and to both sides.
           const [w, h] = usualRef.current;
           if (at) saveSubtitlePrefs({ ...readSubtitlePrefs(), at: [at[0] + ((window.innerWidth - w) / 2) * dots(), at[1] + (window.innerHeight - h) * dots()] });
         }).catch(() => {});
@@ -313,7 +405,7 @@ export default function SubtitleOverlay() {
     // The strip under a line is a little higher than the line: of the one that went, no edge stays.
     el.style.clipPath = el.scrollHeight - el.clientHeight > line / 2 ? 'inset(0.11em 0 0 0)' : '';
     el.scrollTop = el.scrollHeight;
-  }, [view, size.px, height, options]);
+  }, [view, size.px, usual, options]);
 
   // What each language would still have to download, while they are listed.
   const [sizes, setSizes] = useState<Partial<Record<Spoken, number>>>({});
@@ -344,14 +436,21 @@ export default function SubtitleOverlay() {
     setChoosing(null);
   };
 
+  const letRead = async (on: boolean) => {
+    change({ read: on });
+    if (!on || maySee) return;
+    const ok = await invoke<boolean>('request_screen_recording').catch(() => false);
+    setMaySee(ok);
+    // macOS asks only once: from then on it is a switch in its settings.
+    if (!ok) void invoke('open_screen_recording_settings').catch(() => {});
+  };
+
   const close = useCallback(() => void invoke('subtitles_close'), []);
   // Only the words: what has to be read or pressed keeps its box.
   const plain = isMac() && prefs.look === 'lines' && text && !options;
   const boxless = isMac() && (bare || plain);
 
-  // Over the film there is nothing but the words. The buttons, and the edges that can be dragged, come
-  // when the mouse does.
-  const over = isMac() && (text || bare) && !options;
+  // The buttons, and the edges that can be dragged, come when the mouse does.
   const [near, setNear] = useState(false);
   useEffect(() => {
     if (!isMac()) return;
@@ -368,10 +467,6 @@ export default function SubtitleOverlay() {
   const action = 'vt-press flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-white px-3.5 text-[13px] font-medium text-black hover:bg-white/90';
   const need = 'need' in stage ? stage.need ?? [] : [];
   const mb = need.reduce((n, m) => n + m.mb, 0);
-  // The subtitles are there already, only the voice is not.
-  const voiceOnly = need.length > 0 && need.every((m) => m.id === 'voice');
-  // The two everybody begins with are not named.
-  const added = [from, to].find((l) => l !== 'en' && l !== 'id' && need.some((m) => m.id === HEARD[l][0] || m.id.split('-').includes(l)));
   const done = stage.is === 'downloading' ? stage.done : 0;
   const pair = `${languageName(from, language)}${translate ? ` → ${languageName(to, language)}` : ''}`;
 
@@ -385,16 +480,19 @@ export default function SubtitleOverlay() {
     <div onPointerDown={move} className="vt-subtitles relative isolate flex h-screen w-screen cursor-grab select-none items-end justify-center">
       {over && <div className={`pointer-events-none absolute inset-0 -z-10 rounded-[14px] bg-black/25 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)] transition-opacity duration-150 ${here ? '' : 'opacity-0'}`}><span className="absolute left-1/2 top-[5px] h-[3px] w-8 -translate-x-1/2 rounded-full bg-white/60" /></div>}
       <div
-        className={`flex items-end overflow-hidden text-white ${over && text && view.whole ? 'w-fit max-w-full' : 'w-full'} transition-colors duration-200 ${isMac() ? 'rounded-[14px]' : 'h-full'} ${boxless ? 'bg-transparent' : 'bg-[rgb(18_18_20/0.86)]'}`}
+        // As wide as the window is going to be, not as it is: else the lines are counted in the old width.
+        style={fixed ? undefined : { width }}
+        className={`flex items-end overflow-hidden text-white ${!fixed ? 'shrink-0' : over && text && view.whole ? 'w-fit max-w-full' : 'w-full'} transition-colors duration-200 ${isMac() ? 'rounded-[14px]' : 'h-full'} ${boxless ? 'bg-transparent' : 'bg-[rgb(18_18_20/0.86)]'}`}
       >
-        <div className="min-w-0 flex-1 py-[13px]" style={over ? { paddingInline: BESIDE } : { paddingLeft: 20 }}>
+        <div ref={boxRef} className={`min-w-0 flex-1 py-[13px] ${fixed ? '' : 'self-center'}`} style={over ? { paddingInline: BESIDE } : options ? { paddingInline: 20 } : { paddingLeft: 20 }}>
           {options && choosing === 'app' ? (
             <div className="text-[12.5px]">
               <div className="flex h-7 items-center gap-1.5">
                 <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
                 <span className="font-semibold">{t('subFrom')}</span>
               </div>
-              <div className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+              {/* Its scroll bar is pulled, not the window. */}
+              <div onPointerDown={(e) => e.stopPropagation()} className="mt-1.5 grid gap-1.5 overflow-y-auto" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))`, maxHeight: APP_ROWS * 34 - 6 }}>
                 {[null, ...apps].map((p) => {
                   const on = (p?.id ?? null) === only;
                   return (
@@ -462,6 +560,11 @@ export default function SubtitleOverlay() {
                   {speak && <span className="col-start-2 -mt-0.5 text-[11.5px] leading-[18px] text-white/60">{t(mute ? 'subVoiceMute' : 'subVoiceNote')}</span>}
                 </>
               )}
+              <span>{t('subRead')}</span>
+              <span className="flex gap-1.5">
+                {([[true, 'subReadOn'], [false, 'subReadOff']] as const).map(([v, k]) => <button key={k} type="button" aria-pressed={read === v} onClick={() => void letRead(v)} className={chip(read === v)}>{t(k)}</button>)}
+                <span className="self-center pl-1.5 text-[11.5px] text-white/60">{t(maySee === false ? 'subReadAsk' : 'subReadNote')}</span>
+              </span>
               <span>{t('subSize')}</span>
               <span className="flex gap-1.5">
                 {(['s', 'm', 'l'] as const).map((s) => <button key={s} type="button" aria-pressed={!prefs.own && prefs.size === s} onClick={() => change({ size: s, own: undefined })} className={chip(!prefs.own && prefs.size === s)}>{t(s === 's' ? 'subSmall' : s === 'm' ? 'subMedium' : 'subLarge')}</button>)}
@@ -497,19 +600,22 @@ export default function SubtitleOverlay() {
                     <span className="block font-semibold">{t('subOther').replace('{language}', languageName(other, language))}</span>
                     <span className="block text-white/70">{t('subOtherNote').replace('{language}', languageName(from, language))}</span>
                   </>
-                ) : stage.is === 'missing' || stage.is === 'downloading' ? (
+                ) : stage.is === 'downloading' ? (
                   <>
-                    <span className="block font-semibold tabular-nums">{stage.is === 'downloading' ? `${t('subGetting')} ${Math.floor(done * 100)}%` : t(voiceOnly ? 'subVoiceGet' : added ? 'subLanguageGet' : 'subGetTitle').replace('{mb}', String(mb)).replace('{language}', languageName(added ?? from, language))}</span>
-                    {stage.is === 'missing'
-                      ? <span className="block text-white/70">{t('subGetNote')}</span>
-                      : <span className="mt-2 block h-1.5 max-w-[340px] overflow-hidden rounded-full bg-white/20"><span className="block h-full rounded-full bg-white transition-[width] duration-200" style={{ width: `${Math.round(done * 100)}%` }} /></span>}
+                    <span className="block font-semibold tabular-nums">{t('subGetting').replace('{mb}', String(mb))} {Math.floor(done * 100)}%</span>
+                    <span className="mt-2 block h-1.5 max-w-[340px] overflow-hidden rounded-full bg-white/20"><span className="block h-full rounded-full bg-white transition-[width] duration-200" style={{ width: `${Math.round(done * 100)}%` }} /></span>
                   </>
                 ) : stage.is === 'nothing' ? (
                   <>
                     <span className="block font-semibold">{app ? t('subNothingFrom').replace('{app}', app.name) : t('subNothing')}</span>
                     <span className="block text-white/70">{t(isMac() ? 'subNothingMac' : 'subNothingNote')}</span>
                   </>
-                ) : stage.is === 'failed' ? <span className="font-semibold">{t(stage.note)}</span> : (
+                ) : stage.is === 'failed' ? <span className="font-semibold">{t(stage.note)}</span> : asks ? (
+                  <>
+                    <span className="block font-semibold">{t('subReadFilm')}</span>
+                    <span className="block text-white/70">{t(maySee === false ? 'subReadFilmAllow' : 'subReadFilmNote')}</span>
+                  </>
+                ) : (
                   <>
                     <span className={`block font-semibold ${stage.is === 'listening' ? '' : 'vt-shimmer'}`}>{t(stage.is === 'listening' ? 'subListening' : 'subPreparing')}</span>
                     <span className="block text-white/70">{pair}</span>
@@ -522,7 +628,12 @@ export default function SubtitleOverlay() {
                   <button type="button" onClick={() => change({ from: other })} className={action}>{t('subOtherYes').replace('{language}', languageName(other, language))}</button>
                 </span>
               )}
-              {stage.is === 'missing' && <button type="button" onClick={() => void download(need)} className={action}><Download size={14} />{t('subGet')}</button>}
+              {asks && (
+                <span className="flex shrink-0 gap-1.5">
+                  <button type="button" onClick={() => change({ read: false })} className="vt-press h-8 rounded-[8px] bg-white/10 px-3 text-[13px] text-white/85 hover:bg-white/20">{t('subReadNo')}</button>
+                  <button type="button" onClick={() => void letRead(true)} className={action}>{t('subReadOn')}</button>
+                </span>
+              )}
               {stage.is === 'failed' && <button type="button" onClick={() => (stage.note === 'subNoDownload' ? void download(need) : setRound((n) => n + 1))} className={action}>{t('popupRetry')}</button>}
               {stage.is === 'nothing' && app && <button type="button" onClick={() => change({ app: undefined })} className="vt-press h-8 shrink-0 rounded-[8px] bg-white/10 px-3 text-[13px] text-white/85 hover:bg-white/20">{t('subFromAll')}</button>}
               {stage.is === 'nothing' && isMac() && <button type="button" onClick={() => void invoke('subtitles_permission')} className={action}>{t('subAllow')}</button>}
@@ -530,9 +641,10 @@ export default function SubtitleOverlay() {
           )}
         </div>
         <div
-          // Always at the same place, beside the lowest line: also when the text or the options grow above it.
-          style={{ [over ? 'bottom' : 'marginBottom']: (size.px * LINE + EDGE - BUTTON) / 2 - 4 }}
-          className={`flex shrink-0 gap-0.5 p-1 transition-opacity duration-150 ${over ? `absolute right-3 rounded-[11px] ${bare ? 'bg-black/70' : 'bg-[rgb(18_18_20/0.94)]'} ${here ? '' : bare ? 'opacity-40' : 'opacity-0'}` : `mx-2 self-end ${bare ? 'opacity-40 hover:opacity-100' : ''}`}`}
+          // At the top on the right: over the words, or beside the first row of the options, where nothing
+          // else is. Beside a message they stand at the lowest line.
+          style={over ? { top: 0 } : options ? { top: 10 } : { marginBottom: (size.px * LINE + EDGE - BUTTON) / 2 - 4 }}
+          className={`flex shrink-0 gap-0.5 p-1 transition-opacity duration-150 ${over ? `absolute right-3 rounded-[11px] ${bare ? 'bg-black/70' : 'bg-[rgb(18_18_20/0.94)]'} ${here ? '' : bare ? 'opacity-40' : 'opacity-0'}` : options ? 'absolute right-3' : `mx-2 self-end ${bare ? 'opacity-40 hover:opacity-100' : ''}`}`}
         >
           {voices && (
             <button type="button" onClick={() => change({ voice: speak ? 'off' : 'auto' })} aria-pressed={speak} aria-label={t(speak ? 'subVoiceStop' : 'subVoiceStart')} title={t(speak ? 'subVoiceStop' : 'subVoiceStart')} className={`${button} ${speak ? 'text-white' : ''}`}>{speak ? <Volume2 size={15} /> : <VolumeX size={15} />}</button>

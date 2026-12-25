@@ -169,6 +169,18 @@ try {
   await sleep(8000);
   const wrong = [];
   let tried = 0;
+  // Back to the top in the middle: the next time it is the notch again.
+  const back = ([x, y]) => pull(x + 60, y + 14, middle - 230 - x, 2 - y);
+  // smoke.mjs left it somewhere on the screen.
+  run('keys', DICTATE);
+  if (await until(6000, () => where(484) ?? where(460))) {
+    await sleep(900);
+    const left = where(460);
+    if (left) back(left);
+    await sleep(700);
+  }
+  run('keys', 'esc');
+  await sleep(1500);
   for (let i = 0; i < 12; i++) {
     run('keys', DICTATE);
     const notch = await until(6000, () => where(484));
@@ -189,8 +201,7 @@ try {
     const left = x + from[0] - 160 - 460 * (from[0] / w), top = y + from[1] + 260 - 114 * (from[1] / h);
     if (!now || Math.abs(now[0] - left) > 4 || Math.abs(now[1] - top) > 4) wrong.push(`${i + 1}: ${now?.slice(0, 2)} instead of ${[left, top].map(Math.round)}`);
     if (i === 0) shot('14-drag-out-of-the-notch');
-    // Back to the top in the middle: the next time it is the notch again.
-    if (now) pull(now[0] + 60, now[1] + 14, middle - 230 - now[0], 2 - now[1]);
+    if (now) back(now);
     await sleep(700);
     if (i === 0) { say(`     put back at ${where(460)}`); shot('14-drag-put-back'); }
     run('keys', 'esc');

@@ -577,9 +577,15 @@ pub fn request_screen_recording() -> bool {
 #[cfg(target_os = "windows")]
 mod win;
 
+// For the subtitle a film brings along (film_lines.rs).
+#[cfg(target_os = "macos")]
+pub use mac::{read_picture, windows_of};
+#[cfg(target_os = "windows")]
+pub use win::{film_window, read_window};
+
 #[cfg(target_os = "macos")]
 mod mac {
-    use cocoa::base::{id, nil, BOOL, YES};
+    use cocoa::base::{id, nil, BOOL, NO, YES};
     use cocoa::foundation::{NSRect, NSString};
     use objc::rc::autoreleasepool;
     use objc::{class, msg_send, sel, sel_impl};
@@ -871,62 +877,145 @@ mod mac {
             let opts: id = msg_send![class!(NSDictionary), dictionary];
             let handler: id = msg_send![class!(VNImageRequestHandler), alloc];
             let handler: id = msg_send![handler, initWithCIImage: image options: opts];
-            let req: id = msg_send![class!(VNRecognizeTextRequest), alloc];
-            let req: id = msg_send![req, init];
-            if handler == nil || req == nil {
-                return Err("vision unavailable".into());
+            Ok((read(handler, &[])?, w, h))
+        })
+    }
+
+    /// The number and the size of every window of these processes that can be seen, the topmost first.
+    pub fn windows_of(pids: &[i32]) -> Vec<(i64, (f64, f64))> {
+        if pids.is_empty() {
+            return vec![];
+        }
+        autoreleasepool(|| unsafe {
+            let list = CGWindowListCopyWindowInfo(1 | 16, 0); // as in window_under_pointer
+            if list == nil {
+                return vec![];
             }
-            let _: () = msg_send![req, setRecognitionLevel: 0i64]; // accurate
-            let _: () = msg_send![req, setUsesLanguageCorrection: YES];
-            // macOS 13+: pick the script per image (Chinese, Japanese, Korean...). Earlier
-            // systems read Latin scripts only.
-            let can_detect: BOOL = msg_send![req, respondsToSelector: sel!(setAutomaticallyDetectsLanguage:)];
-            if can_detect == YES {
-                let _: () = msg_send![req, setAutomaticallyDetectsLanguage: YES];
-            }
-            let reqs: id = msg_send![class!(NSArray), arrayWithObject: req];
-            let mut err: id = nil;
-            let ok: BOOL = msg_send![handler, performRequests: reqs error: &mut err];
-            let mut lines: Vec<super::Line> = Vec::new();
-            if ok == YES {
-                let results: id = msg_send![req, results];
-                let n: usize = if results != nil { msg_send![results, count] } else { 0 };
-                for i in 0..n {
-                    let obs: id = msg_send![results, objectAtIndex: i];
-                    let cands: id = msg_send![obs, topCandidates: 1usize];
-                    let best: id = if cands != nil { msg_send![cands, firstObject] } else { nil };
-                    if best == nil {
-                        continue;
-                    }
-                    let s: id = msg_send![best, string];
-                    if s == nil {
-                        continue;
-                    }
-                    let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
-                    if c.is_null() {
-                        continue;
-                    }
-                    let text = std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned();
-                    let conf: f32 = msg_send![best, confidence];
-                    // Normalised, origin bottom-left: turned to origin top-left here.
-                    let bb: NSRect = msg_send![obs, boundingBox];
-                    lines.push(super::Line {
-                        text,
-                        conf,
-                        x: bb.origin.x,
-                        y: 1.0 - bb.origin.y - bb.size.height,
-                        w: bb.size.width,
-                        h: bb.size.height,
-                    });
+            let n: usize = msg_send![list, count];
+            let mut all = vec![];
+            for i in 0..n {
+                let w: id = msg_send![list, objectAtIndex: i];
+                let whose = dict_f64(w, "kCGWindowOwnerPID").unwrap_or(0.0) as i32;
+                if !pids.contains(&whose) || dict_f64(w, "kCGWindowLayer").unwrap_or(99.0) >= 20.0 || dict_f64(w, "kCGWindowAlpha").unwrap_or(1.0) < 0.1 {
+                    continue;
+                }
+                let k = NSString::alloc(nil).init_str("kCGWindowBounds");
+                let b: id = msg_send![w, objectForKey: k];
+                let _: () = msg_send![k, release];
+                if b == nil {
+                    continue;
+                }
+                if let (Some(number), Some(bw), Some(bh)) = (dict_f64(w, "kCGWindowNumber"), dict_f64(b, "Width"), dict_f64(b, "Height")) {
+                    all.push((number as i64, (bw, bh)));
                 }
             }
-            let _: () = msg_send![req, release];
-            let _: () = msg_send![handler, release];
-            if ok != YES {
-                return Err("recognition failed".into());
-            }
-            Ok((lines, w, h))
+            CFRelease(list as *const _);
+            all
         })
+    }
+
+    /// The text in a picture (a CGImage), read as these languages.
+    pub fn read_picture(image: id, languages: &[String]) -> Result<Vec<super::Line>, String> {
+        autoreleasepool(|| unsafe {
+            let opts: id = msg_send![class!(NSDictionary), dictionary];
+            let handler: id = msg_send![class!(VNImageRequestHandler), alloc];
+            let handler: id = msg_send![handler, initWithCGImage: image options: opts];
+            read(handler, languages)
+        })
+    }
+
+    /// What Vision calls our languages.
+    fn vision_names(code: &str) -> &'static [&'static str] {
+        match code {
+            "en" => &["en-US"],
+            "id" => &["id-ID"],
+            "ja" => &["ja-JP"],
+            "ko" => &["ko-KR"],
+            "zh" => &["zh-Hans", "zh-Hant"],
+            "es" => &["es-ES"],
+            "pt" => &["pt-BR"],
+            "fr" => &["fr-FR"],
+            "de" => &["de-DE"],
+            "ru" => &["ru-RU"],
+            "ar" => &["ar-SA"],
+            _ => &[],
+        }
+    }
+
+    /// Lets go of the handler. Without languages Vision finds out by itself which it is.
+    unsafe fn read(handler: id, languages: &[String]) -> Result<Vec<super::Line>, String> {
+        let req: id = msg_send![class!(VNRecognizeTextRequest), alloc];
+        let req: id = msg_send![req, init];
+        if handler == nil || req == nil {
+            return Err("vision unavailable".into());
+        }
+        let _: () = msg_send![req, setRecognitionLevel: 0i64]; // accurate
+        let _: () = msg_send![req, setUsesLanguageCorrection: YES];
+        // macOS 13+: pick the script per image (Chinese, Japanese, Korean...). Earlier
+        // systems read Latin scripts only.
+        let can_detect: BOOL = msg_send![req, respondsToSelector: sel!(setAutomaticallyDetectsLanguage:)];
+        // The other scripts first: with those Vision reads Latin letters too, and not the other way round.
+        let mut names: Vec<&str> = languages.iter().flat_map(|l| vision_names(l)).copied().collect();
+        names.sort_by_key(|n| !matches!(&n[..2], "ja" | "ko" | "zh" | "ru" | "ar"));
+        let known: id = if names.is_empty() { nil } else { msg_send![req, supportedRecognitionLanguagesAndReturnError: std::ptr::null_mut::<id>()] };
+        let wanted: id = msg_send![class!(NSMutableArray), array];
+        for n in names {
+            let n = NSString::alloc(nil).init_str(n);
+            // One it does not know (Indonesian, before macOS 26) would end the reading.
+            let knows: BOOL = if known == nil { NO } else { msg_send![known, containsObject: n] };
+            if knows == YES {
+                let _: () = msg_send![wanted, addObject: n];
+            }
+            let _: () = msg_send![n, release];
+        }
+        let chosen: usize = msg_send![wanted, count];
+        if chosen > 0 {
+            let _: () = msg_send![req, setRecognitionLanguages: wanted];
+        } else if can_detect == YES {
+            let _: () = msg_send![req, setAutomaticallyDetectsLanguage: YES];
+        }
+        let reqs: id = msg_send![class!(NSArray), arrayWithObject: req];
+        let mut err: id = nil;
+        let ok: BOOL = msg_send![handler, performRequests: reqs error: &mut err];
+        let mut lines: Vec<super::Line> = Vec::new();
+        if ok == YES {
+            let results: id = msg_send![req, results];
+            let n: usize = if results != nil { msg_send![results, count] } else { 0 };
+            for i in 0..n {
+                let obs: id = msg_send![results, objectAtIndex: i];
+                let cands: id = msg_send![obs, topCandidates: 1usize];
+                let best: id = if cands != nil { msg_send![cands, firstObject] } else { nil };
+                if best == nil {
+                    continue;
+                }
+                let s: id = msg_send![best, string];
+                if s == nil {
+                    continue;
+                }
+                let c: *const std::os::raw::c_char = msg_send![s, UTF8String];
+                if c.is_null() {
+                    continue;
+                }
+                let text = std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned();
+                let conf: f32 = msg_send![best, confidence];
+                // Normalised, origin bottom-left: turned to origin top-left here.
+                let bb: NSRect = msg_send![obs, boundingBox];
+                lines.push(super::Line {
+                    text,
+                    conf,
+                    x: bb.origin.x,
+                    y: 1.0 - bb.origin.y - bb.size.height,
+                    w: bb.size.width,
+                    h: bb.size.height,
+                });
+            }
+        }
+        let _: () = msg_send![req, release];
+        let _: () = msg_send![handler, release];
+        if ok != YES {
+            return Err("recognition failed".into());
+        }
+        Ok(lines)
     }
 }
 

@@ -53,6 +53,9 @@ export interface SubtitlePrefs {
   look: 'lines' | 'box';
   /** Only what this app plays; not set: everything (a Mac). */
   app?: { id: string; name: string };
+  /** Read the subtitle the film itself shows, so that ours is not later than it (services/shownFollower.ts).
+   *  Not set: the user has not been asked yet, and it is not read. */
+  read?: boolean;
   /** Where the window was left. */
   at?: [number, number];
 }
@@ -83,6 +86,7 @@ export function readSubtitlePrefs(): SubtitlePrefs {
       size,
       own: own && Number.isFinite(own.width) && Number.isFinite(own.px) ? dragged(own, 0, true) : undefined,
       look: raw.look === 'box' ? 'box' : 'lines',
+      read: typeof raw.read === 'boolean' ? raw.read : undefined,
       app: typeof app?.id === 'string' && app.id && typeof app.name === 'string' ? { id: app.id, name: app.name } : undefined,
       at: known && [known[0] + aside, known[1]],
     };
@@ -111,4 +115,44 @@ const WHICH_LANGUAGE: ModelNeed = { id: 'which-language', mb: 4 };
 export function subtitleModels(p: { from: Spoken; to: Spoken | null; speak: boolean }): ModelNeed[] {
   const [id, mb] = HEARD[p.from];
   return [{ id, mb }, WHICH_LANGUAGE, ...(p.to ? translationModels(p.from, p.to) : []), ...(p.speak ? [{ id: 'voice', mb: 145 }] : [])];
+}
+
+const ASKED = 'vt-subtitles-asked';
+/** Whether to ask if the film's own subtitle may be read. Without an answer it is asked three times. */
+export function askToRead(): boolean {
+  try {
+    const times = Number(localStorage.getItem(ASKED)) || 0;
+    if (readSubtitlePrefs().read !== undefined || times >= 3) return false;
+    localStorage.setItem(ASKED, String(times + 1));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What most films speak. The others come when they are chosen. */
+const POPULAR: Spoken[] = ['en', 'id', 'ja', 'ko', 'zh'];
+const FETCHED = 'vt-subtitles-fetched';
+
+const fetched = (): string[] => {
+  try {
+    const all: unknown = JSON.parse(localStorage.getItem(FETCHED) ?? '[]');
+    return Array.isArray(all) ? all.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+/** The models with which those can be listened to and translated, each only once: what the user has
+ *  deleted since does not come back by itself. */
+export function popularModels(to: Spoken): ModelNeed[] {
+  const had = fetched(), all = new Map<string, ModelNeed>();
+  for (const from of POPULAR) for (const m of subtitleModels({ from, to: from === to ? null : to, speak: false })) if (!had.includes(m.id)) all.set(m.id, m);
+  return [...all.values()];
+}
+
+export function rememberFetched(id: string): void {
+  try {
+    localStorage.setItem(FETCHED, JSON.stringify([...new Set([...fetched(), id])]));
+  } catch { /* then it is looked for again */ }
 }

@@ -202,5 +202,21 @@ is(['', '{}', '[]', '{"app":"Other","settings":{"soundEnabled":true}}', '{"app":
 const { sanitizeQuietApps } = await load('utils/quietApps.ts');
 is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { id: '', name: 'x' }, null, 3]), [{ id: 'a.b', name: 'A' }], 'each app once');
 
+// The languages of most films come by themselves, each only once.
+{
+  const kept = new Map();
+  globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) };
+  const { popularModels, rememberFetched } = await load('services/subtitlePrefs.ts');
+  const ids = popularModels('id').map((m) => m.id);
+  is(ids.length, new Set(ids).size, 'no model twice');
+  is(['live-en', 'live-ja', 'mt-ja-en', 'mt-en-id'].every((m) => ids.includes(m)), true, 'to hear and to translate them');
+  is(ids.some((m) => /ru|ar|de/.test(m)), false, 'not all there are');
+  is(popularModels('id').reduce((n, m) => n + m.mb, 0) < 450, true, 'how much that is');
+  rememberFetched('live-ja');
+  is(popularModels('id').some((m) => m.id === 'live-ja'), false, 'deleted since: not again');
+  kept.set('vt-subtitles-fetched', 'nonsense');
+  is(popularModels('id').length, ids.length, 'a broken note');
+  console.log('fetched beforehand, into Indonesian:', popularModels('id').reduce((n, m) => n + m.mb, 0), 'MB with those that are needed anyway');
+}
 console.log(`features: ${n} checks ok`);
 process.exit(0); // a request's timer would keep it open for two minutes
