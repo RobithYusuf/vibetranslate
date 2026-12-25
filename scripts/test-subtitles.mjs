@@ -9,6 +9,7 @@ import { RestingTranslator } from '../src/services/restingTranslator.ts';
 import { OtherLanguage } from '../src/utils/otherLanguage.ts';
 import { SpeechCutter } from '../src/utils/speechCutter.ts';
 import { SteadyText, SubtitleFlow } from '../src/utils/subtitleFlow.ts';
+import { OneYou } from '../src/utils/oneYou.ts';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** One sentence, heard word by word. */
@@ -137,6 +138,33 @@ const plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, 
   const flow = new SubtitleFlow(null, (v) => views.push(v));
   flow.hear(['Satu dua.'], 'tiga');
   assert.deepEqual([views[0].blocks[0].out, views[0].open.out], ['Satu dua.', 'tiga'], 'without a translator the words themselves');
+}
+{
+  // "… on Earth?" and then nothing: the last word is there before the sentence is certain to be over.
+  const views = [];
+  const flow = new SubtitleFlow(async (s) => s.toUpperCase(), (v) => views.push(structuredClone(v)));
+  for (const o of ['You forgot', 'You forgot me on', 'You forgot me on Earth?']) { flow.hear([], o); await wait(280); }
+  assert.equal(views.at(-1).open.out, 'YOU FORGOT ME', 'the last word is a guess for a moment');
+  await wait(250);
+  assert.equal(views.at(-1).open.out, 'YOU FORGOT ME ON EARTH?');
+  flow.hear([], 'I should');
+  await wait(700);
+  flow.hear([], 'I should just');
+  await wait(700);
+  assert.ok(!views.at(-1).open.out.includes('JUST'), 'an ordinary pause proves nothing');
+  flow.end();
+}
+// ---- one word for "you"
+{
+  const film = new OneYou();
+  assert.equal(film.put('You are a jerk', 'Kau brengsek.'), 'Kamu brengsek.');
+  assert.equal(film.put('Why don', 'Mengapa Anda'), 'Mengapa kamu');
+  assert.equal(film.put('Why don\'t you admit that you are', 'Mengapa Anda tidak mengakui bahwa kau takut?'), 'Mengapa kamu tidak mengakui bahwa kamu takut?');
+  assert.equal(film.put('You have your robotics', '“Anda memiliki robotika Anda. Andalah orangnya.”'), '“Kamu memiliki robotika kamu. Kamulah orangnya.”');
+  assert.equal(film.put('A standard', 'Standar andalan, pengakuan.'), 'Standar andalan, pengakuan.', 'only the whole word');
+  const lecture = new OneYou();
+  for (let i = 0; i < 6; i++) assert.equal(lecture.put(`Sentence ${i} for you`, 'Untuk Anda.'), 'Untuk Anda.');
+  for (const said of ['And I want you to', 'And I want you to take', 'And I want you to take a moment']) assert.equal(lecture.put(said, 'Dan aku ingin kau'), 'Dan aku ingin Anda', 'the exception, also while it grows');
 }
 // ---- "this video is in …"
 {

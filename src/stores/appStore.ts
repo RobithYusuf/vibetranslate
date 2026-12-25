@@ -39,7 +39,8 @@ export interface Prefs {
   /** Keep a local history of translations, and for how many days. */
   historyEnabled: boolean;
   historyDays: number;
-  historyView: 'cards' | 'list';
+  /** Called historyView while cards were the default. */
+  historyLook: 'cards' | 'list';
   /** Translate the text in a screenshot region (macOS and Windows). */
   screenshotEnabled: boolean;
   screenshotShortcut: string;
@@ -66,8 +67,9 @@ export interface Prefs {
    *  '' = the same as for text (sourceLang, targetLang). */
   voiceFrom: string;
   voiceTo: string;
-  /** The recording popup: 'compact', or 'big' with the sound of the voice across it. */
-  voicePopupSize: 'compact' | 'big';
+  /** The recording popup: 'big' with the sound of the voice across it, or 'compact'. (It was called
+   *  voicePopupSize while 'compact' was the default: what that says was hardly ever chosen.) */
+  popupSize: 'compact' | 'big';
   /** The big one can be dragged, and comes back where it was left. */
   voicePopupMovable: boolean;
   /** How much louder the microphone is made, in dB; -1 = as much as it needs (services/micMemory.ts). */
@@ -87,7 +89,7 @@ export const DEFAULT_PREFS: Prefs = {
   loadingPosition: 'center',
   historyEnabled: true,
   historyDays: 90,
-  historyView: 'cards',
+  historyLook: 'list',
   screenshotEnabled: true,
   screenshotShortcut: 'CommandOrControl+Alt+O',
   screenshotOnePress: false,
@@ -101,7 +103,7 @@ export const DEFAULT_PREFS: Prefs = {
   micDeviceName: '',
   voiceFrom: '',
   voiceTo: '',
-  voicePopupSize: 'compact',
+  popupSize: 'big',
   voicePopupMovable: false,
   micBoostDb: -1,
   voiceLiveModel: '',
@@ -120,8 +122,8 @@ export function sanitizePrefs(raw: unknown): Prefs {
   out.quickTexts = sanitizeQuickTexts(out.quickTexts);
   out.quietApps = sanitizeQuietApps(out.quietApps);
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
-  if (out.historyView !== 'cards' && out.historyView !== 'list') out.historyView = 'cards';
-  if (out.voicePopupSize !== 'compact' && out.voicePopupSize !== 'big') out.voicePopupSize = 'compact';
+  if (out.historyLook !== 'cards' && out.historyLook !== 'list') out.historyLook = 'list';
+  if (out.popupSize !== 'compact' && out.popupSize !== 'big') out.popupSize = 'big';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
   if (!(out.micBoostDb >= 0 && out.micBoostDb <= 24)) out.micBoostDb = -1;
   if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;

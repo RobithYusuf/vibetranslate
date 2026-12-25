@@ -24,7 +24,7 @@ const listener = (l: Spoken): ModelNeed => ({ id: HEARD[l][0], mb: HEARD[l][1] }
 const FAILURES: Record<string, TranslationKey> = { 'rec-too-big': 'filesTooBig', 'rec-too-long': 'filesTooLong', 'rec-unreadable': 'filesUnreadable', 'rec-silent': 'filesSilent' };
 
 /** A voice message, a recording or the sound of a video, as text, and that text in another language. */
-export default function RecordingCard({ file, onDoing }: { file: File; onDoing: (what: Doing) => void }) {
+export default function RecordingCard({ file, into, onDoing }: { file: File; into: string | null; onDoing: (what: Doing) => void }) {
   const { t, language } = useI18n();
   const targetLang = useAppStore((s) => s.targetLang);
   const [stage, setStage] = useState<Stage>({ is: 'reading' });
@@ -134,7 +134,7 @@ export default function RecordingCard({ file, onDoing }: { file: File; onDoing: 
       {stage.is === 'downloading' && <Work key="d" words={t('filesDownloading')} part={stage.part} onCancel={cancel} />}
       {stage.is === 'hearing' && <Work key="h" words={t('filesHearing')} part={stage.part} onCancel={cancel} />}
       {text && (stage.is === 'hearing' || stage.is === 'done') && (
-        <Result text={text} name={file.name} from={spoken === 'other' ? null : spoken} to={targetLang} done={stage.is === 'done'} onDoing={setWithText} />
+        <Result text={text} name={file.name} from={spoken === 'other' ? null : spoken} to={into ?? targetLang} done={stage.is === 'done'} onDoing={setWithText} />
       )}
     </>
   );

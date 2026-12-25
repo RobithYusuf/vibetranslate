@@ -29,6 +29,9 @@ fn open() -> Vec<OpenApp> {
 }
 
 #[cfg(target_os = "macos")]
+pub use imp::running;
+
+#[cfg(target_os = "macos")]
 mod imp {
     use super::OpenApp;
     use cocoa::base::{id, nil};
@@ -56,6 +59,11 @@ mod imp {
     }
 
     pub fn open() -> Vec<OpenApp> {
+        running().into_iter().map(|(_, _, app)| app).collect()
+    }
+
+    /// With the process it is and the folder it lives in ("/Applications/Safari.app").
+    pub fn running() -> Vec<(i32, String, OpenApp)> {
         autoreleasepool(|| unsafe {
             let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
             let apps: id = msg_send![ws, runningApplications];
@@ -70,7 +78,10 @@ mod imp {
                     if kind != 0 || pid == own {
                         return None;
                     }
-                    Some(OpenApp { id: text(msg_send![app, bundleIdentifier])?, name: text(msg_send![app, localizedName])? })
+                    let place: id = msg_send![app, bundleURL];
+                    let place = if place == nil { None } else { text(msg_send![place, path]) };
+                    let app = OpenApp { id: text(msg_send![app, bundleIdentifier])?, name: text(msg_send![app, localizedName])? };
+                    Some((pid, place.unwrap_or_default(), app))
                 })
                 .collect()
         })

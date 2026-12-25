@@ -50,7 +50,7 @@ in a private repository. The live website is public; its source is not part of t
 | 📝 **Voice → Dictation** | Speak, get your words as-is (optional AI cleanup for mishearings) |
 | ✍️ **Enhance** | Fix grammar and clarity without translating |
 | 🖼️ **Screenshot Translate** *(macOS, Windows)* | Drag over any part of the screen — an image, a video, a PDF, an app that won't let you select — and its text is read on your computer and translated in the popup |
-| 💬 **Live Subtitles** *(macOS 14.2+, Windows)* | What your computer plays, a video or a call, written and translated on your computer while it plays; on a Mac the translation can also be spoken |
+| 💬 **Live Subtitles** *(macOS 14.2+, Windows)* | What your computer plays, a video or a call, written and translated on your computer while it plays; on a Mac from one app or all of them, and the translation can also be spoken |
 | 📄 **Files** | PDF and Word files translated with their layout, recordings turned into text or subtitles |
 | 🕘 **History** | Every translation, kept on this device with the app and window it came from; search it, pin it, and reopen a screenshot's crop |
 

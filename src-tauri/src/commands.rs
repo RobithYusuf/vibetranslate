@@ -331,7 +331,9 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
                 // An update download keeps going with the window closed (hidden, until reaped).
                 .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .title("VibeTranslate")
-                .inner_size(950.0, 750.0)
+                // The whole first page, down to the languages; on a small screen what fits.
+                .inner_size(1040.0, 820.0)
+                .prevent_overflow_with_margin(tauri::LogicalSize::new(24.0, 24.0))
                 .resizable(true)
                 // The Files page takes dropped files itself; the page gets them, not a path.
                 .disable_drag_drop_handler()
@@ -2499,6 +2501,9 @@ pub fn dress_subtitles(window: &tauri::WebviewWindow) {
         });
         set_overlay_level(window);
         round_hud_window(window, 14.0);
+        // The system draws a line and a shadow around what is there, and they stay over the film
+        // when the box goes and only the words or the buttons are left.
+        let _ = window.set_shadow(false);
         crate::mac_pointer::watch(window);
         keep_page_awake(window);
         see_through_page(window);

@@ -180,14 +180,14 @@ is(keysOf({ shortcut: 'Alt+C' }).screenText, undefined, 'the first features alwa
 const file_ = await load('utils/settingsFile.ts');
 const mine = {
   uiLanguage: 'id', shortcut: 'CommandOrControl+Alt+T', popupShortcut: 'F6', sourceLang: 'auto', targetLang: 'en', voiceMaxMinutes: 10, voiceCorrections: [{ from: 'info is', to: 'invoice' }], autoStart: true, provider: 'custom', customBaseURL: 'https://a.example/v1',
-  apiKeys: { groq: 'gsk_secret' }, apiKey: 'gsk_secret', licenseKey: 'VT-SECRET', micDeviceId: 'mic-1', prefs: { quickTexts: [{ phrase: 'email saya', text: 'a@b.c' }], welcomeDone: true, micDeviceName: 'Mic', voicePopupSize: 'big' },
+  apiKeys: { groq: 'gsk_secret' }, apiKey: 'gsk_secret', licenseKey: 'VT-SECRET', micDeviceId: 'mic-1', prefs: { quickTexts: [{ phrase: 'email saya', text: 'a@b.c' }], welcomeDone: true, micDeviceName: 'Mic', popupSize: 'big' },
 };
 const saved = file_.settingsToFile(mine, '1.0.0');
 is(/secret|example|mic-1|"Mic"|autoStart|provider/i.test(saved), false, 'no key, license, address or microphone in the settings file');
 const back = file_.settingsFromFile(saved);
-is([back.targetLang, back.voiceCorrections.length, back.prefs], ['en', 1, { quickTexts: mine.prefs.quickTexts, voicePopupSize: 'big' }], 'the settings come back out of it');
-const other = { targetLang: 'ja', provider: 'server', apiKeys: { groq: 'mine' }, prefs: { welcomeDone: true, voicePopupSize: 'compact', soundVolume: 50 } };
-is(file_.withSettings(other, back).prefs, { welcomeDone: true, voicePopupSize: 'big', soundVolume: 50, quickTexts: mine.prefs.quickTexts }, 'what the file does not say stays');
+is([back.targetLang, back.voiceCorrections.length, back.prefs], ['en', 1, { quickTexts: mine.prefs.quickTexts, popupSize: 'big' }], 'the settings come back out of it');
+const other = { targetLang: 'ja', provider: 'server', apiKeys: { groq: 'mine' }, prefs: { welcomeDone: true, popupSize: 'compact', soundVolume: 50 } };
+is(file_.withSettings(other, back).prefs, { welcomeDone: true, popupSize: 'big', soundVolume: 50, quickTexts: mine.prefs.quickTexts }, 'what the file does not say stays');
 const planted = file_.settingsFromFile(JSON.stringify({ app: 'VibeTranslate', settings: { customBaseURL: 'https://evil.example', provider: 'custom', apiKeys: { custom: 'x' }, shortcut: 'Control', targetLang: 'xx', uiFont: '"><b>', voiceEnabled: 'yes', soundEnabled: false } }));
 is(planted, { soundEnabled: false }, 'only what is allowed is taken from a file, and only when it fits');
 is(['', '{}', '[]', '{"app":"Other","settings":{"soundEnabled":true}}', '{"app":"VibeTranslate","settings":{}}'].map(file_.settingsFromFile), [null, null, null, null, null], 'other files are refused');

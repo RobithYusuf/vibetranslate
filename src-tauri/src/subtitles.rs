@@ -144,13 +144,8 @@ fn build(app: &AppHandle) {
 /// The page is drawn: put the window where the user left it (`at`), else low in the middle of the
 /// screen, `width` x `height`, and show it.
 #[tauri::command]
-pub async fn subtitles_show(app: AppHandle, width: f64, height: f64, at: Option<(f64, f64)>, plain: bool) -> Result<(), String> {
+pub async fn subtitles_show(app: AppHandle, width: f64, height: f64, at: Option<(f64, f64)>) -> Result<(), String> {
     let w = app.get_webview_window(LABEL).ok_or("closed")?;
-    // Around bare words the shadow of a window is a smudge, and it stays when the words change.
-    #[cfg(target_os = "macos")]
-    let _ = w.set_shadow(!plain);
-    #[cfg(not(target_os = "macos"))]
-    let _ = plain;
     crate::commands::place_subtitles(&app, &w, width.clamp(320.0, 1400.0), height.clamp(60.0, 400.0), at)
 }
 
@@ -222,10 +217,17 @@ pub fn subtitles_hold(still: bool) {
     wish(Wish::Hold(still));
 }
 
-/// Start listening with this model to `lang`, one of its languages. How it goes is told by `subtitle-state`,
+/// The apps that can be listened to on their own; empty where that is not possible.
+#[tauri::command]
+pub async fn subtitles_apps() -> Vec<computer_sound::Player> {
+    computer_sound::players()
+}
+
+/// Start listening with this model to `lang`, one of its languages, in everything that is played or
+/// `only` in this app. How it goes is told by `subtitle-state`,
 /// what is said by `subtitle`, and that another language is spoken by `subtitle-other`.
 #[tauri::command]
-pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool) -> Result<(), String> {
+pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool, only: Option<String>) -> Result<(), String> {
     let dir = crate::stt::installed_small_live(&app, &model, Some(&lang))?;
     let voice = if speak && computer_sound::can_take_over() { Some(crate::stt::installed_voice(&app)?) } else { None };
     let which = crate::stt::installed_which_language(&app);
@@ -249,7 +251,7 @@ pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool
             let send = move |what: &str, v: serde_json::Value| {
                 let _ = to.emit_to(LABEL, what, v);
             };
-            if let Err(why) = listen(run, (&model, &lang), &dir, which.as_deref(), voice.as_deref(), &mut tell, &mut say, &send) {
+            if let Err(why) = listen(run, (&model, &lang), &dir, which.as_deref(), voice.as_deref(), only.as_deref(), &mut tell, &mut say, &send) {
                 crate::diag::log("subtitles", &format!("stopped: {}", why.chars().take(120).collect::<String>()));
                 if RUN.load(Ordering::SeqCst) == run {
                     tell(State::Failed { why });
@@ -309,7 +311,7 @@ impl<'a> Ears<'a> {
     }
 }
 
-fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&std::path::Path>, voice: Option<&std::path::Path>, tell: &mut dyn FnMut(State), say: &mut dyn FnMut(Line), send: &dyn Fn(&str, serde_json::Value)) -> Result<(), String> {
+fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&std::path::Path>, voice: Option<&std::path::Path>, only: Option<&str>, tell: &mut dyn FnMut(State), say: &mut dyn FnMut(Line), send: &dyn Fn(&str, serde_json::Value)) -> Result<(), String> {
     let mine = || RUN.load(Ordering::SeqCst) == run;
     tell(State::Loading);
     let t0 = Instant::now();
@@ -339,6 +341,18 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
             std::thread::sleep(Duration::from_millis(if since.elapsed() < Duration::from_secs(10) { 1500 } else { 200 }));
             lost = "";
         }
+        // One app: it may not have played anything yet, and a browser starts its player only then.
+        let mut programs = computer_sound::programs();
+        let parts = only.map(computer_sound::parts_of);
+        if parts.as_ref().is_some_and(|p| p.is_empty()) {
+            hush = 2; // when it plays, that is told
+            if let Ok(mut q) = WISHES.lock() {
+                q.clear();
+            }
+            tell(if !heard_any && last_sound.elapsed() > NOTHING_AFTER { State::Nothing } else { State::Listening });
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        }
         since = Instant::now();
         // The film is taken from the speakers only once it was heard: without the permission of
         // macOS we hear silence, and would play that on instead of the film.
@@ -353,7 +367,7 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                 }
             }
         }
-        let capture = match computer_sound::open(tx, dub.as_ref().map(|d| d.through.clone())) {
+        let capture = match computer_sound::open(tx, dub.as_ref().map(|d| d.through.clone()), parts.as_deref()) {
             Ok(c) => c,
             Err(e) => {
                 // Between two devices there may be none for a moment.
@@ -441,6 +455,18 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                 if computer_sound::output_name() != output {
                     crate::diag::log("subtitles", "sound device changed, listening again");
                     continue 'open;
+                }
+                // The app was closed, or has a new player.
+                if let (Some(app), Some(had)) = (only, &parts) {
+                    let all = computer_sound::programs();
+                    if all != programs {
+                        programs = all;
+                        let now = computer_sound::parts_of(app);
+                        if now.is_empty() || now.iter().any(|p| !had.contains(p)) {
+                            crate::diag::log("subtitles", "the app plays elsewhere, listening again");
+                            continue 'open;
+                        }
+                    }
                 }
             }
             if ready.len() > FAR_BEHIND {
@@ -696,7 +722,7 @@ mod tests {
         for speaking in [false, true] {
             let (tx, rx) = mpsc::sync_channel(4096);
             let d = speaking.then(|| Dub::start(std::env::temp_dir()).unwrap());
-            let _c = computer_sound::open(tx, d.as_ref().map(|d| d.through.clone())).unwrap();
+            let _c = computer_sound::open(tx, d.as_ref().map(|d| d.through.clone()), None).unwrap();
             let (t0, mut last, mut longest, mut n, mut loud) = (Instant::now(), Instant::now(), Duration::ZERO, 0, 0f32);
             while t0.elapsed() < Duration::from_secs(8) {
                 if let Ok(Heard::Sound(x)) = rx.recv_timeout(Duration::from_millis(100)) {
@@ -718,7 +744,7 @@ mod tests {
             let t0 = Instant::now();
             let d = Dub::start(std::env::temp_dir()).unwrap();
             let (tx, rx) = mpsc::sync_channel(1024);
-            let c = computer_sound::open(tx, Some(d.through.clone()));
+            let c = computer_sound::open(tx, Some(d.through.clone()), None);
             println!("{n}: {:?} after {}ms", c.as_ref().map(|c| c.rate).map_err(|e| e.clone()), t0.elapsed().as_millis());
             let c = c.unwrap();
             std::thread::sleep(Duration::from_secs(1));
@@ -734,7 +760,7 @@ mod tests {
     #[ignore]
     fn hears_the_computer() {
         let (tx, rx) = mpsc::sync_channel(1024);
-        let c = computer_sound::open(tx, None).unwrap();
+        let c = computer_sound::open(tx, None, None).unwrap();
         let t0 = Instant::now();
         let (mut n, mut peak) = (0, 0f32);
         while t0.elapsed() < Duration::from_secs(4) {

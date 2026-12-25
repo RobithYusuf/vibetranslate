@@ -16,11 +16,21 @@ export type UpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'i
 export interface UpdateInfo {
   version: string;        // new version
   currentVersion: string; // installed version
-  notes: string;          // release notes (manifest `notes`)
+  notes: string;          // release notes (manifest `notes`, or `notes_id` for an Indonesian app)
 }
 
 /** Between automatic checks while the app keeps running. */
 const RECHECK_MS = 6 * 60 * 60 * 1000;
+
+/** When it last got an answer, for the About page: Settings is closed and built again many times. */
+const CHECKED = 'vt-update-checked';
+const readChecked = (): number | null => {
+  try {
+    return Number(localStorage.getItem(CHECKED)) || null;
+  } catch {
+    return null;
+  }
+};
 
 /** Tell the menu-bar menu which version to offer ("Update to X…"), or none. */
 const reportToTray = (version: string | null) => {
@@ -29,7 +39,9 @@ const reportToTray = (version: string | null) => {
 
 export function useUpdater(enabled: boolean) {
   const autoUpdateCheck = useAppStore((s) => s.autoUpdateCheck);
+  const skippedVersion = useAppStore((s) => s.skippedUpdateVersion);
   const setSkippedUpdateVersion = useAppStore((s) => s.setSkippedUpdateVersion);
+  const [checkedAt, setCheckedAt] = useState(readChecked);
   const [phase, setPhase] = useState<UpdatePhase>('idle');
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [progress, setProgress] = useState(0); // 0..1 (0 when total unknown)
@@ -53,6 +65,9 @@ export function useUpdater(enabled: boolean) {
       setError(null);
       setPhase('checking');
       const res = await check();
+      const now = Date.now();
+      setCheckedAt(now);
+      try { localStorage.setItem(CHECKED, String(now)); } catch { /* only the time is lost */ }
       diag('update', res?.available ? `available ${res.currentVersion} -> ${res.version}${manual ? ' (manual)' : ''}` : `up to date${manual ? ' (manual)' : ''}`);
       if (res?.available) {
         // Honor "skip this version" on the AUTOMATIC check only; a manual "Check for
@@ -61,11 +76,13 @@ export function useUpdater(enabled: boolean) {
         if (!manual && res.version === skipped) { setPhase('idle'); return false; }
         updateRef.current = res;
         reportToTray(res.version);
-        setInfo({ version: res.version, currentVersion: res.currentVersion, notes: res.body || '' });
+        const inIndonesian = useAppStore.getState().uiLanguage === 'id' && res.rawJson?.notes_id;
+        setInfo({ version: res.version, currentVersion: res.currentVersion, notes: typeof inIndonesian === 'string' ? inIndonesian : res.body || '' });
         setPhase('available');
         return true;
       }
       setPhase('idle'); // up to date
+      setInfo(null);
       reportToTray(null);
       return false;
     } catch (e) {
@@ -163,6 +180,9 @@ export function useUpdater(enabled: boolean) {
 
   const dismiss = useCallback(() => { setPhase('idle'); }, []);
   const checkNow = useCallback(() => runCheck(true), [runCheck]);
+  /** Offered once and put off with "Later": Settings keeps a button for it. */
+  const waiting = phase === 'idle' && info && info.version !== skippedVersion ? info.version : null;
+  const show = useCallback(() => { if (updateRef.current) setPhase('available'); }, []);
   // Skip this version: remember it so the automatic check won't prompt again until a
   // newer version appears. (A manual "Check for updates" still shows it.)
   const skip = useCallback(() => {
@@ -172,5 +192,5 @@ export function useUpdater(enabled: boolean) {
     setPhase('idle');
   }, [setSkippedUpdateVersion]);
 
-  return { phase, info, progress, stalled, error, install, dismiss, checkNow, skip };
+  return { phase, info, progress, stalled, error, waiting, checkedAt, show, install, dismiss, checkNow, skip };
 }

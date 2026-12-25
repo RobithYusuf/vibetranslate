@@ -31,8 +31,8 @@ const KIND: Record<HistoryKind, { icon: typeof Languages; label: TranslationKey;
   translate: { icon: Languages, label: 'histKindTranslate', chip: 'bg-tile-green/[0.14] text-tile-green' },
   popup: { icon: Languages, label: 'histKindPopup', chip: 'bg-tile-green/[0.14] text-tile-green' },
   enhance: { icon: SpellCheck, label: 'histKindEnhance', chip: 'bg-tile-purple/[0.14] text-tile-purple' },
-  voice: { icon: Mic, label: 'histKindVoice', chip: 'bg-tile-orange/[0.16] text-tile-orange' },
-  'voice-original': { icon: Mic, label: 'histKindVoiceOriginal', chip: 'bg-tile-orange/[0.16] text-tile-orange' },
+  voice: { icon: Mic, label: 'histKindVoice', chip: 'bg-tile-pink/[0.12] text-tile-pink' },
+  'voice-original': { icon: Mic, label: 'histKindVoiceOriginal', chip: 'bg-tile-pink/[0.12] text-tile-pink' },
   'voice-edit': { icon: Mic, label: 'histKindVoiceEdit', chip: 'bg-tile-purple/[0.14] text-tile-purple' },
   screenshot: { icon: ScanText, label: 'histKindScreenshot', chip: 'bg-tile-blue/[0.14] text-tile-blue' },
 };
@@ -299,7 +299,7 @@ export default function HistoryTab() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const shownRef = useRef(PAGE);
-  const view = prefs.historyView;
+  const view = prefs.historyLook;
 
   const load = useCallback(async (count: number) => {
     try {
@@ -420,11 +420,11 @@ export default function HistoryTab() {
           </div>
           <Segmented<'cards' | 'list'>
             value={view}
-            onChange={(v) => setPref('historyView', v)}
+            onChange={(v) => setPref('historyLook', v)}
             className="w-[76px] shrink-0"
             options={[
-              { value: 'cards', label: <LayoutGrid size={14} />, title: t('histViewCards') },
               { value: 'list', label: <List size={14} />, title: t('histViewList') },
+              { value: 'cards', label: <LayoutGrid size={14} />, title: t('histViewCards') },
             ]}
           />
           <button

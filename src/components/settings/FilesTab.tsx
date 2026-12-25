@@ -2,13 +2,29 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import { invoke } from '@tauri-apps/api/core';
 import { AudioLines, FileText, FileUp, ShieldCheck, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import Select from '@/components/Select';
 import { setBusy } from '@/services/busy';
+import { useAppStore } from '@/stores/appStore';
+import { LANGUAGES } from '@/utils/constants';
+import { languageName } from '@/utils/helpers';
 import DocumentCard from './DocumentCard';
 import RecordingCard from './RecordingCard';
-import { Section, btnGhost, btnPrimary } from './ui';
+import { Row, Section, btnGhost, btnPrimary } from './ui';
 
 const SOUND = /\.(mp3|m4a|m4b|aac|wav|ogg|oga|opus|flac|webm|weba|mp4|m4v|mov|3gp|3gpp|amr|aif|aiff|caf|wma)$/i;
 const ACCEPT = '.pdf,.docx,.txt,.md,.srt,.vtt,.html,.htm,audio/*,video/*,.ogg,.oga,.opus,.m4a,.flac,.amr';
+
+/** The language files were last translated into, once somebody chose one here. */
+const INTO = 'vt-files-into';
+const languages = LANGUAGES.filter((l) => l.code !== 'auto').map((l) => l.code as string);
+function lastInto(): string | null {
+  try {
+    const code = localStorage.getItem(INTO);
+    return code && languages.includes(code) ? code : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Nothing to lose, at work, or done with something that was not saved or copied yet. */
 export type Doing = 'idle' | 'working' | 'holding';
@@ -17,7 +33,9 @@ const hasFile = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Fil
 
 /** A file dropped here comes back in another language, or, when it is a recording, as text. */
 export default function FilesTab() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const targetLang = useAppStore((s) => s.targetLang);
+  const [into, setInto] = useState(lastInto);
   const [file, setFile] = useState<{ file: File; key: number } | null>(null);
   const [over, setOver] = useState(false);
   const [doing, setDoing] = useState<Doing>('idle');
@@ -28,6 +46,10 @@ export default function FilesTab() {
   useEffect(() => { setBusy('files', doing !== 'idle'); }, [doing]);
   useEffect(() => () => setBusy('files', false), []);
 
+  const chooseInto = (code: string) => {
+    setInto(code);
+    try { localStorage.setItem(INTO, code); } catch { /* it is asked again next time */ }
+  };
   const take = (list: FileList | null) => {
     const f = list?.[0];
     if (f && !working) setFile({ file: f, key: Date.now() });
@@ -59,14 +81,27 @@ export default function FilesTab() {
         </div>
       )}
       {!file ? (
-        <div className="grid min-h-[300px] place-items-center rounded-group border-[1.5px] border-dashed border-line-strong bg-group px-8 py-10 text-center">
-          <div className="max-w-[400px]">
-            <span className="mx-auto grid h-11 w-11 place-items-center rounded-[11px] bg-tile-purple/[0.14] text-tile-purple"><FileUp size={22} /></span>
-            <h2 className="mt-3.5 text-[17px] font-semibold leading-[1.25] tracking-[-0.01em] text-ink">{t('filesDrop')}</h2>
-            <p className="mt-1.5 text-[13px] leading-[1.5] text-ink-2 text-pretty">{t('filesKinds')}</p>
-            <button type="button" onClick={() => choose.current?.click()} className={`${btnPrimary} mt-4`}>{t('filesChoose')}</button>
-            <p className="mt-5 flex items-center justify-center gap-1.5 text-[12px] text-ink-2"><ShieldCheck size={14} className="shrink-0 text-accent-ink" />{t('filesHere')}</p>
+        <div className="space-y-5">
+          <div className="grid min-h-[230px] place-items-center rounded-group border-[1.5px] border-dashed border-line-strong bg-group px-8 py-8 text-center">
+            <div className="max-w-[420px]">
+              <span className="mx-auto grid h-11 w-11 place-items-center rounded-[11px] bg-tile-purple/[0.14] text-tile-purple"><FileUp size={22} /></span>
+              <h2 className="mt-3.5 text-[17px] font-semibold leading-[1.25] tracking-[-0.01em] text-ink">{t('filesLabel')}</h2>
+              <p className="mt-1.5 text-[13px] leading-[1.5] text-ink-2 text-pretty">{t('filesDrop')}</p>
+              <button type="button" onClick={() => choose.current?.click()} className={`${btnPrimary} mt-4`}>{t('filesChoose')}</button>
+            </div>
           </div>
+          <Section footnote={<span className="flex items-center gap-1.5"><ShieldCheck size={14} className="shrink-0 text-accent-ink" />{t('filesHere')}</span>}>
+            <div className="divide-y divide-line rounded-group border border-line bg-group">
+              <Row
+                title={t('filesInto')}
+                desc={t('filesIntoDesc')}
+                aside={<Select ariaLabel={t('filesInto')} value={into ?? targetLang} onChange={chooseInto} options={languages.map((code) => ({ value: code, label: languageName(code, language) }))} className="w-[170px]" maxHeight={260} minWidth={150} searchable />}
+              />
+              {([[FileText, 'filesDocs', 'filesDocsDesc'], [AudioLines, 'filesSounds', 'filesSoundsDesc']] as const).map(([Kind, title, desc]) => (
+                <Row key={title} title={<span className="flex items-center gap-2"><Kind size={15} className="shrink-0 text-tile-purple" />{t(title)}</span>} desc={t(desc)} />
+              ))}
+            </div>
+          </Section>
         </div>
       ) : (
         <Section>
@@ -80,8 +115,8 @@ export default function FilesTab() {
               {!working && <button type="button" onClick={() => setFile(null)} title={t('filesAnother')} aria-label={t('filesAnother')} className={`${btnGhost} w-7 !px-0`}><X size={15} /></button>}
             </div>
             {sound
-              ? <RecordingCard key={file.key} file={file.file} onDoing={setDoing} />
-              : <DocumentCard key={file.key} file={file.file} onDoing={setDoing} />}
+              ? <RecordingCard key={file.key} file={file.file} into={into} onDoing={setDoing} />
+              : <DocumentCard key={file.key} file={file.file} into={into} onDoing={setDoing} />}
           </div>
         </Section>
       )}

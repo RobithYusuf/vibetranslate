@@ -24,7 +24,7 @@ export function savePlace(at: Place | null): void {
 /** What show_recording needs to know of how the user wants the popup. */
 export function popupShape(): { position: string; big: boolean; place: { at: Place | null } | null } {
   const { prefs, voicePopupPosition } = useAppStore.getState();
-  const big = prefs.voicePopupSize === 'big';
+  const big = prefs.popupSize === 'big';
   const movable = big && prefs.voicePopupMovable;
   // The notch stays where it is: what can be moved is a popup of its own.
   return { position: movable && voicePopupPosition === 'notch' ? 'top' : voicePopupPosition, big, place: movable ? { at: readPlace() } : null };

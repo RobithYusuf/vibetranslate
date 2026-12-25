@@ -33,6 +33,8 @@ interface Wanted {
   translate: ((text: string) => Promise<string>) | null;
   /** Every line is translated and the film is being followed: there is nothing to translate for now. */
   translated: () => void;
+  /** The one app that is listened to; null: all of them. */
+  app: string | null;
   /** Which voice; null: none. */
   voice: () => string | null;
   /** What stands on the screen now; null: the film is not known, show what is heard. */
@@ -128,7 +130,7 @@ export class FilmFollower {
 
   private async look(): Promise<void> {
     if (this.loading || this.over) return;
-    const video = await invoke<string | null>('film_in_front').catch(() => null);
+    const video = await invoke<string | null>('film_in_front', { only: this.want.app }).catch(() => null);
     // Another window in front changes nothing: the film goes on behind it.
     if (video === null || this.over) return;
     // Another film than the one we have, and nothing says which.

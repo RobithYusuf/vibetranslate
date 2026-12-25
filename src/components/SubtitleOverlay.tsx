@@ -14,6 +14,7 @@ import { downloadModels, missingModels, type ModelNeed } from '@/services/models
 import { intoLanguage, readSubtitlePrefs, saveSubtitlePrefs, subtitleModels, type SubtitlePrefs } from '@/services/subtitlePrefs';
 import { SpeechCutter } from '@/utils/speechCutter';
 import { pageOf } from '@/utils/filmPlan';
+import { OneYou } from '@/utils/oneYou';
 import { OtherLanguage } from '@/utils/otherLanguage';
 import { together } from '@/utils/script';
 import { HEARD, SPOKEN, canSay, isSpoken, type Spoken } from '@/utils/spokenLanguages';
@@ -32,7 +33,10 @@ const SIZES = {
   m: { px: 22, width: 810, letters: 56 },
   l: { px: 29, width: 1010, letters: 54 },
 } as const;
-/** Languages beside each other in the list. */
+/** An app that has to do with sound (src-tauri/src/computer_sound.rs). */
+interface Player { id: string; name: string; playing: boolean }
+
+/** Choices beside each other in a list. */
 const COLUMNS = 3;
 const LINE = 1.36;
 const LINES = 2;
@@ -58,13 +62,15 @@ export default function SubtitleOverlay() {
   const [stage, setStage] = useState<Stage>({ is: 'checking' });
   const [view, setView] = useState<SubtitleView>(EMPTY);
   const [options, setOptions] = useState(false);
-  /** The list of languages is open, for this side of the translation. */
-  const [choosing, setChoosing] = useState<'from' | 'to' | null>(null);
+  /** A list is open: of the languages, for this side of the translation, or of the apps. */
+  const [choosing, setChoosing] = useState<'from' | 'to' | 'app' | null>(null);
+  const [players, setPlayers] = useState<Player[]>([]);
   /** Another language is spoken than the one that is listened to. */
   const [other, setOther] = useState<Spoken | null>(null);
   const otherRef = useRef<OtherLanguage | null>(null);
   const [round, setRound] = useState(0); // start again with the same choices
-  const { from, translate } = prefs;
+  const { from, translate, app } = prefs;
+  const only = app?.id ?? null;
   const to = intoLanguage(from, prefs.to, language);
   // Only where the film can be made softer under the voice (a Mac, so far).
   const [canSpeak, setCanSpeak] = useState<boolean | null>(null);
@@ -86,7 +92,7 @@ export default function SubtitleOverlay() {
     });
   };
 
-  const choice = `${from} ${translate && to} ${speak}`;
+  const choice = `${from} ${translate && to} ${speak} ${only}`;
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
 
@@ -127,6 +133,8 @@ export default function SubtitleOverlay() {
           await translator.wake();
         }
         if (over) return translator?.end();
+        const engine = translator?.translate, you = to === 'id' ? new OneYou() : null;
+        const into = engine && you ? (text: string) => engine(text).then((out) => you.put(text, out)) : engine ?? null;
         diag('subtitles', `translator ready in ${Math.round(performance.now() - t0)}ms`);
         // Of a video on YouTube every line is known beforehand; of anything else once it was said.
         let live = EMPTY, exact = false;
@@ -141,11 +149,12 @@ export default function SubtitleOverlay() {
           setView({ blocks: on ? [{ id: spoken.id, said: spoken.said, out: pageOf(spoken.text, part, lettersRef.current), joins: false }] : [], open: EMPTY.open });
           if (on) turning = setTimeout(showSpoken, 100);
         };
-        flow = new SubtitleFlow(translator?.translate ?? null, (v) => { live = v; if (!exact && !spoken) setView(v); });
+        flow = new SubtitleFlow(into, (v) => { live = v; if (!exact && !spoken) setView(v); });
         film = followerRef.current = new FilmFollower({
           from,
           to: translate ? to : from,
-          translate: translator?.translate ?? null,
+          translate: into,
+          app: only,
           translated: () => { if (translator?.rest()) diag('subtitles', 'every line is translated, the translator rests'); },
           voice: () => (speak ? voiceRef.current : null),
           show: (l) => {
@@ -162,7 +171,7 @@ export default function SubtitleOverlay() {
         let saying: Promise<unknown> = Promise.resolve(); // one after the other, in the order they were said
         const sayAll = (parts: string[]) => parts.forEach((part) => {
           saying = saying
-            .then(() => translator?.translate(part))
+            .then(() => into?.(part))
             .then((text) => {
               if (!text || over || film?.leads) return;
               originals.set(text, part);
@@ -197,7 +206,7 @@ export default function SubtitleOverlay() {
           }),
         );
         await Promise.all(offs);
-        if (!over) await invoke('subtitles_listen', { model: HEARD[from][0], lang: from, speak });
+        if (!over) await invoke('subtitles_listen', { model: HEARD[from][0], lang: from, speak, only });
       } catch (e) {
         diag('subtitles', `not started: ${errorKind(String(e))}`);
         if (!over) halt({ is: 'failed', note: 'subFailed' });
@@ -213,7 +222,7 @@ export default function SubtitleOverlay() {
       offs.forEach((off) => void off.then((f) => f()));
       void invoke('subtitles_stop').catch(() => {});
     };
-  }, [from, to, translate, speak, canSpeak, round]);
+  }, [from, to, translate, speak, only, canSpeak, round]);
 
   const download = async (needed: ModelNeed[]) => {
     // Something else may be chosen meanwhile, and already be running: then it is only downloaded.
@@ -232,12 +241,15 @@ export default function SubtitleOverlay() {
   const original = prefs.original && prefs.translate;
   const usual = Math.max(LEAST_HEIGHT, Math.ceil(size.px * LINE * LINES + EDGE + (original ? size.px * 0.62 * 1.4 + 6 : 0)));
   const voices = canSpeak && translate && canSay(to);
-  const rows = 3 + (voices ? 1 : 0) + (isMac() ? 1 : 0);
+  const rows = 3 + (voices ? 1 : 0) + (isMac() ? 2 : 0);
   const listed = SPOKEN.filter((l) => choosing !== 'to' || l !== from);
-  const height = !options ? usual : Math.max(usual, choosing ? EDGE + 34 + Math.ceil(listed.length / COLUMNS) * 34 + 22 : EDGE + rows * 34 - 6 + (speak ? 24 : 0));
+  // The chosen one stays in the list, also while it is closed.
+  const apps = app && !players.some((p) => p.id === app.id) ? [...players, { ...app, playing: false }] : players;
+  const choices = choosing === 'app' ? apps.length + 1 : listed.length;
+  const height = !options ? usual : Math.max(usual, choosing ? EDGE + 34 + Math.ceil(choices / COLUMNS) * 34 + 22 : EDGE + rows * 34 - 6 + (speak ? 24 : 0));
   useLayoutEffect(() => {
-    if (settingsLoaded) void invoke('subtitles_show', { width: size.width, height, at: readSubtitlePrefs().at ?? null, plain: prefs.plain }).catch(() => {});
-  }, [settingsLoaded, size.width, height, prefs.plain]);
+    if (settingsLoaded) void invoke('subtitles_show', { width: size.width, height, at: readSubtitlePrefs().at ?? null }).catch(() => {});
+  }, [settingsLoaded, size.width, height]);
 
   // Where the user drags it, it opens next time.
   const usualRef = useRef(usual);
@@ -278,7 +290,7 @@ export default function SubtitleOverlay() {
   // What each language would still have to download, while they are listed.
   const [sizes, setSizes] = useState<Partial<Record<Spoken, number>>>({});
   useEffect(() => {
-    if (!choosing) return;
+    if (!choosing || choosing === 'app') return;
     let over = false;
     setSizes({});
     for (const l of SPOKEN) {
@@ -290,6 +302,15 @@ export default function SubtitleOverlay() {
     }
     return () => { over = true; };
   }, [choosing, from, prefs.to, translate, language]);
+  // Which apps there are, and which of them play, while they are listed.
+  useEffect(() => {
+    if (choosing !== 'app') return;
+    let over = false;
+    const look = () => void invoke<Player[]>('subtitles_apps').then((all) => { if (!over) setPlayers(all); }).catch(() => {});
+    look();
+    const timer = setInterval(look, 1500);
+    return () => { over = true; clearInterval(timer); };
+  }, [choosing]);
   const choose = (l: Spoken) => {
     change(choosing === 'to' ? { to: l } : { from: l });
     setChoosing(null);
@@ -340,7 +361,26 @@ export default function SubtitleOverlay() {
         className={`relative flex w-full items-end overflow-hidden text-white transition-colors duration-200 ${isMac() ? 'rounded-[14px]' : 'h-full'} ${boxless ? 'bg-transparent' : 'bg-[rgb(18_18_20/0.86)]'}`}
       >
         <div data-tauri-drag-region className="min-w-0 flex-1 py-[13px] pl-5">
-          {options && choosing ? (
+          {options && choosing === 'app' ? (
+            <div data-tauri-drag-region className="text-[12.5px]">
+              <div data-tauri-drag-region className="flex h-7 items-center gap-1.5">
+                <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
+                <span data-tauri-drag-region className="font-semibold">{t('subFrom')}</span>
+              </div>
+              <div data-tauri-drag-region className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+                {[null, ...apps].map((p) => {
+                  const on = (p?.id ?? null) === only;
+                  return (
+                    <button key={p?.id ?? ''} type="button" aria-pressed={on} onClick={() => { change({ app: p ? { id: p.id, name: p.name } : undefined }); setChoosing(null); }} className={`${chip(on)} flex items-center justify-between gap-2`}>
+                      <span className="truncate">{p ? p.name : t('subFromAll')}</span>
+                      {p?.playing && <Volume2 size={13} aria-label={t('subFromPlaying')} className={`shrink-0 ${on ? 'text-black/60' : 'text-white/70'}`} />}
+                    </button>
+                  );
+                })}
+              </div>
+              <p data-tauri-drag-region className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{t('subFromNote')}</p>
+            </div>
+          ) : options && choosing ? (
             <div data-tauri-drag-region className="text-[12.5px]">
               <div data-tauri-drag-region className="flex h-7 items-center gap-1.5">
                 <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
@@ -371,6 +411,12 @@ export default function SubtitleOverlay() {
                   </>
                 )}
               </span>
+              {isMac() && (
+                <>
+                  <span>{t('subFrom')}</span>
+                  <span className="flex"><button type="button" onClick={() => setChoosing('app')} aria-label={`${t('subFrom')}: ${app?.name ?? t('subFromAll')}`} className={`${chip(false)} flex max-w-[260px] items-center gap-1`}><span className="truncate">{app?.name ?? t('subFromAll')}</span><ChevronDown size={13} className="shrink-0 text-white/60" /></button></span>
+                </>
+              )}
               <span>{t('subShown')}</span>
               <span className="flex gap-1.5">
                 {([['subShowTranslation', true, false], ['subShowBoth', true, true], ['subShowSaid', false, false]] as const).map(([k, tr, or]) => {
@@ -432,7 +478,7 @@ export default function SubtitleOverlay() {
                   </>
                 ) : stage.is === 'nothing' ? (
                   <>
-                    <span className="block font-semibold">{t('subNothing')}</span>
+                    <span className="block font-semibold">{app ? t('subNothingFrom').replace('{app}', app.name) : t('subNothing')}</span>
                     <span className="block text-white/70">{t(isMac() ? 'subNothingMac' : 'subNothingNote')}</span>
                   </>
                 ) : stage.is === 'failed' ? <span className="font-semibold">{t(stage.note)}</span> : (
@@ -450,6 +496,7 @@ export default function SubtitleOverlay() {
               )}
               {stage.is === 'missing' && <button type="button" onClick={() => void download(need)} className={action}><Download size={14} />{t('subGet')}</button>}
               {stage.is === 'failed' && <button type="button" onClick={() => (stage.note === 'subNoDownload' ? void download(need) : setRound((n) => n + 1))} className={action}>{t('popupRetry')}</button>}
+              {stage.is === 'nothing' && app && <button type="button" onClick={() => change({ app: undefined })} className="vt-press h-8 shrink-0 rounded-[8px] bg-white/10 px-3 text-[13px] text-white/85 hover:bg-white/20">{t('subFromAll')}</button>}
               {stage.is === 'nothing' && isMac() && <button type="button" onClick={() => void invoke('subtitles_permission')} className={action}>{t('subAllow')}</button>}
             </div>
           )}

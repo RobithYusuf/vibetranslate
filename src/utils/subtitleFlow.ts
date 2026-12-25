@@ -19,6 +19,10 @@ export interface SubtitleView {
 const KEEP = 6;
 /** A sentence that is still growing is translated again at most this often. */
 const DRAFT_EVERY_MS = 250;
+/** Heard as a whole sentence, with its question mark, and nothing was added for this long: shown up to
+ *  its last word. That it is over is only certain a second or more later. Not after any other pause:
+ *  measured, that is hardly sooner, and one sentence in ten comes out worse. */
+const ENDED_MS = 300;
 
 /**
  * Words on the screen stay as they are: whoever reads them must not have to start again. A draft
@@ -39,6 +43,13 @@ export class SteadyText {
     const sure = alike(this.last, next);
     this.last = next;
     if (sure > this.shown.length && alike(this.shown, next) === this.shown.length) this.shown.push(...next.slice(this.shown.length, sure));
+    return this.text();
+  }
+
+  /** It sounds as if the sentence was over: up to its last word. */
+  ended(text: string): string {
+    const next = words(text.replace(/[.…。]+$/, ''));
+    if (alike(this.shown, next) === this.shown.length) this.shown.push(...next.slice(this.shown.length));
     return this.text();
   }
 
@@ -124,6 +135,11 @@ export class SubtitleFlow {
   private drafted = '';
   private draftAt = -1e9;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The translation of `drafted`, once it is there. */
+  private draft: string | null = null;
+  private pause: ReturnType<typeof setTimeout> | undefined;
+  /** What is being said sounds as if it was over. */
+  private ended = false;
   private over = false;
 
   /** `translate` null: the words themselves are the subtitle. */
@@ -146,6 +162,11 @@ export class SubtitleFlow {
       this.drafted = '';
       this.open = { said: open, out: '', joins: false };
     }
+    if (said.length || open !== this.open.said) {
+      clearTimeout(this.pause);
+      this.ended = false;
+      if (this.translate && /[.?!。？！]$/.test(open)) this.pause = setTimeout(() => { this.ended = true; this.settle(); }, ENDED_MS);
+    }
     this.open = { ...this.open, said: open, out: this.translate ? (open ? this.open.out : '') : open };
     this.tell();
     this.pump();
@@ -165,6 +186,7 @@ export class SubtitleFlow {
     this.open = { said: '', out: '', joins: false };
     this.steady = new SteadyText();
     this.drafted = '';
+    clearTimeout(this.pause);
     this.nextId++; // a draft that is on its way belongs to what was
     this.tell();
   }
@@ -172,10 +194,18 @@ export class SubtitleFlow {
   end(): void {
     this.over = true;
     clearTimeout(this.timer);
+    clearTimeout(this.pause);
   }
 
   private tell() {
     if (!this.over) this.show({ blocks: this.blocks.map((b) => ({ ...b })), open: { ...this.open } });
+  }
+
+  /** It sounds as if it was over, and is translated: all of it can be read. */
+  private settle(): void {
+    if (!this.ended || this.over || this.todo.length || this.draft === null || this.drafted !== this.open.said) return;
+    this.open.out = this.steady.ended(this.draft);
+    this.tell();
   }
 
   private pump(): void {
@@ -202,12 +232,15 @@ export class SubtitleFlow {
       return;
     }
     this.drafted = said;
+    this.draft = null;
     this.draftAt = performance.now();
     const sentence = this.nextId;
     run(said, (out) => {
       if (this.nextId !== sentence || !this.open.said) return; // final meanwhile
+      this.draft = out;
       this.open.out = this.steady.draft(out);
       this.tell();
+      this.settle();
     });
   }
 }

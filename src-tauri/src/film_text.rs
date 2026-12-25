@@ -48,11 +48,14 @@ fn is_id(id: &str) -> bool {
 }
 
 /// The video the user is looking at. None: another page, another app, or it cannot be known here.
-/// Empty: another video than before, and not which.
+/// Empty: another video than before, and not which. `only`: only this app is listened to.
 #[tauri::command]
-pub async fn film_in_front() -> Option<String> {
+pub async fn film_in_front(only: Option<String>) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
+        if only.is_some() && crate::quiet_apps::front() != only {
+            return None;
+        }
         use crate::keyboard::pid_focus;
         /// The last one, and what the window was called then.
         static SEEN: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -65,7 +68,10 @@ pub async fn film_in_front() -> Option<String> {
         video
     }
     #[cfg(not(target_os = "macos"))]
-    None
+    {
+        let _ = only;
+        None
+    }
 }
 
 /// The address field knows best. In full screen there is none: then the address the page was loaded

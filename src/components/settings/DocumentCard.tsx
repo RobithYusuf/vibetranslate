@@ -29,14 +29,16 @@ const NOTES: Record<string, TranslationKey> = {
 };
 const codeOf = (e: unknown): string => (e && typeof e === 'object' && 'code' in e ? String(e.code) : '');
 
-/** A whole document in another language, with its layout kept (services/documents). */
-export default function DocumentCard({ file, onDoing }: { file: File; onDoing: (what: Doing) => void }) {
+/** A whole document in another language, with its layout kept (services/documents). `into`: the
+ *  language that was chosen before the file was. */
+export default function DocumentCard({ file, into, onDoing }: { file: File; into: string | null; onDoing: (what: Doing) => void }) {
   const { t, language } = useI18n();
   const { targetLang, provider, apiKeys } = useAppStore();
   const [stage, setStage] = useState<Stage>({ is: 'reading' });
   const [info, setInfo] = useState<DocumentInfo | null>(null);
   const [from, setFrom] = useState('');
-  const [to, setTo] = useState(targetLang);
+  const [to, setTo] = useState(into ?? targetLang);
+  const wanted = useRef(into);
   const [wantsOwn, setWantsOwn] = useState(false);
   const [need, setNeed] = useState<ModelNeed[]>([]);
   const doc = useRef<OpenDocument | null>(null);
@@ -56,7 +58,8 @@ export default function DocumentCard({ file, onDoing }: { file: File; onDoing: (
       const guess = guessLanguage(r.info.sample) ?? 'en';
       setFrom(guess);
       // Into the language it is in already makes no sense: then the other of the two most used here.
-      if (guess === useAppStore.getState().targetLang) setTo(guess === 'en' ? 'id' : 'en');
+      // Not when somebody chose it: then the page says that the two are the same.
+      if (!wanted.current && guess === useAppStore.getState().targetLang) setTo(guess === 'en' ? 'id' : 'en');
       setStage({ is: 'ready' });
     }).catch((e) => {
       if (over) return;

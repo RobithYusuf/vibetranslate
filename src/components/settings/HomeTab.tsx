@@ -28,7 +28,7 @@ interface Item {
   turnOn?: () => void;
 }
 
-const ORANGE = 'bg-tile-orange/[0.16] text-tile-orange';
+const PINK = 'bg-tile-pink/[0.12] text-tile-pink';
 const GREEN = 'bg-tile-green/[0.14] text-tile-green';
 const BLUE = 'bg-tile-blue/[0.14] text-tile-blue';
 const PURPLE = 'bg-tile-purple/[0.14] text-tile-purple';
@@ -54,9 +54,9 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFile
   const SAY_CHANGE: Record<Ending, TranslationKey> = { again: 'homeChangeAgain', release: 'homeChangeRelease', pause: 'homeChangePause' };
   const voice = { off: !s.voiceEnabled, turnOn: () => s.setVoiceEnabled(true) };
   const items: Item[] = [
-    { id: 'dictate', under: 'homeByVoice', icon: Mic, chip: ORANGE, title: 'voiceOriginalLabel', desc: 'homeDictate', keys: s.voiceOriginalShortcut, steps: [null, ...SPEAK[endingOf(s.voiceOriginalShortcut)]], ...voice },
-    { id: 'speak', under: 'homeByVoice', icon: Mic, chip: ORANGE, title: 'voiceTranslateLabel', desc: 'homeSpeak', keys: s.voiceShortcut, steps: [null, ...SPEAK[endingOf(s.voiceShortcut)]], ...voice },
-    { id: 'edit', under: 'homeByVoice', icon: PenLine, chip: ORANGE, title: 'voiceEditLabel', desc: 'homeEdit', keys: s.prefs.voiceEditShortcut, steps: ['homeSelect', SAY_CHANGE[endingOf(s.prefs.voiceEditShortcut)]], ...voice },
+    { id: 'dictate', under: 'homeByVoice', icon: Mic, chip: PINK, title: 'voiceOriginalLabel', desc: 'homeDictate', keys: s.voiceOriginalShortcut, steps: [null, ...SPEAK[endingOf(s.voiceOriginalShortcut)]], ...voice },
+    { id: 'speak', under: 'homeByVoice', icon: Mic, chip: PINK, title: 'voiceTranslateLabel', desc: 'homeSpeak', keys: s.voiceShortcut, steps: [null, ...SPEAK[endingOf(s.voiceShortcut)]], ...voice },
+    { id: 'edit', under: 'homeByVoice', icon: PenLine, chip: PINK, title: 'voiceEditLabel', desc: 'homeEdit', keys: s.prefs.voiceEditShortcut, steps: ['homeSelect', SAY_CHANGE[endingOf(s.prefs.voiceEditShortcut)]], ...voice },
     { id: 'translate', under: 'homeSelected', icon: Languages, chip: GREEN, title: 'translateReplace', desc: 'homeTranslate', keys: s.shortcut, steps: ['homeSelect', 'homeReplaced'] },
     { id: 'popup', under: 'homeSelected', icon: Languages, chip: GREEN, title: 'translatePopup', desc: 'homePopup', keys: s.popupShortcut, steps: ['homeSelect', 'homeInWindow'] },
     { id: 'improve', under: 'homeSelected', icon: SpellCheck, chip: GREEN, title: 'enhanceMode', desc: 'homeImprove', keys: s.enhanceShortcut, steps: ['homeSelect', 'homeTidied'] },
@@ -91,7 +91,7 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFile
     <>
       <Section>
         <div className="grid min-h-[262px] grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] overflow-hidden rounded-group border border-line bg-group">
-          <FeatureDemo key={`${item.id}${again}`} feature={item.id} shortcut={item.keys} ending={endingOf(item.keys)} onStep={setStep} big={s.prefs.voicePopupSize === 'big'} position={isLinux() && s.voicePopupPosition === 'notch' ? 'top' : s.voicePopupPosition} />
+          <FeatureDemo key={`${item.id}${again}`} feature={item.id} shortcut={item.keys} ending={endingOf(item.keys)} onStep={setStep} big={s.prefs.popupSize === 'big'} position={isLinux() && s.voicePopupPosition === 'notch' ? 'top' : s.voicePopupPosition} />
           <div key={item.id} className="vt-swap flex flex-col px-5 py-[18px]">
             <h2 className="text-[17px] font-semibold leading-[1.25] tracking-[-0.01em] text-ink text-balance">{t(item.title)}</h2>
             <p className="mt-1.5 text-[13px] leading-[1.5] text-ink-2 text-pretty">{t(item.desc)}</p>

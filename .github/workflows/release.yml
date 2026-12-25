@@ -446,6 +446,8 @@ jobs:
             echo "no changelog entry for $VERSION in src/utils/changelog.ts" >&2
             exit 1
           fi
+          # The same in Indonesian, for an app that is set to it. Older ones do not look at it.
+          NOTES_ID_JSON="$(node scripts/changelog-notes.mjs "$VERSION" --json --id)"
 
           SIG_ARM="$(find artifacts -name '*_aarch64.app.tar.gz.sig' -exec cat {} \; | tr -d '\n')"
           SIG_INTEL="$(find artifacts -name '*_x64.app.tar.gz.sig' -exec cat {} \; | tr -d '\n')"
@@ -471,6 +473,7 @@ jobs:
           {
             "version": "${VERSION}",
             "notes": ${NOTES_JSON},
+            "notes_id": ${NOTES_ID_JSON},
             "pub_date": "${PUBDATE}",
             "platforms": {
               "darwin-aarch64": { "signature": "${SIG_ARM}", "url": "${BASE}/${APP_NAME}_aarch64.app.tar.gz" },

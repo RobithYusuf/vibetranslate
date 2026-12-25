@@ -170,6 +170,7 @@ fn main() {
             subtitles::subtitles_show,
             subtitles::subtitles_place,
             subtitles::subtitles_stop,
+            subtitles::subtitles_apps,
             subtitles::subtitles_listen,
             subtitles::subtitles_permission,
             subtitles::translation_file,

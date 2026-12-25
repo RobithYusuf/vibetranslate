@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.113',
+    date: '2026-12-25',
+    changes: [
+      { en: 'Subtitles: on a Mac choose the app they listen to, so music does not mix with the film; Indonesian keeps one word for “you”, and the thin line around them is gone', id: 'Subtitle: di Mac pilih aplikasi yang didengarkan, jadi musik tidak tercampur dengan film; sapaannya konsisten, dan garis tipis di pinggirnya hilang' },
+      { en: 'The recording popup is large by default, History opens as a list, and the first page fits the window', id: 'Popup rekaman kini besar sejak awal, Riwayat tampil sebagai daftar, dan Beranda muat dalam satu jendela' },
+      { en: 'Files lets you choose the language first; About shows updates and what is sent', id: 'Di halaman File bahasanya bisa dipilih dulu; Tentang menampilkan update dan data apa yang dikirim' },
+    ],
+  },
+  {
     version: '1.0.112',
     date: '2026-12-25',
     changes: [

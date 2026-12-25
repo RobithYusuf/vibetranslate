@@ -75,9 +75,11 @@ interface SettingsProps {
   // Triggers the app-wide updater check (shows the update modal if one is found).
   // Returns true if an update is available. Wired from App's useUpdater.
   onCheckForUpdates?: () => Promise<boolean>;
+  /** A version that was put off with "Later", when it was last looked for, and whether that worked. */
+  update?: { waiting: string | null; checkedAt: number | null; failed: boolean; show: () => void };
 }
 
-export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
+export default function Settings({ onCheckForUpdates, update }: SettingsProps = {}) {
   const {
     appEnabled,
     settingsLoaded,
@@ -441,12 +443,15 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
   // Manual "Check for updates": runs the app-wide updater check. If an update is found,
   // App's UpdateModal shows it; otherwise we tell the user they're up to date.
+  const updateFailedRef = useRef(false);
+  updateFailedRef.current = update?.failed ?? false;
   const handleCheckForUpdates = useCallback(async () => {
     if (!onCheckForUpdates || checkingUpdate) return;
     setCheckingUpdate(true);
     try {
       const found = await onCheckForUpdates();
-      if (!found) toast.success(t('upToDate'));
+      // Without an answer the update window says so itself.
+      if (!found && !updateFailedRef.current) toast.success(t('upToDate'));
     } catch {
       toast.error(t('updateFailed'));
     } finally {
@@ -1234,7 +1239,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     { id: 'files', label: t('tabFiles'), icon: FileText, tint: 'purple' },
     { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
-    { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'red' },
+    { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'pink' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
     { id: 'tutorial', label: t('tabTutorial'), icon: BookOpen, tint: 'indigo' },
@@ -1250,6 +1255,9 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           {onFreeServer ? t('statusFreeBuiltin') : t('statusOwnKey').replace('{provider}', AI_PROVIDERS[provider].name.split(' ')[0])}
         </Badge>
       );
+    }
+    if (activeTab === 'home' && update?.waiting) {
+      return <button type="button" onClick={update.show} className={btnPrimary}><Download size={13} />{t('updateTo').replace('{v}', update.waiting)}</button>;
     }
     if (activeTab === 'voice' && voiceEnabled) return <Badge tone={sttStatus.tone} dot size="md">{sttStatus.text}</Badge>;
     return undefined;
@@ -1961,7 +1969,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     ...(notchAvailable || voicePopupPosition === 'notch' ? [{ value: 'notch', label: t('positionNotch') }] : []),
   ];
 
-  const big = prefs.voicePopupSize === 'big';
+  const big = prefs.popupSize === 'big';
   const tinyWave = (place: string) => (
     <span className={`absolute flex items-center justify-between ${place}`}>
       {[30, 55, 90, 60, 35, 70, 100, 65, 40, 80, 50, 25, 60, 85, 45, 30].map((tall, i) => (
@@ -2029,7 +2037,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
       <Section
         title={t('sectionVoicePopup')}
         footnote={voicePopupPosition !== 'notch' ? undefined
-          : prefs.voicePopupSize === 'big' ? t(isMac ? 'positionNotchHintBig' : 'positionNotchHintBigWin')
+          : prefs.popupSize === 'big' ? t(isMac ? 'positionNotchHintBig' : 'positionNotchHintBigWin')
           : t(isMac ? 'positionNotchHint' : 'positionNotchHintWin')}
       >
         <Group>
@@ -2039,8 +2047,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             aside={
               <Segmented
                 className="w-[200px]"
-                value={prefs.voicePopupSize}
-                onChange={(v) => setPref('voicePopupSize', v)}
+                value={prefs.popupSize}
+                onChange={(v) => setPref('popupSize', v)}
                 options={[{ value: 'compact', label: t('sizeCompact') }, { value: 'big', label: t('sizeBig') }]}
               />
             }
@@ -2139,12 +2147,45 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               <div className="mt-0.5 text-[12px] text-ink-2">{t('versionLabel').replace('{v}', appVersion)}</div>
             </div>
             <button onClick={() => setShowChangelog(true)} className={btnSecondary}>{t('whatsNew')}</button>
-            <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
-              <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
-              {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
-            </button>
           </div>
+          <p className="px-3.5 py-3 text-[13px] leading-[1.55] text-ink-2 text-pretty">{t('aboutApp')}</p>
+        </Group>
+      </Section>
+
+      <Section title={t('aboutUpdates')}>
+        <Group>
+          <Row
+            title={update?.waiting ? t('aboutWaiting').replace('{v}', update.waiting) : update?.checkedAt ? t('upToDate') : t('aboutNotChecked')}
+            desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : undefined}
+            aside={update?.waiting ? (
+              <button onClick={update.show} className={btnPrimary}><Download size={13} />{t('updateNow')}</button>
+            ) : (
+              <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
+                <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
+                {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
+              </button>
+            )}
+          />
           <Row title={t('autoUpdateLabel')} desc={t('autoUpdateDesc')} aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />} />
+        </Group>
+      </Section>
+
+      <Section title={t('aboutData')}>
+        <Group>
+          <Row title={t('aboutSent')} desc={t('aboutSentDesc')} />
+          <Row title={t('tabHistory')} desc={t('aboutHistoryDesc')} aside={<button onClick={() => setActiveTab('history')} className={btnSecondary}>{t('aboutOpenHistory')}</button>} />
+        </Group>
+      </Section>
+
+      <Section title={t('aboutMore')}>
+        <Group>
+          {([
+            ['aboutSite', 'aboutSiteDesc', 'https://vibetranslate.web.id'],
+            ['aboutCode', 'aboutCodeDesc', 'https://github.com/RobithYusuf/vibetranslate'],
+            ['aboutParts', 'aboutPartsDesc', 'https://github.com/RobithYusuf/vibetranslate/blob/main/src-tauri/resources/THIRD-PARTY-NOTICES.md'],
+          ] as const).map(([title, desc, url]) => (
+            <Row key={title} title={t(title)} desc={t(desc)} aside={<button onClick={() => { void openShell(url); }} aria-label={`${t('aboutOpen')}: ${t(title)}`} className={btnSecondary}>{t('aboutOpen')}<ExternalLink size={13} /></button>} />
+          ))}
         </Group>
       </Section>
 

@@ -20,6 +20,8 @@ export interface SubtitlePrefs {
   size: 's' | 'm' | 'l';
   /** Only the words over the film, without the dark box (a Mac, where the window can be see-through). */
   plain: boolean;
+  /** Only what this app plays; not set: everything (a Mac). */
+  app?: { id: string; name: string };
   /** Where the window was left. */
   at?: [number, number];
 }
@@ -30,7 +32,7 @@ export const DEFAULTS: SubtitlePrefs = { from: 'en', translate: true, original: 
 export function readSubtitlePrefs(): SubtitlePrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<SubtitlePrefs>;
-    const at = raw.at;
+    const { at, app } = raw;
     return {
       from: isSpoken(raw.from) ? raw.from : 'en',
       to: isSpoken(raw.to) ? raw.to : undefined,
@@ -39,6 +41,7 @@ export function readSubtitlePrefs(): SubtitlePrefs {
       voice: raw.voice === 'auto' || raw.voice === 'high' || raw.voice === 'low' ? raw.voice : 'off',
       size: raw.size === 's' || raw.size === 'l' ? raw.size : 'm',
       plain: raw.plain === true,
+      app: typeof app?.id === 'string' && app.id && typeof app.name === 'string' ? { id: app.id, name: app.name } : undefined,
       at: Array.isArray(at) && at.length === 2 && at.every(Number.isFinite) ? at : undefined,
     };
   } catch {

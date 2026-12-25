@@ -314,7 +314,7 @@ function App() {
           }}
         />
       ) : (
-        <Settings onCheckForUpdates={updater.checkNow} />
+        <Settings onCheckForUpdates={updater.checkNow} update={{ waiting: updater.waiting, checkedAt: updater.checkedAt, failed: updater.error !== null, show: updater.show }} />
       )}
       <UpdateModal
         phase={updater.phase}

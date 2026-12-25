@@ -261,7 +261,7 @@ try {
   keys(`${ctrl}+a`); await sleep(200);
   await listen(`${ctrl}+alt+shift+v`);
   shot('5-listening');
-  if (!win && !mac) check('the popup is in the middle', ...middle(286));
+  if (!win && !mac) check('the popup is in the middle, and the large one', ...middle(460));
   if (process.env.SMOKE_MICROPHONE) {
     keys(`${ctrl}+alt+shift+v`);
     const spoken = await until(15_000, () => read(text).includes('this was spoken'));
@@ -360,6 +360,9 @@ try {
     const speech = () => asked.filter((a) => a.kind === 'speech').length;
     const DICTATE = 'ctrl+alt+shift+v';
 
+    // The small one first: the large one, which a new app starts with, comes further on.
+    const small = press('^(Compact|Ringkas)$'); await sleep(1200);
+    check('the popup can be made compact', small === 'pressed', small);
     const offered = press('^Notch$'); await sleep(1200);
     check('Windows offers the notch', offered === 'pressed', offered);
     shot('9-notch-in-settings');
@@ -676,7 +679,7 @@ try {
     child.kill(); await sleep(1500);
     const file = path.join(data, 'settings.json');
     const saved = JSON.parse(read(file) || '{}');
-    saved.settings = { ...saved.settings, ...(mac ? { voicePopupPosition: 'notch' } : {}), prefs: { ...saved.settings?.prefs, screenshotOnePress: true } };
+    saved.settings = { ...saved.settings, ...(mac ? { voicePopupPosition: 'notch' } : {}), prefs: { ...saved.settings?.prefs, popupSize: 'compact', screenshotOnePress: true } };
     writeFileSync(file, JSON.stringify(saved));
     start(); await sleep(9000);
     keys('esc');
@@ -708,7 +711,7 @@ try {
       child.kill(); await sleep(1500);
       const file = path.join(data, 'settings.json');
       const saved = JSON.parse(read(file) || '{}');
-      saved.settings = { ...saved.settings, voicePopupPosition: place, prefs: { ...saved.settings?.prefs, voicePopupSize: 'big', welcomeDone: true } };
+      saved.settings = { ...saved.settings, voicePopupPosition: place, prefs: { ...saved.settings?.prefs, popupSize: 'big', welcomeDone: true } };
       writeFileSync(file, JSON.stringify(saved));
       start(); await sleep(8000);
       if (place === 'center') shot('12-settings');

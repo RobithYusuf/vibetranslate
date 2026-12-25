@@ -258,7 +258,10 @@ export function useSettings() {
           {
             const raw = (settings as { prefs?: { welcomeDone?: unknown } }).prefs;
             // Settings saved before the welcome existed: that person already knows the app.
-            useAppStore.setState({ prefs: { ...sanitizePrefs(raw), welcomeDone: raw?.welcomeDone !== false } });
+            const loaded = { ...sanitizePrefs(raw), welcomeDone: raw?.welcomeDone !== false };
+            // The notch was picked for being small while one speaks: it does not grow with an update.
+            if (raw && !('popupSize' in raw) && useAppStore.getState().voicePopupPosition === 'notch' && (raw as { voicePopupSize?: unknown }).voicePopupSize !== 'big') loaded.popupSize = 'compact';
+            useAppStore.setState({ prefs: loaded });
           }
           if (settings.soundEnabled !== undefined) setSoundEnabled(settings.soundEnabled);
           if (settings.loadingEnabled !== undefined) setLoadingEnabled(settings.loadingEnabled);
