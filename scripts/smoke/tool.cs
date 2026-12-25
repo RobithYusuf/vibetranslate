@@ -115,10 +115,10 @@ static class Tool {
       case "press": return Press(new Regex(a[1]), a.Length > 2 ? int.Parse(a[2]) : 1, a.Length > 3 ? a[3] : null);
       // texts <program>: what stands in its windows without a title, as a screen reader reads it.
       case "texts":
-        foreach (AutomationElement w in Windows(a[1])) {
-          if (w.Current.Name == "VibeTranslate") continue;
-          foreach (AutomationElement t in w.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)))
-            try { Console.Out.Write(t.Current.Name + " | "); } catch (ElementNotAvailableException) { }
+        foreach (AutomationElement ours in Windows(a[1])) {
+          if (ours.Current.Name == "VibeTranslate") continue;
+          foreach (AutomationElement part in ours.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)))
+            try { Console.Out.Write(part.Current.Name + " | "); } catch (ElementNotAvailableException) { }
         }
         return 0;
       // burn <threads> <seconds>: a computer with too much to do, all of it ordinary programs.
