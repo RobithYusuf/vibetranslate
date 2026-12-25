@@ -1727,50 +1727,78 @@ pub fn pointer_shape(window: tauri::WebviewWindow, cursor: String) {
 /// The window goes with the mouse until the button is let go. `grab`: where it was taken, as a part of its
 /// size.
 ///
-/// On a Mac not with Tauri's own way: that hands macOS whatever event came last. When it was none of the
-/// mouse, the window jumped, its corner to the pointer (once in seven times out of the notch); its guard
-/// against that looks for event 0x15, and the one meant is 15.
+/// On a Mac we move it ourselves. macOS's own way arranges a window that is dragged to an edge of the
+/// screen: the popup that was to go back into the notch landed in the middle, subtitles in a half. And
+/// Tauri hands it whatever event came last: when that was none of the mouse, the window jumped.
 #[tauri::command]
 pub async fn move_with_mouse(app: AppHandle, window: tauri::WebviewWindow, grab: (f64, f64)) {
     #[cfg(target_os = "macos")]
     {
-        use cocoa::base::{id, nil};
+        use cocoa::base::id;
         use cocoa::foundation::{NSPoint, NSRect};
         use objc::{class, msg_send, sel, sel_impl};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+        }
+        static TURN: AtomicU64 = AtomicU64::new(0);
+        let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
         let Ok(ns) = window.ns_window().map(|ns| ns as usize) else { return };
-        on_main(&app, move || unsafe {
+        // Kept until the end: the window may be closed on the way.
+        let first = on_main(&app, move || unsafe {
             let ns = ns as id;
-            let pressed: u64 = msg_send![class!(NSEvent), pressedMouseButtons];
-            if pressed & 1 == 0 {
-                return; // let go already
-            }
+            let _: id = msg_send![ns, retain];
             let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
             let r: NSRect = msg_send![ns, frame];
+            let at = (r.size.width * grab.0.clamp(0.0, 1.0), r.size.height * (1.0 - grab.1.clamp(0.0, 1.0)));
             // On a busy Mac the mouse is farther by now: the place that was taken comes under it again.
             // (The page counts in whole points: less than two is no reason to move.)
-            let mut at = NSPoint::new(r.size.width * grab.0.clamp(0.0, 1.0), r.size.height * (1.0 - grab.1.clamp(0.0, 1.0)));
-            let now_at = NSPoint::new(mouse.x - r.origin.x, mouse.y - r.origin.y);
-            if (now_at.x - at.x).abs() < 2.0 && (now_at.y - at.y).abs() < 2.0 {
-                at = now_at;
-            } else {
-                let _: () = msg_send![ns, setFrameOrigin: NSPoint::new(mouse.x - at.x, mouse.y - at.y)];
+            let now = (mouse.x - r.origin.x, mouse.y - r.origin.y);
+            if (now.0 - at.0).abs() < 2.0 && (now.1 - at.1).abs() < 2.0 { now } else { at }
+        });
+        let Some(at) = first else { return };
+        std::thread::spawn(move || {
+            let mut was = (f64::NAN, f64::NAN);
+            loop {
+                let step = on_main(&app, move || unsafe {
+                    let ns = ns as id;
+                    let pressed: u64 = msg_send![class!(NSEvent), pressedMouseButtons];
+                    let shown: cocoa::base::BOOL = msg_send![ns, isVisible];
+                    let held = pressed & 1 == 1;
+                    // Let go: it still goes to where that happened, but not after a mouse that went on without it.
+                    let ago = |event| CGEventSourceSecondsSinceLastEventType(0, event);
+                    let there = held || ago(2) <= ago(5); // the button came up after the last move without it
+                    let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+                    let r: NSRect = msg_send![ns, frame];
+                    let mut to = (mouse.x - at.0, mouse.y - at.1);
+                    // Not out of the top of the screen: that is where the words are.
+                    let screens: id = msg_send![class!(NSScreen), screens];
+                    let many: u64 = msg_send![screens, count];
+                    for i in 0..many {
+                        let screen: id = msg_send![screens, objectAtIndex: i];
+                        let s: NSRect = msg_send![screen, frame];
+                        let (x, y) = (mouse.x - s.origin.x, mouse.y - s.origin.y);
+                        if x >= 0.0 && x <= s.size.width && y >= 0.0 && y <= s.size.height {
+                            to.1 = to.1.min(s.origin.y + s.size.height - r.size.height);
+                            break;
+                        }
+                    }
+                    if to != was && there && shown != cocoa::base::NO {
+                        let _: () = msg_send![ns, setFrameOrigin: NSPoint::new(to.0, to.1)];
+                    }
+                    (held && shown != cocoa::base::NO).then_some(to)
+                });
+                match step {
+                    Some(Some(to)) if TURN.load(Ordering::SeqCst) == turn => was = to,
+                    None if TURN.load(Ordering::SeqCst) == turn => {} // too busy to answer: once more
+                    _ => break,
+                }
+                std::thread::sleep(std::time::Duration::from_millis(7));
             }
-            let number: i64 = msg_send![ns, windowNumber];
-            let clock: id = msg_send![class!(NSProcessInfo), processInfo];
-            let now: f64 = msg_send![clock, systemUptime];
-            let pressed: id = msg_send![class!(NSEvent),
-                mouseEventWithType: 1u64 // the left button goes down
-                location: at
-                modifierFlags: 0u64
-                timestamp: now
-                windowNumber: number
-                context: nil
-                eventNumber: 0i64
-                clickCount: 1i64
-                pressure: 1.0f32];
-            if pressed != nil {
-                let _: () = msg_send![ns, performWindowDragWithEvent: pressed];
-            }
+            on_main(&app, move || unsafe {
+                let _: () = msg_send![ns as id, release];
+            });
         });
     }
     #[cfg(not(target_os = "macos"))]

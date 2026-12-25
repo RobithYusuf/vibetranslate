@@ -49,6 +49,7 @@ s.settings = { ...s.settings, uiLanguage: 'en', prefs: { ...s.settings?.prefs, w
 writeFileSync(settings, JSON.stringify(s));
 
 const SUBTITLES = 'cmd+alt+shift+u';
+const middle = Number(run('size'));
 const child = spawn(app, [], { stdio: 'inherit', env: { ...process.env, VT_FAKE_SUBTITLES: 'Hello. How are you?' } });
 try {
   await sleep(9000);
@@ -114,6 +115,17 @@ try {
         if (!now || Math.abs(now[0] - x - dx) > 3 || Math.abs(now[1] - y - dy) > 3) far2.push(`${i + 1}: ${[x, y]} -> ${now?.slice(0, 2)}`);
       }
       check('twenty times one after the other, always as far as the mouse', !far2.length, far2.join('; '));
+      // To the edges of the screen, where macOS likes to arrange windows: there and back again.
+      for (const [name, tx, ty] of [['the menu bar', middle, 8], ['the left edge', 2, 500], ['the right edge', middle * 2 - 3, 500]]) {
+        const [x, y, w, h] = where(620) ?? words;
+        const [fx, fy] = [x + w * 0.4, y + h - 30];
+        pull(fx, fy, tx - fx, ty - fy);
+        await sleep(1200);
+        const now = where(620), left = tx - w * 0.4, top = Math.max(0, ty - h + 30);
+        check(`the mouse at ${name}: it is there, not where macOS puts it`, now && Math.abs(now[0] - left) < 5 && Math.abs(now[1] - top) < 5, `${now?.slice(0, 2)}, expected ${[left, top].map(Math.round)}`);
+        if (now) pull(Math.max(now[0] + 20, 5), now[1] + now[3] - 30, x - now[0], y - now[1]);
+        await sleep(900);
+      }
       const busy = Array.from({ length: os.cpus().length * 4 }, () => spawn('sh', ['-c', 'while :; do :; done']));
       await sleep(4000);
       for (let i = 0; i < 4; i++) await grab(`and on an overloaded Mac (${i + 1} of 4, load ${os.loadavg()[0].toFixed(0)})`, i);
@@ -152,7 +164,6 @@ const s2 = JSON.parse(read(settings) || '{}');
 s2.settings = { ...s2.settings, voicePopupPosition: 'notch', prefs: { ...s2.settings?.prefs, popupSize: 'big', voicePopupMovable: true } };
 writeFileSync(settings, JSON.stringify(s2));
 const DICTATE = 'cmd+alt+shift+v';
-const middle = Number(run('size'));
 const second = spawn(app, [], { stdio: 'inherit', env: { ...process.env, VT_FAKE_MICROPHONE: '1' } });
 try {
   await sleep(8000);
