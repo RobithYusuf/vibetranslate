@@ -410,7 +410,21 @@ try {
     await speak(async () => { chrome('read'); await sleep(3000); });
     shot('6-browser-tab');
     check('browser: the tab it started in comes back and gets the words', typed.includes('this was spoken'), `typed "${typed}"`);
-    b.kill(); await sleep(1500);
+    b.kill(); await sleep(2500);
+
+    // And of Safari, whose bars are built another way.
+    const safari = (page) => run('open', ['-a', 'Safari', `http://localhost:3000/${page}`]);
+    const backs = () => read(logs).split('back to the tab it started in').length - 1;
+    focused = false; typed = '';
+    safari('write');
+    if (!await until(30_000, () => focused)) console.log('     Safari did not come to the front');
+    await sleep(2500);
+    const back = backs();
+    await speak(async () => { safari('read'); await sleep(3000); });
+    shot('6-safari-tab');
+    check('Safari: the same', typed.includes('this was spoken') && backs() === back + 1, `typed "${typed}", brought back ${backs() - back}`);
+    for (const pid of run('pgrep', ['-x', 'Safari']).stdout.split(/\s+/).filter(Boolean)) process.kill(Number(pid));
+    await sleep(1500);
     go('text'); await sleep(800);
   }
 
