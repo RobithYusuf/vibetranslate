@@ -268,13 +268,17 @@ export default function SubtitleOverlay() {
   const choices = choosing === 'app' ? apps.length + 1 : listed.length;
   const height = !options ? usual : Math.max(usual, choosing ? EDGE + 34 + Math.ceil(choices / COLUMNS) * 34 + 22 : EDGE + rows * 34 - 6 + (speak ? 24 : 0));
   const width = Math.max(options ? OPTIONS_WIDTH : text || bare ? 0 : MESSAGE_WIDTH, size.width);
-  useLayoutEffect(() => {
-    if (settingsLoaded) void invoke('subtitles_show', { width, height, at: readSubtitlePrefs().at ?? null }).catch(() => {});
-  }, [settingsLoaded, width, height]);
-
-  // Where the user drags it, it opens next time.
+  // Where the user drags it, it opens next time. Kept is the place it has with words in it; the box of
+  // the messages, with which it opens, is wider and lies around that place. Without this it stood a
+  // little farther to the right every time it was opened.
   const usualRef = useRef([size.width, usual]);
   usualRef.current = [size.width, usual];
+  useLayoutEffect(() => {
+    if (!settingsLoaded) return;
+    const at = readSubtitlePrefs().at, [w, h] = usualRef.current;
+    void invoke('subtitles_show', { width, height, at: at ? [at[0] - ((width - w) / 2) * dots(), at[1] - (height - h) * dots()] : null }).catch(() => {});
+  }, [settingsLoaded, width, height]);
+
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = getCurrentWindow().onMoved(() => {

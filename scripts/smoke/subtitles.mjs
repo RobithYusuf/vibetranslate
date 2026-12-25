@@ -67,9 +67,19 @@ try {
     say(`     shown: ${[...new Set(shown.split(/[|\n]/).map((x) => x.trim()).filter(Boolean))].join(' | ').slice(0, 1500)}`);
     check('the computer’s own sound is heard and shown in Indonesian', said.test(shown));
   }
+  const place = () => run('wide', '620');
+  const left = await until(15_000, place);
   run('keys', SUBTITLES);
   await until(10_000, () => noted().includes('ended after'));
   check('the same shortcut ends them', /ended after \d+s sound=true/.test(noted()), noted().match(/ended after.*/)?.[0] ?? 'not ended');
+  // It opens with the wider box of its messages, and then has to stand where it stood.
+  await sleep(1500);
+  run('keys', SUBTITLES);
+  await sleep(3000);
+  const again = await until(40_000, place);
+  check('opened again, they are at the same place', left && again === left, `${left || 'not found'} -> ${again || 'not found'}`);
+  run('keys', SUBTITLES);
+  await sleep(3000);
 
   // An app without shortcuts: the editor here.
   child.kill(); await sleep(2000);

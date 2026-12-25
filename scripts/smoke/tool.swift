@@ -140,7 +140,7 @@ case "getclip": print(board.string(forType: .string) ?? "", terminator: "")
 case "kinds": print((board.types ?? []).map(\.rawValue).joined(separator: " "))
 case "go": DistributedNotificationCenter.default().postNotificationName(.init("smoke.go"), object: a[2], userInfo: nil, deliverImmediately: true)
 // From one place to another with the button held; y counts from the bottom, as for the editor
-// ("pull": from the top, as for the windows).
+// ("pull": from the top, as for the windows). The last number: how many ms the mouse rests before.
 case "drag", "pull":
   let n = a[2...5].map { Double($0)! }, h = Double(CGDisplayBounds(CGMainDisplayID()).height)
   func mouse(_ t: CGEventType, _ f: Double) {
@@ -148,7 +148,7 @@ case "drag", "pull":
     let p = CGPoint(x: n[0] + (n[2] - n[0]) * f, y: a[1] == "pull" ? y : h - y)
     CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(30_000)
   }
-  mouse(.mouseMoved, 0); usleep(200_000); mouse(.leftMouseDown, 0)
+  mouse(.mouseMoved, 0); usleep(a.count > 6 ? UInt32(a[6])! * 1000 : 200_000); mouse(.leftMouseDown, 0)
   for i in 1...12 { mouse(.leftMouseDragged, Double(i) / 12) }
   usleep(200_000); mouse(.leftMouseUp, 1)
 // The app's window that is about this wide: "x y width height", from the top left of the screen.

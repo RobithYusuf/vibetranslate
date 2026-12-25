@@ -36,7 +36,7 @@ const run = (...a) => spawnSync(tool, a.map(String), { encoding: 'utf8', timeout
 const shot = (name) => spawnSync('screencapture', ['-x', '-C', path.join(out, `${name}.png`)]);
 /** [x, y, width, height] of the app's window that is about this wide, or null. */
 const where = (width) => { const n = run('window', width).split(' ').map(Number); return n.length === 4 ? n : null; };
-const pull = (x, y, dx, dy) => run('pull', ...[x, y, x + dx, y + dy].map(Math.round));
+const pull = (x, y, dx, dy, rest = 200) => run('pull', ...[x, y, x + dx, y + dy, rest].map(Math.round));
 
 const data = path.join(os.homedir(), 'Library/Application Support/id.vibetranslate.desktop');
 const settings = path.join(data, 'settings.json');
@@ -82,6 +82,24 @@ try {
         const now = where(620);
         check(`taken by ${name}, it moves with the mouse`, now && Math.abs(now[0] - x - dx) < 14 && Math.abs(now[1] - y - dy) < 14, `${[x, y]} -> ${now?.slice(0, 2)}, asked ${[dx, dy]}`);
       }
+      // Taken at once, as one does: the frame that shows with the mouse is not drawn yet, and the window
+      // is still clear there. Then the same on a Mac that has far too much to do.
+      const grab = async (name, i) => {
+        run('point', 60, 400);
+        await sleep(1500);
+        const [x, y, w, h] = where(620) ?? words;
+        const [dx, dy] = i % 2 ? far.map((n) => -n) : far;
+        pull(x + w * 0.6, y + h - 30, dx, dy, 0);
+        await sleep(1500);
+        const now = where(620);
+        check(name, now && Math.abs(now[0] - x - dx) < 14 && Math.abs(now[1] - y - dy) < 14, `${[x, y]} -> ${now?.slice(0, 2)}, asked ${[dx, dy]}`);
+      };
+      for (let i = 0; i < 4; i++) await grab(`taken at once where it is clear, it moves (${i + 1} of 4)`, i);
+      const busy = Array.from({ length: os.cpus().length * 4 }, () => spawn('sh', ['-c', 'while :; do :; done']));
+      await sleep(4000);
+      for (let i = 0; i < 4; i++) await grab(`and on an overloaded Mac (${i + 1} of 4, load ${os.loadavg()[0].toFixed(0)})`, i);
+      busy.forEach((c) => c.kill('SIGKILL'));
+      await sleep(3000);
       const at = where(620);
       if (at) {
         const [x, y, w, h] = at;
