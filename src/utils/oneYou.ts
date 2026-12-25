@@ -1,5 +1,6 @@
-const FAMILIAR = /(?<!\p{L})(?:engkau|kau|kamu)(?:lah|kah)?(?!\p{L})/iu;
-const POLITE = /(?<!\p{L})anda(?:lah|kah)?(?!\p{L})/iu;
+// The letter before is matched, not looked back at: an older macOS cannot read that.
+const FAMILIAR = /(?:^|[^\p{L}])(?:engkau|kau|kamu)(?:lah|kah)?(?!\p{L})/iu;
+const POLITE = /(?:^|[^\p{L}])anda(?:lah|kah)?(?!\p{L})/iu;
 /** So many sentences are looked back on, and from this share on the familiar word is the right one. */
 const BACK = 8;
 const ENOUGH = 0.25;
@@ -22,9 +23,9 @@ export class OneYou {
     this.last = begin;
     this.recent = [...this.recent, familiar].slice(-BACK);
     const kamu = this.recent.filter(Boolean).length >= this.recent.length * ENOUGH;
-    return text.replace(/(?<!\p{L})(anda|engkau|kau|kamu)(lah|kah)?(?!\p{L})/giu, (_, _you: string, end: string | undefined, at: number) => {
-      const word = kamu ? (begins(text, at) ? 'Kamu' : 'kamu') : 'Anda';
-      return word + (end ?? '');
+    return text.replace(/(^|[^\p{L}])(?:anda|engkau|kau|kamu)(lah|kah)?(?!\p{L})/giu, (_, before: string, end: string | undefined, at: number) => {
+      const word = kamu ? (begins(text, at + before.length) ? 'Kamu' : 'kamu') : 'Anda';
+      return before + word + (end ?? '');
     });
   }
 }
