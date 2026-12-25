@@ -119,6 +119,14 @@ jobs:
       # The subtitle window, moved and resized with the mouse.
       - run: node scripts/smoke/drag.mjs src-tauri/target/debug/vibetranslate smoke-out
         if: always()
+      # A film with a subtitle of its own, read from its window. Which app plays is known only where there
+      # is a sound device, and these machines may have none: this puts a made-up one there.
+      # Only here, on a machine that is thrown away, and in a workflow that knows no secrets.
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # 2026-12-23
+        if: ${{ always() && !inputs.drag }}
+        continue-on-error: true
+      - run: node scripts/smoke/shown.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: ${{ always() && !inputs.drag }}
       # Live dictation with the real model: its inner loops are written per processor.
       # One copy for all three systems, checked against the app's own list before use.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

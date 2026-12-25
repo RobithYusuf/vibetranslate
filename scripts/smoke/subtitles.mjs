@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
  * Windows: the subtitles as somebody uses them for the first time. Open them by their shortcut,
- * press Download, let the computer say something, and read what the window makes of it. Then an app
- * in which the shortcuts must stand aside. Needs a sound card (smoke.yml puts a made-up one there).
+ * press Download, let the computer say something, and read what the window makes of it. Then a film that
+ * shows a subtitle itself, once in Indonesian and once in English, and an app in which the shortcuts
+ * must stand aside. Needs a sound card (smoke.yml puts a made-up one there).
  * Run after smoke.mjs: node scripts/smoke/subtitles.mjs <the built app> <out folder>
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { FILM, READ, UNSAID } from './shown-lines.mjs';
 
 const [app, out] = process.argv.slice(2).map((p) => path.resolve(p));
 const tool = path.join(out, 'tool.exe'); // built by smoke.mjs
@@ -42,15 +44,57 @@ const change = (prefs) => {
 let child;
 const start = async () => { child = spawn(app, [], { stdio: 'ignore' }); await sleep(9000); };
 const SUBTITLES = 'ctrl+alt+shift+u';
+const lost = 'the film shows no subtitle any more';
+
+/** A film with a subtitle of its own (tool.cs, "player"): 1 in Indonesian, 0 in English. */
+const film = async (name, k) => {
+  const file = path.join(out, `film-${name}.txt`), was = noted().length;
+  const news = () => noted().slice(was);
+  writeFileSync(file, [...FILM.map((l) => [l[0], l[k]]), ['', UNSAID[k]]].map((l) => l.join('\t')).join('\n'));
+  const player = spawn(tool, ['player', file]);
+  let told = '';
+  player.stdout.on('data', (d) => { told += d; });
+  await sleep(700);
+  say(`     in front: ${run('bring', 'Smoke film')}`);
+  const found = await until(90_000, () => /the film shows a subtitle, found after \d+s/.exec(news())?.[0]);
+  check(`the ${name} subtitle of a film is found`, found, found || news().split('\n').filter((l) => / subtitle /.test(l)).slice(-4).join(' / '));
+  if (found) {
+    await sleep(2500);
+    shot(`13-film-${name}`);
+    const ours = []; // [when, what stands in our window]
+    for (const end = Date.now() + 90_000; Date.now() < end && !/ end/.test(told);) { ours.push([Date.now(), run('texts', program)]); await sleep(100); }
+    const seen = [...new Set(ours.map((o) => o[1]).filter(Boolean))];
+    say(`     our text meanwhile: ${seen.join(' ').slice(0, 900) || 'none'}`);
+    if (k) check('it is Indonesian already: ours is gone', ours.length > 3 && !seen.length, `${ours.length} looks`);
+    else {
+      const up = Number(told.split('\n').find((l) => l.includes(UNSAID[0]))?.split(' ')[0]), there = ours.find(([at, text]) => at > up && READ.test(text))?.[0];
+      check('it is translated, also a line that nobody says', there, there ? `${there - up} ms after it came up` : `it came up: ${up > 0}`);
+    }
+    await sleep(6000);
+    check('and it is not lost while the window stays', !news().includes(lost));
+  }
+  player.kill();
+  await sleep(1000);
+};
+/** Closed and opened again: it knows nothing of the film before. */
+const anew = async () => {
+  const was = noted().length;
+  run('keys', SUBTITLES);
+  await until(10_000, () => noted().slice(was).includes('ended after'));
+  await sleep(1500);
+  run('keys', SUBTITLES);
+  check('opened again, they listen', await until(60_000, () => noted().slice(was).includes('listening with')));
+};
 
 try {
   change({});
   await start();
   run('keys', SUBTITLES);
-  await sleep(4000);
+  // What they need comes without a button, and here within a few seconds.
+  let first = '';
+  const says = await until(8000, () => /One-time download, \d+ MB/.test(first = run('texts', program)));
   shot('13-subtitles-first');
-  // What they need comes without a button.
-  check('the subtitles open and say what they download', /One-time download, \d+ MB/.test(run('texts', program)), run('texts', program).slice(0, 300));
+  check('the subtitles open and say what they download', says, first.slice(0, 300));
   shot('13-subtitles-downloading');
   const listening = await until(240_000, () => noted().includes('listening with'));
   check('what they need is downloaded, and they listen', listening, noted().split('\n').filter((l) => / subtitle /.test(l)).join(' / '));
@@ -69,12 +113,15 @@ try {
     shot('13-subtitles-said');
     say(`     shown: ${[...new Set(shown.split(/[|\n]/).map((x) => x.trim()).filter(Boolean))].join(' | ').slice(0, 1500)}`);
     check('the computer’s own sound is heard and shown in Indonesian', said.test(shown));
+    await film('Indonesian', 1);
+    await anew();
+    await film('English', 0);
   }
   const place = () => run('wide', '620');
-  const left = await until(15_000, place);
+  const left = await until(15_000, place), then = noted().length;
   run('keys', SUBTITLES);
-  await until(10_000, () => noted().includes('ended after'));
-  check('the same shortcut ends them', /ended after \d+s sound=true/.test(noted()), noted().match(/ended after.*/)?.[0] ?? 'not ended');
+  const ended = await until(10_000, () => noted().slice(then).match(/ended after.*/)?.[0]);
+  check('the same shortcut ends them', /sound=true/.test(ended), ended ?? 'not ended');
   // It opens with the wider box of its messages, and then has to stand where it stood.
   await sleep(1500);
   run('keys', SUBTITLES);

@@ -20,6 +20,10 @@ use crate::speech_worker::Worker;
 
 /// The film under the voice.
 const UNDER: f32 = 0.16;
+/// So long after the last word in the film, and after the voice, the film waits for the next sentence as
+/// soft as it is. Shorter, and it goes up and down between two sentences; longer, and people talk whom
+/// nobody hears and nobody translates. Measured with two pieces of a film.
+const WAITS: u64 = 3000;
 /// The voice of the model at speed 1 is calm: a film is not.
 const SPEED: f32 = 1.2;
 const FASTEST: f32 = 1.55;
@@ -167,9 +171,9 @@ struct Shared {
     broken: AtomicBool,
     /// The model is loaded: before that the film is not made softer for it.
     ready: AtomicBool,
-    /// Something was said since the voice was last told to forget, so more will come: until then the film
-    /// stays as loud as it is, also while somebody talks in it.
-    coming: AtomicBool,
+    /// When there was last something for the voice to say, in ms since `born`; 0 since it was told to
+    /// forget. Nothing for a while: the film is as loud as it is, also while somebody talks in it.
+    voiced: AtomicU64,
     /// It could not be loaded.
     silent: AtomicBool,
     closed: AtomicBool,
@@ -193,6 +197,17 @@ impl Shared {
     fn now(&self) -> u64 {
         self.born.elapsed().as_millis() as u64
     }
+
+    /// Now, and never 0: that is "not yet".
+    fn moment(&self) -> u64 {
+        self.now().max(1)
+    }
+}
+
+/// Between two sentences: does the film stay soft for the next one? `talked` and `voiced` as in `Shared`.
+fn waits(now: u64, talked: u64, voiced: u64) -> bool {
+    let just = |t: u64| t > 0 && now.saturating_sub(t) < WAITS;
+    just(talked) && just(voiced)
 }
 
 struct Ask {
@@ -239,7 +254,7 @@ impl Dub {
             born: Instant::now(),
             broken: AtomicBool::new(false),
             ready: AtomicBool::new(false),
-            coming: AtomicBool::new(false),
+            voiced: AtomicU64::new(0),
             silent: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             played: AtomicU64::new(0),
@@ -267,7 +282,12 @@ impl Dub {
                     // A little before it begins, so that the first word is not lost under the film.
                     let soon = count + rate as u64 / 8;
                     let timed = !held && speech.as_ref().and_then(|sp| sp.timed.front()).is_some_and(|c| c.start < soon);
-                    let quiet = speaking || timed || (talked > 0 && s.ready.load(Relaxed) && s.coming.load(Relaxed) && s.now().saturating_sub(talked) < 1800);
+                    let voiced = s.voiced.load(Relaxed);
+                    let quiet = speaking || timed || (s.ready.load(Relaxed) && waits(s.now(), talked, voiced));
+                    if (speaking || timed) && voiced > 0 {
+                        // Not if it was told to forget meanwhile.
+                        let _ = s.voiced.compare_exchange(voiced, s.moment(), Relaxed, Relaxed);
+                    }
                     // Down in about 0.1 s, up in about 0.6 s.
                     let (to, pace) = if quiet { (UNDER, 9.0) } else { (1.0, 1.7) };
                     let pace = 1.0 - (-pace / rate as f32).exp();
@@ -339,7 +359,7 @@ impl Dub {
 
     /// A word was heard in the film.
     pub fn talking(&self) {
-        self.shared.talked.store(self.shared.now().max(1), Relaxed);
+        self.shared.talked.store(self.shared.moment(), Relaxed);
     }
 
     pub fn broken(&self) -> bool {
@@ -352,7 +372,7 @@ impl Dub {
     }
 
     pub fn say(&self, text: String, lang: String, voice: i32) {
-        self.shared.coming.store(true, Relaxed);
+        self.shared.voiced.store(self.shared.moment(), Relaxed);
         let _ = self.asks.send(Ask { text, lang, voice, came: Instant::now(), clip: None });
     }
 
@@ -372,7 +392,7 @@ impl Dub {
     pub fn play(&self, id: u64, at: Instant) {
         let s = &self.shared;
         let Some(pcm) = s.clips.lock().ok().and_then(|mut c| c.remove(&id)) else { return };
-        s.coming.store(true, Relaxed);
+        s.voiced.store(s.moment(), Relaxed);
         let wait = at.saturating_duration_since(Instant::now()).as_secs_f64();
         let start = s.played.load(Relaxed) + (wait * self.rate as f64) as u64;
         if let Ok(mut sp) = s.speech.lock() {
@@ -384,7 +404,7 @@ impl Dub {
     pub fn forget(&self) {
         let s = &self.shared;
         s.round.fetch_add(1, Relaxed);
-        s.coming.store(false, Relaxed);
+        s.voiced.store(0, Relaxed);
         if let Ok(mut c) = s.clips.lock() {
             c.clear();
         }
@@ -602,6 +622,35 @@ mod tests {
         assert_eq!(p.is_low(), Some(false));
         vec![0f32; 48000].chunks(1600).for_each(|c| p.hear(c));
         assert_eq!(p.is_low(), Some(false), "silence changes nothing");
+    }
+
+    #[test]
+    fn the_film_is_not_kept_soft_for_nobody() {
+        assert!(!waits(5000, 4900, 0), "the voice has said nothing yet, or was told to forget");
+        assert!(waits(9000, 8900, 7000), "between two sentences");
+        assert!(waits(9000, 6500, 8000), "a breath");
+        assert!(!waits(9000, 8900, 5000), "people talk, and no voice comes");
+        assert!(!waits(9000, 5000, 8900), "nobody talks any more");
+        // Somebody talks without a break, and the voice stops at 10 s: soft for a moment, then loud, once.
+        let soft: Vec<bool> = (0..200u64).map(|i| i * 100).map(|now| waits(now, now, now.min(10_000))).collect();
+        assert_eq!(soft.windows(2).filter(|w| w[0] != w[1]).count(), 2);
+        assert_eq!(soft.iter().rposition(|x| *x), Some(129));
+    }
+
+    /// So long nobody listened while the voice was switched on, until 1.0.116. Plays only silence. By hand:
+    /// `cargo test --bin vibetranslate how_long_the_speakers_take -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn how_long_the_speakers_take() {
+        for n in 0..4 {
+            let t = Instant::now();
+            let d = Dub::start(std::env::temp_dir()).unwrap();
+            let open = t.elapsed();
+            while d.shared.played.load(Relaxed) == 0 && t.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            println!("{n}: open after {}ms, playing after {}ms", open.as_millis(), t.elapsed().as_millis());
+        }
     }
 
     #[test]

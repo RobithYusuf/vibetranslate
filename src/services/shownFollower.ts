@@ -45,6 +45,8 @@ export class ShownFollower {
   private talked = 0;
   private shown: Shown | null = null;
   private said = -1;
+  /** Just found: what stood there until now may still need a voice. */
+  private fresh = false;
   private led = false;
   private took: number[] = [];
   private lines = 0;
@@ -63,7 +65,12 @@ export class ShownFollower {
   heard(said: string, out: string): void {
     this.talked++;
     this.subtitle.heard(seconds(), said, out);
-    this.tell();
+    if (this.tell() && this.led) this.put(this.subtitle.stands());
+  }
+
+  /** This was given to the voice before we took over. */
+  spoken(said: string, out: string): void {
+    this.subtitle.spoken(seconds(), said, out);
   }
 
   end(): void {
@@ -93,8 +100,10 @@ export class ShownFollower {
       if (seen.window === null) return this.next(PAUSE_MS);
       const ms = performance.now() - t0;
       if (this.took.length < 5000) this.took.push(ms);
-      this.put(this.subtitle.read(at, seen.lines));
+      this.catchUp();
+      const now = this.subtitle.read(at, seen.lines);
       this.tell();
+      this.put(now);
       const idle = !this.led && seconds() - this.began > NONE_S;
       this.next(Math.max(60, (this.led ? FOLLOW_MS : idle ? SELDOM_MS : SEARCH_MS) - ms));
     } catch (e) {
@@ -103,41 +112,57 @@ export class ShownFollower {
     }
   }
 
-  /** Found, or lost. */
-  private tell(): void {
+  /** Found, or lost: true at that moment. */
+  private tell(): boolean {
     const { leads } = this.subtitle;
-    if (leads === this.led) return;
+    if (leads === this.led) return false;
     this.led = leads;
     diag('subtitles', leads ? `the film shows a subtitle, found after ${Math.round(seconds() - this.began)}s` : 'the film shows no subtitle any more');
     this.began = seconds();
     this.shown = null;
-    // The one that stands there now is being spoken already, as it was heard.
-    this.said = leads ? this.subtitle.latest : -1;
+    this.fresh = leads;
     this.want.show(leads ? { id: 0, said: '', out: '' } : null);
+    return true;
+  }
+
+  /** From now on nobody else speaks what is shown, also not what came up a moment before. */
+  private catchUp(): void {
+    if (!this.fresh || !this.led) return;
+    this.fresh = false;
+    this.subtitle.untold(seconds()).forEach((line) => this.speak(line));
+    this.said = this.subtitle.stands()?.id ?? this.said;
   }
 
   private put(now: Shown | null): void {
     const before = this.shown;
     this.shown = now;
+    // Gone before it was read a second time: looks take their time on a busy computer.
+    if (before && before.id !== now?.id) this.once(before);
     if (!now) {
       if (before) this.want.show({ id: before.id, said: '', out: '' });
       return;
     }
     // Read twice the same: it does not come up letter by letter, and the voice may have it.
-    if (before?.id === now.id && now.id > this.said && same(before.text, now.text)) {
-      this.said = now.id;
-      this.lines++;
-      if (now.is === 'to') this.want.say(now.text);
-      else void this.turned(now).then((out) => { if (out) this.want.say(out); });
-    }
+    if (before?.id === now.id && same(before.text, now.text)) this.once(now);
     if (before?.id === now.id && before.text === now.text) return;
     // In the language wanted the film shows it itself: twice the same would only be in the way.
     if (now.is === 'to') this.want.show({ id: now.id, said: now.text, out: '' });
     else void this.turned(now).then((out) => { if (this.shown === now) this.want.show({ id: now.id, said: now.text, out }); });
   }
 
-  private async turned(now: Shown): Promise<string> {
+  private once(now: Shown): void {
+    if (now.id <= this.said) return;
+    this.said = now.id;
+    this.lines++;
+    this.speak(now);
+  }
+
+  private speak(line: Omit<Shown, 'id'>): void {
+    void this.turned(line).then((out) => { if (out && !this.over) this.want.say(out); });
+  }
+
+  private async turned(now: Omit<Shown, 'id'>): Promise<string> {
     if (this.over) return '';
-    return this.want.translate ? this.want.translate(now.text).catch(() => '') : now.text;
+    return now.is === 'from' && this.want.translate ? this.want.translate(now.text).catch(() => '') : now.text;
   }
 }

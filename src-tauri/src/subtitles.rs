@@ -5,6 +5,7 @@
 //! (src/services/subtitleTranslator.ts) and shows it. No sound and no text is sent anywhere, nothing
 //! is kept, and nothing of it runs while the window is closed. Only for a YouTube video in the front
 //! window are its captions asked from YouTube (film_text.rs). What is said never goes into the diagnostics log.
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Mutex;
@@ -142,17 +143,17 @@ fn build(app: &AppHandle) {
 }
 
 /// The page is drawn: put the window where the user left it (`at`), else low in the middle of the
-/// screen, `width` x `height`, and show it.
+/// screen, `width` x `height`, and show it. `inside`: no part of it may be beyond an edge of the screen.
 #[tauri::command]
-pub async fn subtitles_show(app: AppHandle, width: f64, height: f64, at: Option<(f64, f64)>) -> Result<(), String> {
+pub async fn subtitles_show(app: AppHandle, width: f64, height: f64, at: Option<(f64, f64)>, inside: bool) -> Result<(), String> {
     let w = app.get_webview_window(LABEL).ok_or("closed")?;
-    crate::commands::place_subtitles(&app, &w, width.clamp(320.0, 1400.0), height.clamp(60.0, 400.0), at)
+    crate::commands::place_subtitles(&app, &w, width.clamp(320.0, 1400.0), height.clamp(60.0, 400.0), at, inside)
 }
 
 /// Where it is now, in the numbers subtitles_show takes.
 #[tauri::command]
 pub async fn subtitles_place(app: AppHandle) -> Option<(f64, f64)> {
-    app.get_webview_window(LABEL).and_then(|w| crate::commands::window_place(&w))
+    app.get_webview_window(LABEL).and_then(|w| crate::commands::subtitles_home(&w))
 }
 
 #[tauri::command]
@@ -177,12 +178,29 @@ enum Wish {
     Play { id: u64, at: Instant },
     Forget,
     Hold(bool),
+    /// Switched on (where the model of the voice is) or off.
+    Speak(Option<PathBuf>),
 }
 
 fn wish(w: Wish) {
     if let Ok(mut q) = WISHES.lock() {
         q.push((RUN.load(Ordering::SeqCst), w));
     }
+}
+
+/// Was the voice switched on or off since the last look? What it is to be now.
+fn switched(run: u64) -> Option<Option<PathBuf>> {
+    let mut now = None;
+    WISHES.lock().ok()?.retain_mut(|(of, w)| match w {
+        Wish::Speak(voice) => {
+            if *of == run {
+                now = Some(voice.take());
+            }
+            false
+        }
+        _ => true,
+    });
+    now
 }
 
 /// Say this translation, as soon as what is being said is over.
@@ -223,15 +241,27 @@ pub async fn subtitles_apps() -> Vec<computer_sound::Player> {
     computer_sound::players()
 }
 
+/// What is listened to, and in which run: the model, the language, the app.
+type Listens = (u64, String, String, Option<String>);
+static LISTENS: Mutex<Option<Listens>> = Mutex::new(None);
+
 /// Start listening with this model to `lang`, one of its languages, in everything that is played or
 /// `only` in this app. How it goes is told by `subtitle-state`,
 /// what is said by `subtitle`, and that another language is spoken by `subtitle-other`.
+/// Asked again for the same, only the voice is switched on or off, and no word is lost by it.
 #[tauri::command]
 pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool, only: Option<String>) -> Result<(), String> {
     let dir = crate::stt::installed_small_live(&app, &model, Some(&lang))?;
     let voice = if speak && computer_sound::can_take_over() { Some(crate::stt::installed_voice(&app)?) } else { None };
     let which = crate::stt::installed_which_language(&app);
+    let mut listens = LISTENS.lock().map_err(|e| e.to_string())?;
+    if *listens == Some((RUN.load(Ordering::SeqCst), model.clone(), lang.clone(), only.clone())) {
+        wish(Wish::Speak(voice));
+        return Ok(());
+    }
     let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
+    *listens = Some((run, model.clone(), lang.clone(), only.clone()));
+    drop(listens);
     std::thread::Builder::new()
         .name("subtitles".into())
         .spawn(move || {
@@ -252,15 +282,26 @@ pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool
             let send = move |what: &str, v: serde_json::Value| {
                 let _ = to.emit_to(LABEL, what, v);
             };
-            if let Some(line) = said_over_and_over() {
+            if let Some(lines) = made_up() {
                 tell(State::Listening);
-                while RUN.load(Ordering::SeqCst) == run {
-                    say(Line { said: vec![line.clone()], open: String::new() });
-                    std::thread::sleep(Duration::from_secs(2));
+                loop {
+                    let (i, goes_on) = whose_turn(&lines, SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default());
+                    // A little more: awake a moment too early, the same one would come twice.
+                    std::thread::sleep(goes_on + Duration::from_millis(5));
+                    if RUN.load(Ordering::SeqCst) != run {
+                        return;
+                    }
+                    if !lines[i].1.is_empty() {
+                        say(Line { said: vec![lines[i].1.clone()], open: String::new() });
+                    }
                 }
-                return;
             }
-            if let Err(why) = listen(run, (&model, &lang), &dir, which.as_deref(), voice.as_deref(), only.as_deref(), &mut tell, &mut say, &send) {
+            let end = listen(run, (&model, &lang), &dir, which.as_deref(), voice, only.as_deref(), &mut tell, &mut say, &send);
+            // The next one begins anew, also with the same choices.
+            if let Ok(mut l) = LISTENS.lock() {
+                l.take_if(|l| l.0 == run);
+            }
+            if let Err(why) = end {
                 crate::diag::log("subtitles", &format!("stopped: {}", why.chars().take(120).collect::<String>()));
                 if RUN.load(Ordering::SeqCst) == run {
                     tell(State::Failed { why });
@@ -272,9 +313,38 @@ pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool
 }
 
 /// Debug builds only: the Macs on which scripts/smoke tries the app are not allowed to listen, and its
-/// window has to be used there with a real mouse all the same.
-fn said_over_and_over() -> Option<String> {
-    if cfg!(debug_assertions) { std::env::var("VT_FAKE_SUBTITLES").ok() } else { None }
+/// window has to be used there with a real mouse all the same. These lines are heard instead, over and over.
+fn made_up() -> Option<Vec<(Duration, String)>> {
+    if cfg!(debug_assertions) { std::env::var("VT_FAKE_SUBTITLES").ok().map(|all| in_turn(&all)) } else { None }
+}
+
+/// "3.5 Hello.|4 Good morning.|2": one after the other, with the seconds it takes to say each; without
+/// a number two of them. One without words: nobody speaks.
+fn in_turn(all: &str) -> Vec<(Duration, String)> {
+    all.split('|')
+        .map(|line| {
+            let line = line.trim();
+            let (n, text) = line.split_once(' ').unwrap_or((line, ""));
+            match n.parse::<f64>() {
+                Ok(n) if n > 0.0 && n < 60.0 => (Duration::from_secs_f64(n), text.trim().to_string()),
+                _ => (Duration::from_secs(2), line.to_string()),
+            }
+        })
+        .collect()
+}
+
+/// Which of them is being said, and how long it still takes. By the clock on the wall: so the film of the
+/// test (tool.swift, "player") shows the same one without a word between the two.
+fn whose_turn(lines: &[(Duration, String)], now: Duration) -> (usize, Duration) {
+    let all: Duration = lines.iter().map(|l| l.0).sum();
+    let mut at = Duration::from_millis((now.as_millis() % all.as_millis().max(1)) as u64);
+    for (i, (takes, _)) in lines.iter().enumerate() {
+        if at < *takes {
+            return (i, *takes - at);
+        }
+        at -= *takes;
+    }
+    (0, Duration::ZERO)
 }
 
 /// Did the computer sleep since the last look? By the clock on the wall: the other one of a Mac stands
@@ -326,7 +396,7 @@ impl<'a> Ears<'a> {
     }
 }
 
-fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&std::path::Path>, voice: Option<&std::path::Path>, only: Option<&str>, tell: &mut dyn FnMut(State), say: &mut dyn FnMut(Line), send: &dyn Fn(&str, serde_json::Value)) -> Result<(), String> {
+fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&std::path::Path>, mut voice: Option<PathBuf>, only: Option<&str>, tell: &mut dyn FnMut(State), say: &mut dyn FnMut(Line), send: &dyn Fn(&str, serde_json::Value)) -> Result<(), String> {
     let mine = || RUN.load(Ordering::SeqCst) == run;
     tell(State::Loading);
     let t0 = Instant::now();
@@ -346,12 +416,18 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
     let mut pitch = Pitch::default();
     let mut since = Instant::now();
     let mut lost = ""; // why it has to be opened again, when something went wrong
+    // Who listened, and spoke, until the voice was switched: goes on until the next one does.
+    let mut before: Option<(computer_sound::Capture, mpsc::Receiver<Heard>, Option<LinearResampler>, Option<Dub>)> = None;
     'open: while mine() {
         let (tx, rx) = mpsc::sync_channel(1024);
         let output = computer_sound::output_name();
         // The old one lets go of the speakers first, then the new one is made, then the tap.
         drop(dub.take());
+        if let Some(now) = switched(run) {
+            (voice, told_mute) = (now, false);
+        }
         if !lost.is_empty() {
+            before = None;
             // A device that dies over and over must not keep the computer busy with it.
             crate::diag::log("subtitles", &format!("listening again: {lost}"));
             std::thread::sleep(Duration::from_millis(if since.elapsed() < Duration::from_secs(10) { 1500 } else { 200 }));
@@ -362,8 +438,9 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
         let parts = only.map(computer_sound::parts_of);
         if parts.as_ref().is_some_and(|p| p.is_empty()) {
             hush = 2; // when it plays, that is told
+            before = None;
             if let Ok(mut q) = WISHES.lock() {
-                q.clear();
+                q.retain(|(_, w)| matches!(w, Wish::Speak(_)));
             }
             tell(if !heard_any && last_sound.elapsed() > NOTHING_AFTER { State::Nothing } else { State::Listening });
             std::thread::sleep(Duration::from_millis(300));
@@ -372,9 +449,8 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
         since = Instant::now();
         // The film is taken from the speakers only once it was heard: without the permission of
         // macOS we hear silence, and would play that on instead of the film.
-        let to_take = voice.filter(|_| !told_mute);
-        if let Some(dir) = to_take.filter(|_| heard_any) {
-            match Dub::start(dir.to_path_buf()) {
+        if let Some(dir) = voice.as_ref().filter(|_| heard_any && !told_mute) {
+            match Dub::start(dir.clone()) {
                 Ok(d) => dub = Some(d),
                 Err(e) => {
                     crate::diag::log("subtitles", &format!("no voice: {}", e.chars().take(100).collect::<String>()));
@@ -397,6 +473,18 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
             }
         };
         opened += 1;
+        if let Some((old, heard, to16, spoke)) = before.take() {
+            // The film never stopped, and what was said meanwhile is not lost.
+            drop(old);
+            let had = ready.len();
+            for piece in heard.try_iter() {
+                if let Heard::Sound(x) = piece {
+                    ready.extend(match &to16 { Some(r) => r.resample(&x, false), None => x });
+                }
+            }
+            drop(spoke);
+            crate::diag::log("subtitles", &format!("the voice is {} now, after {}ms, {}ms of the film were heard meanwhile", if dub.is_some() { "on" } else { "off" }, since.elapsed().as_millis(), (ready.len() - had) * 1000 / SR));
+        }
         let to16 = if capture.rate == SR { None } else { LinearResampler::create(capture.rate as i32, SR as i32) };
         let (mut looked, mut alive, mut clock) = (Instant::now(), Instant::now(), SystemTime::now());
         while mine() {
@@ -427,8 +515,22 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                     continue 'open;
                 }
             }
+            if let Some(now) = switched(run) {
+                (voice, told_mute) = (now, false);
+                if dub.is_some() != (voice.is_some() && heard_any) {
+                    before = Some((capture, rx, to16, dub.take()));
+                    continue 'open;
+                }
+            }
             // Without a voice they are let go of, and whoever waits for one to be made hears so.
-            let wanted: Vec<_> = WISHES.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+            let wanted: Vec<_> = WISHES
+                .lock()
+                .map(|mut q| {
+                    let (keep, now) = q.drain(..).partition(|(_, w)| matches!(w, Wish::Speak(_)));
+                    *q = keep;
+                    now
+                })
+                .unwrap_or_default();
             if let Some(d) = &dub {
                 let mut who = |voice: &str| {
                     let low = match voice { "low" => true, "high" => false, _ => pitch.is_low().unwrap_or(false) };
@@ -441,6 +543,7 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                         Wish::Play { id, at } => d.play(id, at),
                         Wish::Forget => d.forget(),
                         Wish::Hold(still) => d.hold(still),
+                        Wish::Speak(_) => {} // see switched()
                     }
                 }
                 for waited in d.begun() {
@@ -542,8 +645,10 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                 last = Line { said: vec![std::mem::take(&mut last.open)], open: String::new() };
                 say(last.clone());
             }
-            if dub.is_none() && heard_any && to_take.is_some() && !told_mute {
-                continue 'open; // now with the voice
+            if dub.is_none() && heard_any && voice.is_some() && !told_mute {
+                // Now with the voice.
+                before = Some((capture, rx, to16, None));
+                continue 'open;
             }
             // Once something was heard, silence is a film that was paused, not a missing permission.
             tell(if !heard_any && last_sound.elapsed() > NOTHING_AFTER { State::Nothing } else { State::Listening });
@@ -703,6 +808,14 @@ mod tests {
         (0..15).for_each(|_| l.push(250));
         (0..5).for_each(|_| l.push(9000));
         assert_eq!(l.to_string(), "0/200/5000ms");
+    }
+
+    #[test]
+    fn made_up_lines_take_turns_by_the_clock() {
+        let lines = in_turn("3.5 Hello.|4 Good morning.|2|Two people");
+        assert_eq!(lines.iter().map(|l| (l.0.as_millis(), l.1.as_str())).collect::<Vec<_>>(), [(3500, "Hello."), (4000, "Good morning."), (2000, ""), (2000, "Two people")]);
+        let at = |ms: u64| { let (i, left) = whose_turn(&lines, Duration::from_millis(11_500 * 1000 + ms)); (i, left.as_millis()) };
+        assert_eq!([at(0), at(3499), at(3500), at(8000), at(11_499)], [(0, 3500), (0, 1), (1, 4000), (2, 1500), (3, 1)]);
     }
 
     #[test]

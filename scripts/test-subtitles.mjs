@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { RestingTranslator } from '../src/services/restingTranslator.ts';
-import { OtherLanguage } from '../src/utils/otherLanguage.ts';
+import { AGAIN_MS, ASK_MS, OtherLanguage } from '../src/utils/otherLanguage.ts';
 import { SpeechCutter } from '../src/utils/speechCutter.ts';
 import { SteadyText, SubtitleFlow } from '../src/utils/subtitleFlow.ts';
 import { OneYou } from '../src/utils/oneYou.ts';
@@ -184,8 +184,54 @@ const plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, 
   o.hears('ja');
   assert.equal(shown, null, '"not now" is not asked again');
   o.hears(null);
-  o.hears('ko');
-  assert.equal(shown, 'ko', 'another one is');
+  o.hears('es');
+  assert.equal(shown, 'es', 'another one is');
+  o.end();
+}
+{
+  // Nobody answers: the question goes away, and comes again only when it goes on for long.
+  const real = [setTimeout, clearTimeout], due = new Map();
+  let now = 0, n = 0, shown = null, asked = 0;
+  globalThis.setTimeout = (f, ms) => { due.set(++n, { at: now + ms, f }); return n; };
+  globalThis.clearTimeout = (id) => due.delete(id);
+  const pass = (ms) => {
+    for (const end = now + ms; ; ) {
+      const [id, next] = [...due].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0] ?? [];
+      if (!next) { now = end; return; }
+      now = next.at;
+      due.delete(id);
+      next.f();
+    }
+  };
+  const o = new OtherLanguage((l) => { if (l && !shown) asked++; shown = l; });
+  o.hears('ja');
+  pass(ASK_MS - 1);
+  assert.equal(shown, 'ja');
+  pass(1);
+  assert.equal(shown, null, 'it goes away by itself');
+  pass(AGAIN_MS - 1);
+  assert.equal(shown, null);
+  pass(1);
+  assert.equal(shown, 'ja', 'still that language after minutes: it is no song');
+  o.hears(null);
+  assert.equal(shown, null, 'the right language again: gone at once');
+  o.hears('ja');
+  assert.equal(shown, null, 'a second song does not bring it back');
+  pass(60_000);
+  o.hears(null);
+  pass(3_600_000);
+  assert.equal(asked, 2);
+  o.hears('ja');
+  pass(3_600_000);
+  assert.equal(asked, 3, 'whoever does not answer is not asked for ever');
+  o.names('ko');
+  assert.equal(shown, 'ko');
+  o.names(null);
+  o.names('ko');
+  assert.equal(shown, 'ko', 'another video is another question');
+  o.end();
+  assert.equal(due.size, 0);
+  [globalThis.setTimeout, globalThis.clearTimeout] = real;
 }
 {
   // The translator leaves memory when there is nothing to translate, and comes back by itself.

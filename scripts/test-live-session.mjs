@@ -63,10 +63,13 @@ session.begin(() => { console.log('FAIL: session reported itself unavailable'); 
 let fed = 0;
 const timer = setInterval(() => {
   session.feed(new Int16Array(3200));
-  if (++fed >= CHUNKS) clearInterval(timer);
+  if (++fed < CHUNKS) return;
+  clearInterval(timer);
+  void edit();
 }, 20);
 
-setTimeout(async () => {
+// After the last chunk, not after some time: on a busy computer 600 ms were over before all were fed.
+async function edit(): Promise<void> {
   // A live edit mid-dictation: everything fed so far must be pushed before the commit.
   await session.commit();
   if (getPushesAtCommit() !== CHUNKS) {
@@ -82,7 +85,7 @@ setTimeout(async () => {
     process.exit(1);
   }
   console.log(\`ok - all \${CHUNKS + 3} chunks reached the recogniser, including those fed during model load and after a live edit\`);
-}, 600);
+}
 `);
 
   const out = execFileSync(process.execPath, [join(dir, 'run.ts')], { encoding: 'utf8' });

@@ -17,7 +17,7 @@ mod imp {
     extern "C" {
         fn nw_path_monitor_create() -> id;
         fn nw_path_monitor_set_queue(monitor: id, queue: id);
-        fn nw_path_monitor_set_update_handler(monitor: id, handler: &block::Block<(id,), ()>);
+        fn nw_path_monitor_set_update_handler(monitor: id, handler: *const std::ffi::c_void); // a block
         fn nw_path_monitor_start(monitor: id);
         fn nw_path_monitor_cancel(monitor: id);
         fn nw_path_is_expensive(path: id) -> bool;
@@ -37,7 +37,7 @@ mod imp {
                 return None;
             }
             nw_path_monitor_set_queue(monitor, dispatch_get_global_queue(0, 0));
-            nw_path_monitor_set_update_handler(monitor, &told);
+            nw_path_monitor_set_update_handler(monitor, &*told as *const block::Block<(id,), ()> as *const _);
             nw_path_monitor_start(monitor);
             let free = rx.recv_timeout(Duration::from_secs(2)).ok();
             nw_path_monitor_cancel(monitor);

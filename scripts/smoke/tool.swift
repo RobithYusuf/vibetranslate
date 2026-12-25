@@ -1,5 +1,6 @@
 // The macOS side of the smoke test: a text editor, a keyboard, a clipboard and a camera.
 import AppKit
+import AVFoundation
 
 let a = CommandLine.arguments
 let board = NSPasteboard.general
@@ -80,6 +81,67 @@ final class Pages: NSObject, NSApplicationDelegate, NSTextViewDelegate {
   func textDidChange(_ n: Notification) { views.forEach { write($1.string, "\($0).txt") } }
 }
 
+/// A film with a subtitle of its own: black, a menu at the top as a page has it, and low in the middle a
+/// line that is there when its sentence begins. "3.5 Hello.|4 Good morning.": each for so many seconds,
+/// and whose turn it is tells the clock on the wall, as in the app (subtitles.rs, VT_FAKE_SUBTITLES).
+/// It plays, or it would not be a player: silence, for these Macs have no ears either.
+final class Player: NSObject, NSApplicationDelegate {
+  let lines = a[2].split(separator: "|").map { l -> (Double, String) in
+    let both = l.split(separator: " ", maxSplits: 1)
+    return (Double(both[0])!, both.count > 1 ? String(both[1]) : "")
+  }
+  let win = NSWindow(contentRect: NSRect(x: 60, y: 120, width: 960, height: 540), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  let shown = NSTextField(wrappingLabelWithString: ""), menu = NSTextField(labelWithString: "Home     Films     Series     My list     Sign in")
+  let sound = AVAudioEngine()
+  var last = -1
+  func applicationDidFinishLaunching(_ n: Notification) {
+    let page = NSView(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
+    page.wantsLayer = true; page.layer!.backgroundColor = NSColor.black.cgColor
+    menu.frame = NSRect(x: 20, y: 500, width: 900, height: 24); menu.textColor = .lightGray; menu.font = .systemFont(ofSize: 15)
+    shown.frame = NSRect(x: 60, y: 40, width: 840, height: 80); shown.textColor = .white; shown.font = .boldSystemFont(ofSize: 28); shown.alignment = .center
+    page.addSubview(menu); page.addSubview(shown)
+    win.title = "Smoke film"; win.contentView = page; win.orderFrontRegardless()
+    let silence = AVAudioSourceNode { _, _, _, all in
+      for b in UnsafeMutableAudioBufferListPointer(all) { memset(b.mData, 0, Int(b.mDataByteSize)) }
+      return noErr
+    }
+    sound.attach(silence); sound.connect(silence, to: sound.mainMixerNode, format: nil)
+    do { try sound.start() } catch { print("0 no sound: \(error.localizedDescription)") }
+    Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [self] _ in
+      let now = Date().timeIntervalSince1970
+      var t = now.truncatingRemainder(dividingBy: lines.reduce(0) { $0 + $1.0 }), i = 0
+      while i < lines.count - 1, t >= lines[i].0 { t -= lines[i].0; i += 1 }
+      // A moment of nothing between two of them.
+      shown.stringValue = t < lines[i].0 - 0.2 ? lines[i].1 : ""
+      if i != last { last = i; print("\(Int(now * 1000)) \(lines[i].1)"); fflush(stdout) }
+    }
+  }
+}
+
+/// What a screen reader finds in the windows of a program: its parts of this kind, with their names. A
+/// page has none until somebody asks for them the first time.
+func parts(of program: String, _ kind: String) -> [(AXUIElement, String)] {
+  let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  let pids = Set(all.filter { ($0[kCGWindowOwnerName as String] as? String)?.lowercased() == program.lowercased() }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+  var found: [(AXUIElement, String)] = []
+  func ask(_ e: AXUIElement, _ name: String) -> CFTypeRef? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil }
+  func look(_ e: AXUIElement, _ depth: Int) {
+    let role = ask(e, kAXRoleAttribute) as? String ?? ""
+    if role == kind {
+      let names = [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].compactMap { ask(e, $0) as? String }
+      found.append((e, names.first { !$0.isEmpty } ?? ""))
+    }
+    if depth < 40, role != kAXMenuBarRole { for c in ask(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { look(c, depth + 1) } }
+  }
+  for pid in pids {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 3)
+    let windows = ask(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    for w in windows.isEmpty ? [app] : windows { look(w, 0) }
+  }
+  return found
+}
+
 /// The Edit menu: the app copies through it before it falls back to the keyboard.
 func menu() -> NSMenu {
   let bar = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
@@ -102,6 +164,20 @@ case "edit":
 case "orca":
   let app = NSApplication.shared, d = Pages()
   app.setActivationPolicy(.regular); app.mainMenu = menu(); app.delegate = d; app.run()
+// player <lines>: started from an app of its own (shown.mjs), for the app under test knows only those.
+case "player":
+  let app = NSApplication.shared, d = Player()
+  app.setActivationPolicy(.regular); app.delegate = d; app.run()
+// texts <program>, press <name> <program>: as in tool.cs, but the name whole.
+case "texts": print(parts(of: a[2], kAXStaticTextRole).map(\.1).joined(separator: " | "), terminator: "")
+case "press":
+  var seen: [String] = []
+  for _ in 0..<20 {
+    let all = parts(of: a[3], kAXButtonRole)
+    if let b = all.first(where: { $0.1 == a[2] }) { print(AXUIElementPerformAction(b.0, kAXPressAction as CFString) == .success ? "pressed" : "cannot be pressed", terminator: ""); exit(0) }
+    seen = all.map(\.1); usleep(400_000)
+  }
+  print("not there, but: \(seen.joined(separator: "|"))", terminator: ""); exit(1)
 case "orca-go": DistributedNotificationCenter.default().postNotificationName(.init("smoke.orca"), object: a[2], userInfo: nil, deliverImmediately: true)
 case "keys":
   var flags: CGEventFlags = []

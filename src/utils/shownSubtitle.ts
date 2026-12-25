@@ -7,6 +7,8 @@ export interface Shown { id: number; text: string; is: 'to' | 'from' }
 
 /** `alien`: not one word of it was said, although somebody spoke. */
 interface Text { at: number; text: string; words: string[]; fits: 'to' | 'from' | null; alien: boolean }
+/** What was heard: its words, and those of our translation. */
+interface Said { at: number; from: Set<string>; to: Set<string> }
 /** A place in the window where text comes and goes. */
 interface Place { x: number; y: number; h: number; texts: Text[]; is: 'to' | 'from' | null; now: string; last: number; strange: number }
 
@@ -19,6 +21,10 @@ const PROOF = 2;
 const STRANGE = 4;
 /** Nothing stood there for so long while so many words were said: the subtitles were switched off. */
 const GONE_S = 12, GONE_WORDS = 20;
+/** What was shown longer ago than this and did not get a voice stays without. */
+const LATELY = 5;
+/** Nobody says a line in less time than this. */
+const LEAST = 0.8;
 /** Too short to prove anything. */
 const SHORT = 3;
 
@@ -31,8 +37,11 @@ const wordsOf = (text: string) => pieces(text).map(bare).filter(Boolean);
  */
 export class ShownSubtitle {
   private places: Place[] = [];
-  private said: { at: number; from: Set<string>; to: Set<string> }[] = [];
+  private said: Said[] = [];
+  private voiced: Said[] = [];
   private found: Place | null = null;
+  /** It stood here before nothing came for a while: an advertisement, a song. One line that fits will do. */
+  private was: Place | null = null;
   private id = 0;
   private shown: Shown | null = null;
   private words = 0; // heard since something stood at the place we follow
@@ -40,8 +49,26 @@ export class ShownSubtitle {
   /** We know where the subtitle stands: what is heard need not be shown. */
   get leads(): boolean { return this.found !== null; }
 
-  /** The number of the last one. */
-  get latest(): number { return this.id; }
+  /** This was given to the voice by whoever listens, before we knew of the subtitle. */
+  spoken(now: number, said: string, out: string): void {
+    this.voiced = [...this.voiced.filter((s) => now - s.at < BEFORE + AFTER), { at: now, from: new Set(wordsOf(said)), to: new Set(wordsOf(out)) }];
+  }
+
+  /** The lines at our place that the voice did not get, the one that stands there included: they were
+   *  shown when the sentence began, and it is heard only when it has ended. */
+  untold(now: number): Omit<Shown, 'id'>[] {
+    const texts = this.found?.texts ?? [], is = this.found?.is ?? 'from';
+    const told = this.voiced.map((s) => {
+      // The one it has most in common with: neighbours share a word or two. Nobody says a line in no time.
+      let best = -1, most = 0;
+      texts.forEach((t, i) => {
+        const n = s.at < t.at + LEAST ? 0 : Math.max(...[s.from, s.to].map((said) => t.words.filter((w) => said.has(w)).length));
+        if (n > most && n >= Math.min(2, t.words.length)) [best, most] = [i, n];
+      });
+      return best;
+    });
+    return texts.slice(Math.max(-1, ...told) + 1).filter((t) => t.text === this.found?.now || now - t.at < LATELY).map((t) => ({ text: t.text, is }));
+  }
 
   /** Where it stands, for reading only that part of the window; null: look everywhere. */
   get where(): { y: number; h: number } | null { return this.found && { y: this.found.y, h: this.found.h }; }
@@ -54,7 +81,11 @@ export class ShownSubtitle {
     // What was said is known only after the text was shown.
     for (const p of this.places) for (const t of p.texts) if (!t.fits && now - t.at < BEFORE + AFTER) this.weigh(t);
     this.judge();
-    if (this.found && now - this.found.last > GONE_S && this.words > GONE_WORDS) this.lose();
+    if (this.found && now - this.found.last > GONE_S && this.words > GONE_WORDS) {
+      const was = this.found;
+      this.lose();
+      this.was = was;
+    }
   }
 
   /** What stands in the window now. Returns the subtitle; null: there is none now, or we do not know it. */
@@ -63,7 +94,7 @@ export class ShownSubtitle {
     this.places = this.places.filter((p) => p === this.found || now - p.last < 40);
     const seen = new Set<Place>();
     for (const b of all) {
-      const p = this.places.find((q) => !seen.has(q) && Math.abs(q.x - b.x) < 0.06 && Math.abs(q.y - b.y) < Math.max(q.h, b.h) * 1.3) ?? this.add(b);
+      const p = this.places.find((q) => !seen.has(q) && here(q, b)) ?? this.add(b);
       seen.add(p);
       p.last = now;
       if (same(p.now, b.text)) continue;
@@ -75,10 +106,14 @@ export class ShownSubtitle {
     }
     for (const p of this.places) if (!seen.has(p)) p.now = '';
     this.judge();
+    if (this.found?.now) this.words = 0;
+    return this.stands();
+  }
+
+  /** What stood there at the last look. */
+  stands(): Shown | null {
     const { found } = this;
-    if (!found?.is) return (this.shown = null);
-    if (!found.now) return (this.shown = null);
-    this.words = 0;
+    if (!found?.is || !found.now) return (this.shown = null);
     if (!this.shown || !same(this.shown.text, found.now)) {
       // One that grows word by word stays the same one.
       const more = this.shown && found.now.startsWith(this.shown.text);
@@ -111,12 +146,14 @@ export class ShownSubtitle {
     let best: Place | null = null;
     for (const p of this.places) {
       for (const is of ['to', 'from'] as const) {
+        const known = this.was?.is === is && here(this.was, p);
         const fit = p.texts.filter((t) => t.fits === is).length;
         // Two at once: the one that needs no translation.
-        if (fit >= PROOF && fit * 2 >= p.texts.filter((t) => t.words.length >= SHORT).length && (!best || (best.is === 'from' && is === 'to'))) { p.is = is; best = p; }
+        const enough = known ? fit > 0 : fit >= PROOF && fit * 2 >= p.texts.filter((t) => t.words.length >= SHORT).length;
+        if (enough && (!best || (best.is === 'from' && is === 'to'))) { p.is = is; best = p; }
       }
     }
-    if (best && (!this.found || (this.found.is === 'from' && best.is === 'to'))) { this.found = best; this.words = 0; }
+    if (best && (!this.found || (this.found.is === 'from' && best.is === 'to'))) { this.found = best; this.was = null; this.words = 0; }
     const f = this.found;
     if (!f) return;
     const old = f.texts.filter((t) => t.alien || t.fits || t.words.length < SHORT || this.said.some((s) => s.at > t.at)).slice(-STRANGE);
@@ -125,10 +162,13 @@ export class ShownSubtitle {
 
   private lose(): void {
     this.places = [];
-    this.found = this.shown = null;
+    this.found = this.shown = this.was = null;
     this.words = 0;
   }
 }
+
+/** Is it the same place in the window? */
+const here = (a: ReadLine | Place, b: ReadLine | Place) => Math.abs(a.x - b.x) < 0.06 && Math.abs(a.y - b.y) < Math.max(a.h, b.h) * 1.3;
 
 /** Lines under each other, in the middle over one another and equally large, are one text. */
 function blocks(lines: ReadLine[]): ReadLine[] {

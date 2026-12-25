@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ShownSubtitle, same } from '../src/utils/shownSubtitle.ts';
+import { FILM, UNSAID } from './smoke/shown-lines.mjs';
 
 // Every four seconds: what is said, how we translate it, and what somebody else wrote under the film.
 const TALK = [
@@ -75,6 +76,42 @@ function play(under, { from = 0, to = 24, s = new ShownSubtitle(), also = () => 
 }
 assert.ok(same('Kuncinya ada di bawah pot bunga.', 'Kuncinya ada di bawah pot bunqa') && !same('Tunggu.', 'Tunggu sebentar.'));
 
+// An advertisement of 32 seconds in the middle: speech, and no subtitle. After it one line will do.
+for (const [col, is] of [[2, 'to'], [0, 'from']]) {
+  const s = new ShownSubtitle(), film = (i) => [line(TALK[i % 8][col], 0.8)];
+  play(film, { to: 10, s });
+  assert.ok(s.leads);
+  play(() => [], { from: 10, to: 18, s });
+  assert.equal(s.leads, false, 'let go of');
+  const { seen } = play(film, { from: 18, to: 26, s });
+  assert.ok(seen.length >= 6 && seen[0].i <= 19 && seen.every((x) => x.is === is), `found again at ${seen[0]?.i}, ${seen.length} lines`);
+}
+
+{
+  // Two and a half hours: it does not lose its place, and keeps nothing of what is long gone.
+  const { s, seen } = play((i) => [line(TALK[i % 8][2], 0.8)], { to: 2250 });
+  assert.ok(seen.length >= 2245, `${seen.length} of 2250 lines`);
+  assert.ok(s.places.length < 10 && s.places.every((p) => p.texts.length <= 8) && s.said.length < 10 && s.voiced.length < 10, 'nothing piles up');
+}
+
+// The made-up film of the smoke tests, three times over: its subtitle is found, and stays found.
+for (const [is, col, menu] of [['to', 1, ['Film', 'Serial', 'Kategori']], ['from', 0, ['Films', 'Series', 'Categories']]]) {
+  const s = new ShownSubtitle();
+  let found = null;
+  for (let i = 0; i < 30; i++) {
+    const text = (FILM[i % 10] ?? UNSAID)[col], before = FILM[(i + 9) % 10];
+    for (let k = 0; k < 14; k++) {
+      const now = i * 3.5 + k / 4;
+      if (k === 6 && i && before) s.heard(now, before[0], before[2]);
+      const r = s.read(now, [...menu.map((m, j) => line(m, 0.03, 0.2 + j * 0.1)), ...(k < 12 ? [line(text, 0.8)] : [])]);
+      if (s.leads) found ??= i;
+      else assert.equal(found, null, `lost at ${i}`);
+      if (found !== null && i > found && k === 1) assert.deepEqual([r?.text, r?.is], [text, is]);
+    }
+  }
+  assert.ok(found !== null && found <= 5, `${is}: found at sentence ${found}`);
+}
+
 // The one that looks and speaks (src/services/shownFollower.ts), with a window made up here and a clock that is only counted.
 registerHooks({
   resolve(name, context, next) {
@@ -101,11 +138,11 @@ async function to(t) {
   now = t;
 }
 const { ShownFollower } = await import('../src/services/shownFollower.ts');
-/** One sentence every four seconds; its subtitle stands there for three of them, and it is heard as a whole after 3.3. */
-async function follow(lang, { sentences = 24, until = sentences, broken = false } = {}) {
+/** One sentence every four seconds; its subtitle stands there for three of them, and it is heard as a whole after 3.3, or `heard`. */
+async function follow(lang, { sentences = 24, until = sentences, broken = false, heard = 3300 } = {}) {
   now = 0; due.clear();
   let standing = '', looks = 0, resting = false;
-  const shown = [], said = [];
+  const shown = [], said = [], before = []; // `before`: spoken by whoever listens
   globalThis.answer = async (c, { part } = {}) => {
     if (c !== 'film_lines') return null;
     looks++;
@@ -119,18 +156,22 @@ async function follow(lang, { sentences = 24, until = sentences, broken = false 
     translate: async (text) => TALK.find((t) => t[0] === text)?.[1] ?? '?',
     show: (v) => shown.push([now, v]), say: (text) => said.push([now, text]),
   });
+  const does = [];
   for (let i = 0; i < sentences; i++) {
     const talk = TALK[i % 8];
-    standing = i < until ? talk[lang] : '';
-    await to(i * 4000 + 3000);
-    standing = '';
-    await to(i * 4000 + 3300);
-    f.heard(talk[0], talk[1]);
-    await to(i * 4000 + 4000);
+    does.push([i * 4000, () => { standing = i < until ? talk[lang] : ''; }], [i * 4000 + 3000, () => { standing = ''; }], [i * 4000 + heard, () => {
+      const followed = f.leads;
+      f.heard(talk[0], talk[1]);
+      if (followed) return;
+      f.spoken(talk[0], talk[1]);
+      before.push(i);
+    }]);
   }
+  for (const [t, f] of does.sort((a, b) => a[0] - b[0])) { await to(t); f(); }
+  await to(sentences * 4000);
   const { leads } = f;
   f.end();
-  return { shown, said, looks, leads };
+  return { shown, said, before, looks, leads };
 }
 const lateBy = (list) => Math.max(...list.map(([t]) => t % 4000));
 {
@@ -140,6 +181,13 @@ const lateBy = (list) => Math.max(...list.map(([t]) => t % 4000));
   assert.ok(said.every(([t, x]) => x === TALK[Math.floor(t / 4000) % 8][2]), 'the words of the film');
   assert.ok(lateBy(said) < 900, `spoken ${lateBy(said)}ms after it came up`);
   assert.ok(shown.every(([, v]) => v && v.out === ''), 'the film shows it, we do not show it again');
+}
+// Whoever listens speaks a sentence when it was said, this one when it is shown: where the one takes
+// over from the other none is left out and none comes twice, however late it is heard.
+for (const lang of [0, 2]) for (const heard of [3300, 4600, 5500, 6500]) {
+  const { said, before } = await follow(lang, { heard });
+  const own = said.map(([, x]) => TALK.findIndex((t) => x === t[lang ? 2 : 1]));
+  assert.deepEqual([...before.map((i) => i % 8), ...own], Array.from({ length: 24 }, (_, i) => i % 8), `heard after ${heard} ms, spoken: ${before.length} and then ${own}`);
 }
 {
   const { shown, said } = await follow(0);

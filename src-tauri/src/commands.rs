@@ -904,6 +904,7 @@ pub async fn hide_loading(app: AppHandle, folded: Option<u64>) -> Result<(), Str
 // position windows with Position::Logical. Windows reports true physical for both cursor and
 // monitors, so there the raw physical math is the correct one.
 
+#[derive(Clone, Copy)]
 struct Rect {
     x: f64,
     y: f64,
@@ -2426,7 +2427,45 @@ pub fn dress_subtitles(window: &tauri::WebviewWindow) {
     dress_window(window);
 }
 
-pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f64, height: f64, at: Option<(f64, f64)>) -> Result<(), String> {
+/// How far something that begins at `from` and is so long has to be pushed to lie between `lo` and `hi`.
+/// Is it longer than that, its beginning is what counts.
+fn push(from: f64, long: f64, lo: f64, hi: f64) -> f64 {
+    if from + long > hi { (hi - from - long).max(lo - from) } else { (lo - from).max(0.0) }
+}
+
+/// Where the options were put, because at the place of the words they did not fit on the screen, and how
+/// far that is from there: the words go back to where they stood.
+static ASIDE: std::sync::Mutex<Option<((f64, f64), (f64, f64))>> = std::sync::Mutex::new(None);
+
+/// How far aside the window is at this place. Moved since, by hand: then that is its place.
+fn aside((x, y): (f64, f64)) -> (f64, f64) {
+    let last = ASIDE.lock().map(|a| *a).unwrap_or_default();
+    last.filter(|(put, _)| (put.0 - x).abs() < 2.0 && (put.1 - y).abs() < 2.0).map_or((0.0, 0.0), |(_, by)| by)
+}
+
+/// Where a box of this size goes: it grows upwards and to both sides from the window as it is now
+/// (`now`), or stands `at` a place; and it stays inside the screen, if one is given. All from the top left.
+fn subtitle_spot(now: Rect, w: f64, h: f64, screen: Option<Rect>) -> (f64, f64) {
+    let by = aside((now.x, now.y));
+    let (x, y) = (now.x - by.0 + (now.w - w) / 2.0, now.y - by.1 + now.h - h);
+    let by = screen.map_or((0.0, 0.0), |s| (push(x, w, s.x, s.x + s.w), push(y, h, s.y, s.y + s.h)));
+    let spot = (x + by.0, y + by.1);
+    if let Ok(mut a) = ASIDE.lock() {
+        *a = (by != (0.0, 0.0)).then_some((spot, by));
+    }
+    spot
+}
+
+/// Where the words stand, also while the options had to go aside.
+pub fn subtitles_home(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    let (x, y) = window_place(window)?;
+    let by = aside((x, y));
+    Some((x - by.0, y - by.1))
+}
+
+/// `inside`: all of it has to be on the screen, for there is something to press in it. The words may
+/// hang over an edge, where somebody has put them.
+pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f64, height: f64, at: Option<(f64, f64)>, inside: bool) -> Result<(), String> {
     let first = !window.is_visible().unwrap_or(false);
     // Without the frame Windows lays around it, unseen: set_size leaves that out too, and with it the
     // window went a few pixels to the side with every other size.
@@ -2438,14 +2477,29 @@ pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f6
             .with_webview(move |wv| unsafe {
                 use cocoa::base::{id, nil, YES};
                 use cocoa::foundation::NSRect;
-                use objc::{msg_send, sel, sel_impl};
+                use objc::{class, msg_send, sel, sel_impl};
                 let ns = wv.ns_window() as id;
                 if ns == nil {
                     return;
                 }
                 let mut r: NSRect = msg_send![ns, frame];
-                r.origin.x += (r.size.width - width) / 2.0;
-                (r.size.width, r.size.height) = (width, height);
+                // A Mac counts from the bottom of the first screen, everything else here from its top.
+                let screens: id = msg_send![class!(NSScreen), screens];
+                let first: id = msg_send![screens, firstObject];
+                let screen: id = msg_send![ns, screen];
+                if first == nil {
+                    return;
+                }
+                let high = { let f: NSRect = msg_send![first, frame]; f.size.height };
+                let from_top = |r: NSRect| Rect { x: r.origin.x, y: high - r.origin.y - r.size.height, w: r.size.width, h: r.size.height };
+                let around = (inside && screen != nil).then(|| {
+                    let (all, free): (NSRect, NSRect) = (msg_send![screen, frame], msg_send![screen, visibleFrame]);
+                    // Not under the menu bar, where the camera is; the Dock does no harm.
+                    let (all, top) = (from_top(all), from_top(free).y);
+                    Rect { y: top, h: all.y + all.h - top, ..all }
+                });
+                let (x, y) = subtitle_spot(from_top(r), width, height, around);
+                (r.origin.x, r.origin.y, r.size.width, r.size.height) = (x, high - y - height, width, height);
                 let _: () = msg_send![ns, setFrame: r display: YES];
             })
             .map_err(|e| e.to_string());
@@ -2454,12 +2508,9 @@ pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f6
     let scale = if cfg!(target_os = "macos") { 1.0 } else { window.scale_factor().unwrap_or(1.0).max(0.5) };
     let (w, h) = (width * scale, height * scale);
     // Left where a screen still is, else it is placed anew.
-    let on_screen = |(x, y): &(f64, f64)| {
-        window.available_monitors().unwrap_or_default().iter().any(|m| {
-            let r = monitor_rect(m);
-            r.contains(x + w / 2.0, y + h / 2.0)
-        })
-    };
+    let screens: Vec<Rect> = window.available_monitors().unwrap_or_default().iter().map(monitor_rect).collect();
+    let on = |x: f64, y: f64| screens.iter().find(|r| r.contains(x + w / 2.0, y + h / 2.0)).copied();
+    let on_screen = |(x, y): &(f64, f64)| on(*x, *y).is_some();
     let middle = || {
         active_monitor(window).map(|m| {
             let r = monitor_rect(&m);
@@ -2467,14 +2518,20 @@ pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f6
             (r.x + (r.w - w) / 2.0, r.y + r.h - h - (r.h * 0.12))
         })
     };
-    let spot = if first {
-        at.filter(on_screen).or_else(middle)
+    let now = if first {
+        // What was aside belongs to a window that is gone.
+        if let Ok(mut a) = ASIDE.lock() {
+            *a = None;
+        }
+        at.filter(on_screen).or_else(middle).map(|(x, y)| Rect { x, y, w, h })
     } else {
         // Another size: it grows upwards and to both sides.
-        let ((x, y), (bw, bh)) = (before.0.unwrap_or_default(), before.1);
-        Some((x + (bw - w) / 2.0, y + bh - h))
+        let ((x, y), (w, h)) = (before.0.unwrap_or_default(), before.1);
+        Some(Rect { x, y, w, h })
     };
-    if let Some((x, y)) = spot {
+    if let Some(now) = now {
+        let around = if inside { screens.iter().find(|r| r.contains(now.x + now.w / 2.0, now.y + now.h / 2.0)).copied() } else { None };
+        let (x, y) = subtitle_spot(now, w, h, around);
         set_window_pos(window, x, y);
     }
     if first { appear(app, window, true) } else { Ok(()) }
@@ -3237,4 +3294,34 @@ pub async fn open_microphone_settings() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     std::process::Command::new("explorer").arg("ms-settings:privacy-microphone").spawn().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_options_stay_on_the_screen_and_the_words_come_back() {
+        let screen = Rect { x: 0.0, y: 30.0, w: 1440.0, h: 870.0 };
+        let (words, options) = ((620.0, 118.0), (520.0, 330.0));
+        let at = |(x, y): (f64, f64), (w, h): (f64, f64)| Rect { x, y, w, h };
+        // Low in the middle, at the top, at the left, at the right, hanging below the bottom, and in a corner.
+        for home in [(410.0, 640.0), (410.0, 34.0), (-200.0, 400.0), (1200.0, 400.0), (410.0, 850.0), (1300.0, 40.0)] {
+            let (x, y) = subtitle_spot(at(home, words), options.0, options.1, Some(screen));
+            assert!(x >= 0.0 && x + options.0 <= 1440.0 && y >= 30.0 && y + options.1 <= 900.0, "{home:?}: {x}, {y}");
+            // One of the lists is higher still, and then the words again.
+            let list = subtitle_spot(at((x, y), options), 520.0, 390.0, Some(screen));
+            assert!(list.1 >= 30.0 && list.1 + 390.0 <= 900.0);
+            assert_eq!(subtitle_spot(at(list, (520.0, 390.0)), words.0, words.1, None), home);
+        }
+        // Low in the middle nothing is pushed: it grows upwards and to both sides.
+        assert_eq!(subtitle_spot(at((410.0, 640.0), words), options.0, options.1, Some(screen)), (460.0, 428.0));
+        // Dragged while the options were aside: that is its place now.
+        let put = subtitle_spot(at((410.0, 34.0), words), options.0, options.1, Some(screen));
+        assert_eq!(aside(put), (0.0, 30.0 - (34.0 + 118.0 - 330.0)));
+        assert_eq!(subtitle_spot(at((700.0, 300.0), options), words.0, words.1, None), (650.0, 512.0));
+        assert_eq!(aside((700.0, 300.0)), (0.0, 0.0));
+        // Longer than the screen: its beginning is seen.
+        assert_eq!(push(-50.0, 2000.0, 0.0, 1440.0), 50.0);
+    }
 }

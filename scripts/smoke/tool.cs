@@ -42,6 +42,8 @@ static class Tool {
     if (a[0] == "keys" || a[0] == "pixels" || a[0] == "time") Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; // the clock itself must not wait
     switch (a[0]) {
       case "edit": Application.Run(new Editor(a[1], a[2])); return 0;
+      // player <file>: a film with a subtitle of its own. Each line "what is said<tab>what is shown".
+      case "player": Application.Run(new Player(File.ReadAllLines(a[1], Encoding.UTF8))); return 0;
       case "keys":
         string[] ks = a[1].Split('+');
         foreach (string k in ks) { keybd_event(Vk(k), 0, 0, UIntPtr.Zero); Thread.Sleep(25); }
@@ -241,6 +243,37 @@ static class Tool {
       Thread.Sleep(400);
     }
     Console.Out.Write("not there, but: " + seen); return 1;
+  }
+
+  // Black, with a menu at the top as a page has it, and low in the middle a subtitle that is there when
+  // its sentence begins. The voice is that of Windows. What nobody says stands there for some seconds.
+  // When each one comes up is told, and the window stays until it is stopped.
+  class Player : Form {
+    readonly Label shown = new Label { Dock = DockStyle.Bottom, Height = 150, ForeColor = Color.White, Font = new Font("Segoe UI", 21, FontStyle.Bold), TextAlign = ContentAlignment.TopCenter };
+    public Player(string[] lines) {
+      Text = "Smoke film"; BackColor = Color.Black; StartPosition = FormStartPosition.Manual; Location = new Point(40, 20); Size = new Size(960, 560);
+      Controls.Add(shown);
+      Controls.Add(new Label { Dock = DockStyle.Top, Height = 40, ForeColor = Color.Silver, Font = new Font("Segoe UI", 12), Text = "Home     Films     Series     My list     Sign in" });
+      Shown += delegate {
+        TopMost = true; SetForegroundWindow(Handle); Activate(); TopMost = false;
+        Thread film = new Thread(delegate() {
+          Type kind = Type.GetTypeFromProgID("SAPI.SpVoice");
+          object voice = Activator.CreateInstance(kind);
+          Thread.Sleep(1500);
+          foreach (string line in lines) {
+            string[] both = line.Split('\t');
+            Put(both[1]);
+            if (both[0] == "") Thread.Sleep(6000); else kind.InvokeMember("Speak", System.Reflection.BindingFlags.InvokeMethod, null, voice, new object[] { both[0] });
+            Put("");
+            Thread.Sleep(350);
+          }
+          Tell("end");
+        });
+        film.SetApartmentState(ApartmentState.STA); film.IsBackground = true; film.Start();
+      };
+    }
+    void Put(string text) { Invoke(new MethodInvoker(delegate { shown.Text = text; shown.Refresh(); })); if (text != "") Tell(text); }
+    static void Tell(string what) { Console.Out.WriteLine((long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds + " " + what); Console.Out.Flush(); }
   }
 
   class Editor : Form {

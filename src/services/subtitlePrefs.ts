@@ -45,6 +45,8 @@ export interface SubtitlePrefs {
   original: boolean;
   /** The translation spoken over the film: like the one who speaks there, a woman or a man. */
   voice: SubtitleVoice;
+  /** The last one that spoke: switched on again, it is that one. */
+  spoke?: Exclude<SubtitleVoice, 'off'>;
   size: SubtitleSize;
   /** The user dragged an edge or a corner: its width and its letters since. Not set: those of `size`. */
   own?: { width: number; px: number };
@@ -70,6 +72,14 @@ const WRITTEN = 2;
 /** A place on the screen is counted in points on a Mac and in dots elsewhere. */
 export const dots = () => (isMac() ? 1 : window.devicePixelRatio);
 
+const speaks = (v: unknown): Exclude<SubtitleVoice, 'off'> | undefined => (v === 'auto' || v === 'high' || v === 'low' ? v : undefined);
+
+/** These choices with something changed in them. */
+export function changed(p: SubtitlePrefs, next: Partial<SubtitlePrefs>): SubtitlePrefs {
+  const now = { ...p, ...next };
+  return { ...now, spoke: speaks(now.voice) ?? speaks(p.voice) ?? p.spoke };
+}
+
 export function readSubtitlePrefs(): SubtitlePrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<SubtitlePrefs> & { v?: number };
@@ -82,7 +92,8 @@ export function readSubtitlePrefs(): SubtitlePrefs {
       to: isSpoken(raw.to) ? raw.to : undefined,
       translate: raw.translate !== false,
       original: raw.original === true,
-      voice: raw.voice === 'auto' || raw.voice === 'high' || raw.voice === 'low' ? raw.voice : 'off',
+      voice: speaks(raw.voice) ?? 'off',
+      spoke: speaks(raw.voice) ?? speaks(raw.spoke),
       size,
       own: own && Number.isFinite(own.width) && Number.isFinite(own.px) ? dragged(own, 0, true) : undefined,
       look: raw.look === 'box' ? 'box' : 'lines',
@@ -111,10 +122,13 @@ export function intoLanguage(from: Spoken, to: Spoken | undefined, uiLanguage: s
 /** Tells when another language is spoken than the one that is listened to (src-tauri/src/which_language.rs). */
 const WHICH_LANGUAGE: ModelNeed = { id: 'which-language', mb: 4 };
 
+/** Speaks the translation. The words do not wait for it. */
+export const VOICE: ModelNeed = { id: 'voice', mb: 145 };
+
 /** The models these choices need (src-tauri/src/stt.rs), with their size in MB. `to` null: no translation. */
-export function subtitleModels(p: { from: Spoken; to: Spoken | null; speak: boolean }): ModelNeed[] {
+export function subtitleModels(p: { from: Spoken; to: Spoken | null }): ModelNeed[] {
   const [id, mb] = HEARD[p.from];
-  return [{ id, mb }, WHICH_LANGUAGE, ...(p.to ? translationModels(p.from, p.to) : []), ...(p.speak ? [{ id: 'voice', mb: 145 }] : [])];
+  return [{ id, mb }, WHICH_LANGUAGE, ...(p.to ? translationModels(p.from, p.to) : [])];
 }
 
 const ASKED = 'vt-subtitles-asked';
@@ -147,7 +161,7 @@ const fetched = (): string[] => {
  *  deleted since does not come back by itself. */
 export function popularModels(to: Spoken): ModelNeed[] {
   const had = fetched(), all = new Map<string, ModelNeed>();
-  for (const from of POPULAR) for (const m of subtitleModels({ from, to: from === to ? null : to, speak: false })) if (!had.includes(m.id)) all.set(m.id, m);
+  for (const from of POPULAR) for (const m of subtitleModels({ from, to: from === to ? null : to })) if (!had.includes(m.id)) all.set(m.id, m);
   return [...all.values()];
 }
 

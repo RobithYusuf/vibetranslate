@@ -140,8 +140,8 @@ try {
         check('pulled at its edge, it gets wider on both sides', wide && Math.abs(wide[0] - (x - 60)) < 8, `${at} -> ${wide}`);
         shot('14-drag-wider');
         if (wide) {
-          run('point', wide[0] + 200, wide[1] + 40); await sleep(500);
-          run('click', wide[0] + wide[2] - 29, wide[1] + wide[3] - 28);
+          run('point', wide[0] + 200, wide[1] + 60); await sleep(500);
+          run('click', wide[0] + wide[2] - 29, wide[1] + 17); // above the words, on the right
           check('its button closes it', await until(6000, () => !where(740) && noted().includes('closed')));
           run('keys', SUBTITLES);
           // The box of the messages first, then the words again.
