@@ -54,6 +54,20 @@ const pairOf = (ui: Ours, target: string): { from: Ours; to: Ours } => {
   return { from: to === 'id' ? 'en' : 'id', to };
 };
 
+/** What stands there when the feature is tried (TryIt): nothing where something is to be said. */
+export function sampleOf(feature: Feature, ui: Ours, target: string): string {
+  // Never in the language it is about to be translated into.
+  const { from } = pairOf(ui, target);
+  switch (feature) {
+    case 'translate': case 'popup': return WRITTEN[from];
+    case 'improve': return ROUGH[ui][0];
+    case 'edit': return BLUNT[ui][0];
+    case 'readAloud': return WRITTEN[ui];
+    case 'screenshot': case 'screenText': return PICTURE[from];
+    default: return '';
+  }
+}
+
 /** How a recording is ended: the keys again, letting them go, or by itself after a silence. */
 export type Ending = 'again' | 'release' | 'pause';
 

@@ -242,6 +242,7 @@ export default function RecordingOverlay() {
   const configRef = useRef<RunConfig | null>(null);
   const modeRef = useRef<VoiceMode>('translate');
   const editTextRef = useRef('');                 // mode 'edit': the text that was selected
+  const practiceRef = useRef(false);             // tried in Settings: the text goes back there
   const targetAppRef = useRef<string>('');
   // The app and window it was started in, for the history entry.
   const contextRef = useRef<Promise<ForegroundContext> | null>(null);
@@ -273,6 +274,7 @@ export default function RecordingOverlay() {
     setStatus(s);
     setMessage(msg || VOICE_STATUS_MESSAGES[s] || '');
     if (s !== 'recording') setBars(EMPTY_BARS);
+    if (practiceRef.current) void emitTo('settings', 'practice-status', s).catch(() => {});
   };
 
   // Terminal state for the run. Idempotent (guards double-finish). Restores mute and clears
@@ -314,7 +316,7 @@ export default function RecordingOverlay() {
     // foreground to un-mute the mic — would stay in front ("app pops up"). Hand focus straight back
     // to the app the user was in (or hide ourselves if unknown). Success ('done') already returns
     // focus by pasting into the target, so skip it there.
-    if (visual !== 'done') {
+    if (visual !== 'done' && !practiceRef.current) {
       void invoke('restore_focus_to_app', { app: targetAppRef.current || '', pid: targetPidRef.current }).catch(() => {});
     }
     // Track the hide timer so a fresh begin() can cancel it — otherwise a stale timer
@@ -399,7 +401,7 @@ export default function RecordingOverlay() {
         // stopped a recorder that had not captured a byte. Ignore it: the recording starts as
         // asked, and the next press finishes it (Esc still cancels).
         // Hold-to-talk: the key was released already, so keep the stop for when capture is up.
-        if (!config.holdToTalk && !auto) {
+        if (!config.holdToTalk && !auto && !practiceRef.current) {
           diag('voice', 'second press before the mic was live: ignored');
           return;
         }
@@ -410,7 +412,7 @@ export default function RecordingOverlay() {
       // overlay can show late, and the second press then comes right after it): it stopped a
       // half-second recording into "No speech detected" and the overlay blinked away. Nothing
       // useful is said in that time; the next press finishes it (Esc still cancels).
-      if (!config.holdToTalk && !auto && performance.now() - captureLiveAtRef.current < TOO_SOON_TO_STOP_MS) {
+      if (!config.holdToTalk && !auto && !practiceRef.current && performance.now() - captureLiveAtRef.current < TOO_SOON_TO_STOP_MS) {
         diag('voice', 'second press right after the mic opened: ignored');
         return;
       }
@@ -734,6 +736,16 @@ export default function RecordingOverlay() {
           return;
         }
 
+        if (practiceRef.current) {
+          // Shown where it was tried: no other app, the clipboard or the history gets any of it.
+          diag('voice', `tried in Settings chars=${out.length} mode=${modeRef.current}`);
+          await emitTo('settings', 'practice-text', out);
+          announce('done');
+          finishSession('done');
+          if (config.voiceSoundEnabled) void invoke('play_sound', { soundType: 'success', name: config.voiceDoneSound ?? null }).catch(() => { /* */ });
+          return;
+        }
+
         announce('pasting');
         // The live transcript panel has done its job: drop it before the paste so the text
         // lands in the target with nothing of ours sitting over it.
@@ -887,6 +899,7 @@ export default function RecordingOverlay() {
         }
       }
       modeRef.current = payload.mode;
+      practiceRef.current = !!payload.practice;
       targetAppRef.current = payload.targetApp || '';
       contextRef.current = foregroundContext();
       targetPosRef.current = payload.targetPos ?? null;
@@ -947,7 +960,7 @@ export default function RecordingOverlay() {
       diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} audio=${nativeAudio ? 'native' : 'web'} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}${wantLive ? ` livemodel=${payload.config.voiceLiveModel}` : ''}`);
       // Pasting needs Accessibility. Say so NOW, not after the user has dictated for a minute:
       // the recording still works and the text ends up on the clipboard (see the paste catch).
-      void invoke<{ accessibility: boolean }>('permission_status').then((p) => {
+      if (!payload.practice) void invoke<{ accessibility: boolean }>('permission_status').then((p) => {
         if (p.accessibility) return;
         diag('voice', 'accessibility missing at start: text will be copied, not pasted');
         void notify(

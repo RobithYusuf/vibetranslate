@@ -75,6 +75,7 @@ export interface VoiceStartPayload {
   targetPos: [number, number] | null; // target window pos snapshotted at capture (see paste)
   targetPid: number | null; // target process id (macOS): app names are not unique
   edit?: Selection; // mode 'edit': the selected text, or why there is none
+  practice?: boolean; // tried in Settings: the text goes back there and nowhere else
   config: {
     apiKeys: Record<AIProvider, string | null>;
     provider: AIProvider;
@@ -136,7 +137,7 @@ export function useVoiceInput() {
     return () => { un.then((f) => f()); clearWatchdog(); };
   }, [endSession]);
 
-  const toggleVoice = useCallback(async (mode: VoiceMode) => {
+  const toggleVoice = useCallback(async (mode: VoiceMode, practice?: string) => {
     const { isRecording, apiKeys, provider, model, voiceAutoStop, soundEnabled, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, customBaseURL, customModel, voiceShortcut, voiceOriginalShortcut, voiceHoldToTalk } =
       useAppStore.getState();
     const { from: sourceLang, to: targetLang } = voiceLanguages(useAppStore.getState());
@@ -172,7 +173,8 @@ export function useVoiceInput() {
     // (live=false, ~120ms faster) pasted into the previous window on the previous monitor
     // when the user switched and immediately fired voice — the user starts speaking only
     // after the overlay shows, so the round-trip is imperceptible.
-    const capture = captureForegroundHwnd(true, true);
+    const tried = practice !== undefined;
+    const capture = tried ? Promise.resolve('') : captureForegroundHwnd(true, true);
     // The overlay is built on demand (closed after a few idle minutes): build it now, alongside
     // the capture, and wait for its page to say its listeners are ready before showing it.
     // Built hidden and unfocused, so the capture still sees the user's own app in front.
@@ -187,15 +189,15 @@ export function useVoiceInput() {
     // Both read the slot captureForegroundHwnd just filled, so they run side by side: every
     // await here delays the overlay the user is waiting to see.
     const [posR, pidR] = await Promise.allSettled([
-      invoke<[number, number] | null>('get_captured_target_pos'),
-      invoke<number | null>('get_captured_target_pid'),
+      tried ? null : invoke<[number, number] | null>('get_captured_target_pos'),
+      tried ? null : invoke<number | null>('get_captured_target_pid'),
     ]);
     const targetPos: [number, number] | null = posR.status === 'fulfilled' ? posR.value ?? null : null;
     const targetPid: number | null = pidR.status === 'fulfilled' ? pidR.value ?? null : null;
     // Before the overlay shows: it takes the keyboard, and the copy goes to whoever has it.
-    const edit = mode === 'edit'
-      ? await readSelection(targetApp).catch((): Selection => ({ text: '', problem: 'none' }))
-      : undefined;
+    const edit = mode !== 'edit' ? undefined
+      : tried ? { text: practice }
+      : await readSelection(targetApp).catch((): Selection => ({ text: '', problem: 'none' }));
     if (edit) diag('voice', `edit: selection ${edit.problem ?? `chars=${edit.text.length}`}`);
     const tTarget = performance.now();
 
@@ -204,7 +206,7 @@ export function useVoiceInput() {
     // Show the overlay FIRST. Only mark recording + hand off if it actually showed —
     // otherwise isRecording would be stuck true and the next press would misfire as a stop.
     try {
-      await invoke('show_recording', shape);
+      await invoke('show_recording', { ...shape, beside: tried });
     } catch (e) {
       console.error('[Voice] show_recording failed, aborting voice start:', e);
       return;
@@ -235,7 +237,8 @@ export function useVoiceInput() {
       targetPos,
       targetPid,
       edit,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' },
+      practice: tried,
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' && !tried },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't
@@ -249,11 +252,11 @@ export function useVoiceInput() {
 
   // Push-to-talk uses the same start/stop events as tap mode. The small in-flight
   // guard handles a very quick press-and-release before show_recording resolves.
-  const startVoice = useCallback(async (mode: VoiceMode) => {
+  const startVoice = useCallback(async (mode: VoiceMode, practice?: string) => {
     if (useAppStore.getState().isRecording || startingRef.current) return;
     startingRef.current = true;
     try {
-      await toggleVoice(mode);
+      await toggleVoice(mode, practice);
     } finally {
       startingRef.current = false;
       if (stopAfterStartRef.current) {
@@ -267,7 +270,7 @@ export function useVoiceInput() {
   // before isRecording flips, often 200-400ms. A second press in that gap read isRecording as
   // false and began a second start the overlay ignored, so the user's "stop" was lost and the
   // recording kept running. A press during the start now queues the stop instead.
-  const pressVoice = useCallback((mode: VoiceMode) => {
+  const pressVoice = useCallback((mode: VoiceMode, practice?: string) => {
     // A second tap while the start is still in flight is "did it register?", not "stop": the
     // overlay ignores a stop before the mic is live anyway. Queuing it here also raced the
     // start: the overlay could get 'voice-stop' before 'voice-start', answer 'voice-finished',
@@ -275,11 +278,11 @@ export function useVoiceInput() {
     // release through stopVoice.)
     if (startingRef.current) return Promise.resolve();
     if (useAppStore.getState().isRecording) return toggleVoice(mode);
-    return startVoice(mode);
+    return startVoice(mode, practice);
   }, [toggleVoice, startVoice]);
-  const voiceTranslate = useCallback(() => pressVoice('translate'), [pressVoice]);
-  const voiceOriginal = useCallback(() => pressVoice('original'), [pressVoice]);
-  const voiceEdit = useCallback(() => pressVoice('edit'), [pressVoice]);
+  const voiceTranslate = useCallback((practice?: string) => pressVoice('translate', practice), [pressVoice]);
+  const voiceOriginal = useCallback((practice?: string) => pressVoice('original', practice), [pressVoice]);
+  const voiceEdit = useCallback((practice?: string) => pressVoice('edit', practice), [pressVoice]);
 
   const stopVoice = useCallback(() => {
     if (startingRef.current) {

@@ -85,9 +85,11 @@ function App() {
   // The brain runs each press Rust reports. A ref keeps the handler on the latest settings
   // without re-subscribing.
   const actionRef = useRef<(a: BrainAction) => void>(() => {});
-  actionRef.current = ({ action, pressed }: BrainAction) => {
+  actionRef.current = ({ action, pressed, practice }: BrainAction) => {
     const s = useAppStore.getState();
-    if (!s.appEnabled) return;
+    // Somebody tries it in Settings: that works too while the shortcuts are switched off.
+    const tried = practice !== undefined;
+    if (!s.appEnabled && !tried) return;
     const voiceKey = action === 'voice' ? s.voiceShortcut : s.voiceOriginalShortcut;
     // Hold-to-talk records while the shortcut is held. A modifier pressed once fires as it is
     // let go: nothing to hold, so it toggles even with hold-to-talk on.
@@ -102,10 +104,10 @@ function App() {
       case 'popup': void translatePopup(); break;
       case 'enhance': void enhance(); break;
       case 'voice':
-        if (s.voiceEnabled) { if (hold) void startVoice('translate'); else void voiceTranslate(); }
+        if (s.voiceEnabled) { if (hold && !tried) void startVoice('translate'); else void voiceTranslate(practice); }
         break;
       case 'voiceOriginal':
-        if (s.voiceEnabled) { if (hold) void startVoice('original'); else void voiceOriginal(); }
+        if (s.voiceEnabled) { if (hold && !tried) void startVoice('original'); else void voiceOriginal(practice); }
         break;
       // Always press to start, press to finish: the text is copied first, so there is no moment
       // at which holding the key could mean "I am speaking".
@@ -113,7 +115,7 @@ function App() {
       case 'readAloud': void readSelected(); break;
       case 'screenText': if (readsPictures()) void copyScreenText(); break;
       case 'voiceEdit':
-        if (s.voiceEnabled) void voiceEdit();
+        if (s.voiceEnabled) void voiceEdit(practice);
         break;
       case 'screenshot':
         if (readsPictures() && s.prefs.screenshotEnabled) void translateScreenshot(s.prefs.screenshotOnePress ? 'window' : 'region');

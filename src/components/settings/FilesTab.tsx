@@ -14,6 +14,12 @@ import { Row, Section, btnGhost, btnPrimary } from './ui';
 const SOUND = /\.(mp3|m4a|m4b|aac|wav|ogg|oga|opus|flac|webm|weba|mp4|m4v|mov|3gp|3gpp|amr|aif|aiff|caf|wma)$/i;
 const ACCEPT = '.pdf,.docx,.txt,.md,.srt,.vtt,.html,.htm,audio/*,video/*,.ogg,.oga,.opus,.m4a,.flac,.amr';
 
+/** What is read on every system (tried with one file of each). Others may work too, and are taken. */
+const KINDS = [
+  { icon: FileText, title: 'filesDocs', desc: 'filesDocsDesc', not: 'filesDocsNot', kinds: ['PDF', 'Word .docx', '.txt', '.md', '.html', '.srt', '.vtt'] },
+  { icon: AudioLines, title: 'filesSounds', desc: 'filesSoundsDesc', not: 'filesSoundsNot', kinds: ['MP3', 'M4A', 'WAV', 'AAC', 'FLAC', 'OGG', 'OPUS', 'MP4', 'WebM'] },
+] as const;
+
 /** The language files were last translated into, once somebody chose one here. */
 const INTO = 'vt-files-into';
 const languages = LANGUAGES.filter((l) => l.code !== 'auto').map((l) => l.code as string);
@@ -97,8 +103,13 @@ export default function FilesTab() {
                 desc={t('filesIntoDesc')}
                 aside={<Select ariaLabel={t('filesInto')} value={into ?? targetLang} onChange={chooseInto} options={languages.map((code) => ({ value: code, label: languageName(code, language) }))} className="w-[170px]" maxHeight={260} minWidth={150} searchable />}
               />
-              {([[FileText, 'filesDocs', 'filesDocsDesc'], [AudioLines, 'filesSounds', 'filesSoundsDesc']] as const).map(([Kind, title, desc]) => (
-                <Row key={title} title={<span className="flex items-center gap-2"><Kind size={15} className="shrink-0 text-tile-purple" />{t(title)}</span>} desc={t(desc)} />
+              {KINDS.map(({ icon: Kind, title, desc, not, kinds }) => (
+                <Row key={title} title={<span className="flex items-center gap-2"><Kind size={15} className="shrink-0 text-tile-purple" />{t(title)}</span>} desc={t(desc)}>
+                  <ul aria-label={t('filesKinds')} className="mt-2 flex flex-wrap gap-1.5">
+                    {kinds.map((k) => <li key={k} className="rounded-[5px] bg-group-2 px-1.5 py-[3px] text-[11.5px] font-medium leading-none text-ink">{k}</li>)}
+                  </ul>
+                  <p className="mt-2 text-[11.5px] leading-[1.45] text-ink-2">{t(not)}</p>
+                </Row>
               ))}
             </div>
           </Section>

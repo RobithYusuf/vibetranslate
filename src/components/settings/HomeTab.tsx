@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { Captions, ClipboardPaste, Copy, FileText, Languages, Mic, PenLine, ScanText, SpellCheck, Volume2, type LucideIcon } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
@@ -8,7 +10,8 @@ import { isSingleModifierTap } from '@/utils/mouseShortcut';
 import { useShortcutHint } from '@/components/KeyboardHint';
 import { LanguageLines } from './Languages';
 import FeatureDemo, { type Ending, type Feature } from './FeatureDemo';
-import { Badge, Group, Keys, Section, btnLink, btnPrimary, btnSecondary } from './ui';
+import { useTryIt } from './TryIt';
+import { Badge, Group, Keys, Section, btnLink, btnPrimary } from './ui';
 
 interface Item {
   id: Feature;
@@ -37,9 +40,8 @@ const PURPLE = 'bg-tile-purple/[0.14] text-tile-purple';
  * The first page: what the app can do, each with the user's own keys, shown on a small screen.
  * Most people skip a first-run guide, so nothing here has to be known beforehand.
  */
-export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFiles }: {
+export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
   onShortcuts: () => void;
-  onPractise: () => void;
   onScreenshots: (on: boolean) => void;
   onFiles: () => void;
 }) {
@@ -86,12 +88,20 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFile
   const [before, ...after] = item.steps;
   const steps = [...(before ? [t(before)] : []), ...(item.page ? [] : [item.keys ? hint.caption : t('homeNoKeys')]), ...after.map((k) => t(k))];
   const headings = [...new Set(items.map((i) => i.under))];
+  const trial = useTryIt(item.id, item.keys, s.voiceAutoStop ? 'pause' : 'again');
+  // The subtitles are a window of their own, over whatever plays.
+  const [subtitled, setSubtitled] = useState(false);
+  useEffect(() => {
+    void invoke<boolean>('subtitles_are_open').then(setSubtitled).catch(() => { /* a browser preview */ });
+    const un = listen<boolean>('subtitles-open', (e) => setSubtitled(e.payload));
+    return () => { void un.then((f) => f()); };
+  }, []);
 
   return (
     <>
       <Section>
         <div className="grid min-h-[262px] grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] overflow-hidden rounded-group border border-line bg-group">
-          <FeatureDemo key={`${item.id}${again}`} feature={item.id} shortcut={item.keys} ending={endingOf(item.keys)} onStep={setStep} big={s.prefs.popupSize === 'big'} position={isLinux() && s.voicePopupPosition === 'notch' ? 'top' : s.voicePopupPosition} />
+          {trial.view ?? <FeatureDemo key={`${item.id}${again}`} feature={item.id} shortcut={item.keys} ending={endingOf(item.keys)} onStep={setStep} big={s.prefs.popupSize === 'big'} position={isLinux() && s.voicePopupPosition === 'notch' ? 'top' : s.voicePopupPosition} />}
           <div key={item.id} className="vt-swap flex flex-col px-5 py-[18px]">
             <h2 className="text-[17px] font-semibold leading-[1.25] tracking-[-0.01em] text-ink text-balance">{t(item.title)}</h2>
             <p className="mt-1.5 text-[13px] leading-[1.5] text-ink-2 text-pretty">{t(item.desc)}</p>
@@ -99,7 +109,7 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFile
               <ol className="mt-3.5 space-y-2">
                 {steps.map((words, i) => (
                   <li key={i} className="flex gap-2.5 text-[12.5px] leading-[18px] text-ink">
-                    <span className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums transition-colors duration-200 ${step === i + 1 ? 'bg-accent text-accent-on' : 'bg-group-2 text-ink-2'}`}>{i + 1}</span>
+                    <span className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums transition-colors duration-200 ${!trial.view && step === i + 1 ? 'bg-accent text-accent-on' : 'bg-group-2 text-ink-2'}`}>{i + 1}</span>
                     <span className="min-w-0 text-pretty">{words}</span>
                   </li>
                 ))}
@@ -109,14 +119,14 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFile
               {item.off ? (
                 <button type="button" onClick={item.turnOn} className={btnPrimary}>{t('homeTurnOn')}</button>
               ) : (
-                <>
-                  <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-                    {item.id === 'translate' && <button type="button" onClick={onPractise} className={btnSecondary}>{t('tutPractise')}</button>}
-                    {item.page
-                      ? <button type="button" onClick={item.page.open} className={btnPrimary}>{t('filesOpen')}</button>
-                      : <button type="button" onClick={onShortcuts} className={btnLink}>{t('homeChangeKeys')}</button>}
-                  </div>
-                </>
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+                  {item.page
+                    ? <button type="button" onClick={item.page.open} className={btnPrimary}>{t('filesOpen')}</button>
+                    : item.id === 'subtitles'
+                      ? <button type="button" onClick={() => void invoke('subtitles_toggle').catch(() => {})} className={btnPrimary}>{t(subtitled ? 'tryOff' : 'tryIt')}</button>
+                      : trial.button}
+                  {!item.page && <button type="button" onClick={onShortcuts} className={btnLink}>{t('homeChangeKeys')}</button>}
+                </div>
               )}
             </div>
           </div>
@@ -129,8 +139,8 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFile
           {headings.map((under) => {
             const row = items.filter((i) => i.under === under);
             return (
-              <div key={under} className="grid grid-cols-3 gap-px min-[840px]:grid-cols-[104px_repeat(3,minmax(0,1fr))]">
-                <div className="col-span-3 flex items-center bg-group px-3.5 pb-0.5 pt-2.5 text-[13px] font-semibold leading-tight text-ink min-[840px]:col-span-1 min-[840px]:py-2.5">{t(under)}</div>
+              <div key={under} className="grid grid-cols-3 gap-px min-[960px]:grid-cols-[104px_repeat(3,minmax(0,1fr))]">
+                <div className="col-span-3 flex items-center bg-group px-3.5 pb-0.5 pt-2.5 text-[13px] font-semibold leading-tight text-ink min-[960px]:col-span-1 min-[960px]:py-2.5">{t(under)}</div>
                 {row.map((i) => {
                   const on = i.id === item.id;
                   return (
@@ -139,7 +149,7 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFile
                       type="button"
                       role="radio"
                       aria-checked={on}
-                      onClick={() => { setPicked(i.id); setAgain((n) => n + 1); }}
+                      onClick={() => { trial.close(); setPicked(i.id); setAgain((n) => n + 1); }}
                       className={`flex min-h-[64px] items-center gap-2.5 px-3 py-2.5 text-left outline-offset-[-2px] transition-colors duration-150 ${on ? 'bg-accent-soft' : 'bg-group hover:bg-group-2'}`}
                     >
                       <span className={`grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] ${i.chip} ${on ? '!bg-group' : ''}`}><i.icon size={16} strokeWidth={2} /></span>

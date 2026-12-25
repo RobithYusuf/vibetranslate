@@ -18,6 +18,8 @@ export type BrainActionName =
 export interface BrainAction {
   action: BrainActionName;
   pressed: boolean;
+  /** Tried on the first page of Settings: the result goes back there. For a change by voice, the text to change. */
+  practice?: string;
 }
 
 /** Sent to Rust (brain.rs set_bindings), which registers the shortcuts and keeps them for the next launch. */

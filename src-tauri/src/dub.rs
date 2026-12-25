@@ -27,6 +27,9 @@ const WAITS: u64 = 3000;
 /// The voice of the model at speed 1 is calm: a film is not.
 const SPEED: f32 = 1.2;
 const FASTEST: f32 = 1.55;
+/// Faster than this the model swallows the last words of a sentence (at 1.5 in five of eight, at 1.7 in
+/// all of them): it speaks no faster, and what is missing is played faster.
+const MODEL_SPEED: f32 = 1.2;
 /// Further behind than this many seconds of speech: the oldest sentence is left out. It can be read,
 /// and a voice that tells what happened a scene ago is worse than none.
 const TOO_FAR: f32 = 5.0;
@@ -161,6 +164,19 @@ struct Timed {
     pcm: Vec<f32>,
 }
 
+impl Speech {
+    /// Only what has begun stays. How many samples are left of it.
+    fn finish(&mut self, count: u64, round: u64) -> usize {
+        self.waiting.truncate((self.at > 0) as usize);
+        self.timed.truncate(self.timed.front().is_some_and(|c| c.start < count) as usize);
+        if let Some(c) = self.timed.front_mut() {
+            c.round = round;
+        }
+        let timed = self.timed.front().map_or(0, |c| c.pcm.len().saturating_sub((count - c.start) as usize));
+        timed.max(self.waiting.front().map_or(0, |w| w.len() - self.at))
+    }
+}
+
 struct Shared {
     speech: Mutex<Speech>,
     /// Samples of speech not played yet.
@@ -215,13 +231,13 @@ struct Ask {
     lang: String,
     voice: i32,
     came: Instant,
+    round: u64,
     clip: Option<Clip>,
 }
 
 /// To be kept until its moment comes, instead of being said next.
 struct Clip {
     id: u64,
-    round: u64,
     speed: f32,
     /// How many seconds it became.
     made: Sender<f32>,
@@ -373,7 +389,7 @@ impl Dub {
 
     pub fn say(&self, text: String, lang: String, voice: i32) {
         self.shared.voiced.store(self.shared.moment(), Relaxed);
-        let _ = self.asks.send(Ask { text, lang, voice, came: Instant::now(), clip: None });
+        let _ = self.asks.send(Ask { text, lang, voice, came: Instant::now(), round: self.shared.round.load(Relaxed), clip: None });
     }
 
     /// How long it had to wait with what it has begun to say since the last time.
@@ -384,14 +400,18 @@ impl Dub {
 
     /// Make this now, to be said later. How many seconds it takes to say goes to `made`.
     pub fn make(&self, id: u64, text: String, lang: String, voice: i32, speed: f32, made: Sender<f32>) {
-        let clip = Clip { id, round: self.shared.round.load(Relaxed), speed: speed.clamp(0.8, 2.0), made };
-        let _ = self.asks.send(Ask { text, lang, voice, came: Instant::now(), clip: Some(clip) });
+        let clip = Clip { id, speed: speed.clamp(0.8, 2.0), made };
+        let _ = self.asks.send(Ask { text, lang, voice, came: Instant::now(), round: self.shared.round.load(Relaxed), clip: Some(clip) });
     }
 
     /// What was made is heard from this moment on.
     pub fn play(&self, id: u64, at: Instant) {
         let s = &self.shared;
-        let Some(pcm) = s.clips.lock().ok().and_then(|mut c| c.remove(&id)) else { return };
+        let Some(pcm) = s.clips.lock().ok().and_then(|mut c| {
+            // They are said in order: an older one was left out.
+            c.retain(|k, _| *k >= id);
+            c.remove(&id)
+        }) else { return };
         s.voiced.store(s.moment(), Relaxed);
         let wait = at.saturating_duration_since(Instant::now()).as_secs_f64();
         let start = s.played.load(Relaxed) + (wait * self.rate as f64) as u64;
@@ -419,6 +439,25 @@ impl Dub {
         }
     }
 
+    /// The same, but what is being said is said to its end. How many seconds that takes.
+    pub fn finish(&self) -> f32 {
+        let s = &self.shared;
+        if let Ok(mut c) = s.clips.lock() {
+            c.clear();
+        }
+        let Ok(mut sp) = s.speech.lock() else { return 0.0 };
+        // While the speakers cannot look: what goes on belongs to the new round from its first moment.
+        let round = s.round.fetch_add(1, Relaxed) + 1;
+        let (count, waited) = (s.played.load(Relaxed), sp.waiting.len());
+        let left = sp.finish(count, round);
+        if let Ok(mut a) = s.asked.lock() {
+            let n = a.len().saturating_sub(waited - sp.waiting.len());
+            a.truncate(n);
+        }
+        s.left.store(sp.waiting.front().map_or(0, |w| w.len() - sp.at), Relaxed);
+        left as f32 / self.rate as f32
+    }
+
     pub fn hold(&self, still: bool) {
         self.shared.held.store(still, Relaxed);
     }
@@ -437,6 +476,44 @@ fn without_silence(pcm: &[f32], rate: usize) -> &[f32] {
     let heard = |x: &f32| x.abs() > 0.008;
     let (Some(a), Some(b)) = (pcm.iter().position(heard), pcm.iter().rposition(heard)) else { return &[] };
     &pcm[a.saturating_sub(rate / 25)..(b + rate / 8).min(pcm.len())]
+}
+
+/// The same words in less time, at the same pitch: short pieces of the voice are laid over each other a
+/// little closer together, each moved by a hair to where its waves fit the piece before.
+fn faster(pcm: &[f32], rate: usize, by: f32) -> Vec<f32> {
+    let (half, reach) = (rate / 66, rate as isize / 100);
+    if by < 1.02 || pcm.len() < 4 * half {
+        return pcm.to_vec();
+    }
+    let at = |i: isize| if i < 0 { 0.0 } else { pcm.get(i as usize).copied().unwrap_or(0.0) };
+    let mut out = pcm[..half].to_vec();
+    // Where the piece before would go on.
+    let mut next = half as isize;
+    for k in 1.. {
+        let middle = (k as f32 * half as f32 * by) as isize;
+        if middle >= pcm.len() as isize {
+            break;
+        }
+        // Every fourth sample tells enough, and first only every fourth place.
+        let fits = |d: &isize| {
+            let (mut same, mut loud) = (0f32, 1e-6f32);
+            for i in (0..half as isize).step_by(4) {
+                let x = at(middle + d + i);
+                same += x * at(next + i);
+                loud += x * x;
+            }
+            same / loud.sqrt()
+        };
+        let best = |all: &mut dyn Iterator<Item = isize>| all.max_by(|a, b| fits(a).total_cmp(&fits(b))).unwrap_or(0);
+        let near = best(&mut (-reach..=reach).step_by(4));
+        let from = middle + best(&mut (near - 3..=near + 3));
+        for i in 0..half as isize {
+            let p = i as f32 / half as f32;
+            out.push(at(next + i) * (1.0 - p) + at(from + i) * p);
+        }
+        next = from + half as isize;
+    }
+    out
 }
 
 /// The voice a little over the people in the film, whatever the player's volume is.
@@ -490,7 +567,8 @@ fn speak(dir: &std::path::Path, asks: Receiver<Ask>, shared: &Shared, rate: u32)
             left_out += 1;
         }
         let Some(ask) = waiting.pop_front() else { continue };
-        if ask.clip.as_ref().is_some_and(|c| c.round != shared.round.load(Relaxed)) {
+        // The film took over meanwhile, or went somewhere else.
+        if ask.round != shared.round.load(Relaxed) {
             continue;
         }
         let behind = playing + unsaid(&waiting);
@@ -499,7 +577,8 @@ fn speak(dir: &std::path::Path, asks: Receiver<Ask>, shared: &Shared, rate: u32)
         // Fewer rounds sound a little rougher and are made in two thirds of the time.
         let steps = if ask.clip.is_none() && playing < 0.4 && !waiting.is_empty() { 3 } else { 5 };
         let speed = ask.clip.as_ref().map_or(speed_for(behind), |c| c.speed);
-        let r = w.call(&json!({ "op": "say", "text": ask.text, "lang": ask.lang, "voice": ask.voice, "speed": speed, "steps": steps }), Duration::from_secs(20));
+        let calm = speed.min(MODEL_SPEED);
+        let r = w.call(&json!({ "op": "say", "text": ask.text, "lang": ask.lang, "voice": ask.voice, "speed": calm, "steps": steps }), Duration::from_secs(20));
         slowest = slowest.max(t.elapsed().as_millis());
         let made = r.and_then(|r| {
             let from = r["rate"].as_u64().ok_or("no rate")? as i32;
@@ -507,17 +586,18 @@ fn speak(dir: &std::path::Path, asks: Receiver<Ask>, shared: &Shared, rate: u32)
         });
         match made {
             Ok((from, pcm)) => {
-                let pcm = without_silence(&pcm, from as usize).to_vec();
+                let pcm = faster(without_silence(&pcm, from as usize), from as usize, speed / calm);
                 let pcm = if from as u32 == rate { pcm } else { LinearResampler::create(from, rate as i32).map(|r| r.resample(&pcm, true)).unwrap_or_default() };
+                if ask.round != shared.round.load(Relaxed) {
+                    continue;
+                }
                 if let Some(c) = &ask.clip {
-                    if c.round == shared.round.load(Relaxed) {
-                        let seconds = pcm.len() as f32 / rate as f32;
-                        if let Ok(mut clips) = shared.clips.lock() {
-                            clips.insert(c.id, pcm);
-                        }
-                        said += 1;
-                        let _ = c.made.send(seconds);
+                    let seconds = pcm.len() as f32 / rate as f32;
+                    if let Ok(mut clips) = shared.clips.lock() {
+                        clips.insert(c.id, pcm);
                     }
+                    said += 1;
+                    let _ = c.made.send(seconds);
                     continue;
                 }
                 if pcm.is_empty() {
@@ -716,6 +796,38 @@ mod tests {
         x.extend(vec![0.0; 1000]);
         assert_eq!(without_silence(&x, 1000).len(), 500 + 40 + 124);
         assert!(without_silence(&x[..900], 1000).is_empty());
+    }
+
+    #[test]
+    fn faster_keeps_the_pitch_and_the_end() {
+        // A tone that ends in a higher one: both are still there, as high as they were, in less time.
+        let hz = |x: &[f32]| x.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count() as f32 * 16000.0 / x.len() as f32;
+        let mut x = tone(140.0, 2.0);
+        x.extend(tone(220.0, 0.5));
+        for by in [1.1, 1.4, 1.7] {
+            let y = faster(&x, 16000, by);
+            assert!((y.len() as f32 * by / x.len() as f32 - 1.0).abs() < 0.03, "{by}: {} of {}", y.len(), x.len());
+            let (a, b) = (hz(&y[2000..12000]), hz(&y[y.len() - 3000..y.len() - 600]));
+            assert!((a - 140.0).abs() < 8.0 && (b - 220.0).abs() < 14.0, "{by}: {a} and {b} Hz");
+            // No clicks: nothing jumps more than it did.
+            let jump = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            assert!(jump(&y) < jump(&x) * 1.2, "{by}: {} against {}", jump(&y), jump(&x));
+        }
+        assert_eq!(faster(&x, 16000, 1.0), x);
+    }
+
+    #[test]
+    fn a_sentence_that_has_begun_is_said_to_its_end() {
+        let clip = |start| Timed { start, round: 1, pcm: vec![0.1; 1000] };
+        let mut s = Speech { timed: [clip(500), clip(1600)].into(), ..Default::default() };
+        assert_eq!(s.finish(900, 2), 600);
+        assert!(s.timed.len() == 1 && s.timed[0].round == 2, "only the one that has begun, and it goes on");
+        let mut s = Speech { timed: [clip(500)].into(), ..Default::default() };
+        assert_eq!((s.finish(400, 2), s.timed.len()), (0, 0), "not begun yet");
+        let mut s = Speech { waiting: [vec![0.1; 800], vec![0.1; 900]].into(), at: 300, ..Default::default() };
+        assert_eq!((s.finish(0, 2), s.waiting.len()), (500, 1), "the slower voice, too");
+        let mut s = Speech { waiting: [vec![0.1; 800]].into(), ..Default::default() };
+        assert_eq!((s.finish(0, 2), s.waiting.len()), (0, 0));
     }
 
     #[test]

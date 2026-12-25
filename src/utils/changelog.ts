@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.118',
+    date: '2026-12-26',
+    changes: [
+      { en: 'The translated voice finishes its sentences: the last words are no longer swallowed, and it does not jump to the next one halfway', id: 'Suara terjemahan menuntaskan kalimatnya: kata terakhir tidak lagi hilang, dan tidak melompat ke kalimat berikutnya di tengah jalan' },
+      { en: '“Try it” on the first page: run a feature right there and see what it does', id: 'Tombol “Coba” di Beranda: jalankan fiturnya langsung di situ dan lihat gunanya' },
+      { en: 'The page for files is now called “Translate files” and shows which kinds it can read', id: 'Halaman File sekarang bernama “Terjemah file” dan menampilkan jenis file yang bisa dibaca' },
+    ],
+  },
+  {
     version: '1.0.117',
     date: '2026-12-25',
     changes: [

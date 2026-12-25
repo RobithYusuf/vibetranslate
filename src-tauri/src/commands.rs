@@ -1913,13 +1913,13 @@ fn activate_app() {
 // where the user left them; only the overlay comes forward. AppKit window ordering must run on
 // the main thread.
 #[cfg(target_os = "macos")]
-fn order_back_other_windows(app: &AppHandle, keep: &'static str) {
+fn order_back_other_windows(app: &AppHandle, keep: &'static str, beside: bool) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         use cocoa::base::{id, nil};
         use objc::{msg_send, sel, sel_impl};
         for (label, w) in app.webview_windows() {
-            if label == keep || !w.is_visible().unwrap_or(false) {
+            if label == keep || (beside && label == "settings") || !w.is_visible().unwrap_or(false) {
                 continue;
             }
             if let Ok(ptr) = w.ns_window() {
@@ -2139,7 +2139,7 @@ fn hide_later(window: &tauri::WebviewWindow, n: u64, ms: u64) {
 }
 
 #[cfg(target_os = "macos")]
-fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str) {
+fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str, beside: bool) {
     // Collect the raw NSWindow pointers here: tauri getters called from inside the main-thread
     // closure would block waiting on the main thread itself.
     let mut overlay: Option<usize> = None;
@@ -2148,7 +2148,7 @@ fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str) {
         if let Ok(ptr) = w.ns_window() {
             if label == keep {
                 overlay = Some(ptr as usize);
-            } else if label != "transcript" {
+            } else if label != "transcript" && !(beside && label == "settings") {
                 // The live transcript panel belongs to the overlay; it is shown after this.
                 others.push((label, ptr as usize));
             }
@@ -2722,9 +2722,14 @@ pub async fn hide_transcript(app: AppHandle) -> Result<(), String> {
 }
 
 // Recording overlay: small non-activating indicator. `position` = "top" | "center" | "bottom"
-// | "notch" (see apply_recording_layout).
+// | "notch" (see apply_recording_layout). `beside`: it is being tried in Settings, which stays
+// where it is, because the words appear there.
 #[tauri::command]
-pub async fn show_recording(app: AppHandle, position: Option<String>, big: Option<bool>, place: Option<Place>) -> Result<(), String> {
+pub async fn show_recording(app: AppHandle, position: Option<String>, big: Option<bool>, place: Option<Place>, beside: Option<bool>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let beside = beside.unwrap_or(false);
+    #[cfg(not(target_os = "macos"))]
+    let _ = beside;
     RECORDING_BIG.store(big.unwrap_or(false), std::sync::atomic::Ordering::SeqCst);
     *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     #[cfg(target_os = "windows")]
@@ -2755,7 +2760,7 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, big: Optio
         {
             // Activate only after the overlay is on screen on THIS desktop. Otherwise macOS
             // switches to the desktop that holds the Settings window. See the function above.
-            present_overlay_on_active_space(&app, "recording");
+            present_overlay_on_active_space(&app, "recording", beside);
             overlay_motion::LEAVING.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         let _ = window.set_focus();
@@ -2774,7 +2779,7 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, big: Optio
             let _ = w.set_focus();
             #[cfg(target_os = "macos")]
             {
-                order_back_other_windows(&app2, "recording");
+                order_back_other_windows(&app2, "recording", beside);
                 hold_in_notch(&app2, &w);
             }
         });

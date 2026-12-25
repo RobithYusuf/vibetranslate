@@ -184,6 +184,21 @@ const pulledNotch = async (combo) => {
   had = spoken(); keys(combo); await until(15_000, () => spoken() > had); await sleep(3000);
   check('dictation works there too', spoken() === had + 1);
 };
+// "Try it" on the first page: the real dictation, but its words stay in the settings.
+const tryIt = async (press) => {
+  const speech = () => asked.filter((a) => a.kind === 'speech').length;
+  const opened = () => read(logs).split('capturing after').length;
+  const had = read(text), n = speech(), o = opened();
+  setClip('OLD CLIPBOARD'); await sleep(300);
+  const began = press('Try it');
+  const heard = await until(20_000, () => opened() > o); await sleep(1500);
+  shot('13-try-listening');
+  const ended = press('Finish');
+  await until(12_000, () => speech() > n); await sleep(2500);
+  shot('13-try-done');
+  check('a feature can be tried on the first page', began === 'pressed' && heard && ended === 'pressed' && speech() === n + 1, `${began}, ${ended}, ${speech() - n} heard`);
+  check('and its words stay there', read(text) === had && getClip().trim() === 'OLD CLIPBOARD', `"${read(text)}", clipboard "${getClip().slice(0, 40)}"`);
+};
 // The notch makes itself small once it has been seen: a click beside it reaches what is under it.
 // Pointing at it brings the whole one back, with its buttons.
 const smallNotch = async (combo) => {
@@ -446,6 +461,10 @@ try {
     const look = () => run(tool, ['pixels', `${middle},6`, `${middle},30`, `${middle - 217},33`, `${middle + 217},33`]).stdout.trim().split(' ');
     const speech = () => asked.filter((a) => a.kind === 'speech').length;
     const DICTATE = 'ctrl+alt+shift+v';
+
+    press('^(Home|Beranda)$'); await sleep(1200);
+    await tryIt((name) => press(`^${name}$`));
+    press('^(Appearance|Tampilan)$'); await sleep(1200);
 
     // The small one first: the large one, which a new app starts with, comes further on.
     const small = press('^(Compact|Ringkas)$'); await sleep(1200);
@@ -805,6 +824,7 @@ try {
       writeFileSync(file, JSON.stringify(saved));
       start(); await sleep(8000);
       if (place === 'center') shot('12-settings');
+      if (mac && place === 'center') await tryIt((name) => run(tool, ['press', name, path.basename(app)], { timeout: 40_000 }).stdout);
       const ed7 = editor('halo');
       await until(10_000, () => read(text) === 'halo'); await sleep(1200);
       const n = asked.length;

@@ -64,6 +64,10 @@ struct MouseBinding {
 struct Action {
     action: String,
     pressed: bool,
+    /// Pressed on the first page, to try it: the result goes back there. For a change by voice it
+    /// is the text to change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    practice: Option<String>,
 }
 
 struct State {
@@ -78,8 +82,8 @@ static BINDINGS: Mutex<Option<Bindings>> = Mutex::new(None);
 static BUILDING: AtomicBool = AtomicBool::new(false);
 /// Settings is recording a shortcut: no mouse binding is swallowed, so the press reaches it.
 static MOUSE_SUSPENDED: AtomicBool = AtomicBool::new(false);
-/// The welcome page is in front, waiting for the translate shortcut on its own practice text.
-static PRACTICE: AtomicBool = AtomicBool::new(false);
+/// A page of ours with a practice text is in front, waiting for these shortcuts.
+static PRACTICE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// An app of the user's choice is in front: nothing is registered.
 static QUIET: AtomicBool = AtomicBool::new(false);
 static WATCHING: AtomicBool = AtomicBool::new(false);
@@ -180,16 +184,21 @@ fn mouse_action(key: u32) -> Option<String> {
 
 /// A shortcut was pressed or let go: hand it to the brain, building it first if needed.
 fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
-    #[cfg(target_os = "windows")]
-    crate::priority::hurry();
-    let a = Action { action: action.to_string(), pressed };
-    if PRACTICE.load(Ordering::SeqCst) && matches!(action, "translate" | "popup") {
+    let a = Action { action: action.to_string(), pressed, practice: None };
+    // Letting go is for the brain: the recording that began here is ended there.
+    if pressed && lock(&PRACTICE).iter().any(|p| p == action) {
         let _ = app.emit_to("settings", "practice-action", a);
         return;
     }
+    send(app, a);
+}
+
+fn send(app: &AppHandle, a: Action) {
+    #[cfg(target_os = "windows")]
+    crate::priority::hurry();
     // Nothing here is for the brain: the window does its own work.
-    if action == "subtitles" {
-        if pressed {
+    if a.action == "subtitles" {
+        if a.pressed {
             crate::subtitles::subtitles_toggle(app.clone());
         }
         return;
@@ -213,6 +222,15 @@ fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
 #[tauri::command]
 pub fn retake_screenshot(app: AppHandle) {
     dispatch(&app, "screenshotRegion", true);
+}
+
+/// "Try it" on the first page: as if the shortcut was pressed, but what is dictated goes back to
+/// that page. Our own windows are never a target, so it would land in the app behind them.
+#[tauri::command]
+pub fn try_feature(app: AppHandle, action: String, text: String) {
+    if matches!(action.as_str(), "voice" | "voiceOriginal" | "voiceEdit" | "screenshotRegion" | "screenText") {
+        send(&app, Action { action, pressed: true, practice: Some(text) });
+    }
 }
 
 /// The window in which something is being read aloud, if any.
@@ -357,17 +375,17 @@ pub fn suspend_mouse_bindings(suspended: bool) {
     apply_mouse();
 }
 
-/// The welcome page is in front with its practice text (true), or not any more. A shortcut
-/// pressed there is meant for that text: our own windows are never a target, so the brain would
-/// have translated whatever is selected in the app behind.
+/// A page with a practice text is in front (true), or not any more. A shortcut pressed there is
+/// meant for that text: our own windows are never a target, so the brain would have translated
+/// whatever is selected in the app behind. Without `actions` it is the welcome page's two.
 #[tauri::command]
-pub fn practice_shortcuts(on: bool) {
-    PRACTICE.store(on, Ordering::SeqCst);
+pub fn practice_shortcuts(on: bool, actions: Option<Vec<String>>) {
+    *lock(&PRACTICE) = if on { actions.unwrap_or_else(|| vec!["translate".into(), "popup".into()]) } else { Vec::new() };
 }
 
 /// Settings closed, maybe mid-recording: never leave the mouse bindings off.
 pub fn settings_closed() {
-    PRACTICE.store(false, Ordering::SeqCst);
+    lock(&PRACTICE).clear();
     if MOUSE_SUSPENDED.swap(false, Ordering::SeqCst) {
         apply_mouse();
     }

@@ -2606,7 +2606,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               {permsNeedAttention && permissionsSection}
               <HomeTab
                 onShortcuts={() => setActiveTab('shortcuts')}
-                onPractise={() => setPractising(true)}
                 onScreenshots={setScreenshotEnabled}
                 onFiles={() => setActiveTab('files')}
               />

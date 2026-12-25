@@ -193,6 +193,7 @@ export class FilmFollower {
       make: (id, line, speed) => invoke<number>('subtitles_make', { id, text: line, lang: this.want.to, voice: this.want.voice() ?? 'auto', speed }),
       play: (id, inMs) => void invoke('subtitles_play', { id, wait: Math.round(inMs) }).catch(() => {}),
       forget: () => void invoke('subtitles_forget').catch(() => {}),
+      finish: () => invoke<number>('subtitles_finish'),
     });
     return { clock: new FilmClock(words, exact, this.want.from), lines, out, asked: out.map((o) => o !== null), voice };
   }
@@ -211,7 +212,11 @@ export class FilmFollower {
     this.hold(at !== null && paused);
     if (this.want.voice()) film.voice.tick(now, at, rate, paused);
     else film.voice.reset();
-    if (at === null) return this.put(null);
+    if (at === null) {
+      // While the voice goes on without knowing the place, its words stay on the screen.
+      const { here } = film.voice;
+      return this.put(here === null ? null : this.lineAt(film, here));
+    }
     void this.translateFrom(film, at);
     this.put(this.lineAt(film, at));
   }

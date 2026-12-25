@@ -147,7 +147,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::Focused(false) = event {
                 if window.label() == "settings" {
-                    brain::practice_shortcuts(false);
+                    brain::practice_shortcuts(false, None);
                 }
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -187,6 +187,7 @@ fn main() {
             subtitles::subtitles_make,
             subtitles::subtitles_play,
             subtitles::subtitles_forget,
+            subtitles::subtitles_finish,
             subtitles::subtitles_hold,
             film_lines::film_lines,
             internet::internet_is_free,
@@ -268,6 +269,7 @@ fn main() {
             ocr::screenshot_preview,
             ocr::text_language,
             brain::retake_screenshot,
+            brain::try_feature,
             brain::set_reading_aloud,
             files::save_file,
             files::show_saved_file,

@@ -177,6 +177,8 @@ enum Wish {
     Make { id: u64, text: String, lang: String, voice: String, speed: f32, made: mpsc::Sender<f32> },
     Play { id: u64, at: Instant },
     Forget,
+    /// Answers with the seconds that are left of the sentence.
+    Finish(mpsc::Sender<f32>),
     Hold(bool),
     /// Switched on (where the model of the voice is) or off.
     Speak(Option<PathBuf>),
@@ -227,6 +229,14 @@ pub fn subtitles_play(id: u64, wait: u64) {
 #[tauri::command]
 pub fn subtitles_forget() {
     wish(Wish::Forget);
+}
+
+/// The same, but the sentence that is being said is said to its end: how many seconds that takes.
+#[tauri::command]
+pub async fn subtitles_finish() -> Result<f32, String> {
+    let (left, seconds) = mpsc::channel();
+    wish(Wish::Finish(left));
+    tauri::async_runtime::spawn_blocking(move || seconds.recv_timeout(Duration::from_secs(2)).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
 }
 
 /// The film was paused, or goes on.
@@ -542,6 +552,7 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                         Wish::Make { id, text, lang, voice, speed, made } => d.make(id, text, lang, who(&voice), speed, made),
                         Wish::Play { id, at } => d.play(id, at),
                         Wish::Forget => d.forget(),
+                        Wish::Finish(left) => { let _ = left.send(d.finish()); }
                         Wish::Hold(still) => d.hold(still),
                         Wish::Speak(_) => {} // see switched()
                     }

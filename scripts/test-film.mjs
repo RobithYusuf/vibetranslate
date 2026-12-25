@@ -27,14 +27,28 @@ for (let t = 1; t < 600;) {
 }
 const englishLines = filmLines(english);
 
+/** The speakers (src-tauri/src/dub.rs): one after the other; what is told to stop, stops. */
+function speakers(now) {
+  const all = [];
+  const sounding = () => all.find((x) => x.at <= now() && x.end > now());
+  return {
+    all,
+    play: (x, ms) => { const at = Math.max(now() + ms / 1000, all.at(-1)?.end ?? 0); all.push({ ...x, at, end: at + x.long }); },
+    /** `cut`: so long after it began. */
+    forget: () => { const x = sounding(); if (x) { x.cut = now() - x.at; x.end = now(); } while (all.at(-1)?.at > now()) all.pop(); },
+    finish: async () => { while (all.at(-1)?.at > now()) all.pop(); return Math.max(0, (sounding()?.end ?? 0) - now()); },
+  };
+}
+
 /** Plays it as [seconds, from where, speed] and listens like the small model: late, in pieces, with mistakes. */
 async function play(parts, { words, lines, lang, glue } = { words: english, lines: englishLines, lang: 'en', glue: ' ' }) {
   const clock = new FilmClock(words, true, lang);
-  const made = new Map(), heard = [], out = [], shown = [], forgot = [];
+  const made = new Map(), out = [], shown = [], ears = speakers(() => now), heard = ears.all;
   const voice = new FilmVoice(lines, (i) => 'x'.repeat(Math.round(lines[i].said.length * 1.15)), {
     make: async (id, text, speed) => { made.set(id, text.length / (14.5 * speed)); return made.get(id); },
-    play: (id, ms) => heard.push({ at: now + ms / 1000, film: film + (ms / 1000) * rate, long: made.get(id) }),
-    forget: () => forgot.push(now),
+    play: (id, ms) => ears.play({ film: film + (ms / 1000) * rate, long: made.get(id) }, ms),
+    forget: ears.forget,
+    finish: ears.finish,
   });
   let now = 50, film = 0, rate = 1, queue = [], open = [];
   for (const [sec, from, speed] of parts) {
@@ -73,11 +87,11 @@ async function play(parts, { words, lines, lang, glue } = { words: english, line
     off.sort((a, b) => a - b);
     out.push({ known, half: off[off.length >> 1], most: off[Math.floor(off.length * 0.9)], share: off.length / (sec / 0.05), clock, film, t0, now, state: { at: clock.at(now), paused: clock.paused, rate: clock.rate } });
   }
-  return { out, heard, voice, shown, forgot };
+  return { out, heard, voice, shown };
 }
 
 {
-  const { out: [first, still, again, jump, ad, back], heard, voice, shown, forgot } = await play([[40, 30, 1], [8, null, 0], [20, null, 1], [30, 300, 1], [15, -1, 1], [30, null, 1]]);
+  const { out: [first, still, again, jump, ad, back], heard, voice, shown } = await play([[40, 30, 1], [8, null, 0], [20, null, 1], [30, 300, 1], [15, -1, 1], [30, null, 1]]);
   assert.ok(first.known < 7, `found after ${first.known}s`);
   assert.ok(first.half < 0.35 && first.most < 0.6, `off by ${first.half} and ${first.most}`);
   assert.ok(still.state.paused && Math.abs(still.state.at - still.film) < 0.6, 'a pause is noticed, and where');
@@ -85,11 +99,13 @@ async function play(parts, { words, lines, lang, glue } = { words: english, line
   assert.ok(jump.share > 0.65 && jump.most < 0.6, `a jump is followed (${jump.share})`);
   assert.equal(ad.state.at, null, 'an advertisement is not the film');
   assert.ok(back.known < 8 && back.most < 0.6, 'after it the film is found again');
-  // The old voice ends after a jump and in an advertisement, also now that it goes on for a moment.
-  const ends = [jump, ad].map((part) => forgot.find((t) => t > part.t0 && t < part.now) - part.t0);
-  assert.ok(ends[0] < 9 && ends[1] < 14, `the voice ends ${ends} s after a jump and an advertisement`);
-  assert.ok(!heard.some((h) => h.at > ad.t0 + ends[1] + 0.4 && h.at < ad.now), 'and is quiet in the rest of it');
-  console.log(`the old voice ends ${ends[0].toFixed(1)}s after a jump, ${ends[1].toFixed(1)}s into an advertisement`);
+  // The old voice ends after a jump and in an advertisement: there it says its last sentence to the end.
+  const cutAt = heard.find((h) => h.cut !== undefined)?.end ?? NaN;
+  const before = cutAt - jump.t0, into = Math.max(...heard.filter((h) => h.at < ad.now).map((h) => h.end)) - ad.t0;
+  assert.ok(before < 9 && into < 17, `the voice ends ${before} s after a jump and ${into} s into an advertisement`);
+  const cut = heard.filter((h) => h.cut !== undefined);
+  assert.ok(cut.every((h) => h.end > jump.t0 && h.end < jump.now) && cut.length <= 1, 'only a jump breaks off a sentence');
+  console.log(`the old voice ends ${before.toFixed(1)}s after a jump, ${into.toFixed(1)}s into an advertisement`);
   const late = voice.late.slice().sort((a, b) => a - b);
   assert.ok(heard.length > 20, `${heard.length} lines said`);
   assert.ok(late[Math.floor(late.length * 0.9)] < 1, `the voice begins ${late[Math.floor(late.length * 0.9)]}s late`);
@@ -107,36 +123,45 @@ async function play(parts, { words, lines, lang, glue } = { words: english, line
 }
 {
   // The place is not known for a while (from, to), and then it is again, `beside` where it was thought to be.
-  const lose = async (from, to, beside = 0) => {
-    const made = new Map(), said = [], forgot = [];
+  // `slower`: the other voice is at a sentence that takes so much longer.
+  const lose = async (from, to, beside = 0, slower = 0) => {
+    const made = new Map(), ears = speakers(() => now);
     let now = 0;
+    if (slower) ears.play({ line: -1, long: slower }, 0);
     const voice = new FilmVoice(englishLines, (i) => String(i).padEnd(englishLines[i].said.length, 'x'), {
-      make: async (id, text, speed) => { made.set(id, parseInt(text)); return text.length / (14.5 * speed); },
-      play: (id, ms) => said.push({ line: made.get(id), at: Math.round(now * 1000 + ms) / 1000 }),
-      forget: () => forgot.push(now),
+      make: async (id, text, speed) => { made.set(id, { line: parseInt(text), long: text.length / (14.5 * speed) }); return made.get(id).long; },
+      play: (id, ms) => ears.play(made.get(id), Math.round(ms)),
+      forget: ears.forget,
+      finish: ears.finish,
     });
     for (let i = 0; i < 1200; i++) {
       now = i / 20;
       voice.tick(now, now < from ? 30 + now : now < to ? null : 30 + now + beside, 1, false);
       for (let k = 0; k < 4; k++) await null;
     }
-    return { said, forgot: forgot.slice(1) }; // the first one is the beginning
+    return ears.all.filter((x) => x.line >= 0);
   };
-  const each = (said) => said.every((s, i) => !i || s.line === said[i - 1].line + 1);
-  const whole = await lose(99, 99), short = await lose(20, 23);
-  assert.ok(whole.said.length > 8 && each(whole.said));
-  assert.deepEqual(short.forgot, [], 'lost for 3 s: the voice goes on');
-  assert.deepEqual(short.said, whole.said, 'as if nothing had been, no line twice and none left out');
-  for (const beside of [-0.3, 0.3]) {
-    const a = await lose(20, 23, beside);
-    assert.ok(!a.forgot.length && each(a.said), `found again ${beside} s beside it, too`);
+  const each = (said) => said.every((s, i) => !i || s.line === said[i - 1].line + 1), whole = (said) => !said.some((s) => s.cut !== undefined);
+  const lines = (said) => said.map((s) => s.line), inTime = (said, from, beside) => said.filter((s) => s.at > from + 3).every((s) => Math.abs(englishLines[s.line].t - (30 + s.at + beside)) < 2.6);
+  const usual = await lose(99, 99);
+  assert.ok(usual.length > 8 && each(usual) && whole(usual));
+  assert.deepEqual(await lose(20, 23), usual, 'lost for 3 s: as if nothing had been');
+  // Found again beside it, or corrected without having been lost: nobody is broken off, no line comes twice or is missing.
+  for (const [to, beside] of [[23, -0.3], [23, 0.3], [23, 0.9], [23, -0.9], [20, 1.6], [20, -1.6], [21.7, 2], [22.4, -2.2], [20, 1.4]]) {
+    const a = await lose(20, to, beside);
+    assert.ok(whole(a) && each(a), `${beside} s beside it: ${lines(a)}`);
+    assert.ok(inTime(a, to, beside), `and in time again (${beside} s)`);
   }
-  const moved = await lose(20, 23, 0.9);
-  assert.deepEqual(moved.forgot, [23], 'farther beside it: begun again at once');
-  const long = await lose(20, 32);
-  assert.equal(long.forgot.filter((t) => t < 32).length, 1, 'lost for longer: it ends, once');
-  assert.ok(long.forgot[0] >= 24.9 && long.forgot[0] <= 25.1, `after ${long.forgot[0] - 20} s`);
-  assert.ok(!long.said.some((s) => s.at > 25.4 && s.at < 32) && long.said.some((s) => s.at > 32), 'and begins again when the place is known');
+  // Farther ahead some lines are over; farther back they come once more. Whole all the same.
+  for (const beside of [3.6, 5.5, -3.6, -5.5]) for (const to of [20, 20.9, 22.1, 24]) {
+    const a = await lose(20, to, beside);
+    assert.ok(whole(a) && inTime(a, to, beside), `${beside} s beside it, known again after ${to - 20} s`);
+  }
+  assert.ok(!whole(await lose(20, 20, 60)), 'somewhere else: that sentence is for nothing');
+  const long = await lose(20, 34);
+  assert.ok(whole(long) && !long.some((s) => s.at > 24.4 && s.at < 34) && long.some((s) => s.at > 34), 'lost for longer: nothing new is begun until the place is known');
+  const slow = await lose(99, 99, 0, 3);
+  assert.ok(slow[0].at >= 3 && each(slow), 'the slower voice ends its sentence first');
 }
 {
   // Paused, while other sound goes on: no silence to hear it by.
