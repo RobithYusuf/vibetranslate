@@ -119,8 +119,9 @@ final class Player: NSObject, NSApplicationDelegate {
 }
 
 /// What a screen reader finds in the windows of a program: its parts of this kind, with their names. A
-/// page has none until somebody asks for them the first time.
-func parts(of program: String, _ kind: String) -> [(AXUIElement, String)] {
+/// page has none until somebody asks for them the first time. `small`: not in its main window, which is
+/// the only one with a title.
+func parts(of program: String, _ kind: String, small: Bool = false) -> [(AXUIElement, String)] {
   let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
   let pids = Set(all.filter { ($0[kCGWindowOwnerName as String] as? String)?.lowercased() == program.lowercased() }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
   var found: [(AXUIElement, String)] = []
@@ -137,7 +138,7 @@ func parts(of program: String, _ kind: String) -> [(AXUIElement, String)] {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 3)
     let windows = ask(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-    for w in windows.isEmpty ? [app] : windows { look(w, 0) }
+    for w in windows.isEmpty && !small ? [app] : windows where !small || (ask(w, kAXTitleAttribute) as? String ?? "").isEmpty { look(w, 0) }
   }
   return found
 }
@@ -169,7 +170,7 @@ case "player":
   let app = NSApplication.shared, d = Player()
   app.setActivationPolicy(.regular); app.delegate = d; app.run()
 // texts <program>, press <name> <program>: as in tool.cs, but the name whole.
-case "texts": print(parts(of: a[2], kAXStaticTextRole).map(\.1).joined(separator: " | "), terminator: "")
+case "texts": print(parts(of: a[2], kAXStaticTextRole, small: true).map(\.1).joined(separator: " | "), terminator: "")
 case "press":
   var seen: [String] = []
   for _ in 0..<20 {

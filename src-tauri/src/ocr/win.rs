@@ -444,23 +444,30 @@ fn window_under_pointer() -> Option<HWND> {
     look.found
 }
 
-/// What the window draws when it is asked to; nothing when it draws only on the screen.
-fn drawn(hwnd: HWND, r: RECT) -> Option<Picture> {
+/// What the window draws when it is asked to.
+fn asked(hwnd: HWND, r: RECT) -> Option<Picture> {
     unsafe {
         let mut o = RECT::default();
         if GetWindowRect(hwnd, &mut o).is_ok() && !IsHungAppWindow(hwnd).as_bool() {
             let c = Canvas::new((o.right - o.left).max(1), (o.bottom - o.top).max(1)).ok()?;
             if PrintWindow(hwnd, c.dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool() {
                 // Windows draws an invisible border around it.
-                let p = c.cut(RECT { left: r.left - o.left, top: r.top - o.top, right: r.right - o.left, bottom: r.bottom - o.top });
-                let first = p.px.get(..4).map(<[u8]>::to_vec).unwrap_or_default();
-                if p.px.chunks_exact(4).any(|q| q != first) {
-                    return Some(p);
-                }
+                return Some(c.cut(RECT { left: r.left - o.left, top: r.top - o.top, right: r.right - o.left, bottom: r.bottom - o.top }));
             }
         }
     }
     None
+}
+
+/// One colour everywhere: the window draws only on the screen, or nothing stands there.
+fn plain(p: &Picture) -> bool {
+    let first = p.px.get(..4).map(<[u8]>::to_vec).unwrap_or_default();
+    p.px.chunks_exact(4).all(|q| q == first)
+}
+
+/// The same, or nothing when it draws only on the screen.
+fn drawn(hwnd: HWND, r: RECT) -> Option<Picture> {
+    asked(hwnd, r).filter(|p| !plain(p))
 }
 
 /// The window as it is, also where something else covers it.
@@ -704,7 +711,11 @@ pub fn read_window(window: i64, part: (f64, f64), languages: &[String]) -> Resul
     let r = frame_of(hwnd).ok_or("the window could not be found")?;
     let h = (r.bottom - r.top) as f64;
     let strip = RECT { top: r.top + (h * part.0) as i32, bottom: r.top + (h * (part.0 + part.1)) as i32, ..r };
-    let p = drawn(hwnd, strip).ok_or("this window cannot be read")?;
+    let p = asked(hwnd, strip).ok_or("this window cannot be read")?;
+    // Black between two subtitles: that is no reason to look away for a while.
+    if plain(&p) {
+        return Ok(vec![]);
+    }
     let say = |e: windows::core::Error| format!("the text reader of Windows: {e}");
     let bmp = (|| -> Win<SoftwareBitmap> {
         let writer = DataWriter::new()?;

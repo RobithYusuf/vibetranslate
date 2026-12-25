@@ -192,6 +192,9 @@ mod imp {
         let _: () = msg_send![how, setSourceRect: NSRect::new(NSPoint::new(0.0, h * part.0), NSSize::new(w, h * part.1))];
         let _: () = msg_send![how, setWidth: (w * k) as usize];
         let _: () = msg_send![how, setHeight: ((h * part.1 * k) as usize).max(1)];
+        // Without this a screen that is no Retina one leaves it as it is, in a corner of an empty picture:
+        // the text is then looked for where it does not stand.
+        let _: () = msg_send![how, setScalesToFit: YES];
         let _: () = msg_send![how, setShowsCursor: NO];
         let image = wait(retained_image, |done| {
             let _: () = msg_send![class!(SCScreenshotManager), captureImageWithFilter: filter configuration: how completionHandler: done];

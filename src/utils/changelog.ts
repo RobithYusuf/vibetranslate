@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.117',
+    date: '2026-12-25',
+    changes: [
+      { en: 'Does the film show a subtitle itself? Live subtitles can follow it now: the translation comes almost at once instead of after the sentence', id: 'Filmnya punya subtitle sendiri? Subtitle langsung sekarang bisa mengikutinya: terjemahannya muncul hampir seketika, tidak menunggu kalimatnya selesai' },
+      { en: 'The subtitle options are no longer cut off, the buttons no longer cover the words, and the text stays while you switch the voice on or off', id: 'Pilihan subtitle tidak lagi terpotong, tombolnya tidak lagi menutupi tulisan, dan teks tetap tampil saat suara dinyalakan atau dimatikan' },
+      { en: 'What subtitles need is downloaded by itself, and the recording popup goes back into the notch when you drag it there (Mac)', id: 'Yang dibutuhkan subtitle terunduh sendiri, dan popup rekaman kembali masuk ke notch saat ditarik ke sana (Mac)' },
+    ],
+  },
+  {
     version: '1.0.116',
     date: '2026-12-25',
     changes: [
