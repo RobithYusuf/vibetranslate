@@ -1747,8 +1747,14 @@ pub async fn move_with_mouse(app: AppHandle, window: tauri::WebviewWindow, grab:
             let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
             let r: NSRect = msg_send![ns, frame];
             // On a busy Mac the mouse is farther by now: the place that was taken comes under it again.
-            let at = NSPoint::new(r.size.width * grab.0.clamp(0.0, 1.0), r.size.height * (1.0 - grab.1.clamp(0.0, 1.0)));
-            let _: () = msg_send![ns, setFrameOrigin: NSPoint::new(mouse.x - at.x, mouse.y - at.y)];
+            // (The page counts in whole points: less than two is no reason to move.)
+            let mut at = NSPoint::new(r.size.width * grab.0.clamp(0.0, 1.0), r.size.height * (1.0 - grab.1.clamp(0.0, 1.0)));
+            let now_at = NSPoint::new(mouse.x - r.origin.x, mouse.y - r.origin.y);
+            if (now_at.x - at.x).abs() < 2.0 && (now_at.y - at.y).abs() < 2.0 {
+                at = now_at;
+            } else {
+                let _: () = msg_send![ns, setFrameOrigin: NSPoint::new(mouse.x - at.x, mouse.y - at.y)];
+            }
             let number: i64 = msg_send![ns, windowNumber];
             let clock: id = msg_send![class!(NSProcessInfo), processInfo];
             let now: f64 = msg_send![clock, systemUptime];

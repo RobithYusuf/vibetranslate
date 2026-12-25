@@ -160,8 +160,15 @@ try {
   let tried = 0;
   for (let i = 0; i < 12; i++) {
     run('keys', DICTATE);
-    const notch = await until(15_000, () => where(484));
-    if (!notch) { wrong.push(`${i + 1}: no notch`); run('keys', 'esc'); await sleep(1500); continue; }
+    const notch = await until(6000, () => where(484));
+    if (!notch) {
+      wrong.push(`${i + 1}: no notch, a popup at ${where(460)}`);
+      if (wrong.length < 3) shot(`14-drag-no-notch-${wrong.length}`);
+      if (wrong.length > 4) break;
+      run('keys', 'esc');
+      await sleep(1500);
+      continue;
+    }
     await sleep(900);
     tried++;
     const [x, y, w, h] = notch, from = [w / 2 + 60, h - 14];
@@ -173,13 +180,15 @@ try {
     if (i === 0) shot('14-drag-out-of-the-notch');
     // Back to the top in the middle: the next time it is the notch again.
     if (now) pull(now[0] + 60, now[1] + 14, middle - 230 - now[0], 2 - now[1]);
-    await sleep(500);
+    await sleep(700);
+    if (i === 0) { say(`     put back at ${where(460)}`); shot('14-drag-put-back'); }
     run('keys', 'esc');
     await sleep(1200);
   }
   check(`pulled out of the notch ${tried} times, it hangs at the pointer where it was taken`, tried > 8 && !wrong.length, wrong.join('; '));
 } finally {
   second.kill();
+  writeFileSync(path.join(out, 'drag.log'), noted());
 }
 say(failed ? `${failed} of these failed` : 'the subtitle window can be used with the mouse');
 process.exit(failed ? 1 : 0);
