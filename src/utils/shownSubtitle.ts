@@ -19,7 +19,9 @@ const BEFORE = 4, AFTER = 9;
  *  of a line. */
 export const MOVES = 4.5;
 /** What else is written in the picture (a shop, a jersey) is not in its middle or not as large. */
-const BESIDE = 0.03, SMALLER = 0.6, LARGER = 1.7;
+const BESIDE = 0.03, SIZE = 1.7;
+/** One line is not read as equally high every time. */
+const ROUGH = 2.2;
 /** So many texts at one place have to fit what is said before it is believed: a menu never does, … */
 const PROOF = 2;
 /** … but one is enough where so many came and went in this time, each of another length and all with the same
@@ -132,18 +134,22 @@ export class ShownSubtitle {
     const ours = (l: ReadLine) => this.languages.some((lang) => writtenIn(l.text, lang));
     const all = blocks(lines.filter(ours));
     this.places = this.places.filter((p) => p === this.found || now - p.last < 40);
-    const seen = new Set<Place>();
-    const { found } = this;
-    // The one we follow comes first: at its place, or moved, but not to where something else has its own.
-    const mine = found && all.filter((b) => like(found, b) && !this.places.some((q) => q !== found && q.texts.length > 1 && here(q, b) && sized(q, b) && !here(found, b)))
-      .sort((a, b) => Math.abs(a.y - found.y) - Math.abs(b.y - found.y))[0];
+    const seen = new Set<Place>(), at = new Map<ReadLine, Place>(), { found } = this;
+    const take = (b: ReadLine | undefined, p: Place) => { if (b) { at.set(b, p); seen.add(p); } };
+    // What stands where it stood, the one we follow first, …
+    if (found) take(all.filter((b) => here(found, b) && like(found, b)).sort((a, b) => Math.abs(a.y - found.y) - Math.abs(b.y - found.y))[0], found);
     for (const b of all) {
-      const p = b === mine ? found! : this.places.find((q) => q !== found && !seen.has(q) && here(q, b)) ?? this.add(b);
-      seen.add(p);
+      const p = !at.has(b) && this.places.find((q) => q !== found && !seen.has(q) && here(q, b) && sized(q, b, ROUGH));
+      if (p) take(b, p);
+    }
+    // … then what has moved: its old place is empty now. Something else that is new.
+    for (const b of all) {
+      const p = at.get(b) ?? [...(found ? [found] : []), ...this.places].find((q) => !seen.has(q) && like(q, b)) ?? this.add(b);
+      take(b, p);
       p.last = now;
+      p.y = b.y;
       if (same(p.now, b.text)) continue;
       p.now = b.text;
-      p.y = b.y;
       // Followed, it keeps its middle and its size: else it wanders off, one strange text after the other.
       if (p !== found) [p.x, p.h] = [b.x, b.h];
       const t: Text = { at: now, x: b.x, w: b.w, h: b.h, text: b.text, words: wordsOf(b.text), fits: null, alien: false };
@@ -261,7 +267,7 @@ function comesAndGoes(p: Place): boolean {
 /** Is it the same place in the window? */
 const here = (a: ReadLine | Place, b: ReadLine | Place) => Math.abs(a.x - b.x) < 0.06 && Math.abs(a.y - b.y) < Math.max(a.h, b.h) * 1.3;
 
-const sized = (p: Place, b: ReadLine) => b.h > p.h * SMALLER && b.h < p.h * LARGER;
+const sized = (p: Place, b: ReadLine, times = SIZE) => Math.max(p.h, b.h) < Math.min(p.h, b.h) * times;
 /** Can this be the subtitle that stood there, perhaps moved up or down? */
 const like = (p: Place, b: ReadLine) => sized(p, b) && Math.abs(p.x - b.x) < BESIDE && Math.abs(p.y - b.y) < p.h * MOVES;
 

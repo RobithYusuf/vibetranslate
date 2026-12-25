@@ -104,6 +104,13 @@ const FREE = ['Ayo jalan selagi masih gelap.', 'Payung orang lain menghalangi.',
   assert.equal(play(chat, { hears: NOISE }).seen.length, 0, 'not a chat');
 }
 {
+  // It is lifted already while it is looked for, so it was seen at two heights before it was believed, and
+  // comes down again in the middle of a line.
+  const { s, seen } = play((i, k) => [wide(FREE[i % 8], i < 2 || (i > 9 && i < 13) || (i === 13 && k < 6) ? 0.72 : 0.8)]);
+  assert.ok(s.leads && seen[0].i <= 3, `found after ${seen[0]?.i}`);
+  assert.deepEqual(seen.map((x) => x.i), Array.from({ length: 24 - seen[0].i }, (_, k) => k + seen[0].i), 'each line once, none is lost');
+}
+{
   // The mouse moves: the player lifts the subtitle over its buttons, and lets it down again. Meanwhile
   // something is written in the picture itself, near the middle but large, or small and beside it.
   const { s, seen } = play((i) => [wide(TALK[i % 8][2], i % 6 > 2 ? 0.72 : 0.8)], { also: (i, k) => (i > 5 && k > 12 ? [{ text: 'TOKO', x: 0.47, y: 0.7, w: 0.08, h: 0.07 }, { text: 'BUKA', x: 0.55, y: 0.78, w: 0.04, h: 0.03 }] : []) });
