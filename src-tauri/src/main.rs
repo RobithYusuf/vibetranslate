@@ -228,7 +228,7 @@ fn main() {
             commands::recording_layout,
             commands::set_recording_expanded,
             commands::set_recording_small,
-            commands::pointer_hand,
+            commands::pointer_shape,
             commands::notch_available,
             stt_stream::stream_stt_release,
             stt_stream::stream_stt_warm,

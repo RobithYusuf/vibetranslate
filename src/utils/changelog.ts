@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.115',
+    date: '2026-12-25',
+    changes: [
+      { en: 'Subtitles keep up with the film: the text no longer waits for the voice, and a busy Mac no longer holds it up', id: 'Subtitle mengikuti filmnya: teks tidak lagi menunggu suara, dan Mac yang sibuk tidak lagi membuatnya terlambat' },
+      { en: 'Subtitles like those of a film: drag an edge or a corner to resize them; the buttons only show when the mouse is near (Mac)', id: 'Tampilan subtitle seperti di film: tarik tepi atau sudutnya untuk mengubah ukuran; tombolnya hanya muncul saat kursor mendekat (Mac)' },
+    ],
+  },
+  {
     version: '1.0.114',
     date: '2026-12-25',
     changes: [

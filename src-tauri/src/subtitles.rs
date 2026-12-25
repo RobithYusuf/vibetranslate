@@ -23,10 +23,10 @@ use crate::speech_worker::Worker;
 pub const LABEL: &str = "subtitles";
 const SR: usize = 16_000;
 const CHUNK: usize = SR / 10;
-/// Farther behind than this, the older sound is left out: a subtitle for what was said ten seconds
+/// Farther behind than this, the older sound is left out: a subtitle for what was said some seconds
 /// ago is of no use to anybody.
-const FAR_BEHIND: usize = 10 * SR;
-const KEEP_WHEN_BEHIND: usize = 2 * SR;
+const FAR_BEHIND: usize = 3 * SR;
+const KEEP_WHEN_BEHIND: usize = SR;
 /// So long without a single sound, not even noise: nothing is playing, or macOS was not allowed.
 const NOTHING_AFTER: Duration = Duration::from_secs(8);
 /// A sentence in which nothing more is heard for this long is over, full stop or not: the film was
@@ -235,6 +235,7 @@ pub fn subtitles_listen(app: AppHandle, model: String, lang: String, speak: bool
     std::thread::Builder::new()
         .name("subtitles".into())
         .spawn(move || {
+            crate::live_small::first_in_line();
             let to = app.clone();
             let mut told: Option<State> = None;
             let mut tell = move |s: State| {
@@ -324,6 +325,7 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
     let mut heard_any = false;
     let mut changed = Instant::now();
     let (mut dropped, mut opened, mut failures) = (0usize, 0u32, 0u32);
+    let (mut late, mut voice_late) = (Late::default(), Late::default());
     let mut dub: Option<Dub> = None;
     let mut told_mute = false;
     let mut hush = 0u32; // chunks in a row without any sound
@@ -427,9 +429,8 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                         Wish::Hold(still) => d.hold(still),
                     }
                 }
-                // The words on the screen are those that can be heard at this moment.
-                if let Some((text, seconds)) = d.begun() {
-                    send("subtitle-spoken", json!({ "text": text, "seconds": seconds }));
+                for waited in d.begun() {
+                    voice_late.push(waited.as_millis() as usize);
                 }
                 if d.broken() {
                     lost = "the speakers went";
@@ -469,6 +470,7 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
                     }
                 }
             }
+            late.push(ready.len() * 1000 / SR);
             if ready.len() > FAR_BEHIND {
                 let n = ready.len() - KEEP_WHEN_BEHIND;
                 ready.drain(..n);
@@ -533,8 +535,40 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
             tell(if !heard_any && last_sound.elapsed() > NOTHING_AFTER { State::Nothing } else { State::Listening });
         }
     }
-    crate::diag::log("subtitles", &format!("ended after {}s sound={heard_any} opened={opened} dropped={}s", t0.elapsed().as_secs(), dropped / SR));
+    crate::diag::log("subtitles", &format!("ended after {}s sound={heard_any} opened={opened} dropped={}s behind={late} voice after={voice_late}", t0.elapsed().as_secs(), dropped / SR));
     Ok(())
+}
+
+/// The lateness that is ours, told in the log: how much sound was waiting for the model each time it
+/// was looked at, and how long the voice had to wait before it could say something. In steps of
+/// 100 ms, the last one for 5 s and more.
+pub(crate) struct Late {
+    seen: [u32; 51],
+}
+
+impl Default for Late {
+    fn default() -> Self {
+        Self { seen: [0; 51] }
+    }
+}
+
+impl Late {
+    pub(crate) fn push(&mut self, ms: usize) {
+        self.seen[(ms / 100).min(50)] += 1;
+    }
+}
+
+impl std::fmt::Display for Late {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let all: u32 = self.seen.iter().sum();
+        // At most this late in so many of ten looks.
+        let within = |tenths: u32| {
+            let mut n = 0;
+            self.seen.iter().position(|&x| { n += x; n * 10 >= all * tenths }).unwrap_or(0) * 100
+        };
+        // Half of the time, nine times in ten, and at most.
+        write!(f, "{}/{}/{}ms", within(5), within(9), self.seen.iter().rposition(|&x| x > 0).unwrap_or(0) * 100)
+    }
 }
 
 /// Films whisper and shout, and a player may be turned down: the model hears everything about equally
@@ -646,6 +680,16 @@ pub fn window_gone(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_tells_how_late_it_was() {
+        let mut l = Late::default();
+        assert_eq!(l.to_string(), "0/0/0ms", "nothing was heard");
+        (0..80).for_each(|_| l.push(40));
+        (0..15).for_each(|_| l.push(250));
+        (0..5).for_each(|_| l.push(9000));
+        assert_eq!(l.to_string(), "0/200/5000ms");
+    }
 
     #[test]
     fn a_model_is_handed_over_whole() {

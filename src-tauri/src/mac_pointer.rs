@@ -88,12 +88,23 @@ unsafe fn in_page(window: id, at: NSPoint) -> Option<(f64, f64)> {
     (at.x >= 0.0 && at.y >= 0.0 && at.x < w && at.y < h).then_some((at.x, h - at.y))
 }
 
-/// The page says that there is a button under the mouse, or not any more.
-pub fn hand(window: &WebviewWindow, on: bool) {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shape {
+    Arrow,
+    Hand,
+    /// Over the left and right edge of what can be made wider.
+    Sides,
+    /// Over its corners: from the lower left to the upper right, and the other way.
+    Rising,
+    Falling,
+}
+
+/// The page says that there is a button or an edge under the mouse, or not any more.
+pub fn shape(window: &WebviewWindow, shape: Shape) {
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     let (app, label) = (window.app_handle().clone(), window.label().to_string());
-    let _ = app.run_on_main_thread(move || show(on));
-    if !on {
+    let _ = app.run_on_main_thread(move || show(shape));
+    if shape == Shape::Arrow {
         return;
     }
     // The window may close under the mouse, or the button go: nobody says so then, and the hand
@@ -114,9 +125,14 @@ pub fn hand(window: &WebviewWindow, on: bool) {
             if TURN.load(Ordering::SeqCst) != turn {
                 return;
             }
+            // An edge that is being dragged may be a little behind the mouse.
+            let dragged: u64 = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
+            if at.is_none() && dragged & 1 == 1 {
+                return;
+            }
             if at.is_none() {
                 TURN.fetch_add(1, Ordering::SeqCst);
-                show(false);
+                show(Shape::Arrow);
             }
             let _ = tell.emit_to(&name, "pointer-at", at);
         });
@@ -125,7 +141,7 @@ pub fn hand(window: &WebviewWindow, on: bool) {
 
 /// An app that is not in front may only change the pointer when it says so to the window server
 /// first (there is no public way). It is said for as long as the hand is there.
-fn show(on: bool) {
+fn show(shape: Shape) {
     let allow = |yes: bool| unsafe {
         type Main = unsafe extern "C" fn() -> i32;
         type Set = unsafe extern "C" fn(i32, i32, id, id) -> i32;
@@ -144,10 +160,21 @@ fn show(on: bool) {
     };
     allow(true);
     unsafe {
-        let cursor: id = if on { msg_send![class!(NSCursor), pointingHandCursor] } else { msg_send![class!(NSCursor), arrowCursor] };
+        // Since macOS 15 the arrows of a corner can be had; before, those of the sides do.
+        let corner = |position: u64| -> id {
+            let known: BOOL = msg_send![class!(NSCursor), respondsToSelector: sel!(frameResizeCursorFromPosition:inDirections:)];
+            if known == NO { msg_send![class!(NSCursor), resizeLeftRightCursor] } else { msg_send![class!(NSCursor), frameResizeCursorFromPosition: position inDirections: 3u64] }
+        };
+        let cursor: id = match shape {
+            Shape::Arrow => msg_send![class!(NSCursor), arrowCursor],
+            Shape::Hand => msg_send![class!(NSCursor), pointingHandCursor],
+            Shape::Sides => msg_send![class!(NSCursor), resizeLeftRightCursor],
+            Shape::Rising => corner(1 | 8),  // top, right
+            Shape::Falling => corner(1 | 2), // top, left
+        };
         let _: () = msg_send![cursor, set];
     }
-    if !on {
+    if shape == Shape::Arrow {
         allow(false);
     }
 }

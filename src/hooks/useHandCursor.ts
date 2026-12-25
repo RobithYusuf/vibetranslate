@@ -4,19 +4,21 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { isMac } from '@/utils/helpers';
 
 /**
- * The hand over the buttons of a small window that leaves the keyboard to another app: on a Mac
+ * The hand over the buttons of a small window that leaves the keyboard to another app, and the
+ * arrows over the edges that can be dragged: on a Mac
  * WebKit shows it only in the window with the keyboard (src-tauri/src/mac_pointer.rs).
  */
 export function useHandCursor(): void {
   useEffect(() => {
     if (!isMac()) return;
-    let hand = false;
+    let now = 'default';
     const off = getCurrentWebviewWindow().listen<[number, number] | null>('pointer-at', ({ payload: at }) => {
       const under = at && !document.hasFocus() ? document.elementFromPoint(at[0], at[1]) : null;
-      const on = under !== null && getComputedStyle(under).cursor === 'pointer';
+      const cursor = under ? getComputedStyle(under).cursor : 'default';
+      const next = cursor === 'pointer' || cursor.endsWith('-resize') ? cursor : 'default';
       // Once it has left, macOS has the arrow already.
-      if (on !== hand) void invoke('pointer_hand', { on }).catch(() => {});
-      hand = on;
+      if (next !== now) void invoke('pointer_shape', { cursor: next }).catch(() => {});
+      now = next;
     });
     return () => void off.then((f) => f());
   }, []);

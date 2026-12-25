@@ -53,7 +53,7 @@ http.createServer((req, res) => {
     // Two pages for the browser: one to write in, one only to read.
     if (req.url === '/write' || req.url === '/read') {
       res.writeHead(200, { 'content-type': 'text/html' });
-      return res.end(`<title>Smoke page</title><body style="font:24px sans-serif"><script>let had;setInterval(()=>{const has=document.hasFocus();if(has!==had)fetch('/focus',{method:'POST',body:String(had=has)})},200)</script>${req.url === '/write'
+      return res.end(`<title>Smoke page to ${req.url.slice(1)}</title><body style="font:24px sans-serif"><script>let had;setInterval(()=>{const has=document.hasFocus();if(has!==had)fetch('/focus',{method:'POST',body:String(had=has)})},200)</script>${req.url === '/write'
         ? `<textarea rows="3" cols="30" autofocus oninput="fetch('/typed',{method:'POST',body:this.value})">selamat malam</textarea><script>document.querySelector('textarea').select()</script>`
         : `<p>selamat malam</p><script>getSelection().selectAllChildren(document.querySelector('p'))</script>`}`);
     }

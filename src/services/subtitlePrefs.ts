@@ -1,6 +1,34 @@
 import { HEARD, isSpoken, type Spoken } from '@/utils/spokenLanguages';
+import { isMac } from '@/utils/helpers';
 import { translationModels } from './localTranslator';
 import type { ModelNeed } from './models';
+
+export type SubtitleSize = 's' | 'm' | 'l';
+
+/** Two lines of some 45 letters, like the subtitles of a film: read without moving the head. */
+export const SIZES = {
+  s: { px: 17, width: 480 },
+  m: { px: 22, width: 620 },
+  l: { px: 29, width: 800 },
+} as const;
+/** How far it can be dragged. */
+const WIDTHS = [340, 1400] as const;
+const LETTERS = [13, 48] as const;
+/** Left and right of the text. */
+export const BESIDE = 22;
+
+/** How many letters surely fit in one line. */
+export const lettersIn = (width: number, px: number) => Math.max(12, Math.floor((width - 2 * BESIDE) / (px * 0.565)));
+
+/** An edge dragged by `by` makes it wider on both sides, so that it stays in the middle of the film; a
+ *  corner takes the letters along. */
+export function dragged(from: { width: number; px: number }, by: number, corner: boolean): { width: number; px: number } {
+  const within = (n: number, [least, most]: readonly [number, number]) => Math.min(most, Math.max(least, n));
+  const width = within(from.width + 2 * by, WIDTHS);
+  if (!corner) return { width: Math.round(width), px: from.px };
+  const px = within((from.px * width) / from.width, LETTERS);
+  return { width: Math.round(within((from.width * px) / from.px, WIDTHS)), px: Math.round(px * 10) / 10 };
+}
 
 export type SubtitleVoice = 'off' | 'auto' | 'high' | 'low';
 
@@ -17,9 +45,12 @@ export interface SubtitlePrefs {
   original: boolean;
   /** The translation spoken over the film: like the one who speaks there, a woman or a man. */
   voice: SubtitleVoice;
-  size: 's' | 'm' | 'l';
-  /** Only the words over the film, without the dark box (a Mac, where the window can be see-through). */
-  plain: boolean;
+  size: SubtitleSize;
+  /** The user dragged an edge or a corner: its width and its letters since. Not set: those of `size`. */
+  own?: { width: number; px: number };
+  /** Each line on a strip of its own, as long as the line, or all in one box (a Mac, where the
+   *  window can be see-through). */
+  look: 'lines' | 'box';
   /** Only what this app plays; not set: everything (a Mac). */
   app?: { id: string; name: string };
   /** Where the window was left. */
@@ -27,22 +58,33 @@ export interface SubtitlePrefs {
 }
 
 const KEY = 'vt-subtitles';
-export const DEFAULTS: SubtitlePrefs = { from: 'en', translate: true, original: false, voice: 'off', size: 'm', plain: false };
+export const DEFAULTS: SubtitlePrefs = { from: 'en', translate: true, original: false, voice: 'off', size: 'm', look: 'lines' };
+
+/** Until 1.0.114 it was this wide, and its place is that of its left edge. */
+const ONCE = { s: 670, m: 810, l: 1010 } as const;
+const WRITTEN = 2;
+
+/** A place on the screen is counted in points on a Mac and in dots elsewhere. */
+export const dots = () => (isMac() ? 1 : window.devicePixelRatio);
 
 export function readSubtitlePrefs(): SubtitlePrefs {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<SubtitlePrefs>;
-    const { at, app } = raw;
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<SubtitlePrefs> & { v?: number };
+    const { at, app, own } = raw;
+    const size = raw.size === 's' || raw.size === 'l' ? raw.size : 'm';
+    const known = Array.isArray(at) && at.length === 2 && at.every(Number.isFinite) ? at : undefined;
+    const aside = raw.v === WRITTEN ? 0 : ((ONCE[size] - SIZES[size].width) / 2) * dots();
     return {
       from: isSpoken(raw.from) ? raw.from : 'en',
       to: isSpoken(raw.to) ? raw.to : undefined,
       translate: raw.translate !== false,
       original: raw.original === true,
       voice: raw.voice === 'auto' || raw.voice === 'high' || raw.voice === 'low' ? raw.voice : 'off',
-      size: raw.size === 's' || raw.size === 'l' ? raw.size : 'm',
-      plain: raw.plain === true,
+      size,
+      own: own && Number.isFinite(own.width) && Number.isFinite(own.px) ? dragged(own, 0, true) : undefined,
+      look: raw.look === 'box' ? 'box' : 'lines',
       app: typeof app?.id === 'string' && app.id && typeof app.name === 'string' ? { id: app.id, name: app.name } : undefined,
-      at: Array.isArray(at) && at.length === 2 && at.every(Number.isFinite) ? at : undefined,
+      at: known && [known[0] + aside, known[1]],
     };
   } catch {
     return { ...DEFAULTS };
@@ -51,7 +93,7 @@ export function readSubtitlePrefs(): SubtitlePrefs {
 
 export function saveSubtitlePrefs(p: SubtitlePrefs): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(p));
+    localStorage.setItem(KEY, JSON.stringify({ ...p, v: WRITTEN }));
   } catch { /* it is asked again next time */ }
 }
 

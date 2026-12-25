@@ -39,7 +39,14 @@ is(sanitizeQuickTexts('nonsense'), [], 'a broken setting');
 is(sanitizeQuickTexts([{ phrase: 'a' }, { phrase: 'b', text: 'c' }]).length, 1, 'half an entry is dropped');
 
 // What the subtitles download is what stt.rs has, with the right size.
-const { subtitleModels } = await load('services/subtitlePrefs.ts');
+const { SIZES, dragged, lettersIn, subtitleModels } = await load('services/subtitlePrefs.ts');
+// The window of the subtitles, dragged by an edge or a corner.
+is(dragged(SIZES.m, 50, false), { width: 720, px: 22 }, 'wider on both sides, the letters stay');
+is(dragged(SIZES.m, 155, true), { width: 930, px: 33 }, 'a corner takes the letters along');
+is(dragged(SIZES.m, -400, true), { width: 366, px: 13 }, 'letters that can still be read');
+is(dragged(SIZES.l, 9999, true), { width: 1324, px: 48 }, 'and not larger than the screen can bear');
+is(dragged(SIZES.s, -300, false).width, 340, 'never too narrow for its buttons');
+for (const s of Object.values(SIZES)) assert.ok(lettersIn(s.width, s.px) >= 42, 'a line of a film subtitle fits');
 const { SPOKEN } = await load('utils/spokenLanguages.ts');
 const specs = readFileSync(join(src, '../src-tauri/src/stt.rs'), 'utf8').split('ModelSpec {');
 for (const from of SPOKEN) {

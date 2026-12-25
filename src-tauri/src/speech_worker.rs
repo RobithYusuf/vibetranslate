@@ -70,6 +70,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("speech-worker-reader".into())
             .spawn(move || {
+                crate::live_small::first_in_line(); // it only hands on what is there
                 let mut reader = BufReader::new(stdout);
                 let mut buf = String::new();
                 loop {

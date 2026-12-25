@@ -13,6 +13,8 @@ export interface SubtitleView {
   blocks: Block[];
   /** The sentence still being spoken. */
   open: { said: string; out: string; joins: boolean };
+  /** It comes whole, from the captions of the film: no word is added to it while it is read. */
+  whole?: boolean;
 }
 
 /** More than are ever on screen. */

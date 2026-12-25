@@ -21,10 +21,11 @@ use crate::speech_worker::Worker;
 /// The film under the voice.
 const UNDER: f32 = 0.16;
 /// The voice of the model at speed 1 is calm: a film is not.
-const SPEED: f32 = 1.15;
+const SPEED: f32 = 1.2;
 const FASTEST: f32 = 1.55;
-/// Further behind than this many seconds of speech: the oldest sentence is left out.
-const TOO_FAR: f32 = 14.0;
+/// Further behind than this many seconds of speech: the oldest sentence is left out. It can be read,
+/// and a voice that tells what happened a scene ago is worse than none.
+const TOO_FAR: f32 = 5.0;
 /// Characters it says in a second at speed 1, to know how long what is waiting will take.
 const CHARS_PER_SECOND: f32 = 14.0;
 
@@ -175,8 +176,9 @@ struct Shared {
     held: AtomicBool,
     /// Raised when the film went somewhere else: what was made before is not said any more.
     round: AtomicU64,
-    /// What waits in `Speech::waiting`, in words and seconds, and how many of them have begun.
-    words: Mutex<VecDeque<(String, f32)>>,
+    /// Since when there was something to say, for each that waits in `Speech::waiting`, and how many
+    /// of them have begun.
+    asked: Mutex<VecDeque<Instant>>,
     begun: AtomicUsize,
     /// Made, and not yet told when to be heard.
     clips: Mutex<HashMap<u64, Vec<f32>>>,
@@ -237,7 +239,7 @@ impl Dub {
             played: AtomicU64::new(0),
             held: AtomicBool::new(false),
             round: AtomicU64::new(0),
-            words: Mutex::default(),
+            asked: Mutex::default(),
             begun: AtomicUsize::new(0),
             clips: Mutex::default(),
         });
@@ -345,11 +347,10 @@ impl Dub {
         let _ = self.asks.send(Ask { text, lang, voice, came: Instant::now(), clip: None });
     }
 
-    /// What it has begun to say since the last time, and how long that takes.
-    pub fn begun(&self) -> Option<(String, f32)> {
+    /// How long it had to wait with what it has begun to say since the last time.
+    pub fn begun(&self) -> Vec<Duration> {
         let n = self.shared.begun.swap(0, Relaxed);
-        let mut words = self.shared.words.lock().ok()?;
-        (0..n).filter_map(|_| words.pop_front()).last()
+        self.shared.asked.lock().map(|mut a| (0..n).filter_map(|_| a.pop_front()).map(|t| t.elapsed()).collect()).unwrap_or_default()
     }
 
     /// Make this now, to be said later. How many seconds it takes to say goes to `made`.
@@ -381,8 +382,8 @@ impl Dub {
             sp.at = 0;
             s.left.store(0, Relaxed);
             s.begun.store(0, Relaxed);
-            if let Ok(mut w) = s.words.lock() {
-                w.clear();
+            if let Ok(mut a) = s.asked.lock() {
+                a.clear();
             }
         }
     }
@@ -415,7 +416,7 @@ fn voice_loudness(film: f32) -> f32 {
 
 /// How fast to speak with this many seconds of speech still waiting.
 fn speed_for(behind: f32) -> f32 {
-    (SPEED + (behind - 1.5).max(0.0) * 0.06).min(FASTEST)
+    (SPEED + (behind - 1.0).max(0.0) * 0.12).min(FASTEST)
 }
 
 fn speak(dir: &std::path::Path, asks: Receiver<Ask>, shared: &Shared, rate: u32) {
@@ -494,8 +495,8 @@ fn speak(dir: &std::path::Path, asks: Receiver<Ask>, shared: &Shared, rate: u32)
                 said += 1;
                 waits.push(ask.came.elapsed().as_millis() as u64);
                 if let Ok(mut s) = shared.speech.lock() {
-                    if let Ok(mut w) = shared.words.lock() {
-                        w.push_back((ask.text, pcm.len() as f32 / rate as f32));
+                    if let Ok(mut a) = shared.asked.lock() {
+                        a.push_back(ask.came);
                     }
                     shared.left.fetch_add(pcm.len(), Relaxed);
                     s.waiting.push_back(pcm);

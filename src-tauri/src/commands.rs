@@ -1704,13 +1704,23 @@ fn end_small_notch(window: &tauri::WebviewWindow) -> u64 {
     watch
 }
 
-/// A button of a window without the keyboard is under the mouse, or not any more (mac_pointer.rs).
+/// A button or an edge of a window without the keyboard is under the mouse (its CSS cursor), or not
+/// any more (mac_pointer.rs).
 #[tauri::command]
-pub fn pointer_hand(window: tauri::WebviewWindow, on: bool) {
+pub fn pointer_shape(window: tauri::WebviewWindow, cursor: String) {
     #[cfg(target_os = "macos")]
-    crate::mac_pointer::hand(&window, on);
+    {
+        use crate::mac_pointer::Shape;
+        crate::mac_pointer::shape(&window, match cursor.as_str() {
+            "pointer" => Shape::Hand,
+            "ew-resize" => Shape::Sides,
+            "nesw-resize" => Shape::Rising,
+            "nwse-resize" => Shape::Falling,
+            _ => Shape::Arrow,
+        });
+    }
     #[cfg(not(target_os = "macos"))]
-    let _ = (window, on);
+    let _ = (window, cursor);
 }
 
 /// The page draws the notch small (`width` wide, in the middle of its window), or whole again.
@@ -2331,6 +2341,25 @@ pub fn dress_subtitles(window: &tauri::WebviewWindow) {
 pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f64, height: f64, at: Option<(f64, f64)>) -> Result<(), String> {
     let first = !window.is_visible().unwrap_or(false);
     let before = (window_place(window), window_size_in_space(window));
+    // Its size and its place in one step: in two it jumps while somebody drags its edge.
+    #[cfg(target_os = "macos")]
+    if !first {
+        return window
+            .with_webview(move |wv| unsafe {
+                use cocoa::base::{id, nil, YES};
+                use cocoa::foundation::NSRect;
+                use objc::{msg_send, sel, sel_impl};
+                let ns = wv.ns_window() as id;
+                if ns == nil {
+                    return;
+                }
+                let mut r: NSRect = msg_send![ns, frame];
+                r.origin.x += (r.size.width - width) / 2.0;
+                (r.size.width, r.size.height) = (width, height);
+                let _: () = msg_send![ns, setFrame: r display: YES];
+            })
+            .map_err(|e| e.to_string());
+    }
     window.set_size(tauri::Size::Logical(tauri::LogicalSize { width, height })).map_err(|e| e.to_string())?;
     let scale = if cfg!(target_os = "macos") { 1.0 } else { window.scale_factor().unwrap_or(1.0).max(0.5) };
     let (w, h) = (width * scale, height * scale);

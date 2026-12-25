@@ -79,6 +79,38 @@ pub fn unzip(path: &std::path::Path) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// On a computer with much to do, macOS lets a program wait its turn, for seconds on end, although it
+/// needs a third of one core. Whoever watches a film sees that: the thread that calls this goes first,
+/// like the one that draws a window. (Measured with 150 programs wanting 10 cores: at most 0.2 s
+/// behind the film instead of 2.6, nine times in ten 0.07 s instead of 0.75, and the same words.)
+pub fn first_in_line() {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+        }
+        const USER_INTERACTIVE: u32 = 0x21;
+        // SAFETY: only changes how this thread is scheduled.
+        unsafe { pthread_set_qos_class_self_np(USER_INTERACTIVE, 0) };
+    }
+}
+
+/// Does `task` for each of 0..n on threads that are as much in a hurry as this one. The library's own
+/// are not, and one of them that waits its turn holds up all the others.
+#[cfg(target_os = "macos")]
+fn side_by_side(n: usize, task: &(dyn Fn(usize) + Sync)) {
+    extern "C" {
+        fn dispatch_apply_f(n: usize, queue: *const std::ffi::c_void, ctx: *const std::ffi::c_void, work: extern "C" fn(*const std::ffi::c_void, usize));
+    }
+    extern "C" fn one(ctx: *const std::ffi::c_void, i: usize) {
+        // SAFETY: `ctx` is the reference below, which outlives the call it was given to.
+        let task = unsafe { &*(ctx as *const &(dyn Fn(usize) + Sync)) };
+        task(i);
+    }
+    // SAFETY: returns only when every piece is done. No queue: that of the thread that calls.
+    unsafe { dispatch_apply_f(n, std::ptr::null(), &task as *const _ as *const std::ffi::c_void, one) };
+}
+
 fn new_session(models: &'static Models, lang: &str) -> Session<'static> {
     let t0 = std::time::Instant::now();
     let options = Options {
@@ -97,6 +129,10 @@ impl SmallLive {
         let (asr, vad) = (unzip(&dir.join(model_file))?, unzip(&dir.join(VAD_FILE))?);
         let voice = Voice { vad: Vad::from_onnx(&vad).map_err(|e| format!("voice detector: {e}"))?, state: VadState::new(), rest: vec![], heard: vec![] };
         let mut models = Models::load(Files { asr: &asr, vad: &vad }).map_err(|e| format!("live model: {e}"))?;
+        first_in_line();
+        #[cfg(target_os = "macos")]
+        models.set_parallel_for(2, side_by_side);
+        #[cfg(not(target_os = "macos"))]
         models.set_threads(2);
         // Kept for as long as this process runs: a worker loads one live model in its life, and
         // its memory goes back to the machine when it exits.

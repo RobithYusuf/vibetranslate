@@ -846,7 +846,8 @@ pub(crate) mod pid_focus {
     }
 
     /// Breadth first through the bars of the window, never into the page. About 60 parts in 20 ms.
-    unsafe fn search_bars(window: CFTypeRef, within: std::time::Duration, mut look: impl FnMut(CFTypeRef, &str) -> Look) {
+    /// True when every part has answered: one that does not costs a third of the time there is.
+    unsafe fn search_bars(window: CFTypeRef, within: std::time::Duration, mut look: impl FnMut(CFTypeRef, &str) -> Look) -> bool {
         const MOST: usize = 300;
         let since = std::time::Instant::now();
         let mut found = false;
@@ -876,11 +877,15 @@ pub(crate) mod pid_focus {
             }
             CFRelease(el);
         }
+        looked <= MOST && since.elapsed() < within / 3
     }
 
     /// A tab of a browser, held so that it can be chosen again.
     pub struct Tab {
         el: CFTypeRef,
+        /// It was the only one: Safari shows no tabs then. `el` is its window and this the name of the
+        /// page. When others are opened they come behind it.
+        alone: Option<String>,
     }
     // As for a Field.
     unsafe impl Send for Tab {}
@@ -897,9 +902,18 @@ pub(crate) mod pid_focus {
             std::thread::sleep(std::time::Duration::from_millis(300 * again));
             tab_in_bars(pid)
         })
+        .or_else(|| if bundle(pid).is_some_and(|app| app.ends_with("Safari.app")) { alone_in_window(pid) } else { None })
     }
 
-    fn tab_in_bars(pid: i32) -> Option<Tab> {
+    fn alone_in_window(pid: i32) -> Option<Tab> {
+        let el = front_window(pid)?;
+        // Closes the handle when there is no name to find it by.
+        let mut tab = Tab { el, alone: None };
+        tab.alone = Some(unsafe { text_attr(el, "AXTitle") }.filter(|name| !name.trim().is_empty())?);
+        Some(tab)
+    }
+
+    fn front_window(pid: i32) -> Option<CFTypeRef> {
         unsafe {
             let ax = app_element(pid);
             if ax.is_null() {
@@ -914,7 +928,13 @@ pub(crate) mod pid_focus {
                 first
             });
             CFRelease(ax);
-            let window = window?;
+            window
+        }
+    }
+
+    fn tab_in_bars(pid: i32) -> Option<Tab> {
+        let window = front_window(pid)?;
+        unsafe {
             AXUIElementSetMessagingTimeout(window, AX_TIMEOUT_SECS);
             let mut tab = None;
             search_bars(window, std::time::Duration::from_secs(2), |el, role| {
@@ -924,7 +944,7 @@ pub(crate) mod pid_focus {
                 if !chosen(el).unwrap_or(false) {
                     return Look::Past;
                 }
-                tab = Some(Tab { el: core_foundation::base::CFRetain(el) });
+                tab = Some(Tab { el: core_foundation::base::CFRetain(el), alone: None });
                 Look::Found
             });
             CFRelease(window);
@@ -948,12 +968,41 @@ pub(crate) mod pid_focus {
     }
 
     impl Tab {
+        /// The tab it has become, now that the window shows some. Err: it shows none.
+        fn first(&self, page: &str) -> Result<Option<Tab>, ()> {
+            let mut first = Err(());
+            let all = unsafe {
+                search_bars(self.el, std::time::Duration::from_millis(1500), |el, role| {
+                    if role != "AXRadioButton" {
+                        return Look::Inside;
+                    }
+                    // Another page at its place: moved, or something else was opened in it. With
+                    // profiles the window has the name of the profile before that of the page.
+                    let same = text_attr(el, "AXTitle").is_some_and(|name| !name.trim().is_empty() && page.ends_with(name.trim()));
+                    first = Ok(same.then(|| Tab { el: core_foundation::base::CFRetain(el), alone: None }));
+                    Look::Found
+                })
+            };
+            // Not everything was seen: then it is not known to be alone.
+            if all { first } else { first.or(Ok(None)) }
+        }
+
+        /// None when it is no more.
         pub fn selected(&self) -> Option<bool> {
-            unsafe { chosen(self.el) }
+            match &self.alone {
+                None => unsafe { chosen(self.el) },
+                Some(page) => match self.first(page) {
+                    Err(()) => Some(true), // still alone
+                    Ok(tab) => Some(tab.and_then(|t| t.selected()).unwrap_or(false)),
+                },
+            }
         }
 
         /// Bring the tab to the front. True when it is there.
         pub fn select(&self) -> bool {
+            if let Some(page) = &self.alone {
+                return matches!(self.first(page), Ok(Some(tab)) if tab.select());
+            }
             unsafe {
                 AXUIElementPerformAction(self.el, CFString::from_static_string("AXPress").as_concrete_TypeRef());
             }
