@@ -22,10 +22,10 @@ const TALK = [
 const line = (text, y, x = 0.5, h = 0.03) => ({ text, x: x - 0.2, y, w: 0.4, h });
 const MENU = [line('Beranda', 0.02, 0.3), line('Film dan serial yang harus kamu tonton', 0.02, 0.7), line('Komentar: siapa yang di depan pintu', 0.95, 0.3)];
 /** `under` gives the lines under the film for sentence i, or none. What was heard comes when it was said. */
-function play(under, { from = 0, to = 24, s = new ShownSubtitle(['id', 'en']), also = () => [] } = {}) {
+function play(under, { from = 0, to = 24, s = new ShownSubtitle(['id', 'en']), also = () => [], hears = TALK } = {}) {
   const seen = [];
   for (let i = from; i < to; i++) {
-    const [said, ours] = TALK[i % TALK.length];
+    const [said, ours] = hears[i % hears.length];
     for (let k = 0; k < 16; k++) {
       const now = i * 4 + k / 4;
       if (k === 13) s.heard(now, said, ours);
@@ -91,12 +91,17 @@ const FREE = ['Ayo jalan selagi masih gelap.', 'Payung orang lain menghalangi.',
   assert.equal(play((i) => [wide(ads[i % 4], 0.8)]).seen.length, 0, 'an advertisement is not taken for it');
 }
 {
-  // The subtitle of something else: one line of it fits by chance. It is left soon, and not believed so easily again.
-  const other = ['Kapalnya tenggelam semalam.', 'Panggil dokter!', 'Raja menolak bertemu kalian berdua.', 'Pedang siapa patah begitu?', 'Mereka menyerbu lewat gerbang utara.', 'Obatnya habis kemarin.', 'Prajurit tua gemetar kedinginan.'];
-  const { s, seen } = play((i) => [wide(i === 2 || i === 18 ? FREE[2] : other[i % 7], 0.8)]);
-  assert.ok(seen.length > 0 && seen.length <= 6, `${seen.length} of its lines were followed`);
-  assert.ok(seen.every((x) => x.i < 18), 'the second chance line is not enough');
-  assert.equal(s.leads, false);
+  // A loud scene: hardly a word is heard rightly. Its look is enough, if the language is the right one.
+  const NOISE = [['What we are gonna do recipe off.', 'Apa yang akan kita lakukan resep.'], ['You come in here, are walked.', 'Kau masuk ke sini, berjalan.'], ['Tingle of the hottie.', 'Kesemutan si seksi.']];
+  const { s, seen } = play((i) => [wide(FREE[i % 8], 0.8)], { hears: NOISE });
+  assert.ok(s.leads && seen[0].i <= 5, `by its look alone, after ${seen[0]?.i} lines`);
+  assert.equal(seen.length, 24 - seen[0].i, 'and it is not left because we hear nonsense');
+  assert.ok(seen.every((x) => x.is === 'to'));
+  const French = ['Il pleut encore ce soir.', 'Prends donc ton manteau.', 'La gare ferme dans une heure.', 'Non.', 'Personne ne viendra nous chercher ici.', 'Viens vite.', 'Mon frère dort toujours.'];
+  assert.equal(play((i) => [wide(French[i % 7], 0.8)], { hears: NOISE }).seen.length, 0, 'not one in a language that is neither spoken nor wanted');
+  // A chat: the lines begin under each other.
+  const chat = (i) => { const l = wide(FREE[i % 8], 0.8); return [{ ...l, x: 0.3 }]; };
+  assert.equal(play(chat, { hears: NOISE }).seen.length, 0, 'not a chat');
 }
 {
   // The mouse moves: the player lifts the subtitle over its buttons, and lets it down again. Meanwhile

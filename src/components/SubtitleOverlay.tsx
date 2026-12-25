@@ -254,7 +254,10 @@ export default function SubtitleOverlay() {
             clearTimeout(quiet);
             quiet = setTimeout(() => flow?.clear(), CLEAR_MS);
           }),
-          listen<{ on: boolean; ago: number }>('subtitle-sound', ({ payload }) => film?.sound(payload.on, payload.ago)),
+          listen<{ on: boolean; ago: number }>('subtitle-sound', ({ payload }) => {
+            film?.sound(payload.on, payload.ago);
+            if (payload.on) own?.talks();
+          }),
           listen<{ language: string | null }>('subtitle-other', ({ payload }) => {
             const l = payload.language;
             // While the captions of the film fit what is heard, it is the right language.

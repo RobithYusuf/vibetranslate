@@ -26,6 +26,9 @@ const FOLLOW_MS = 220, SEARCH_MS = 500;
 const NONE_S = 90, SELDOM_MS = 2500;
 /** Nothing to look at, or it went wrong. */
 const PAUSE_MS = 3000;
+/** After so many lines that were read the same the second time, the first time is enough: a quarter of a second
+ *  sooner. Of 164 lines of films one was read differently. */
+const STEADY = 3;
 /** Above this there is hardly ever one, and much else. */
 const LOW = [0.25, 0.75] as const;
 
@@ -49,6 +52,8 @@ export class ShownFollower {
   /** Just found: what stood there until now may still need a voice. */
   private fresh = false;
   private led = false;
+  private steady = 0;
+  private checked = -1;
   private took: number[] = [];
   private lines = 0;
   private windows = new Set<number>();
@@ -164,7 +169,12 @@ export class ShownFollower {
       return;
     }
     // Read twice the same: it does not come up letter by letter, and the voice may have it.
-    if (before?.id === now.id && same(before.text, now.text)) this.once(now);
+    const again = before?.id === now.id;
+    if (again && now.id !== this.checked) {
+      this.checked = now.id;
+      this.steady = same(before.text, now.text) ? this.steady + 1 : 0;
+    }
+    if ((again && same(before.text, now.text)) || this.steady >= STEADY) this.once(now);
     if (before?.id === now.id && before.text === now.text) return;
     // In the language wanted the film shows it itself: twice the same would only be in the way.
     if (now.is === 'to') this.want.show({ id: now.id, said: now.text, out: '' });

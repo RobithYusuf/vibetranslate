@@ -1,3 +1,4 @@
+import { speaksOf } from './commonWords.ts';
 import { bare, pieces, together, writtenIn } from './script.ts';
 
 /** A line of text that was read in the picture of the film's window; the place in parts of that window. */
@@ -26,11 +27,17 @@ const PROOF = 2;
  *  of 11 to 53. The price: under a sound that is not its own, one line that fits by chance is enough too, and
  *  some lines are followed until so many strange ones (below) end it. */
 const CAME = 3, CAME_S = 30;
+/** So many different ones need not fit at all, if only their language is the right one: in a loud scene hardly a
+ *  word is heard rightly, and the subtitle was never found. The price: when the sound comes from somewhere
+ *  else, the subtitle in the window is followed all the same. It is read only when the user said so. */
+const RUN = 5, KNOWN_WORDS = 2;
 /** … and so many in a row without a single word that was said end it. In two pieces of a film there were
  *  never more than two such lines of its own subtitle in a row, and six or more of another film's. */
 const STRANGE = 4;
 /** Nothing stood there for so long while so many words were said: the subtitles were switched off. */
 const GONE_S = 12, GONE_WORDS = 20;
+/** So many of the last texts at a place are kept. */
+const KEPT = 8;
 /** Only a text in another language stands there for so long, burned into the picture, perhaps right behind
  *  the subtitle: nobody can read that, and what is heard is better than nothing. */
 const COVERED_S = 1.5;
@@ -38,8 +45,8 @@ const COVERED_S = 1.5;
 const LATELY = 5;
 /** Nobody says a line in less time than this. */
 const LEAST = 0.8;
-/** Too short to prove anything. */
-const SHORT = 3;
+/** Too short to prove anything, except when all of it was said and it is not only "oh no". */
+const SHORT = 3, SHORT_LETTERS = 8;
 
 /** Two people who write Indonesian choose between these all the time, and hang the same endings on a word or not. */
 const ALIKE = new Map(['kamu kau anda engkau', 'tidak tak nggak enggak', 'aku saya', 'hanya cuma', 'mau ingin', 'bisa dapat', 'sudah telah', 'seperti mirip']
@@ -73,7 +80,7 @@ export class ShownSubtitle {
   private fooled = false;
   private languages: string[];
 
-  /** The languages a subtitle may be in: the one wanted, and the one that is spoken. */
+  /** The languages a subtitle may be in: the one wanted, if it is another, and the one that is spoken. */
   constructor(languages: string[]) {
     this.languages = languages;
   }
@@ -140,7 +147,7 @@ export class ShownSubtitle {
       // Followed, it keeps its middle and its size: else it wanders off, one strange text after the other.
       if (p !== found) [p.x, p.h] = [b.x, b.h];
       const t: Text = { at: now, x: b.x, w: b.w, h: b.h, text: b.text, words: wordsOf(b.text), fits: null, alien: false };
-      p.texts = [...p.texts, t].slice(-8);
+      p.texts = [...p.texts, t].slice(-KEPT);
       this.weigh(t);
     }
     for (const p of this.places) if (!seen.has(p)) p.now = '';
@@ -176,13 +183,17 @@ export class ShownSubtitle {
   }
 
   private weigh(t: Text): void {
-    if (t.words.length < SHORT) return;
+    if (t.words.length < SHORT && t.words.join('').length < SHORT_LETTERS) return;
     const near = this.said.filter((s) => s.at > t.at - BEFORE && s.at < t.at + AFTER);
     const both = (k: 'to' | 'from') => {
       const words = new Set(near.flatMap((s) => [...s[k]]));
       return t.words.filter((w) => words.has(w));
     };
     const from = both('from'), to = both('to'), all = t.words.length;
+    if (all < SHORT) {
+      if (all === 2 && to.length === all) t.fits = 'to';
+      return;
+    }
     t.alien = near.length > 0 && !from.length && !to.length;
     const roots = new Set(near.flatMap((s) => [...s.to].map(rootOf)));
     const akin = t.words.filter((w) => roots.has(rootOf(w))).length;
@@ -199,10 +210,12 @@ export class ShownSubtitle {
         const known = this.was?.is === is && here(this.was, p);
         const fit = p.texts.filter((t) => t.fits === is).length;
         // Two at once: the one that needs no translation.
-        const enough = known || (!this.fooled && comesAndGoes(p)) ? fit > 0 : fit >= PROOF && fit * 2 >= p.texts.filter((t) => t.words.length >= SHORT).length;
+        const enough = this.runs(p, is) || (known || (!this.fooled && comesAndGoes(p)) ? fit > 0 : fit >= PROOF && fit * 2 >= p.texts.filter((t) => t.words.length >= SHORT).length);
         if (enough && (!best || (best.is === 'from' && is === 'to'))) { p.is = is; best = p; }
       }
     }
+    // Proved again: it may be trusted as before.
+    if (best && best.texts.filter((t) => t.fits === best!.is).length >= PROOF) this.fooled = false;
     if (best && (!this.found || (this.found.is === 'from' && best.is === 'to'))) {
       this.found = best;
       [best.x, best.h] = [median(best.texts.map((t) => t.x)), median(best.texts.map((t) => t.h))];
@@ -212,10 +225,21 @@ export class ShownSubtitle {
     const f = this.found;
     if (!f) return;
     const old = f.texts.filter((t) => t.alien || t.fits || t.words.length < SHORT || this.said.some((s) => s.at > t.at)).slice(-STRANGE);
-    if (old.length === STRANGE && old.every((t) => t.alien)) {
+    // What comes and goes like a subtitle, in our language, is one, also when we hear nonsense.
+    if (old.length === STRANGE && old.every((t) => t.alien) && !this.runs(f, f.is ?? 'to')) {
       this.lose();
       this.fooled = true;
     }
+  }
+
+  /** Is it a subtitle by its look alone, and in this language? */
+  private runs(p: Place, is: 'to' | 'from'): boolean {
+    const texts = new Set(p.texts.filter((t) => p.last - t.at < CAME_S).map((t) => t.words.join(' ')));
+    if (this.fooled || texts.size < RUN || !comesAndGoes(p)) return false;
+    const [to, from] = this.languages.length > 1 ? this.languages : [null, this.languages[0]];
+    const known = (lang: string | null) => (lang ? speaksOf(p.texts.map((t) => t.text), lang) : 0);
+    const [own, other] = is === 'to' ? [known(to), known(from)] : [known(from), known(to)];
+    return own >= KNOWN_WORDS && own > other;
   }
 
   private lose(): void {
