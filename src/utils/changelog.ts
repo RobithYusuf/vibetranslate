@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.119',
+    date: '2026-12-26',
+    changes: [
+      { en: 'The subtitle of a film is found much sooner, also when it is translated differently from ours', id: 'Subtitle bawaan film jauh lebih cepat ditemukan, juga kalau terjemahannya berbeda dari terjemahan kita' },
+      { en: 'Without a subtitle in the film, the text now comes in short lines that are easy to read, one after the other', id: 'Kalau filmnya tidak punya subtitle, teksnya sekarang muncul per baris pendek yang enak dibaca, satu per satu' },
+    ],
+  },
+  {
     version: '1.0.118',
     date: '2026-12-26',
     changes: [

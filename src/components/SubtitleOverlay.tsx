@@ -19,6 +19,8 @@ import { OneYou } from '@/utils/oneYou';
 import { OtherLanguage } from '@/utils/otherLanguage';
 import { together } from '@/utils/script';
 import { HEARD, SPOKEN, canSay, isSpoken, type Spoken } from '@/utils/spokenLanguages';
+import { plainSpeech } from '@/utils/plainSpeech';
+import { PacedRows, type Row } from '@/utils/rows';
 import { SubtitleFlow, type SubtitleView } from '@/utils/subtitleFlow';
 import { isMac, languageName } from '@/utils/helpers';
 
@@ -177,7 +179,7 @@ export default function SubtitleOverlay() {
         const engine = translator?.translate, you = to === 'id' ? new OneYou() : null;
         const into = engine ? async (text: string) => {
           const t = performance.now();
-          const out = await engine(text);
+          const out = await engine(plainSpeech(text, from));
           took.push(performance.now() - t);
           return you ? you.put(text, out) : out;
         } : null;
@@ -359,6 +361,16 @@ export default function SubtitleOverlay() {
     if (l.joins && before) before.text = together([before.text, l.out]);
     else lines.push({ id: l.id, text: l.out });
   }
+  // What is heard comes in lines that can be read at one glance, one after the other. What the film itself
+  // brings has the length of a subtitle already.
+  const [rows, setRows] = useState<Row[]>([]);
+  const pacedRef = useRef<PacedRows | null>(null);
+  useEffect(() => () => pacedRef.current?.end(), []);
+  useLayoutEffect(() => {
+    pacedRef.current ??= new PacedRows(setRows);
+    pacedRef.current.put(view.whole ? [] : lines, letters);
+  }, [view, letters]);
+  const shown = view.whole ? lines.map((l) => ({ key: String(l.id), text: l.text })) : rows.map((r) => ({ key: `${r.of}.${r.at}`, text: r.text }));
   const said = [...view.blocks.slice(-1).map((b) => b.said), view.open.said].filter(Boolean).reduce((a, b) => (a ? together([a, b]) : b), '');
   // Heard with the ears for another language it is nonsense: the way out of it stands above the words
   // for a while. They go on: it may be a song, or one scene.
@@ -454,7 +466,7 @@ export default function SubtitleOverlay() {
     // The strip under a line is a little higher than the line: of the one that went, no edge stays.
     el.style.clipPath = el.scrollHeight - el.clientHeight > line / 2 ? 'inset(0.11em 0 0 0)' : '';
     el.scrollTop = el.scrollHeight;
-  }, [view, size.px, usual, options, wrong]);
+  }, [view, rows, size.px, usual, options, wrong]);
 
   // What each language would still have to download, while they are listed.
   const [sizes, setSizes] = useState<Partial<Record<Spoken, number>>>({});
@@ -648,7 +660,7 @@ export default function SubtitleOverlay() {
               {otherLanguage && <div className="mb-2">{otherLanguage}</div>}
               <div ref={textRef} className={`overflow-hidden font-medium ${view.whole ? 'text-center' : ''}`} style={{ fontSize: size.px, lineHeight: LINE, minHeight: both ? Math.ceil(size.px * LINE * LINES) : undefined, maxHeight: Math.ceil(size.px * LINE * LINES) }}>
                 <div>
-                  {lines.map((l) => <p key={l.id} dir="auto"><span className={plain ? 'vt-over-film' : ''}>{l.text}</span></p>)}
+                  {shown.map((l) => <p key={l.key} dir="auto"><span className={plain ? 'vt-over-film' : ''}>{l.text}</span></p>)}
                 </div>
               </div>
               {original && said && (

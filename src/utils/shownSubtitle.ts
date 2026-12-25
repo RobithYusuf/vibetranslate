@@ -1,4 +1,4 @@
-import { bare, pieces, together } from './script.ts';
+import { bare, pieces, together, writtenIn } from './script.ts';
 
 /** A line of text that was read in the picture of the film's window; the place in parts of that window. */
 export interface ReadLine { text: string; x: number; y: number; w: number; h: number }
@@ -6,7 +6,7 @@ export interface ReadLine { text: string; x: number; y: number; w: number; h: nu
 export interface Shown { id: number; text: string; is: 'to' | 'from' }
 
 /** `alien`: not one word of it was said, although somebody spoke. */
-interface Text { at: number; text: string; words: string[]; fits: 'to' | 'from' | null; alien: boolean }
+interface Text { at: number; x: number; w: number; text: string; words: string[]; fits: 'to' | 'from' | null; alien: boolean }
 /** What was heard: its words, and those of our translation. */
 interface Said { at: number; from: Set<string>; to: Set<string> }
 /** A place in the window where text comes and goes. */
@@ -16,17 +16,32 @@ interface Place { x: number; y: number; h: number; texts: Text[]; is: 'to' | 'fr
 const BEFORE = 4, AFTER = 9;
 /** So many texts at one place have to fit what is said before it is believed: a menu never does, … */
 const PROOF = 2;
+/** … but one is enough where so many came and went in this time, each of another length and all with the same
+ *  middle: that is how a subtitle changes. In five pieces of films it was found after 5 to 10 seconds instead
+ *  of 11 to 53. The price: under a sound that is not its own, one line that fits by chance is enough too, and
+ *  some lines are followed until so many strange ones (below) end it. */
+const CAME = 3, CAME_S = 30;
 /** … and so many in a row without a single word that was said end it. In two pieces of a film there were
  *  never more than two such lines of its own subtitle in a row, and six or more of another film's. */
 const STRANGE = 4;
 /** Nothing stood there for so long while so many words were said: the subtitles were switched off. */
 const GONE_S = 12, GONE_WORDS = 20;
+/** Only a text in another language stands there for so long, burned into the picture, perhaps right behind
+ *  the subtitle: nobody can read that, and what is heard is better than nothing. */
+const COVERED_S = 1.5;
 /** What was shown longer ago than this and did not get a voice stays without. */
 const LATELY = 5;
 /** Nobody says a line in less time than this. */
 const LEAST = 0.8;
 /** Too short to prove anything. */
 const SHORT = 3;
+
+/** Two people who write Indonesian choose between these all the time, and hang the same endings on a word or not. */
+const ALIKE = new Map(['kamu kau anda engkau', 'tidak tak nggak enggak', 'aku saya', 'hanya cuma', 'mau ingin', 'bisa dapat', 'sudah telah', 'seperti mirip']
+  .flatMap((all) => { const each = all.split(' '); return each.map((w) => [w, each[0]] as const); }));
+const rootOf = (w: string) => ALIKE.get(w) ?? (w.length > 5 ? w.replace(/(nya|lah|kah|ku|mu)$/, '') : w);
+/** So many words with the same root are as good as two that are the same. */
+const ROOTS = 3;
 
 const wordsOf = (text: string) => pieces(text).map(bare).filter(Boolean);
 
@@ -45,6 +60,16 @@ export class ShownSubtitle {
   private id = 0;
   private shown: Shown | null = null;
   private words = 0; // heard since something stood at the place we follow
+  private covered: number | null = null; // since when only another language stands there
+  /** What was followed did not say what the people say, or could not be read: from now on one line that
+   *  fits is not enough. */
+  private fooled = false;
+  private languages: string[];
+
+  /** The languages a subtitle may be in: the one wanted, and the one that is spoken. */
+  constructor(languages: string[]) {
+    this.languages = languages;
+  }
 
   /** We know where the subtitle stands: what is heard need not be shown. */
   get leads(): boolean { return this.found !== null; }
@@ -67,7 +92,7 @@ export class ShownSubtitle {
       });
       return best;
     });
-    return texts.slice(Math.max(-1, ...told) + 1).filter((t) => t.text === this.found?.now || now - t.at < LATELY).map((t) => ({ text: t.text, is }));
+    return texts.slice(Math.max(-1, ...told) + 1).filter((t, i, all) => (t.text === this.found?.now || now - t.at < LATELY) && !all[i + 1]?.text.startsWith(t.text)).map((t) => ({ text: t.text, is }));
   }
 
   /** Where it stands, for reading only that part of the window; null: look everywhere. */
@@ -90,7 +115,8 @@ export class ShownSubtitle {
 
   /** What stands in the window now. Returns the subtitle; null: there is none now, or we do not know it. */
   read(now: number, lines: ReadLine[]): Shown | null {
-    const all = blocks(lines);
+    const ours = (l: ReadLine) => this.languages.some((lang) => writtenIn(l.text, lang));
+    const all = blocks(lines.filter(ours));
     this.places = this.places.filter((p) => p === this.found || now - p.last < 40);
     const seen = new Set<Place>();
     for (const b of all) {
@@ -100,11 +126,19 @@ export class ShownSubtitle {
       if (same(p.now, b.text)) continue;
       p.now = b.text;
       [p.x, p.y, p.h] = [b.x, b.y, b.h];
-      const t: Text = { at: now, text: b.text, words: wordsOf(b.text), fits: null, alien: false };
+      const t: Text = { at: now, x: b.x, w: b.w, text: b.text, words: wordsOf(b.text), fits: null, alien: false };
       p.texts = [...p.texts, t].slice(-8);
       this.weigh(t);
     }
     for (const p of this.places) if (!seen.has(p)) p.now = '';
+    const f = this.found;
+    if (f && !f.now && lines.some((l) => !ours(l) && Math.abs(l.x + l.w / 2 - f.x) < 0.06 && Math.abs(l.y + l.h - f.y) < 3 * Math.max(l.h, f.h))) {
+      this.covered ??= now;
+      if (now - this.covered > COVERED_S) {
+        this.lose();
+        this.fooled = true;
+      }
+    } else this.covered = null;
     this.judge();
     if (this.found?.now) this.words = 0;
     return this.stands();
@@ -137,9 +171,12 @@ export class ShownSubtitle {
     };
     const from = both('from'), to = both('to'), all = t.words.length;
     t.alien = near.length > 0 && !from.length && !to.length;
+    const roots = new Set(near.flatMap((s) => [...s.to].map(rootOf)));
+    const akin = t.words.filter((w) => roots.has(rootOf(w))).length;
     if (from.length >= 2 && from.length >= all * 0.6 && from.length > to.length) t.fits = 'from';
     // Two people translate one sentence differently: a third of the words, or two long ones, are the same.
     else if (to.length >= 2 && (to.length >= all * 0.34 || to.filter((w) => w.length > 3).length >= 2)) t.fits = 'to';
+    else if (akin >= ROOTS && akin >= all * 0.34) t.fits = 'to';
   }
 
   private judge(): void {
@@ -149,7 +186,7 @@ export class ShownSubtitle {
         const known = this.was?.is === is && here(this.was, p);
         const fit = p.texts.filter((t) => t.fits === is).length;
         // Two at once: the one that needs no translation.
-        const enough = known ? fit > 0 : fit >= PROOF && fit * 2 >= p.texts.filter((t) => t.words.length >= SHORT).length;
+        const enough = known || (!this.fooled && comesAndGoes(p)) ? fit > 0 : fit >= PROOF && fit * 2 >= p.texts.filter((t) => t.words.length >= SHORT).length;
         if (enough && (!best || (best.is === 'from' && is === 'to'))) { p.is = is; best = p; }
       }
     }
@@ -157,14 +194,26 @@ export class ShownSubtitle {
     const f = this.found;
     if (!f) return;
     const old = f.texts.filter((t) => t.alien || t.fits || t.words.length < SHORT || this.said.some((s) => s.at > t.at)).slice(-STRANGE);
-    if (old.length === STRANGE && old.every((t) => t.alien)) this.lose();
+    if (old.length === STRANGE && old.every((t) => t.alien)) {
+      this.lose();
+      this.fooled = true;
+    }
   }
 
   private lose(): void {
     this.places = [];
     this.found = this.shown = this.was = null;
     this.words = 0;
+    this.covered = null;
   }
+}
+
+/** Does what stands there change like a subtitle? A list or a chat begins at the same edge instead. */
+function comesAndGoes(p: Place): boolean {
+  const all = p.texts.filter((t) => p.last - t.at < CAME_S);
+  if (all.length < CAME) return false;
+  const range = (of: (t: Text) => number) => { const v = all.map(of); return Math.max(...v) - Math.min(...v); };
+  return Math.max(...all.map((t) => t.w)) > 1.3 * Math.min(...all.map((t) => t.w)) && range((t) => t.x - t.w / 2) > 2 * range((t) => t.x);
 }
 
 /** Is it the same place in the window? */

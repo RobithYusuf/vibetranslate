@@ -10,6 +10,9 @@ import { AGAIN_MS, ASK_MS, OtherLanguage } from '../src/utils/otherLanguage.ts';
 import { SpeechCutter } from '../src/utils/speechCutter.ts';
 import { SteadyText, SubtitleFlow } from '../src/utils/subtitleFlow.ts';
 import { OneYou } from '../src/utils/oneYou.ts';
+import { plainSpeech } from '../src/utils/plainSpeech.ts';
+import { GLANCE, PacedRows, Rows } from '../src/utils/rows.ts';
+import { width } from '../src/utils/script.ts';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** One sentence, heard word by word. */
@@ -153,6 +156,53 @@ const plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, 
   await wait(700);
   assert.ok(!views.at(-1).open.out.includes('JUST'), 'an ordinary pause proves nothing');
   flow.end();
+}
+// ---- lines that can be read at one glance
+{
+  const long = 'Kita harus pergi sebelum fajar, karena jalan ke pelabuhan masih jauh dan perahunya tidak akan menunggu siapa pun. Bawa payungnya! Hujan bisa turun kapan saja.';
+  const words = long.split(' '), rows = new Rows(), stood = new Map();
+  let all = [];
+  for (let n = 1; n <= words.length; n++) {
+    all = rows.put([{ id: 1, text: words.slice(0, n).join(' ') }], GLANCE);
+    assert.equal(all.map((r) => r.text).join(' '), words.slice(0, n).join(' '), 'every word once, in order');
+    let k = 0;
+    for (const r of all) for (const w of r.text.split(' ')) { assert.equal(stood.get(k) ?? r.at, r.at, `"${w}" stays in its line`); stood.set(k++, r.at); }
+  }
+  assert.ok(all.every((r) => width(r.text) <= GLANCE), all.map((r) => r.text).join(' | '));
+  assert.ok(all.some((r) => r.text.startsWith('Bawa payungnya')), 'a sentence begins in a line of its own');
+  const once = new Rows().put([{ id: 1, text: long }, { id: 2, text: 'Ya.' }], GLANCE);
+  assert.ok(once.some((r) => r.text.endsWith('fajar,')), 'known at once, it is cut where one takes a breath');
+  assert.deepEqual(once.at(-1), { of: 2, at: 0, text: 'Ya.' });
+  assert.equal(new Rows().put([{ id: 1, text: '今日は新しい機能について説明しますが、最初に設定を開いてください。' }], GLANCE).map((r) => r.text).join(''), '今日は新しい機能について説明しますが、最初に設定を開いてください。');
+
+  // All of it at once: no line is gone before it could be read, and the last one does not wait long.
+  const seen = new Map(), began = performance.now();
+  let at = [];
+  const paced = new PacedRows((r) => {
+    const now = performance.now(), two = r.slice(-2).map((x) => `${x.of}.${x.at}`);
+    for (const k of at) if (!two.includes(k)) seen.get(k).push(now);
+    for (const k of two) if (!seen.has(k)) seen.set(k, [now]);
+    at = two;
+  });
+  paced.put([{ id: 1, text: long }], 80);
+  await wait(4500);
+  const total = new Rows().put([{ id: 1, text: long }], GLANCE).length;
+  assert.equal(seen.size, total, 'every line was on the screen');
+  for (const [k, [from, to]] of seen) assert.ok(to === undefined || to - from > 850, `line ${k} stood for ${Math.round(to - from)}ms`);
+  const last = Math.max(...[...seen.values()].map(([from]) => from)) - began;
+  assert.ok(last < 4000, `the last line after ${Math.round(last)}ms`);
+  paced.put([], 80);
+  assert.deepEqual(at, [], 'an empty screen is empty at once');
+  paced.end();
+}
+{
+  assert.equal(plainSpeech('Yeah, yeah, yeah, yeah, close the door.', 'en'), 'Yeah, yeah, close the door.');
+  assert.equal(plainSpeech('No no no no no.', 'en'), 'No no.');
+  assert.equal(plainSpeech('It is very, very cold.', 'en'), 'It is very, very cold.', 'twice is meant');
+  assert.equal(plainSpeech('Um, I uh lost the key.', 'en'), 'I lost the key.');
+  assert.equal(plainSpeech('Uh.', 'en'), 'Uh.', 'something is left');
+  assert.equal(plainSpeech('Um dia, um homem e um cachorro.', 'pt'), 'Um dia, um homem e um cachorro.', 'a word in another language');
+  assert.equal(plainSpeech('hahaha that that that is it', 'en'), 'hahaha that that is it');
 }
 // ---- one word for "you"
 {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { writtenIn } from '../src/utils/script.ts';
 import { ShownSubtitle, same } from '../src/utils/shownSubtitle.ts';
 import { FILM, UNSAID } from './smoke/shown-lines.mjs';
 
@@ -21,7 +22,7 @@ const TALK = [
 const line = (text, y, x = 0.5, h = 0.03) => ({ text, x: x - 0.2, y, w: 0.4, h });
 const MENU = [line('Beranda', 0.02, 0.3), line('Film dan serial yang harus kamu tonton', 0.02, 0.7), line('Komentar: siapa yang di depan pintu', 0.95, 0.3)];
 /** `under` gives the lines under the film for sentence i, or none. What was heard comes when it was said. */
-function play(under, { from = 0, to = 24, s = new ShownSubtitle(), also = () => [] } = {}) {
+function play(under, { from = 0, to = 24, s = new ShownSubtitle(['id', 'en']), also = () => [] } = {}) {
   const seen = [];
   for (let i = from; i < to; i++) {
     const [said, ours] = TALK[i % TALK.length];
@@ -76,9 +77,45 @@ function play(under, { from = 0, to = 24, s = new ShownSubtitle(), also = () => 
 }
 assert.ok(same('Kuncinya ada di bawah pot bunga.', 'Kuncinya ada di bawah pot bunqa') && !same('Tunggu.', 'Tunggu sebentar.'));
 
+// As wide as its text and in the middle, as a subtitle is; written so freely that few lines are like ours.
+const wide = (text, y) => { const w = text.length * 0.011; return { text, x: 0.5 - w / 2, y, w, h: 0.03 }; };
+const FREE = ['Ayo jalan selagi masih gelap.', 'Payung orang lain menghalangi.', 'Kuncinya di bawah pot.', 'Sabar.', 'Hujan bikin jadwal kacau semua.', 'Nanti mampir beli sarapan, ya.', 'Adikku punya rumah dekat pantai.', 'Baru kali ini ke sini.'];
+{
+  const { s, seen } = play((i) => [wide(FREE[i % 8], 0.8)]);
+  assert.ok(s.leads && seen[0].i <= 3, `one line that fits is enough, after ${seen[0]?.i} sentences`);
+  assert.ok(seen.every((x) => x.text === FREE[x.i % 8]), 'the subtitle and nothing else');
+}
+{
+  // In the middle too, each of another length, but nobody says it.
+  const ads = ['Beli satu gratis satu', 'Diskon besar untuk semua sepatu di toko', 'Unduh sekarang juga', 'Gratis ongkir ke seluruh kota, hari ini saja'];
+  assert.equal(play((i) => [wide(ads[i % 4], 0.8)]).seen.length, 0, 'an advertisement is not taken for it');
+}
+{
+  // The subtitle of something else: one line of it fits by chance. It is left soon, and not believed so easily again.
+  const other = ['Kapalnya tenggelam semalam.', 'Panggil dokter!', 'Raja menolak bertemu kalian berdua.', 'Pedang siapa patah begitu?', 'Mereka menyerbu lewat gerbang utara.', 'Obatnya habis kemarin.', 'Prajurit tua gemetar kedinginan.'];
+  const { s, seen } = play((i) => [wide(i === 2 || i === 18 ? FREE[2] : other[i % 7], 0.8)]);
+  assert.ok(seen.length > 0 && seen.length <= 6, `${seen.length} of its lines were followed`);
+  assert.ok(seen.every((x) => x.i < 18), 'the second chance line is not enough');
+  assert.equal(s.leads, false);
+}
+// Another language is burned into the picture, above our subtitle or right behind it: it is never taken for ours.
+for (const [text, lang, ok] of [
+  ['Hôm nay trời đẹp quá nhỉ?', 'id', false], ['Hôm nay trời đẹp quá nhỉ?', 'en', false], ['Kuncinya ada di bawah pot bunga.', 'id', true],
+  ['Kemarin René minum kopi di teras rumah.', 'id', true], ['Ключ лежит под горшком.', 'en', false], ['Ключ лежит под горшком.', 'ru', true],
+  ['La clé est sous le pot, déjà cassée.', 'fr', true], ['鍵は植木鉢の下にあります。', 'ja', true], ['鍵は植木鉢の下にあります。', 'id', false],
+  ['열쇠는 화분 아래에 있어요.', 'ko', true], ['المفتاح تحت الأصيص.', 'ar', true], ['The key is here.', 'ko', false],
+]) assert.equal(writtenIn(text, lang), ok, `${lang}: ${text}`);
+{
+  const burned = ['Chúng ta phải đi trước khi mặt trời mọc.', 'Ai để cái ô này trước cửa vậy?', 'Chìa khóa ở dưới chậu hoa.', 'Đợi một chút nhé.'];
+  const above = play((i) => [line(TALK[i % 8][2], 0.8)], { also: (i, k) => (k < 12 ? [line(burned[i % 4], 0.76)] : []) });
+  assert.ok(above.s.leads && above.seen.length > 18 && above.seen.every((x) => x.text === TALK[x.i % 8][2]), 'only the one we can read');
+  play((i) => [line(burned[i % 4], 0.8)], { s: above.s, from: 24, to: 26 });
+  assert.equal(above.s.leads, false, 'nothing but the other language: back to what is heard, soon');
+}
+
 // An advertisement of 32 seconds in the middle: speech, and no subtitle. After it one line will do.
 for (const [col, is] of [[2, 'to'], [0, 'from']]) {
-  const s = new ShownSubtitle(), film = (i) => [line(TALK[i % 8][col], 0.8)];
+  const s = new ShownSubtitle(['id', 'en']), film = (i) => [line(TALK[i % 8][col], 0.8)];
   play(film, { to: 10, s });
   assert.ok(s.leads);
   play(() => [], { from: 10, to: 18, s });
@@ -96,7 +133,7 @@ for (const [col, is] of [[2, 'to'], [0, 'from']]) {
 
 // The made-up film of the smoke tests, three times over: its subtitle is found, and stays found.
 for (const [is, col, menu] of [['to', 1, ['Film', 'Serial', 'Kategori']], ['from', 0, ['Films', 'Series', 'Categories']]]) {
-  const s = new ShownSubtitle();
+  const s = new ShownSubtitle(['id', 'en']);
   let found = null;
   for (let i = 0; i < 30; i++) {
     const text = (FILM[i % 10] ?? UNSAID)[col], before = FILM[(i + 9) % 10];

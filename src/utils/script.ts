@@ -52,3 +52,21 @@ export const wordCount = (parts: string[]) => parts.reduce((n, p) => n + (WIDE.t
 /** The end of a sentence, and of a part of one. */
 export const STOP = /[.?!…。？！؟۔][\]"”’)」』）]*$/;
 export const COMMA = /[,;:–—、，；：،؛][\]"”’)」』）]*$/;
+
+/** What is written with other letters than a to z, or with more than those. */
+const LETTERS: Record<string, RegExp> = {
+  es: /[a-záéíóúüñ]/, pt: /[a-záâãàçéêíóôõúü]/, fr: /[a-zàâæçéèêëîïôœùûüÿ]/, de: /[a-zäöüß]/,
+  ru: /[а-яё]/, ar: /\p{Script=Arabic}/u, ko: /\p{Script=Hangul}/u, ja: WIDE, zh: WIDE,
+};
+const MARK = /[\p{N}\p{M}]/u;
+
+/** Can this be a text in that language? Judged by its letters alone: a word or two may be foreign, or read
+ *  wrongly in a picture. */
+export function writtenIn(text: string, lang: string): boolean {
+  const own = LETTERS[lang] ?? /[a-z]/;
+  const all = text.normalize('NFC').split(/\s+/).map(bare).filter(Boolean);
+  const foreign = all.filter((w) => ![...w].every((c) => own.test(c) || MARK.test(c)));
+  // A text without spaces, or beside names in Latin letters: enough that there is something of its own.
+  if (LETTERS[lang] && !own.test('a')) return foreign.length < all.length || all.some((w) => own.test(w));
+  return foreign.length * 5 < all.length || !foreign.length;
+}

@@ -37,7 +37,7 @@ const seconds = () => performance.now() / 1000;
  */
 export class ShownFollower {
   private want: Wanted;
-  private subtitle = new ShownSubtitle();
+  private subtitle: ShownSubtitle;
   private over = false;
   private window: number | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -55,6 +55,7 @@ export class ShownFollower {
 
   constructor(want: Wanted) {
     this.want = want;
+    this.subtitle = new ShownSubtitle(want.languages);
     this.next(SEARCH_MS);
   }
 
