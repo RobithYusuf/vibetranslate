@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type ReactNode } from 'react';
+import { useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 
 /** A window's shape, decided natively on every show (RecordingLayout in commands.rs). */
 export interface NotchLayout {
@@ -35,7 +35,7 @@ export const NOTCH_FOLD_LIMIT_MS = 900;
  * The window must stay until `onFolded`: hiding it on a timer cut the movement off whenever the
  * Mac was busy.
  */
-export function NotchShape({ layout, open, small = false, smallLeft, smallRight, left, right, message, panel, failed, onFolded }: {
+export function NotchShape({ layout, open, small = false, smallLeft, smallRight, left, right, message, panel, failed, onFolded, onPointerDown, title }: {
   layout: NotchLayout;
   open: boolean;
   /** Drawn small, so that it covers less of what is under it, with only these two on it. */
@@ -50,6 +50,9 @@ export function NotchShape({ layout, open, small = false, smallLeft, smallRight,
   panel?: ReactNode;
   failed?: boolean;
   onFolded: () => void;
+  /** It can be pulled out of the edge. */
+  onPointerDown?: (e: PointerEvent) => void;
+  title?: string;
 }) {
   // The part that arrives last: a drawn notch also has to leave the screen.
   const barRef = useRef<HTMLDivElement>(null);
@@ -65,8 +68,10 @@ export function NotchShape({ layout, open, small = false, smallLeft, smallRight,
 
   return (
     <div
-      className={'vt-notch' + (open ? ' is-open' : '') + (small ? ' is-small' : '') + (message || panel ? ' has-row' : '') + (panel ? ' has-panel' : '') + (layout.drawn ? ' is-drawn' : '')}
+      className={'vt-notch' + (open ? ' is-open' : '') + (small ? ' is-small' : '') + (message || panel ? ' has-row' : '') + (panel ? ' has-panel' : '') + (layout.drawn ? ' is-drawn' : '') + (onPointerDown ? ' cursor-grab' : '')}
       style={cut}
+      title={title}
+      onPointerDown={onPointerDown}
       onTransitionEnd={(e) => {
         if (!open && e.propertyName === 'transform' && e.target === last()) onFolded();
       }}
@@ -89,10 +94,11 @@ export function NotchShape({ layout, open, small = false, smallLeft, smallRight,
       {(message || panel) && (
         <div className="vt-notch-drop" style={{ width: layout.notchWidth + 2 * layout.wing }}>
           {panel ? (
-            <div className="vt-notch-row px-4 pb-3 pt-1.5 text-white">
+            <div className="vt-notch-row relative px-4 pb-3 pt-1.5 text-white">
               {message
                 ? <div role="alert" className={'vt-swap grid h-full place-items-center text-balance px-2 text-center text-[13px] font-medium leading-[1.4] ' + (failed ? 'text-[#F0565B]' : 'text-[#E4E4E7]')}>{message}</div>
                 : panel}
+              {onPointerDown && <span aria-hidden="true" className="absolute bottom-[4px] left-1/2 h-[3px] w-8 -translate-x-1/2 rounded-full bg-white/25" />}
             </div>
           ) : (
             <div role="alert" className={'vt-notch-row px-4 text-center text-[11.5px] font-medium leading-tight ' + (failed ? 'text-[#F0565B]' : 'text-[#D4D4D8]')}>

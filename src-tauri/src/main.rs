@@ -236,6 +236,7 @@ fn main() {
             commands::hide_loading,
             commands::show_recording,
             commands::recording_moved,
+            commands::recording_leave_notch,
             commands::hide_recording,
             tray::set_tray_attention,
             tray::set_tray_update,

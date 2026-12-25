@@ -2075,7 +2075,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                   type="button"
                   role="radio"
                   aria-checked={on}
-                  onClick={() => setVoicePopupPosition(p.value)}
+                  onClick={() => { setVoicePopupPosition(p.value); savePlace(null); lookAgain(); }}
                   className={`vt-press rounded-[9px] border p-1.5 text-left ${
                     on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-field hover:border-ink-3/60'
                   }`}

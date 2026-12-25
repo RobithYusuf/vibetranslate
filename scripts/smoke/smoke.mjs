@@ -143,6 +143,28 @@ const listen = async (combo, meanwhile, settle = 1800) => {
   if (!await until(20_000, () => opened() > n)) console.log('     the app did not say that it listens');
   await sleep(settle);
 };
+// The large notch may be pulled out of the edge: then it is a popup of its own, there and the next time.
+const pulledNotch = async (combo) => {
+  const where = (width) => run(tool, [win ? 'wide' : 'window', width]).stdout.trim().split(' ').map(Number);
+  const spoken = () => read(text).toLowerCase().split('this was spoken').length;
+  await listen(combo);
+  shot('12-notch-movable');
+  const [x, y, w, h] = where('484');
+  check('a notch that may be moved is still the notch', w === 484 && y < 40 && h > 96, `${[x, y, w, h]}`);
+  const from = [x + w / 2 + 60, y + h - 14];
+  run(tool, [win ? 'drag' : 'pull', ...[...from, from[0] - 160, from[1] + 260].map((n) => String(Math.round(n)))]); await sleep(900);
+  shot('12-notch-pulled-out');
+  const out1 = where('460');
+  check('pulled down, it is a popup under the pointer', out1[2] === 460 && out1[3] === 114 && Math.abs(out1[1] - y - 260) < 40, `${out1}`);
+  let had = spoken(); keys(combo); await until(15_000, () => spoken() > had); await sleep(3000);
+  check('and the dictation goes on in it', spoken() === had + 1);
+  await listen(combo);
+  shot('12-notch-again');
+  const out2 = where('460');
+  check('the next time it opens where it was left', out1.length === 4 && out2.every((n, i) => Math.abs(n - out1[i]) < 4), `${out1} -> ${out2}`);
+  had = spoken(); keys(combo); await until(15_000, () => spoken() > had); await sleep(3000);
+  check('dictation works there too', spoken() === had + 1);
+};
 // The notch makes itself small once it has been seen: a click beside it reaches what is under it.
 // Pointing at it brings the whole one back, with its buttons.
 const smallNotch = async (combo) => {
@@ -457,7 +479,9 @@ try {
       keys(DICTATE); await until(10_000, () => speech() > n); await sleep(3500);
       check(`dictation works from the big ${name}`, there === 'pressed' && read(text).toLowerCase().split('this was spoken').length === had + 1, `${there}, text "${read(text)}"`);
     }
-    press('^(Compact|Ringkas)$'); press('^(Top|Atas)$'); await sleep(2500);
+    press('^(Can be moved|Bisa dipindah)$'); await sleep(1500);
+    await pulledNotch(DICTATE);
+    press('^(Can be moved|Bisa dipindah)$'); press('^(Compact|Ringkas)$'); press('^(Top|Atas)$'); await sleep(2500);
     ed3.kill();
   }
 
@@ -711,7 +735,7 @@ try {
       child.kill(); await sleep(1500);
       const file = path.join(data, 'settings.json');
       const saved = JSON.parse(read(file) || '{}');
-      saved.settings = { ...saved.settings, voicePopupPosition: place, prefs: { ...saved.settings?.prefs, popupSize: 'big', welcomeDone: true } };
+      saved.settings = { ...saved.settings, voicePopupPosition: place, prefs: { ...saved.settings?.prefs, popupSize: 'big', voicePopupMovable: place === 'notch', welcomeDone: true } };
       writeFileSync(file, JSON.stringify(saved));
       start(); await sleep(8000);
       if (place === 'center') shot('12-settings');
@@ -728,6 +752,7 @@ try {
       }
       keys(DICTATE); await until(10_000, () => asked.length > n); await sleep(3500);
       check(`dictation works from the big popup (${place})`, read(text).toLowerCase().includes('this was spoken'), `text "${read(text)}"`);
+      if (place === 'notch') await pulledNotch(DICTATE);
       ed7.kill(); await sleep(500);
     }
   }

@@ -95,6 +95,15 @@ static class Tool {
         if (there != IntPtr.Zero && IsWindowVisible(there) && GetWindowRect(there, out box)) Console.Out.Write(box.L + " " + box.T + " " + (box.R - box.L) + " " + (box.B - box.T));
         return 0;
       }
+      // wide <pixels>: the window without a title that is this wide, if it is on the screen.
+      case "wide":
+        EnumWindows(delegate(IntPtr h, IntPtr l) {
+          Rect at;
+          if (!IsWindowVisible(h) || GetWindowText(h, new StringBuilder(9), 9) > 0 || !GetWindowRect(h, out at) || Math.Abs(at.R - at.L - int.Parse(a[1])) > 3) return true;
+          Console.Out.Write(at.L + " " + at.T + " " + (at.R - at.L) + " " + (at.B - at.T));
+          return false;
+        }, IntPtr.Zero);
+        return 0;
       // bring <title>: a click on the title bar of the window whose title has this in it. A new
       // window does not always get the keyboard by itself. Prints what is in front afterwards.
       case "bring": {

@@ -1373,7 +1373,7 @@ export default function RecordingOverlay() {
   const frame = isMac() ? 'rounded-[14px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : isLinux() ? 'shadow-[inset_0_0_0_1px_var(--hud-line)]' : '';
 
   // The big popup: the sound of the voice runs across all of it.
-  const drag = useDraggedPlace(!!layout.movable);
+  const drag = useDraggedPlace(layout, setLayout);
   const waveMode: WaveMode = recording ? 'hears' : processing || status === 'cleaning' ? 'works' : status === 'done' ? 'done' : 'waits';
   const wave = <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />;
 
@@ -1401,6 +1401,8 @@ export default function RecordingOverlay() {
         smallLeft={recording ? levelBars : working ? mark(18, 'text-white') : null}
         smallRight={<span className="text-[11px] tabular-nums text-[#D4D4D8]">{smallTimeRef.current}</span>}
         onFolded={folded}
+        onPointerDown={layout.movable ? drag : undefined}
+        title={layout.movable && recording ? t('voiceDragHint') : undefined}
         message={notchMessageRow ? shownMessage : null}
         panel={layout.big ? wave : undefined}
         failed={status === 'error'}

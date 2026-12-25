@@ -1685,7 +1685,7 @@ mod win_notch {
 
     /// At the top edge of the screen being worked on (under a taskbar that sits up there).
     /// `panel`: how much it reaches below its bar.
-    pub fn place(window: &WebviewWindow, wing: f64, panel: f64) -> Option<RecordingLayout> {
+    pub fn place(window: &WebviewWindow, wing: f64, panel: f64, movable: bool) -> Option<RecordingLayout> {
         let monitor = active_monitor(window)?;
         let scale = monitor.scale_factor().max(0.5);
         let area = monitor.work_area();
@@ -1696,7 +1696,7 @@ mod win_notch {
         let _ = window.set_position(at);
         let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize { width: w as u32, height: ((HEIGHT + panel) * scale).round() as u32 }));
         let _ = window.set_position(at);
-        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, movable: false, panel })
+        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, movable, panel })
     }
 }
 
@@ -1706,8 +1706,6 @@ mod win_notch {
 fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, position: &str, place: Option<Place>) {
     #[allow(unused_mut)]
     let mut layout = RecordingLayout { big: recording_big(), movable: recording_big() && place.is_some(), ..PILL_LAYOUT };
-    // What is moved about is never the notch.
-    let position = if layout.movable && position == "notch" { "top" } else { position };
     #[cfg(target_os = "macos")]
     {
         let want = position == "notch";
@@ -1750,14 +1748,14 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
                 *g = frame.map(|(x, y, w, h, ph, ..)| (x, y, w, h, ph));
             }
             if let Some((_, _, _, h, _, notch_w, drawn)) = frame {
-                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h - panel, wing, drawn, big: panel > 0.0, movable: false, panel };
+                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h - panel, wing, drawn, big: panel > 0.0, movable: layout.movable, panel };
             }
             crate::diag::log("voice", &format!("popup position={position} notch={}", layout.notch));
         }
     }
     #[cfg(target_os = "windows")]
     if position == "notch" {
-        layout = win_notch::place(window, notch_wing(), notch_panel()).unwrap_or(layout);
+        layout = win_notch::place(window, notch_wing(), notch_panel(), layout.movable).unwrap_or(layout);
     }
     // First, because placing it reads the size it has.
     if let Ok(mut g) = RECORDING_LAYOUT.lock() {
@@ -1794,6 +1792,9 @@ fn place_recording(window: &tauri::WebviewWindow, at: (f64, f64)) {
 #[tauri::command]
 pub async fn recording_moved(app: AppHandle) -> Option<(f64, f64)> {
     let window = app.get_webview_window("recording")?;
+    if recording_layout().notch {
+        return None; // the notch has no place of its own
+    }
     if app.get_webview_window("transcript").is_some_and(|t| t.is_visible().unwrap_or(false)) {
         position_transcript_window(&app);
     }
@@ -1801,6 +1802,44 @@ pub async fn recording_moved(app: AppHandle) -> Option<(f64, f64)> {
     let screen = window.available_monitors().ok()?.iter().map(monitor_rect).find(|r| r.contains(x + w / 2.0, y + h / 2.0))?;
     let part = |from: f64, room: f64, at: f64| if room > 1.0 { ((at - from) / room).clamp(0.0, 1.0) } else { 0.5 };
     Some((part(screen.x, screen.w - w, x), part(screen.y, screen.h - h, y)))
+}
+
+/// The notch is pulled away from the edge: from now on it is the popup that can be put anywhere,
+/// under the pointer. `grab`: where it was taken hold of, as a part of its size.
+#[tauri::command]
+pub async fn recording_leave_notch(app: AppHandle, grab: (f64, f64)) -> Option<RecordingLayout> {
+    let window = app.get_webview_window("recording")?;
+    let was = recording_layout();
+    if !was.notch || !was.movable {
+        return None;
+    }
+    let (x, y) = cursor_in_space(&window)?;
+    let under = |w: f64, h: f64| (x - w * grab.0.clamp(0.0, 1.0), y - h * grab.1.clamp(0.0, 1.0));
+    let layout = RecordingLayout { big: true, movable: true, ..PILL_LAYOUT };
+    if let Ok(mut g) = RECORDING_LAYOUT.lock() {
+        *g = layout;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let ns = window.ns_window().ok()? as usize;
+        let (.., primary_h) = NOTCH_FRAME.lock().ok().and_then(|mut g| g.take())?;
+        let (w, h) = pill_size();
+        let (left, top) = under(w, h);
+        on_main(&app, move || unsafe {
+            notch_native::leave(ns as cocoa::base::id, (w, h));
+            notch_native::set_frame_tl(ns as cocoa::base::id, left, top, w, h, primary_h);
+        })?;
+        *overlay_motion::SHAPE.lock().unwrap_or_else(|e| e.into_inner()) = (false, false);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        fit_pill(&window);
+        let (w, h) = window_size_in_space(&window);
+        let (left, top) = under(w, h);
+        set_window_pos(&window, left, top);
+    }
+    crate::diag::log("voice", "popup pulled out of the notch");
+    Some(layout)
 }
 
 /// Give the popup the size chosen for it, when it still has the other one.

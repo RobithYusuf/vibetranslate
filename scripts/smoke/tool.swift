@@ -98,11 +98,13 @@ case "clip": board.clearContents(); board.setString(a[2], forType: .string)
 case "getclip": print(board.string(forType: .string) ?? "", terminator: "")
 case "kinds": print((board.types ?? []).map(\.rawValue).joined(separator: " "))
 case "go": DistributedNotificationCenter.default().postNotificationName(.init("smoke.go"), object: a[2], userInfo: nil, deliverImmediately: true)
-// From one place to another with the button held; y counts from the bottom, as for the editor.
-case "drag":
+// From one place to another with the button held; y counts from the bottom, as for the editor
+// ("pull": from the top, as for the windows).
+case "drag", "pull":
   let n = a[2...5].map { Double($0)! }, h = Double(CGDisplayBounds(CGMainDisplayID()).height)
   func mouse(_ t: CGEventType, _ f: Double) {
-    let p = CGPoint(x: n[0] + (n[2] - n[0]) * f, y: h - (n[1] + (n[3] - n[1]) * f))
+    let y = n[1] + (n[3] - n[1]) * f
+    let p = CGPoint(x: n[0] + (n[2] - n[0]) * f, y: a[1] == "pull" ? y : h - y)
     CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(30_000)
   }
   mouse(.mouseMoved, 0); usleep(200_000); mouse(.leftMouseDown, 0)
