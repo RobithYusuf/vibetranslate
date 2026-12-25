@@ -421,7 +421,9 @@ try {
     const chrome = (page) => spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [`--user-data-dir=${path.join(out, 'browser-tabs')}`, '--no-first-run', '--no-default-browser-check', '--window-size=900,500', `http://localhost:3000/${page}`], { stdio: 'ignore' }).on('error', (e) => console.log(`     no browser: ${e.message}`));
     focused = false; typed = '';
     const b = chrome('write');
-    if (!await until(30_000, () => focused)) console.log('     the browser did not come to the front');
+    // On a slow machine it starts behind the Finder.
+    if (!await until(30_000, () => focused)) run('open', ['-a', 'Google Chrome']);
+    if (!await until(20_000, () => focused)) console.log('     the browser did not come to the front');
     await sleep(2000);
     await speak(async () => { chrome('read'); await sleep(3000); });
     shot('6-browser-tab');

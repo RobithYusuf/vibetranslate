@@ -782,7 +782,7 @@ export const translations = {
     homeLineShows: "What is said appears translated.",
     homeCopied: "The words are copied. Paste them anywhere.",
     homeListen: "Listen. The same keys stop it.",
-    homeOnPage: "On the {page} page",
+    homeOnPage: "On its own page",
     tabFiles: "Translate files",
     filesLabel: "Translate a file",
     filesDesc: "A whole PDF or Word file, with its layout kept. Voice messages and recordings become text.",
