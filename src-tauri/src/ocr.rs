@@ -506,14 +506,18 @@ mod tests {
 /// back to the region picker when there is none). Anything else: drag a region.
 ///
 /// `hint`: what to do, in the user's language. Windows shows it while the region is chosen.
-pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>, hint: Option<String>) -> Result<Option<Shot>, String> {
+pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>, hint: Option<String>, keep: Option<bool>) -> Result<Option<Shot>, String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        let keep = crate::history::image_dir_if_enabled(&app);
-        let preview = preview_path(&app);
+        // `keep` false: only the text is wanted, and nobody shows or stores the picture.
+        let wanted = keep.unwrap_or(true);
+        let keep = crate::history::image_dir_if_enabled(&app).filter(|_| wanted);
+        let preview = preview_path(&app).filter(|_| wanted);
         let one_press = mode.as_deref() == Some("window");
         let taken = move |picture: bool| {
-            let _ = tauri::Emitter::emit(&app, "screenshot-taken", picture);
+            if wanted {
+                let _ = tauri::Emitter::emit(&app, "screenshot-taken", picture);
+            }
         };
         tauri::async_runtime::spawn_blocking(move || {
             #[cfg(target_os = "macos")]
@@ -529,7 +533,7 @@ pub async fn screenshot_text(app: tauri::AppHandle, mode: Option<String>, hint: 
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = (app, mode, hint);
+        let _ = (app, mode, hint, keep);
         Err("unsupported".into())
     }
 }

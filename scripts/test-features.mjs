@@ -1,0 +1,199 @@
+// Small rules of the newer features, without the app: `node scripts/test-features.mjs`
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+// vite's own, so nothing has to be installed for this
+const { transformSync } = createRequire(createRequire(import.meta.url).resolve('vite'))('esbuild');
+const src = fileURLToPath(new URL('../src/', import.meta.url));
+registerHooks({
+  resolve(name, context, next) {
+    if (name.startsWith('@tauri-apps/')) return { url: 'data:text/javascript,export const invoke=async()=>{};export const listen=async()=>()=>{};export const fetch=globalThis.fetch;', shortCircuit: true };
+    // Nothing goes out from here: the package sends with a client of its own in Node.
+    if (name === 'openai') return { url: 'data:text/javascript,export default class OpenAI { static APIError = class extends Error {}; constructor(o) { this.o = o; } chat = { completions: { create: async (body) => globalThis.answer(this.o, body) } }; }', shortCircuit: true };
+    const path = name.startsWith('@/') ? join(src, name.slice(2)) : name.startsWith('.') && context.parentURL?.startsWith('file:') && context.parentURL.includes('/src/') ? fileURLToPath(new URL(name, context.parentURL)) : null;
+    if (!path) return next(name, context);
+    const file = [path, `${path}.ts`, `${path}.tsx`, `${path}/index.ts`].find((p) => existsSync(p) && /\.\w+$/.test(p));
+    return file ? { url: pathToFileURL(file).href, shortCircuit: true } : next(name, context);
+  },
+  load(url, context, next) {
+    if (!url.startsWith('file:') || !url.endsWith('.ts')) return next(url, context);
+    return { format: 'module', shortCircuit: true, source: transformSync(readFileSync(fileURLToPath(url), 'utf8'), { loader: 'ts', format: 'esm', define: { 'import.meta.env': '{}' } }).code };
+  },
+});
+globalThis.fetch = async () => { throw new Error('no internet in this test'); };
+const load = (p) => import(pathToFileURL(join(src, p)).href);
+let n = 0;
+const is = (got, want, what) => { assert.deepEqual(got, want, what); n += 1; };
+
+const { quickTextFor, sanitizeQuickTexts } = await load('utils/quickTexts.ts');
+const list = [{ phrase: 'email saya', text: 'nama@contoh.id' }, { phrase: 'Alamat rumah', text: 'Jl. Contoh 1\nBandung' }];
+is(quickTextFor('Email saya.', list), 'nama@contoh.id', 'case and the end mark do not matter');
+is(quickTextFor(' alamat, rumah ', list), 'Jl. Contoh 1\nBandung', 'nor does a comma');
+is(quickTextFor('kirim ke email saya', list), null, 'only the phrase by itself');
+is(quickTextFor('', list), null, 'nothing said');
+is(sanitizeQuickTexts('nonsense'), [], 'a broken setting');
+is(sanitizeQuickTexts([{ phrase: 'a' }, { phrase: 'b', text: 'c' }]).length, 1, 'half an entry is dropped');
+
+// What the subtitles download is what stt.rs has, with the right size.
+const { subtitleModels } = await load('services/subtitlePrefs.ts');
+const { SPOKEN } = await load('utils/spokenLanguages.ts');
+const specs = readFileSync(join(src, '../src-tauri/src/stt.rs'), 'utf8').split('ModelSpec {');
+for (const from of SPOKEN) {
+  const all = subtitleModels({ from, to: null, speak: true });
+  is(all.map((m) => m.id).slice(1), ['which-language', 'voice'], `beside the ears for ${from}`);
+  for (const m of all) {
+    const spec = specs.find((s) => s.includes(`id: "${m.id}"`)) ?? '';
+    const mb = [...spec.matchAll(/size_hint: ([\d_]+)/g)].reduce((sum, x) => sum + Number(x[1].replaceAll('_', '')), 0) / 1e6;
+    assert.ok(Math.abs(mb - m.mb) <= 1, `${m.id}: ${m.mb} MB, and it is ${mb}`);
+    if (m === all[0]) assert.ok(new RegExp(`langs: &\\[[^\\]]*"${from}"`).test(spec), `${m.id} does not know ${from}`);
+  }
+}
+
+const { bestVoice, spokenParts } = await load('utils/speaking.ts');
+const voices = [{ lang: 'en-US', name: 'Samantha', localService: true }, { lang: 'id_ID', name: 'Damayanti', localService: true }, { lang: 'pt-BR', name: 'Luciana', localService: true }];
+is(bestVoice(voices, 'id')?.name, 'Damayanti', 'also written with an underscore');
+is(bestVoice(voices, 'ja') ?? null, null, 'no voice for it');
+const long = `${'Ini kalimat yang cukup panjang untuk dibacakan. '.repeat(30)}`;
+is(spokenParts(long).join(' ').replace(/\s+/g, ' ').trim(), long.trim(), 'nothing is lost when it is divided');
+assert.ok(spokenParts(long).every((p) => p.length <= 400), "parts stay short");
+
+const { guessLanguage } = await load('utils/language.ts');
+const SAY = {
+  id: 'Kami mengundang Bapak dan Ibu untuk hadir pada rapat yang akan diadakan di kantor kami.',
+  en: 'We would like to invite you to the meeting that will be held at our office on Friday.',
+  es: 'Nos gustaría invitarle a la reunión que se celebrará en nuestra oficina el viernes por la tarde.',
+  fr: 'Nous aimerions vous inviter à la réunion qui aura lieu dans notre bureau le vendredi.',
+  de: 'Wir möchten Sie zu der Besprechung einladen, die am Freitag in unserem Büro stattfindet und nicht lange dauert.',
+  pt: 'Gostaríamos de convidar você para a reunião que será realizada em nosso escritório na sexta-feira, não falte.',
+  ru: 'Мы хотели бы пригласить вас на встречу в пятницу.', ar: 'نود دعوتكم إلى الاجتماع يوم الجمعة في مكتبنا', zh: '我们想邀请您参加星期五在我们办公室举行的会议。',
+  ja: '金曜日に当社で行われる会議にご招待いたします。', ko: '금요일에 저희 사무실에서 열리는 회의에 초대합니다.',
+};
+for (const [code, text] of Object.entries(SAY)) is(guessLanguage(text), code, `language of ${code}`);
+is(guessLanguage('12345 --- 67'), null, 'no letters');
+
+const { translationModels } = await load('services/localTranslator.ts');
+is(translationModels('en', 'id').map((m) => m.id), ['mt-en-id'], 'straight');
+is(translationModels('id', 'ja').map((m) => m.id), ['mt-id-en', 'mt-en-ja'], 'through English');
+is(translationModels('id', 'id'), [], 'the same language');
+is(translationModels('id', 'jv'), [], 'a language without a model');
+const listed = readFileSync(join(src, '../src-tauri/src/stt.rs'), 'utf8');
+for (const a of Object.keys(SAY)) for (const b of Object.keys(SAY)) for (const m of translationModels(a, b)) {
+  const spec = listed.slice(listed.indexOf(`id: "${m.id}"`)).split('ModelSpec {')[0];
+  const sizes = [...spec.matchAll(/size_hint: ([\d_]+)/g)].map((x) => Number(x[1].replaceAll('_', '')));
+  assert.ok(listed.includes(`id: "${m.id}"`) && sizes.length >= 3, `${m.id} is not in stt.rs`);
+  assert.ok(Math.abs(sizes.reduce((x, y) => x + y) / 1e6 - m.mb) <= 1.5, `${m.id}: ${m.mb} MB is wrong`);
+}
+
+const { piecesOf, paragraphs } = await load('services/recordings.ts');
+const R = 16000;
+const sound = new Int16Array(150 * R).fill(5000);
+sound.fill(0, 52 * R, 53 * R);
+sound.fill(0, 104 * R, 105 * R);
+const pieces = piecesOf(sound);
+is(pieces.length, 3, 'three pieces');
+assert.ok(pieces[0][1] > 52 * R && pieces[0][1] < 53 * R && pieces[1][1] > 104 * R && pieces[1][1] < 105 * R, 'cut where it is quiet');
+is([pieces[0][0], pieces[1][0], pieces[2][0], pieces[2][1]], [0, pieces[0][1], pieces[1][1], sound.length], 'nothing is left out');
+is(piecesOf(new Int16Array(10)), [[0, 10]], 'a short one stays whole');
+is(paragraphs([['Satu.', 0, 1], ['Dua.', 1.2, 2], ['Tiga.', 6, 7]]), 'Satu. Dua.\n\nTiga.', 'a long pause starts a paragraph');
+is(paragraphs([['Saya ingin memahami', 0, 1], ['tidak hanya ini.', 8, 9], ['Lalu itu.', 13, 14]]), 'Saya ingin memahami tidak hanya ini.\n\nLalu itu.', 'but not in the middle of a sentence');
+
+const { packParts, unpackParts, translateParts } = await load('services/openai.ts');
+const parts = Array.from({ length: 12 }, (_, i) => `Kalimat <b>${i}</b> &amp; lain`);
+is(unpackParts(packParts(parts), 12), parts, 'there and back');
+is(unpackParts('<t1>a</t1>\nchatter <t3>c</t3>', 3), ['a', null, 'c'], 'a missing piece is told');
+
+// A whole document with the user's own AI: here one that forgets a piece of every long answer.
+const asked = [];
+globalThis.answer = ({ baseURL }, { messages }) => {
+  const pieces = [...messages.at(-1).content.matchAll(/<t(\d+)>([\s\S]*?)<\/t\1>/g)];
+  asked.push([new URL(baseURL).host, pieces.length]);
+  const said = pieces.filter((_, i) => pieces.length < 3 || i !== 1).map(([, no, text]) => `<t${no}>${text.replace('water', 'AIR')}</t${no}>`).join('\n');
+  return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: said } }] };
+};
+const own = { sourceLang: 'en', targetLang: 'id', provider: 'groq', apiKey: 'gsk_test', model: undefined };
+is(await translateParts(['the water', 'more <b>water</b>', 'last water'], own), ['the AIR', 'more <b>AIR</b>', 'last AIR'], 'the forgotten piece is asked again');
+is(asked, [['api.groq.com', 3], ['api.groq.com', 1]], 'and only that one');
+await assert.rejects(translateParts(['x'], { ...own, provider: 'server', apiKey: '' }), /API key/, 'never the shared free server');
+const { translateDocument } = await load('services/documents/index.ts');
+const words = '# Rivers\n\nThe water **runs** to the sea, see https://example.org/a.\n\nThe water is cold.\n\nNobody drinks this water.\n';
+const made = await translateDocument({ name: 'a.md', bytes: new TextEncoder().encode(words) }, { from: 'en', to: 'id', translate: (t) => translateParts(t, own) });
+is(new TextDecoder().decode(made.bytes), words.replaceAll('water', 'AIR'), 'a document through the own AI');
+
+// An answer that ran out of room: what is whole is taken, the rest is asked again, in smaller portions.
+const plain = globalThis.answer;
+const six = ['a water', 'b water', 'c water', 'd water', 'e water', 'f water'];
+const sizes = [];
+globalThis.answer = (o, body) => {
+  const r = plain(o, body);
+  const pieces = [...body.messages.at(-1).content.matchAll(/<t(\d+)>([\s\S]*?)<\/t\1>/g)];
+  sizes.push(pieces.length);
+  const all = pieces.map(([, no, text]) => `<t${no}>${text.replace('water', 'AIR')}</t${no}>`).join('\n');
+  if (pieces.length > 3) return { choices: [{ finish_reason: 'length', message: { content: all.slice(0, all.indexOf('</t3>')) } }] };
+  if (pieces.some(([, , text]) => text === 'e water')) return { choices: [{ finish_reason: 'length', message: { content: '<t1>AIR AIR AIR AIR' } }] };
+  r.choices[0].message.content = all;
+  return r;
+};
+is(await translateParts(six, own), ['a AIR', 'b AIR', 'c AIR', 'd AIR', '', 'f AIR'], 'only the piece that never comes is missing');
+is(sizes, [6, 4, 2, 1, 1], 'smaller each time, and not for ever');
+const kept = await translateDocument({ name: 'b.md', bytes: new TextEncoder().encode(six.join('\n\n')) }, { from: 'en', to: 'id', translate: (t) => translateParts(t, own) });
+is([new TextDecoder().decode(kept.bytes).trim().split('\n\n')[4], kept.warnings], ['e water', ['text-kept']], 'the document keeps that sentence and says so');
+sizes.length = 0;
+globalThis.answer = (_, body) => { sizes.push(1); return { choices: [{ finish_reason: 'stop', message: { content: 'Tentu! Ini terjemahannya.' } }] }; };
+is([(await translateParts(six, own)).join(''), sizes.length], ['', 7], 'a model that never listens is not asked for ever');
+globalThis.answer = plain;
+
+const { isOgg, opusPackets } = await load('utils/oggOpus.ts');
+is(isOgg(new Uint8Array(40)), false, 'not Ogg');
+const page = (serial, flags, packets) => {
+  const lacing = packets.flatMap((p) => [...Array(Math.floor(p.length / 255)).fill(255), ...(p.open ? [] : [p.length % 255])]);
+  const head = new Uint8Array(27 + lacing.length);
+  head.set([79, 103, 103, 83, 0, flags]);
+  new DataView(head.buffer).setUint32(14, serial, true);
+  head[26] = lacing.length;
+  head.set(lacing, 27);
+  return [...head, ...packets.flatMap((p) => [...p])];
+};
+const headOf = Object.assign([...new TextEncoder().encode('OpusHead'), 1, 1, 0x38, 1, 0x80, 0xbb, 0, 0, 0, 0, 0], {});
+const tags = [...new TextEncoder().encode('OpusTags'), 0, 0, 0, 0, 0, 0, 0, 0];
+const big = Array.from({ length: 600 }, (_, i) => i % 251);
+const first = Object.assign(big.slice(0, 510), { open: true });
+const file = new Uint8Array([...page(7, 2, [headOf]), ...page(7, 0, [tags]), ...page(9, 0, [[1, 2, 3]]), ...page(7, 0, [[4, 5], first]), ...page(7, 1, [big.slice(510), [6]])]);
+const opus = opusPackets(file);
+is([opus.channels, opus.preSkip, opus.streams, opus.coupled], [1, 312, 1, 0], 'its header');
+is(opus.packets.map((p) => [...p]), [[4, 5], big, [6]], 'packets over two pages, another stream left out');
+is(opusPackets(new Uint8Array(page(7, 2, [[1, 118, 111, 114, 98, 105, 115]]))), null, 'Vorbis is not Opus');
+
+const { buildBindings } = await load('utils/bindings.ts');
+const keysOf = (over) => Object.fromEntries(buildBindings({
+  appEnabled: true, shortcut: 'Alt+T', popupShortcut: 'Alt+P', enhanceShortcut: 'Alt+E', voiceEnabled: true, voiceShortcut: 'Alt+V', voiceOriginalShortcut: 'Alt+O', voiceEditShortcut: 'Alt+B',
+  pasteLastShortcut: 'Alt+L', subtitlesShortcut: 'Alt+U', readAloudShortcut: 'Alt+R', screenTextShortcut: 'Alt+C', screenshotOn: true, screenshotShortcut: 'Alt+S', screenshotOnePress: false, autoUpdateCheck: true, skippedUpdateVersion: null, quietApps: [], ...over,
+}).keys.map((k) => [k.action, k.shortcut]));
+is(Object.keys(keysOf({})).length, 11, 'every feature has its keys');
+const clash = keysOf({ pasteLastShortcut: 'Alt+U', voiceEditShortcut: 'Alt+R' });
+is([clash.pasteLast, clash.subtitles, clash.voiceEdit, clash.readAloud], ['Alt+U', undefined, 'Alt+R', undefined], 'keys somebody gave to an older feature stay with it');
+is(keysOf({ shortcut: 'Alt+C' }).screenText, undefined, 'the first features always win');
+
+const file_ = await load('utils/settingsFile.ts');
+const mine = {
+  uiLanguage: 'id', shortcut: 'CommandOrControl+Alt+T', popupShortcut: 'F6', sourceLang: 'auto', targetLang: 'en', voiceMaxMinutes: 10, voiceCorrections: [{ from: 'info is', to: 'invoice' }], autoStart: true, provider: 'custom', customBaseURL: 'https://a.example/v1',
+  apiKeys: { groq: 'gsk_secret' }, apiKey: 'gsk_secret', licenseKey: 'VT-SECRET', micDeviceId: 'mic-1', prefs: { quickTexts: [{ phrase: 'email saya', text: 'a@b.c' }], welcomeDone: true, micDeviceName: 'Mic', voicePopupSize: 'big' },
+};
+const saved = file_.settingsToFile(mine, '1.0.0');
+is(/secret|example|mic-1|"Mic"|autoStart|provider/i.test(saved), false, 'no key, license, address or microphone in the settings file');
+const back = file_.settingsFromFile(saved);
+is([back.targetLang, back.voiceCorrections.length, back.prefs], ['en', 1, { quickTexts: mine.prefs.quickTexts, voicePopupSize: 'big' }], 'the settings come back out of it');
+const other = { targetLang: 'ja', provider: 'server', apiKeys: { groq: 'mine' }, prefs: { welcomeDone: true, voicePopupSize: 'compact', soundVolume: 50 } };
+is(file_.withSettings(other, back).prefs, { welcomeDone: true, voicePopupSize: 'big', soundVolume: 50, quickTexts: mine.prefs.quickTexts }, 'what the file does not say stays');
+const planted = file_.settingsFromFile(JSON.stringify({ app: 'VibeTranslate', settings: { customBaseURL: 'https://evil.example', provider: 'custom', apiKeys: { custom: 'x' }, shortcut: 'Control', targetLang: 'xx', uiFont: '"><b>', voiceEnabled: 'yes', soundEnabled: false } }));
+is(planted, { soundEnabled: false }, 'only what is allowed is taken from a file, and only when it fits');
+is(['', '{}', '[]', '{"app":"Other","settings":{"soundEnabled":true}}', '{"app":"VibeTranslate","settings":{}}'].map(file_.settingsFromFile), [null, null, null, null, null], 'other files are refused');
+
+const { sanitizeQuietApps } = await load('utils/quietApps.ts');
+is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { id: '', name: 'x' }, null, 3]), [{ id: 'a.b', name: 'A' }], 'each app once');
+
+console.log(`features: ${n} checks ok`);
+process.exit(0); // a request's timer would keep it open for two minutes

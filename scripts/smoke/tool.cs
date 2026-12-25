@@ -112,7 +112,15 @@ static class Tool {
       }
       case "size": Console.Out.Write(Screen.PrimaryScreen.WorkingArea.Left + Screen.PrimaryScreen.WorkingArea.Width / 2); return 0;
       // press <regex> [n]: the (n-th) button of the app's window with this name, as a screen reader does it.
-      case "press": return Press(new Regex(a[1]), a.Length > 2 ? int.Parse(a[2]) : 1);
+      case "press": return Press(new Regex(a[1]), a.Length > 2 ? int.Parse(a[2]) : 1, a.Length > 3 ? a[3] : null);
+      // texts <program>: what stands in its windows without a title, as a screen reader reads it.
+      case "texts":
+        foreach (AutomationElement w in Windows(a[1])) {
+          if (w.Current.Name == "VibeTranslate") continue;
+          foreach (AutomationElement t in w.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)))
+            try { Console.Out.Write(t.Current.Name + " | "); } catch (ElementNotAvailableException) { }
+        }
+        return 0;
       // burn <threads> <seconds>: a computer with too much to do, all of it ordinary programs.
       case "burn":
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal;
@@ -192,12 +200,21 @@ static class Tool {
     Console.Out.Write(Title(GetForegroundWindow())); return 0;
   }
 
-  static int Press(Regex name, int nth) {
+  // The windows with the app's title, or all those of a program.
+  static System.Collections.Generic.List<AutomationElement> Windows(string program) {
+    System.Collections.Generic.List<AutomationElement> all = new System.Collections.Generic.List<AutomationElement>();
+    if (program == null) foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, "VibeTranslate"))) all.Add(w);
+    else foreach (Process p in Process.GetProcessesByName(program))
+      foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id))) all.Add(w);
+    return all;
+  }
+
+  static int Press(Regex name, int nth, string program) {
     DateTime end = DateTime.UtcNow.AddSeconds(12);
     StringBuilder seen = new StringBuilder();
     while (DateTime.UtcNow < end) {
       seen.Clear(); int found = 0;
-      foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, "VibeTranslate")))
+      foreach (AutomationElement w in Windows(program))
         foreach (AutomationElement b in w.FindAll(TreeScope.Descendants, new OrCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton)))) {

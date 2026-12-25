@@ -333,6 +333,8 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
                 .title("VibeTranslate")
                 .inner_size(950.0, 750.0)
                 .resizable(true)
+                // The Files page takes dropped files itself; the page gets them, not a path.
+                .disable_drag_drop_handler()
                 // Below ~720px the settings grid collapses into overlapping columns.
                 .min_inner_size(720.0, 480.0)
                 .center()
@@ -885,6 +887,8 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
         #[cfg(target_os = "macos")]
         round_hud_window(&window, LOADING_RADIUS);
         #[cfg(target_os = "macos")]
+        crate::mac_pointer::watch(&window);
+        #[cfg(target_os = "macos")]
         see_through_page(&window);
         #[cfg(target_os = "macos")]
         keep_page_awake(&window);
@@ -1392,10 +1396,12 @@ pub struct RecordingLayout {
     drawn: bool,
     /// The big popup; in the notch, `panel` is how much it reaches below its bar.
     big: bool,
+    /// It may be dragged, and comes back where it was left.
+    movable: bool,
     panel: f64,
 }
 
-const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0, drawn: false, big: false, panel: 0.0 };
+const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0, drawn: false, big: false, movable: false, panel: 0.0 };
 static RECORDING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
 /// While in the notch: the window's frame (top-left x, y, width, base height) and the primary
 /// screen's height for AppKit's bottom-left coordinates. None while it is a pill.
@@ -1688,16 +1694,18 @@ mod win_notch {
         let _ = window.set_position(at);
         let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize { width: w as u32, height: ((HEIGHT + panel) * scale).round() as u32 }));
         let _ = window.set_position(at);
-        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, panel })
+        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, movable: false, panel })
     }
 }
 
 /// Shape and place the recording popup for `position`, then tell its webview which layout
 /// it got. "notch" lands in the notch of the display being worked on when it has one, and is
 /// the "top" pill everywhere else.
-fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, position: &str) {
+fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, position: &str, place: Option<Place>) {
     #[allow(unused_mut)]
-    let mut layout = RecordingLayout { big: recording_big(), ..PILL_LAYOUT };
+    let mut layout = RecordingLayout { big: recording_big(), movable: recording_big() && place.is_some(), ..PILL_LAYOUT };
+    // What is moved about is never the notch.
+    let position = if layout.movable && position == "notch" { "top" } else { position };
     #[cfg(target_os = "macos")]
     {
         let want = position == "notch";
@@ -1740,7 +1748,7 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
                 *g = frame.map(|(x, y, w, h, ph, ..)| (x, y, w, h, ph));
             }
             if let Some((_, _, _, h, _, notch_w, drawn)) = frame {
-                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h - panel, wing, drawn, big: panel > 0.0, panel };
+                layout = RecordingLayout { notch: true, notch_width: notch_w, notch_height: h - panel, wing, drawn, big: panel > 0.0, movable: false, panel };
             }
             crate::diag::log("voice", &format!("popup position={position} notch={}", layout.notch));
         }
@@ -1755,9 +1763,42 @@ fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, positi
     }
     if !layout.notch {
         fit_pill(window);
-        position_recording_window(window, if position == "notch" { "top" } else { position });
+        match place.filter(|_| layout.movable) {
+            Some(Place { at: Some(at) }) => place_recording(window, at),
+            _ => position_recording_window(window, if position == "notch" { "top" } else { position }),
+        }
     }
     let _ = app.emit_to("recording", "recording-layout", layout);
+}
+
+/// The large popup may be dragged. `at`: where it was left, as a part of the room there is on a
+/// screen (0 is the left or top edge, 1 the right or bottom one), so it is the same place on every
+/// screen; None: never dragged yet.
+#[derive(Clone, Copy, serde::Deserialize)]
+pub struct Place {
+    at: Option<(f64, f64)>,
+}
+
+fn place_recording(window: &tauri::WebviewWindow, at: (f64, f64)) {
+    if let Some(monitor) = active_monitor(window) {
+        let r = monitor_rect(&monitor);
+        let (w, h) = window_size_in_space(window);
+        let along = |from: f64, room: f64, part: f64| from + room.max(0.0) * if part.is_finite() { part.clamp(0.0, 1.0) } else { 0.5 };
+        set_window_pos(window, along(r.x, r.w - w, at.0), along(r.y, r.h - h, at.1));
+    }
+}
+
+/// It is being dragged: the live text goes with it. Where it is now, for `Place`.
+#[tauri::command]
+pub async fn recording_moved(app: AppHandle) -> Option<(f64, f64)> {
+    let window = app.get_webview_window("recording")?;
+    if app.get_webview_window("transcript").is_some_and(|t| t.is_visible().unwrap_or(false)) {
+        position_transcript_window(&app);
+    }
+    let ((x, y), (w, h)) = (window_place(&window)?, window_size_in_space(&window));
+    let screen = window.available_monitors().ok()?.iter().map(monitor_rect).find(|r| r.contains(x + w / 2.0, y + h / 2.0))?;
+    let part = |from: f64, room: f64, at: f64| if room > 1.0 { ((at - from) / room).clamp(0.0, 1.0) } else { 0.5 };
+    Some((part(screen.x, screen.w - w, x), part(screen.y, screen.h - h, y)))
 }
 
 /// Give the popup the size chosen for it, when it still has the other one.
@@ -1858,6 +1899,15 @@ fn end_small_notch(window: &tauri::WebviewWindow) -> u64 {
     let watch = NOTCH_WATCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     notch_clicks_through(window, false);
     watch
+}
+
+/// A button of a window without the keyboard is under the mouse, or not any more (mac_pointer.rs).
+#[tauri::command]
+pub fn pointer_hand(window: tauri::WebviewWindow, on: bool) {
+    #[cfg(target_os = "macos")]
+    crate::mac_pointer::hand(&window, on);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, on);
 }
 
 /// The page draws the notch small (`width` wide, in the middle of its window), or whole again.
@@ -2412,6 +2462,8 @@ pub fn ensure_recording_window(app: &AppHandle) {
         #[cfg(target_os = "macos")]
         round_hud_window(&window, 14.0);
         #[cfg(target_os = "macos")]
+        crate::mac_pointer::watch(&window);
+        #[cfg(target_os = "macos")]
         keep_page_awake(&window);
         #[cfg(target_os = "macos")]
         see_through_page(&window);
@@ -2434,6 +2486,78 @@ fn see_through_page(window: &tauri::WebviewWindow) {
             let _: () = msg_send![wk, setValue: no forKey: key];
         }
     });
+}
+
+/// The subtitle window (subtitles.rs): over full screen films too, dark glass with round corners.
+pub fn dress_subtitles(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window.with_webview(|wv| {
+            if !crate::mac_panel::is_panel(wv.ns_window() as *mut objc::runtime::Object) {
+                crate::diag::log("subtitles", "an ordinary window: not over full screen films while Settings is open");
+            }
+        });
+        set_overlay_level(window);
+        round_hud_window(window, 14.0);
+        crate::mac_pointer::watch(window);
+        keep_page_awake(window);
+        see_through_page(window);
+        // A click on its buttons does not bring our app to the front, away from the film.
+        let _ = window.with_webview(|wv| unsafe {
+            use cocoa::base::{id, nil, BOOL, NO, YES};
+            use objc::{msg_send, sel, sel_impl};
+            let ns = wv.ns_window() as id;
+            if ns == nil {
+                return;
+            }
+            let known: BOOL = msg_send![ns, respondsToSelector: sel!(_setPreventsActivation:)];
+            if known != NO {
+                let _: () = msg_send![ns, _setPreventsActivation: YES];
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    dress_window(window);
+}
+
+pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f64, height: f64, at: Option<(f64, f64)>) -> Result<(), String> {
+    let first = !window.is_visible().unwrap_or(false);
+    let before = (window_place(window), window_size_in_space(window));
+    window.set_size(tauri::Size::Logical(tauri::LogicalSize { width, height })).map_err(|e| e.to_string())?;
+    let scale = if cfg!(target_os = "macos") { 1.0 } else { window.scale_factor().unwrap_or(1.0).max(0.5) };
+    let (w, h) = (width * scale, height * scale);
+    // Left where a screen still is, else it is placed anew.
+    let on_screen = |(x, y): &(f64, f64)| {
+        window.available_monitors().unwrap_or_default().iter().any(|m| {
+            let r = monitor_rect(m);
+            r.contains(x + w / 2.0, y + h / 2.0)
+        })
+    };
+    let middle = || {
+        active_monitor(window).map(|m| {
+            let r = monitor_rect(&m);
+            // Above the bar with the buttons of most players.
+            (r.x + (r.w - w) / 2.0, r.y + r.h - h - (r.h * 0.12))
+        })
+    };
+    let spot = if first {
+        at.filter(on_screen).or_else(middle)
+    } else {
+        // Another size: it grows upwards and to both sides.
+        let ((x, y), (bw, bh)) = (before.0.unwrap_or_default(), before.1);
+        Some((x + (bw - w) / 2.0, y + bh - h))
+    };
+    if let Some((x, y)) = spot {
+        set_window_pos(window, x, y);
+    }
+    if first { appear(app, window, true) } else { Ok(()) }
+}
+
+/// The top left corner, in the space set_window_pos takes.
+pub fn window_place(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    let p = window.outer_position().ok()?;
+    let s = if cfg!(target_os = "macos") { window.scale_factor().unwrap_or(1.0).max(0.5) } else { 1.0 };
+    Some((p.x as f64 / s, p.y as f64 / s))
 }
 
 /// Build the transcript overlay ahead of its first use.
@@ -2616,7 +2740,7 @@ pub async fn hide_transcript(app: AppHandle) -> Result<(), String> {
 // Recording overlay: small non-activating indicator. `position` = "top" | "center" | "bottom"
 // | "notch" (see apply_recording_layout).
 #[tauri::command]
-pub async fn show_recording(app: AppHandle, position: Option<String>, big: Option<bool>) -> Result<(), String> {
+pub async fn show_recording(app: AppHandle, position: Option<String>, big: Option<bool>, place: Option<Place>) -> Result<(), String> {
     RECORDING_BIG.store(big.unwrap_or(false), std::sync::atomic::Ordering::SeqCst);
     *OVERLAY_HIDDEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     #[cfg(target_os = "windows")]
@@ -2624,7 +2748,7 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, big: Optio
     ensure_recording_window(&app);
     if let Some(window) = app.get_webview_window("recording") {
         end_small_notch(&window);
-        apply_recording_layout(&app, &window, position.as_deref().unwrap_or("top"));
+        apply_recording_layout(&app, &window, position.as_deref().unwrap_or("top"), place);
         let _ = window.set_always_on_top(true);
         #[cfg(target_os = "macos")]
         {

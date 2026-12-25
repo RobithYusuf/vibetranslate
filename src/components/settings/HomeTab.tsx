@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ClipboardPaste, Languages, Mic, PenLine, ScanText, Sparkles, type LucideIcon } from 'lucide-react';
+import { Captions, ClipboardPaste, Copy, FileText, Languages, Mic, PenLine, ScanText, SpellCheck, Volume2, type LucideIcon } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
-import { isLinux, readsPictures } from '@/utils/helpers';
+import { useSubtitlesWork } from '@/services/subtitleSupport';
+import { isLinux, readsAloud, readsPictures } from '@/utils/helpers';
 import { isSingleModifierTap } from '@/utils/mouseShortcut';
 import { useShortcutHint } from '@/components/KeyboardHint';
 import { LanguageLines } from './Languages';
@@ -11,6 +12,8 @@ import { Badge, Group, Keys, Section, btnLink, btnPrimary, btnSecondary } from '
 
 interface Item {
   id: Feature;
+  /** The heading it stands under. */
+  under: TranslationKey;
   icon: LucideIcon;
   chip: string;
   title: TranslationKey;
@@ -18,6 +21,8 @@ interface Item {
   keys: string;
   /** Before and after the keys; without one before, the keys are the first step. */
   steps: [before: TranslationKey | null, ...after: TranslationKey[]];
+  /** It has a page of its own instead of keys. */
+  page?: { name: TranslationKey; open: () => void };
   /** Switched off in the settings; `turnOn` switches it on. */
   off?: boolean;
   turnOn?: () => void;
@@ -26,17 +31,20 @@ interface Item {
 const ORANGE = 'bg-tile-orange/[0.16] text-tile-orange';
 const GREEN = 'bg-tile-green/[0.14] text-tile-green';
 const BLUE = 'bg-tile-blue/[0.14] text-tile-blue';
+const PURPLE = 'bg-tile-purple/[0.14] text-tile-purple';
 
 /**
  * The first page: what the app can do, each with the user's own keys, shown on a small screen.
  * Most people skip a first-run guide, so nothing here has to be known beforehand.
  */
-export default function HomeTab({ onShortcuts, onPractise, onScreenshots }: {
+export default function HomeTab({ onShortcuts, onPractise, onScreenshots, onFiles }: {
   onShortcuts: () => void;
   onPractise: () => void;
   onScreenshots: (on: boolean) => void;
+  onFiles: () => void;
 }) {
   const { t } = useI18n();
+  const subtitles = useSubtitlesWork();
   const s = useAppStore();
   // How a recording ends depends on the Voice tab, and one lone key cannot be held.
   const endingOf = (keys: string): Ending => (s.voiceHoldToTalk && !isSingleModifierTap(keys) ? 'release' : s.voiceAutoStop ? 'pause' : 'again');
@@ -45,19 +53,30 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots }: {
   };
   const SAY_CHANGE: Record<Ending, TranslationKey> = { again: 'homeChangeAgain', release: 'homeChangeRelease', pause: 'homeChangePause' };
   const voice = { off: !s.voiceEnabled, turnOn: () => s.setVoiceEnabled(true) };
-  // A column of voice, one of selected text, one of the rest.
   const items: Item[] = [
-    { id: 'dictate', icon: Mic, chip: ORANGE, title: 'voiceOriginalLabel', desc: 'homeDictate', keys: s.voiceOriginalShortcut, steps: [null, ...SPEAK[endingOf(s.voiceOriginalShortcut)]], ...voice },
-    { id: 'speak', icon: Mic, chip: ORANGE, title: 'voiceTranslateLabel', desc: 'homeSpeak', keys: s.voiceShortcut, steps: [null, ...SPEAK[endingOf(s.voiceShortcut)]], ...voice },
-    { id: 'edit', icon: PenLine, chip: ORANGE, title: 'voiceEditLabel', desc: 'homeEdit', keys: s.prefs.voiceEditShortcut, steps: ['homeSelect', SAY_CHANGE[endingOf(s.prefs.voiceEditShortcut)]], ...voice },
-    { id: 'translate', icon: Languages, chip: GREEN, title: 'translateReplace', desc: 'homeTranslate', keys: s.shortcut, steps: ['homeSelect', 'homeReplaced'] },
-    { id: 'popup', icon: Languages, chip: GREEN, title: 'translatePopup', desc: 'homePopup', keys: s.popupShortcut, steps: ['homeSelect', 'homeInWindow'] },
-    { id: 'improve', icon: Sparkles, chip: GREEN, title: 'enhanceMode', desc: 'homeImprove', keys: s.enhanceShortcut, steps: ['homeSelect', 'homeTidied'] },
-    ...(readsPictures() ? [{
-      id: 'screenshot' as const, icon: ScanText, chip: BLUE, title: 'screenshotTranslate' as const, desc: 'screenshotTranslateDesc' as const,
-      keys: s.prefs.screenshotShortcut, steps: [null, 'homeDrag', 'homeInWindow'] as Item['steps'], off: !s.prefs.screenshotEnabled, turnOn: () => onScreenshots(true),
+    { id: 'dictate', under: 'homeByVoice', icon: Mic, chip: ORANGE, title: 'voiceOriginalLabel', desc: 'homeDictate', keys: s.voiceOriginalShortcut, steps: [null, ...SPEAK[endingOf(s.voiceOriginalShortcut)]], ...voice },
+    { id: 'speak', under: 'homeByVoice', icon: Mic, chip: ORANGE, title: 'voiceTranslateLabel', desc: 'homeSpeak', keys: s.voiceShortcut, steps: [null, ...SPEAK[endingOf(s.voiceShortcut)]], ...voice },
+    { id: 'edit', under: 'homeByVoice', icon: PenLine, chip: ORANGE, title: 'voiceEditLabel', desc: 'homeEdit', keys: s.prefs.voiceEditShortcut, steps: ['homeSelect', SAY_CHANGE[endingOf(s.prefs.voiceEditShortcut)]], ...voice },
+    { id: 'translate', under: 'homeSelected', icon: Languages, chip: GREEN, title: 'translateReplace', desc: 'homeTranslate', keys: s.shortcut, steps: ['homeSelect', 'homeReplaced'] },
+    { id: 'popup', under: 'homeSelected', icon: Languages, chip: GREEN, title: 'translatePopup', desc: 'homePopup', keys: s.popupShortcut, steps: ['homeSelect', 'homeInWindow'] },
+    { id: 'improve', under: 'homeSelected', icon: SpellCheck, chip: GREEN, title: 'enhanceMode', desc: 'homeImprove', keys: s.enhanceShortcut, steps: ['homeSelect', 'homeTidied'] },
+    ...(subtitles ? [{
+      id: 'subtitles' as const, under: 'homeScreen' as const, icon: Captions, chip: BLUE, title: 'subtitlesLabel' as const, desc: 'subtitlesDesc' as const,
+      keys: s.prefs.subtitlesShortcut, steps: [null, 'homePlayVideo', 'homeLineShows'] as Item['steps'],
     }] : []),
-    { id: 'again', icon: ClipboardPaste, chip: BLUE, title: 'pasteLastLabel', desc: 'homeAgain', keys: s.prefs.pasteLastShortcut, steps: ['homePlace', 'homePastedThere'] },
+    ...(readsPictures() ? [{
+      id: 'screenshot' as const, under: 'homeScreen' as const, icon: ScanText, chip: BLUE, title: 'screenshotTranslate' as const, desc: 'screenshotTranslateDesc' as const,
+      keys: s.prefs.screenshotShortcut, steps: [null, 'homeDrag', 'homeInWindow'] as Item['steps'], off: !s.prefs.screenshotEnabled, turnOn: () => onScreenshots(true),
+    }, {
+      id: 'screenText' as const, under: 'homeScreen' as const, icon: Copy, chip: BLUE, title: 'screenTextLabel' as const, desc: 'screenTextDesc' as const,
+      keys: s.prefs.screenTextShortcut, steps: [null, 'homeDrag', 'homeCopied'] as Item['steps'],
+    }] : []),
+    { id: 'files', under: 'homeMore', icon: FileText, chip: PURPLE, title: 'filesLabel', desc: 'filesDesc', keys: '', steps: [null, 'filesStepDrop', 'filesStepLanguage', 'filesStepBack'], page: { name: 'tabFiles', open: onFiles } },
+    ...(readsAloud() ? [{
+      id: 'readAloud' as const, under: 'homeMore' as const, icon: Volume2, chip: PURPLE, title: 'readAloudLabel' as const, desc: 'readAloudDesc' as const,
+      keys: s.prefs.readAloudShortcut, steps: ['homeSelect', 'homeListen'] as Item['steps'],
+    }] : []),
+    { id: 'again', under: 'homeMore', icon: ClipboardPaste, chip: PURPLE, title: 'pasteLastLabel', desc: 'homeAgain', keys: s.prefs.pasteLastShortcut, steps: ['homePlace', 'homePastedThere'] },
   ];
   const [picked, setPicked] = useState<Feature>('dictate');
   const [again, setAgain] = useState(0); // the same one picked once more: play it again
@@ -65,7 +84,8 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots }: {
   const hint = useShortcutHint(item.keys);
   const [step, setStep] = useState(0); // where the picture is
   const [before, ...after] = item.steps;
-  const steps = [...(before ? [t(before)] : []), item.keys ? hint.caption : t('homeNoKeys'), ...after.map((k) => t(k))];
+  const steps = [...(before ? [t(before)] : []), ...(item.page ? [] : [item.keys ? hint.caption : t('homeNoKeys')]), ...after.map((k) => t(k))];
+  const headings = [...new Set(items.map((i) => i.under))];
 
   return (
     <>
@@ -92,7 +112,9 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots }: {
                 <>
                   <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
                     {item.id === 'translate' && <button type="button" onClick={onPractise} className={btnSecondary}>{t('tutPractise')}</button>}
-                    <button type="button" onClick={onShortcuts} className={btnLink}>{t('homeChangeKeys')}</button>
+                    {item.page
+                      ? <button type="button" onClick={item.page.open} className={btnPrimary}>{t('filesOpen')}</button>
+                      : <button type="button" onClick={onShortcuts} className={btnLink}>{t('homeChangeKeys')}</button>}
                   </div>
                 </>
               )}
@@ -102,31 +124,36 @@ export default function HomeTab({ onShortcuts, onPractise, onScreenshots }: {
       </Section>
 
       <Section>
-        <div aria-hidden="true" className="mb-2 grid auto-cols-fr grid-flow-col px-[3px] text-[13px] font-semibold leading-tight text-ink">
-          <span>{t('homeByVoice')}</span><span>{t('homeSelected')}</span><span>{t('homeMore')}</span>
-        </div>
-        <div role="radiogroup" aria-label={t('homeAll')} className="grid auto-cols-fr grid-flow-col grid-rows-3 gap-px overflow-hidden rounded-group border border-line bg-line">
-          {items.map((i) => {
-            const on = i.id === item.id;
+        {/* One kind per row, read from left to right. */}
+        <div role="radiogroup" aria-label={t('homeAll')} className="flex flex-col gap-px overflow-hidden rounded-group border border-line bg-line">
+          {headings.map((under) => {
+            const row = items.filter((i) => i.under === under);
             return (
-              <button
-                key={i.id}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => { setPicked(i.id); setAgain((n) => n + 1); }}
-                className={`flex min-h-[62px] items-center gap-2.5 px-3 py-2 text-left outline-offset-[-2px] transition-colors duration-150 ${on ? 'bg-accent-soft' : 'bg-group hover:bg-group-2'}`}
-              >
-                <span className={`grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] ${i.chip} ${on ? '!bg-group' : ''}`}><i.icon size={16} strokeWidth={2} /></span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-medium leading-[1.3] text-ink">{t(i.title)}</span>
-                  <span className="mt-1 flex h-[20px] items-center">{i.off ? <Badge>{t('off')}</Badge> : <Keys shortcut={i.keys} />}</span>
-                </span>
-              </button>
+              <div key={under} className="grid grid-cols-3 gap-px min-[840px]:grid-cols-[104px_repeat(3,minmax(0,1fr))]">
+                <div className="col-span-3 flex items-center bg-group px-3.5 pb-0.5 pt-2.5 text-[13px] font-semibold leading-tight text-ink min-[840px]:col-span-1 min-[840px]:py-2.5">{t(under)}</div>
+                {row.map((i) => {
+                  const on = i.id === item.id;
+                  return (
+                    <button
+                      key={i.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => { setPicked(i.id); setAgain((n) => n + 1); }}
+                      className={`flex min-h-[64px] items-center gap-2.5 px-3 py-2.5 text-left outline-offset-[-2px] transition-colors duration-150 ${on ? 'bg-accent-soft' : 'bg-group hover:bg-group-2'}`}
+                    >
+                      <span className={`grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] ${i.chip} ${on ? '!bg-group' : ''}`}><i.icon size={16} strokeWidth={2} /></span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-1">
+                        <span className="text-[13px] font-medium leading-[1.3] text-ink text-pretty">{t(i.title)}</span>
+                        <span className="flex h-[20px] items-center">{i.off ? <Badge>{t('off')}</Badge> : i.page ? <span className="text-[12px] text-ink-2">{t('homeOnPage').replace('{page}', t(i.page.name))}</span> : <Keys shortcut={i.keys} />}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+                {row.length < 3 && <div className="bg-group" style={{ gridColumn: `span ${3 - row.length}` }} />}
+              </div>
             );
           })}
-          {/* A column with fewer features keeps its empty places part of the table. */}
-          {items.length % 3 > 0 && Array.from({ length: 3 - (items.length % 3) }, (_, n) => <span key={n} aria-hidden="true" className="bg-group" />)}
         </div>
       </Section>
 

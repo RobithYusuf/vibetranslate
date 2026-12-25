@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import {
-  Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, Sparkles, AppWindow, X,
+  Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, SpellCheck, AppWindow, X,
   History as HistoryIcon, LayoutGrid, List, Maximize2, PencilLine, Settings2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -30,7 +30,7 @@ type T = (key: TranslationKey) => string;
 const KIND: Record<HistoryKind, { icon: typeof Languages; label: TranslationKey; chip: string }> = {
   translate: { icon: Languages, label: 'histKindTranslate', chip: 'bg-tile-green/[0.14] text-tile-green' },
   popup: { icon: Languages, label: 'histKindPopup', chip: 'bg-tile-green/[0.14] text-tile-green' },
-  enhance: { icon: Sparkles, label: 'histKindEnhance', chip: 'bg-tile-purple/[0.14] text-tile-purple' },
+  enhance: { icon: SpellCheck, label: 'histKindEnhance', chip: 'bg-tile-purple/[0.14] text-tile-purple' },
   voice: { icon: Mic, label: 'histKindVoice', chip: 'bg-tile-orange/[0.16] text-tile-orange' },
   'voice-original': { icon: Mic, label: 'histKindVoiceOriginal', chip: 'bg-tile-orange/[0.16] text-tile-orange' },
   'voice-edit': { icon: Mic, label: 'histKindVoiceEdit', chip: 'bg-tile-purple/[0.14] text-tile-purple' },

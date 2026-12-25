@@ -76,6 +76,8 @@ export interface StartOptions {
   // the usual fix for "No speech detected". We don't use the browser autoGainControl
   // constraint (WKWebView ignores it). Default ON. Noise suppression stays always-on.
   autoGain?: boolean;
+  /** The native engine only: by how much, in dB; -1 or none = what this microphone needs. */
+  boostDb?: number;
   // Per-user recording cap in ms (Settings > Voice > Max recording length). Falls back to
   // MAX_RECORDING_MS. The cap always applies — even manual mode — because system audio stays
   // muted while recording, so a forgotten session must eventually stop.

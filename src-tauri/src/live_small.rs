@@ -11,7 +11,7 @@
 //! - `Voice`: a word with no voice near it is left out. The model turns the silence after a sentence
 //!   into "Terima kasih." (their issue #29): in 45 of 160 test endings, none with this rule.
 //! - the end of a dictation is not read again when the last sentence is already final.
-use tinyasr::{Event, Files, Models, Options, Session, Vad, VadState, Word};
+use tinyasr::{DEFAULT_BEAM, Event, Files, Models, Options, Session, Transcription, Vad, VadState, Word};
 
 /// A new word is shown once it has stood this long, in ms of audio.
 const ADD_AFTER_MS: u64 = 400;
@@ -72,7 +72,7 @@ fn near_voice(heard: &[bool], start: f32, end: f32) -> bool {
     heard[at(start - VOICE_WITHIN)..(at(end + VOICE_WITHIN) + 1).min(heard.len())].contains(&true)
 }
 
-fn unzip(path: &std::path::Path) -> Result<Vec<u8>, String> {
+pub fn unzip(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut out = Vec::new();
     std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(file), &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -118,16 +118,16 @@ impl SmallLive {
         for event in events {
             match event {
                 Event::Commit(words) => {
-                    self.done.extend(words);
+                    self.done.extend(parts(words));
                     self.open.clear();
                 }
                 Event::Replace(words) => {
-                    self.done = words;
+                    self.done = parts(words);
                     self.open.clear();
                 }
                 Event::Partial { open, tail } => {
-                    self.open = open;
-                    self.open.extend(tail);
+                    self.open = parts(open);
+                    self.open.extend(parts(tail));
                 }
                 _ => {}
             }
@@ -146,6 +146,52 @@ impl SmallLive {
         self.calm.step(&words, done, self.samples / 16)
     }
 
+    /// The same for subtitles (subtitles.rs), which go on for hours: what has become final since the
+    /// last call, and the sentence still being spoken. Nothing said before is kept.
+    pub fn caption(&mut self, samples: &[f32]) -> (Vec<String>, String) {
+        self.voice.push(samples);
+        self.samples += samples.len() as u64;
+        let mut said = Vec::new();
+        for event in self.session.push(samples) {
+            match event {
+                Event::Commit(words) => {
+                    let words = parts(words);
+                    let words = self.spoken(&words);
+                    self.calm.settle(words.len());
+                    if !words.is_empty() {
+                        said.push(join(&words));
+                    }
+                    self.open.clear();
+                }
+                Event::Partial { open, tail } => {
+                    self.open = parts(open);
+                    self.open.extend(parts(tail));
+                }
+                _ => {}
+            }
+        }
+        let words: Vec<Word> = self.spoken(&self.open).into_iter().cloned().collect();
+        let open = self.calm.step(&words.iter().collect::<Vec<_>>(), 0, self.samples / 16);
+        (said, open)
+    }
+
+    /// A piece of a finished recording: its sentences with where they start and end, in seconds. Nothing
+    /// is shown while it is spoken, so the model hears each sentence once, whole, and weighs more than
+    /// one reading: faster than live and with fewer mistakes.
+    pub fn recorded(&mut self, samples: &[f32]) -> Vec<(String, f32, f32)> {
+        self.voice.renew();
+        self.voice.push(samples);
+        let mut out = Vec::new();
+        for words in Transcription::new(self.models, samples, &[self.lang], DEFAULT_BEAM) {
+            let words = parts(words);
+            let words = self.spoken(&words);
+            if let (Some(first), Some(last)) = (words.first(), words.last()) {
+                out.push((join(&words), first.start, last.end));
+            }
+        }
+        out
+    }
+
     fn spoken<'a>(&self, words: &'a [Word]) -> Vec<&'a Word> {
         words.iter().filter(|w| near_voice(&self.voice.heard, w.start, w.end)).collect()
     }
@@ -158,6 +204,47 @@ impl SmallLive {
         }
         join(&[self.spoken(&self.done), self.spoken(&self.open)].concat())
     }
+}
+
+/// A letter of a script that is written without spaces: Chinese, and the three of Japanese.
+fn wide(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{3005}'..='\u{3007}' | '\u{ff66}'..='\u{ff9f}')
+}
+
+/// Japanese comes as one "word" from breath to breath. Everything here goes word by word, and it
+/// would only be seen when the sentence is over: so letter by letter, each at its share of the time.
+fn parts(words: Vec<Word>) -> Vec<Word> {
+    let mut out = Vec::with_capacity(words.len());
+    for mut w in words {
+        // The library ends every sentence with a full stop, also one that has its own.
+        for own in ['。', '！', '？'] {
+            if let Some(at) = w.text.rfind(own).filter(|at| w.text[at + own.len_utf8()..] == *".") {
+                w.text.truncate(at + own.len_utf8());
+            }
+        }
+        if !w.text.chars().any(wide) {
+            out.push(w);
+            continue;
+        }
+        let all: Vec<char> = w.text.chars().collect();
+        let each = (w.end - w.start).max(0.0) / all.len() as f32;
+        let from = out.len();
+        let mut opened = false; // a bracket belongs to what comes after it
+        for (i, &c) in all.iter().enumerate() {
+            let before = i.checked_sub(1).map(|k| all[k]);
+            let sticks = i > 0 && (opened || !wide(c) && (!c.is_alphanumeric() || before.is_some_and(|b| b.is_alphanumeric() && !wide(b))));
+            let opens = matches!(c, '「' | '『' | '（' | '《' | '〈' | '【' | '“' | '(');
+            if sticks && !opens {
+                let last: &mut Word = out.last_mut().expect("there is one before it");
+                last.text.push(c);
+                last.end = w.start + each * (i + 1) as f32;
+            } else {
+                out.push(Word { text: c.into(), start: w.start + each * i as f32, end: w.start + each * (i + 1) as f32, join: w.join || out.len() > from });
+            }
+            opened = opens;
+        }
+    }
+    out
 }
 
 fn join(words: &[&Word]) -> String {
@@ -185,6 +272,12 @@ struct Calm {
 }
 
 impl Calm {
+    /// The first `n` words are final and shown elsewhere: go on with those after them.
+    fn settle(&mut self, n: usize) {
+        self.heard.drain(..n.min(self.heard.len()));
+        self.shown.drain(..n.min(self.shown.len()));
+    }
+
     /// `words`: all words heard so far, the first `done` of them final. `now`: ms of audio.
     fn step(&mut self, words: &[&Word], done: usize, now: u64) -> String {
         self.heard = words
@@ -220,7 +313,7 @@ impl Calm {
         }
         let text = join(&self.shown.iter().collect::<Vec<_>>());
         // The model ends every guess with a full stop, which then hops along with the last word.
-        if self.shown.len() > done { text.trim_end_matches(['.', ',', '…']).to_string() } else { text }
+        if self.shown.len() > done { text.trim_end_matches(['.', ',', '…', '。', '、', '，']).to_string() } else { text }
     }
 }
 
@@ -235,6 +328,16 @@ mod tests {
     fn step(calm: &mut Calm, text: &str, done: usize, now: u64) -> String {
         let w = words(text);
         calm.step(&w.iter().collect::<Vec<_>>(), done, now)
+    }
+
+    #[test]
+    fn letters_without_spaces_come_one_by_one() {
+        let w = |t: &str| Word { text: t.into(), start: 1.0, end: 2.0, join: false };
+        let p = parts(vec![w("今日は「猫」と、iPhone 15を。.")]);
+        assert_eq!(p.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["今", "日", "は", "「猫」", "と、", "iPhone ", "15", "を。"]);
+        assert_eq!(join(&p.iter().collect::<Vec<_>>()), "今日は「猫」と、iPhone 15を。");
+        assert!(p.windows(2).all(|p| p[0].start < p[1].start) && !p[0].join && p[1].join);
+        assert_eq!(parts(vec![w("Hello."), w("안녕하세요.")]).len(), 2, "with spaces: as they are");
     }
 
     #[test]
@@ -297,6 +400,17 @@ mod tests {
         assert_eq!(step(&mut c, "Selamat pagi.", 2, 100), "Selamat pagi.");
         assert_eq!(step(&mut c, "Selamat pagi. Apa", 2, 200), "Selamat pagi.");
         assert_eq!(step(&mut c, "Selamat pagi. Apa kabar?", 2, 600), "Selamat pagi. Apa");
+    }
+
+    #[test]
+    fn after_a_final_sentence_the_next_one_goes_on() {
+        let mut c = Calm::default();
+        step(&mut c, "Good morning. How are", 0, 0);
+        assert_eq!(step(&mut c, "Good morning. How are", 0, 500), "Good morning. How");
+        c.settle(2);
+        assert_eq!(step(&mut c, "How are you", 0, 600), "How are");
+        c.settle(9);
+        assert_eq!(step(&mut c, "", 0, 700), "");
     }
 
     #[test]

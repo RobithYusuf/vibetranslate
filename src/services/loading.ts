@@ -6,7 +6,7 @@ import { loadingPosition } from '@/services/history';
 export interface LoadingState {
   status: 'loading' | 'done' | 'error';
   /** What it is busy with, or what is done. */
-  what?: 'translate' | 'enhance' | 'read' | 'copy' | 'paste';
+  what?: 'translate' | 'enhance' | 'read' | 'copy' | 'paste' | 'speak';
   /** The second line: what went wrong, or what to do. */
   note?: TranslationKey;
   /** The text it is about, or what came of it: the second line when there is no note. */

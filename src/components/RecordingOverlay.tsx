@@ -16,6 +16,8 @@ import { LiveSession } from '@/services/liveSession';
 import { LiveEditor } from '@/services/liveEditor';
 import { transcribe, prewarmTranscription, QuotaExceededError } from '@/services/transcription';
 import type { Allowance } from '@/services/allowance';
+import { useHandCursor } from '@/hooks/useHandCursor';
+import { useDraggedPlace } from '@/hooks/useDraggedPlace';
 import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
 import { setClipboardText } from '@/services/clipboard';
@@ -25,6 +27,7 @@ import { blobToPcm16kBase64 } from '@/utils/pcm';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
 import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
 import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voiceCorrections';
+import { quickTextFor } from '@/utils/quickTexts';
 import { notify } from '@/services/notify';
 import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
 import logoMark from '@/assets/logo-mark.png';
@@ -216,6 +219,7 @@ const COPIED_LINGER_MS = 8000;
 const UNSURE = 'Pasted, unless this is no text field';
 
 export default function RecordingOverlay() {
+  useHandCursor();
   const { t } = useI18n();
   const [status, setStatus] = useState<VoiceStatus>('starting');
   // In the notch the window is clear and this shape opens out of the camera housing: open
@@ -603,16 +607,20 @@ export default function RecordingOverlay() {
           ? applyVoiceCorrections(heard, config.voiceCorrections)
           : heard);
 
-        let out = transcript;
+        const editing = modeRef.current === 'edit';
+        // A phrase of the user's own, said by itself: its text goes in as it was written.
+        const quick = editing ? null : quickTextFor(transcript, config.quickTexts ?? []);
+        if (quick) diag('voice', 'a quick text was said');
+
+        let out = quick ?? transcript;
         // 'AI tidy' toggle: proofread the transcript (mishearings + punctuation only — same
         // language, same style). Failure keeps the raw transcript; this step can never make
         // voice worse than having the feature off. Before translating too: a translator handed
         // "info IC" translates "info IC", while the proofreader restores "invoice" (measured on
         // Indonesian dictation, 2026-12-17). Costs one extra AI call, only for users who opted in.
-        const editing = modeRef.current === 'edit';
         // Off is off, also for live text that Whisper could not redo because of a limit. That was
         // tidied unasked for a while: it changed more than people wanted, with no way to stop it.
-        if (!editing && config.voiceCleanup && transcript.trim()) {
+        if (!editing && !quick && config.voiceCleanup && transcript.trim()) {
           announce('cleaning');
           try {
             out = await cleanupTranscript({
@@ -638,10 +646,10 @@ export default function RecordingOverlay() {
         // Over the translate cap (~6 min of speech): NEVER discard the user's dictation — fall
         // back to pasting the raw transcript instead of translating it.
         const canTranslate = transcript.length <= MAX_TRANSLATE_CHARS;
-        if (modeRef.current === 'translate' && !canTranslate) {
+        if (modeRef.current === 'translate' && !quick && !canTranslate) {
           console.warn(`[Voice] Transcript ${transcript.length} chars > ${MAX_TRANSLATE_CHARS} - pasting raw transcript instead of translating`);
         }
-        if (modeRef.current === 'translate' && canTranslate) {
+        if (modeRef.current === 'translate' && !quick && canTranslate) {
           announce('translating');
           // Custom provider needs its own base URL + model (same as the main translate flow).
           const isCustom = config.provider === 'custom';
@@ -711,7 +719,7 @@ export default function RecordingOverlay() {
         }
 
         if (stale()) return; // cancelled during the pipeline -> paste nothing
-        if (!editing) out = applyEndPeriod(out, config.voiceEndPeriod ?? 'asis');
+        if (!editing && !quick) out = applyEndPeriod(out, config.voiceEndPeriod ?? 'asis');
         out = withoutActingChars(out); // again: a translation or an edit is written by a model too
 
         // Nothing to paste is an outcome, not a success: without this, a silent dictation
@@ -990,6 +998,7 @@ export default function RecordingOverlay() {
             if (gone()) throw new Error('cancelled during startup');
           },
           autoStop: payload.config.voiceAutoStop, // manual mode (false) -> stop only on re-press
+          boostDb: payload.config.micBoostDb,
           autoGain: payload.config.micAutoGain,   // AGC boosts quiet mics (fixes "No speech detected")
           maxMs: payload.config.voiceMaxMs,       // per-user recording cap from Settings
           silenceMs: payload.config.voiceSilenceMs, // auto-stop pause length from Settings
@@ -1364,6 +1373,7 @@ export default function RecordingOverlay() {
   const frame = isMac() ? 'rounded-[14px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : isLinux() ? 'shadow-[inset_0_0_0_1px_var(--hud-line)]' : '';
 
   // The big popup: the sound of the voice runs across all of it.
+  const drag = useDraggedPlace(!!layout.movable);
   const waveMode: WaveMode = recording ? 'hears' : processing || status === 'cleaning' ? 'works' : status === 'done' ? 'done' : 'waits';
   const wave = <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />;
 
@@ -1434,7 +1444,8 @@ export default function RecordingOverlay() {
       );
     }
     return (
-      <div className={`relative flex h-screen w-screen flex-col overflow-hidden bg-hud-solid px-4 pb-3 pt-3 text-hud-ink select-none ${frame}`}>
+      <div onPointerDown={drag} title={layout.movable && recording ? t('voiceDragHint') : undefined} className={`relative flex h-screen w-screen flex-col overflow-hidden bg-hud-solid px-4 pb-3 pt-3 text-hud-ink select-none ${layout.movable ? 'cursor-grab' : ''} ${frame}`}>
+        {layout.movable && <span aria-hidden="true" className="absolute left-1/2 top-[5px] h-[3px] w-8 -translate-x-1/2 rounded-full bg-hud-ink/20" />}
         {said ? (
           <div role="alert" className="vt-swap grid h-full content-center justify-items-center gap-1.5 px-6 text-center">
             <div className="flex items-center gap-2 text-[14px] font-medium">

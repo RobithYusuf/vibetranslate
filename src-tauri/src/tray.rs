@@ -9,6 +9,8 @@ use std::sync::Mutex;
 // The menu is rebuilt from scratch whenever something on it changes, so it keeps the last
 // shortcut set and the update it is offering (if any) here.
 static LAST_SHORTCUTS: Mutex<Option<TrayShortcuts>> = Mutex::new(None);
+/// This computer can listen to its own sound (set by main.rs before the menu is built).
+pub static SUBTITLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static UPDATE_VERSION: Mutex<Option<String>> = Mutex::new(None);
 
 // Current shortcut set + which optional features are on. Sent from the frontend (App.tsx)
@@ -25,6 +27,8 @@ struct TrayShortcuts {
     // Labels saved by an older version do not have it.
     #[serde(rename = "voiceEdit", default)]
     voice_edit: String,
+    #[serde(default)]
+    subtitles: String,
     #[serde(rename = "voiceEnabled")]
     voice_enabled: bool,
 }
@@ -39,6 +43,7 @@ impl Default for TrayShortcuts {
             voice: "CommandOrControl+Alt+V".into(),
             voice_original: "CommandOrControl+Alt+Shift+V".into(),
             voice_edit: "CommandOrControl+Alt+Shift+E".into(),
+            subtitles: "CommandOrControl+Alt+Shift+U".into(),
             voice_enabled: true,
         }
     }
@@ -74,6 +79,9 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
     let f_voice_orig = MenuItem::with_id(app, "f_voice_orig", "Voice → Dictation", false, acc(&s.voice_original))?;
     let f_voice_edit = MenuItem::with_id(app, "f_voice_edit", "Voice → Edit Selection", false, acc(&s.voice_edit))?;
     let sep2 = PredefinedMenuItem::separator(app)?;
+    // The one feature that needs no app in front: it can be started from here.
+    let subtitles = MenuItem::with_id(app, "subtitles", "Live Subtitles", true, acc(&s.subtitles))?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
     // "Check for Updates…", or, once a newer version is known, an offer to install it: the
     // update dialog lives in Settings, which is usually closed, so this is where it is seen.
     let update_label = match UPDATE_VERSION.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
@@ -91,6 +99,10 @@ fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::
         items.push(&f_voice_edit);
     }
     items.push(&sep2);
+    if SUBTITLES.load(std::sync::atomic::Ordering::Relaxed) {
+        items.push(&subtitles);
+        items.push(&sep3);
+    }
     items.push(&updates);
     items.push(&open);
     items.push(&quit);
@@ -141,6 +153,9 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
                 show_settings(app);
+            }
+            "subtitles" => {
+                let _ = tauri::Emitter::emit(app, "tray-subtitles", ()); // main.rs opens or closes them
             }
             "check_updates" => {
                 // Settings runs the check and shows the update dialog (or "up to date").

@@ -67,6 +67,12 @@ jobs:
         if: always()
         env:
           SMOKE_MODELS: smoke-models
+      # Subtitles of what the computer plays: these machines have no sound card, this puts one there.
+      # Only here, on a machine that is thrown away, and in a workflow that knows no secrets.
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # 2026-12-23
+        if: always()
+      - run: node scripts/smoke/subtitles.mjs src-tauri/target/debug/vibetranslate.exe smoke-out
+        if: always()
       # Every Windows sound the user can pick must take another volume (sound.rs).
       - run: cargo test --manifest-path src-tauri/Cargo.toml --bin vibetranslate system_sound -- --nocapture
         if: always()

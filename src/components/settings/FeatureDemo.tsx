@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Mic } from 'lucide-react';
+import { Check, FileText, Mic, Volume2 } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { isMac } from '@/utils/helpers';
 import { shortcutKeys } from './ui';
 
-export type Feature = 'dictate' | 'speak' | 'translate' | 'popup' | 'improve' | 'edit' | 'screenshot' | 'again';
+export type Feature = 'dictate' | 'speak' | 'translate' | 'popup' | 'improve' | 'edit' | 'screenshot' | 'again' | 'subtitles' | 'screenText' | 'readAloud' | 'files';
 
 /** What is to be seen at one moment. */
 interface Moment {
@@ -26,6 +26,12 @@ interface Moment {
   region?: boolean;
   /** The window is a terminal. */
   terminal?: boolean;
+  /** What is heard in the film, and the line under it. */
+  heard?: string;
+  line?: string;
+  /** It was copied; it is being read aloud. */
+  copied?: boolean;
+  reads?: boolean;
 }
 
 /** It plays this often, then rests on its last moment: a page that never stops moving tires. */
@@ -36,6 +42,8 @@ const SAID = { id: 'Besok kita rapat jam sembilan, ya.', en: "Let's meet at nine
 const WRITTEN = { id: 'Terima kasih, barangnya sudah sampai.', en: 'Thank you, the package has arrived.' };
 const PICTURE = { id: 'Toko tutup setiap hari Minggu', en: 'We are closed on Sundays' };
 const ROUGH = { id: ['bsk jd rapat jam brp ya', 'Besok jadi rapat jam berapa, ya?'], en: ['can u send file today its urgent', 'Could you send the file today? It’s urgent.'] };
+const FILM = { id: 'Hari ini kita memasak sup.', en: 'Today we are making soup.' };
+const PAPER = { id: 'Undangan pernikahan', en: 'Wedding invitation' };
 const TYPED = { id: 'ubah tombol login jadi hijau', en: 'make the login button green' };
 const BLUNT = { id: ['Kirim filenya sekarang.', 'Buat lebih sopan', 'Boleh tolong kirim filenya sekarang?'], en: ['Send me the file now.', 'Make it more polite', 'Could you please send me the file now?'] };
 
@@ -84,6 +92,24 @@ function momentsOf(feature: Feature, ui: Ours, { from, to }: { from: Ours; to: O
       { step: 2, ms: 1400, text: PICTURE[from], region: true },
       { step: 3, ms: 2800, text: PICTURE[from], region: true, result: PICTURE[to] },
     ];
+    case 'screenText': return [
+      { step: 1, ms: 900, text: PICTURE[from] },
+      { step: 1, ms: 800, text: PICTURE[from], keys: true },
+      { step: 2, ms: 1400, text: PICTURE[from], region: true },
+      { step: 3, ms: 2800, text: PICTURE[from], copied: true },
+    ];
+    case 'subtitles': return [
+      { step: 1, ms: 800, text: '' },
+      { step: 1, ms: 800, text: '', keys: true },
+      { step: 2, ms: 1300, text: '', heard: FILM[from] },
+      { step: 3, ms: 3000, text: '', heard: FILM[from], line: FILM[to] },
+    ];
+    case 'readAloud': return press(WRITTEN[from], { text: WRITTEN[from], mark: 'selected', reads: true });
+    case 'files': return [
+      { step: 1, ms: 1300, text: PAPER[from] },
+      { step: 2, ms: 1300, text: PAPER[from] },
+      { step: 3, ms: 2800, text: PAPER[to], mark: 'new' },
+    ];
     case 'improve': return press(ROUGH[ui][0], { text: ROUGH[ui][1], mark: 'new' });
     case 'edit': return speak(BLUNT[ui][1], BLUNT[ui][0], BLUNT[ui][2], 'selected');
     case 'again': return [
@@ -130,7 +156,7 @@ export default function FeatureDemo({ feature, shortcut, position, big, ending, 
   }, [moments, onStep]);
 
   const now = moments[Math.min(at, moments.length - 1)];
-  const picture = feature === 'screenshot';
+  const picture = feature === 'screenshot' || feature === 'screenText';
   const terminal = !!now.terminal;
   // Something to answer: the text goes into a chat.
   const asked = feature === 'speak' ? ASKED[to] : feature === 'dictate' || feature === 'again' ? ASKED[language] : '';
@@ -147,7 +173,11 @@ export default function FeatureDemo({ feature, shortcut, position, big, ending, 
         <div className="vt-demo-page relative h-[88px] px-3.5 py-3 text-[14px] leading-[1.5] text-ink">
           {asked && <div className="mb-2.5 w-fit rounded-[9px] rounded-bl-[3px] bg-group-2 px-2.5 py-1 text-[13px] leading-[1.45] text-ink-2">{asked}</div>}
           {terminal && <span className="vt-demo-prompt">❯ </span>}
-          {picture ? (
+          {feature === 'subtitles' ? (
+            <div className="vt-demo-film absolute inset-0"><i /><b />{now.line && <span key={now.line} className="vt-swap">{now.line}</span>}</div>
+          ) : feature === 'files' ? (
+            <div className="vt-demo-paper"><strong key={now.text} className={now.mark ? 'vt-demo-new' : ''}>{now.text}</strong><i /><i /><i /></div>
+          ) : picture ? (
             <div className="vt-demo-sign grid h-full place-items-center rounded-[6px] px-3 text-center text-[15px] font-semibold leading-tight">{now.text}</div>
           ) : (
             <>
@@ -166,6 +196,10 @@ export default function FeatureDemo({ feature, shortcut, position, big, ending, 
         </span>
       </div>
 
+      <div className={`vt-demo-voice is-top ${now.copied ? 'is-on' : ''}`}>
+        <Check size={11} strokeWidth={3} className="text-white" /><span className="text-[11px] font-medium text-white">{t('vsCopied')}</span>
+      </div>
+
       <div className={`vt-demo-result ${now.result ? 'is-on' : ''}`}>{now.result ?? moments[moments.length - 1].result}</div>
 
       {/* What one does. */}
@@ -174,6 +208,13 @@ export default function FeatureDemo({ feature, shortcut, position, big, ending, 
           <span key="say" className="vt-swap flex max-w-[88%] items-center gap-1.5 rounded-full bg-black/45 px-3 py-1.5 text-[12px] leading-none text-white">
             <Mic size={12} className="shrink-0" /><span className="truncate">“{now.say}”</span>
           </span>
+        ) : now.heard || now.reads ? (
+          <span key="heard" className="vt-swap flex max-w-[88%] items-center gap-2 rounded-full bg-black/45 px-3 py-1.5 text-[12px] leading-none text-white">
+            <Volume2 size={13} className="shrink-0" />
+            {now.heard ? <span className="truncate">“{now.heard}”</span> : <span className="vt-demo-bars is-moving is-white">{Array.from({ length: 14 }, (_, n) => <i key={n} />)}</span>}
+          </span>
+        ) : feature === 'files' ? (
+          <span className="flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-1.5 text-[12px] leading-none text-white"><FileText size={13} className="shrink-0" />{language === 'id' ? 'undangan.pdf' : 'invitation.pdf'}</span>
         ) : keys.length ? (
           <span key="keys" className="flex items-center gap-1.5">
             {keys.map((k, i) => <kbd key={i} className={`vt-demo-key ${now.keys ? 'is-down' : ''}`} style={{ transitionDelay: now.keys ? `${i * 90}ms` : '0ms' }}>{k}</kbd>)}

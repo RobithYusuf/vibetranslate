@@ -2,6 +2,8 @@
 // The small ones know one language and cannot drift into another; the older one guesses among
 // eight and is there for the languages without a small one.
 
+import { inIndonesia } from './inIndonesia.ts';
+
 export type LiveModel = 'live-id' | 'live-en' | 'streaming-multi';
 
 export const LIVE_MODELS: { id: LiveModel; size: string }[] = [
@@ -22,7 +24,6 @@ export function suggestedLiveModel(from: string): LiveModel {
   if (from === 'id' || from === 'ms') return 'live-id';
   if (from === 'en') return 'live-en';
   if (from && from !== 'auto') return 'streaming-multi';
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  if (/^Asia\/(Jakarta|Pontianak|Makassar|Jayapura)$/.test(zone) || navigator.language.startsWith('id')) return 'live-id';
+  if (inIndonesia()) return 'live-id';
   return navigator.language.startsWith('en') ? 'live-en' : 'streaming-multi';
 }

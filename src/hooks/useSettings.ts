@@ -1,33 +1,16 @@
 import { useEffect, useCallback } from 'react';
 import { useAppStore, sanitizePrefs } from '@/stores/appStore';
+import { inIndonesia } from '@/utils/inIndonesia';
 import { loadSettings, saveSettings } from '@/services/storage';
 import { apiKeysKnown, loadAllApiKeys, saveAllApiKeys, migratePlaintextKeys } from '@/services/secrets';
 import { Settings, AIProvider, LicenseStatus } from '@/types';
 import { Language } from '@/i18n';
 import { sanitizeCorrections } from '@/utils/voiceCorrections';
 import { isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
-import { encodeMouseShortcut } from '@/utils/mouseShortcut';
+import { isValidShortcut } from '@/utils/validShortcut';
 import { emit, listen } from '@tauri-apps/api/event';
 import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT } from '@/utils/constants';
-
-// Validate shortcut format - modifier + key, OR a single function key (F1–F24).
-// Mouse shortcuts ("Mouse3", "Hold3+Mouse0", "Alt+Mouse4") are valid too. A plain "Mouse3" is a
-// single part, so the keyboard rule below rejected it and every launch silently reset the
-// binding the user had just recorded back to the default.
-function isValidShortcut(shortcut: string): boolean {
-  if (!shortcut) return false;
-  if (encodeMouseShortcut(shortcut) !== null) return true;
-  const parts = shortcut.split('+').map(p => p.trim());
-  const isFunctionKey = /^F([1-9]|1[0-9]|2[0-4])$/i.test(shortcut.trim());
-  if (parts.length < 2) return isFunctionKey || (!!parts[0] && !['control', 'ctrl', 'alt', 'shift', 'meta', 'command', 'commandorcontrol', 'super', 'doubletap'].includes(parts[0].toLowerCase()));
-
-  // Last part should be the key (not a modifier)
-  const lastPart = parts[parts.length - 1].toLowerCase();
-  const modifiers = ['control', 'ctrl', 'alt', 'shift', 'meta', 'command', 'commandorcontrol', 'super'];
-
-  // Last part should NOT be a modifier (it should be the actual key)
-  return !modifiers.includes(lastPart);
-}
+import { SETTINGS_REPLACED } from '@/utils/settingsFile';
 
 // App (every window) and Settings (main window) both call this hook, so the load ran twice in
 // the main window: double keychain reads and migration, and the second pass could land after
@@ -301,7 +284,7 @@ export function useSettings() {
         } else {
           console.log('[Settings] No saved settings found');
           // First run: greet people in their own language when we speak it.
-          if (/^(id|in)\b/i.test(navigator.language)) setUiLanguage('id');
+          if (inIndonesia()) setUiLanguage('id');
         }
       } catch (err) {
         console.error('[Settings] Failed to load:', err);
@@ -311,6 +294,8 @@ export function useSettings() {
       }
     };
     load();
+    // Settings opened from a file (components/settings/SettingsFile.tsx) are read like at the start.
+    window.addEventListener(SETTINGS_REPLACED, () => void load());
     // The brain (#/brain) runs the shortcuts with its own copy of the settings: read them again
     // whenever Settings saves (a burst of saves is one read).
     if (window.location.hash === '#/brain') {

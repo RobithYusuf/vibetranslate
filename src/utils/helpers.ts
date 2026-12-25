@@ -28,6 +28,11 @@ export function readsPictures(): boolean {
   return isMac() || /win/i.test(navigator.platform);
 }
 
+/** The computer has voices of its own (not every Linux has). */
+export function readsAloud(): boolean {
+  return typeof speechSynthesis !== 'undefined';
+}
+
 export function isLinux(): boolean {
   return /linux/i.test(navigator.platform);
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { setBusy } from '@/services/busy';
 import { diag, errorKind } from '@/services/diag';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
@@ -44,7 +45,7 @@ export function useUpdater(enabled: boolean) {
   // Closing Settings hides it and a minute later destroys it; not while an update downloads.
   useEffect(() => {
     if (!enabled) return;
-    void invoke('settings_busy', { busy: phase === 'downloading' || phase === 'installing' }).catch(() => {});
+    setBusy('update', phase === 'downloading' || phase === 'installing');
   }, [enabled, phase]);
 
   const runCheck = useCallback(async (manual: boolean) => {

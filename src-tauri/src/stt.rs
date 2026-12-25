@@ -23,7 +23,17 @@ enum ModelKind {
     StreamingTransducer,
     /// A small live model for one language (live_small.rs): the recogniser and a voice detector,
     /// both gzipped. Its first file is the recogniser.
-    SmallLive { lang: &'static str },
+    SmallLive { langs: &'static [&'static str] },
+    /// Tells which language is spoken (which_language.rs), gzipped.
+    WhichLanguage,
+    /// Mozilla's translation models (MPL-2.0), those of Firefox, for the subtitles: the model, its
+    /// word list and its vocabulary, in this order. They run in the subtitle window.
+    Translation,
+    /// Noto Sans of one language (OFL-1.1), for translated PDFs: too large to come with the app.
+    Letters,
+    /// Reads aloud, in 31 languages with ten voices (Supertonic 3, OpenRAIL-M): the first five are
+    /// women, the others men.
+    Voice,
 }
 
 /// One downloadable file of a model.
@@ -164,7 +174,7 @@ const MODELS: &[ModelSpec] = &[
     },
     ModelSpec {
         id: "live-id",
-        kind: ModelKind::SmallLive { lang: "id" },
+        kind: ModelKind::SmallLive { langs: &["id"] },
         files: &[
             ModelFile {
                 name: "id-ms.tzf.gz",
@@ -182,7 +192,7 @@ const MODELS: &[ModelSpec] = &[
     },
     ModelSpec {
         id: "live-en",
-        kind: ModelKind::SmallLive { lang: "en" },
+        kind: ModelKind::SmallLive { langs: &["en", "ru"] },
         files: &[
             ModelFile {
                 name: "en-ru-uk.tzf.gz",
@@ -198,6 +208,696 @@ const MODELS: &[ModelSpec] = &[
             },
         ],
     },
+    ModelSpec {
+        id: "live-ja",
+        kind: ModelKind::SmallLive { langs: &["ja"] },
+        files: &[
+            ModelFile {
+                name: "ja.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ja.tzf.gz?download=true",
+                sha256: "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
+                size_hint: 38_764_152,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "live-ko",
+        kind: ModelKind::SmallLive { langs: &["ko"] },
+        files: &[
+            ModelFile {
+                name: "ko.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ko.tzf.gz?download=true",
+                sha256: "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+                size_hint: 37_771_646,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "live-zh",
+        kind: ModelKind::SmallLive { langs: &["zh"] },
+        files: &[
+            ModelFile {
+                name: "zh.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/zh.tzf.gz?download=true",
+                sha256: "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
+                size_hint: 37_248_428,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "live-es",
+        kind: ModelKind::SmallLive { langs: &["es", "pt"] },
+        files: &[
+            ModelFile {
+                name: "en-es-it-pt.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/en-es-it-pt.tzf.gz?download=true",
+                sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+                size_hint: 32_201_841,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "live-fr",
+        kind: ModelKind::SmallLive { langs: &["fr", "de"] },
+        files: &[
+            ModelFile {
+                name: "fr-de.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/fr-de.tzf.gz?download=true",
+                sha256: "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+                size_hint: 32_274_593,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "live-ar",
+        kind: ModelKind::SmallLive { langs: &["ar"] },
+        files: &[
+            ModelFile {
+                name: "ar.tzf.gz",
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ar.tzf.gz?download=true",
+                sha256: "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
+                size_hint: 31_288_180,
+            },
+            ModelFile {
+                name: crate::live_small::VAD_FILE,
+                url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/66eb28e9aa05ea81270ea0d4d65a4e1676df85b7/models/silero_vad.onnx.gz?download=true",
+                sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                size_hint: 1_936_861,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "which-language",
+        kind: ModelKind::WhichLanguage,
+        files: &[ModelFile {
+            name: "tinylid.bin.gz",
+            url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/tinylid.bin.gz?download=true",
+            sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+            size_hint: 3_877_996,
+        }],
+    },
+    ModelSpec {
+        id: "mt-en-id",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enid.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-id/spring-2024_bbjDBFoDTNGSUo2if3ET_A/exported/model.enid.intgemm.alphas.bin.gz",
+                sha256: "08bf854041ee20e955c013f17d86ae562b29388304151071e176b579e78fb0be",
+                size_hint: 12_503_257,
+            },
+            ModelFile {
+                name: "lex.50.50.enid.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-id/spring-2024_bbjDBFoDTNGSUo2if3ET_A/exported/lex.50.50.enid.s2t.bin.gz",
+                sha256: "41853979c81022487542eceed4994078bd144c63fff84a421616f3cc8f3162c1",
+                size_hint: 1_734_565,
+            },
+            ModelFile {
+                name: "vocab.enid.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-id/spring-2024_bbjDBFoDTNGSUo2if3ET_A/exported/vocab.enid.spm.gz",
+                sha256: "49af04de6f0e3c21afcb274e7a6931c8f9efae38932e2671b692bf1b6f6d279b",
+                size_hint: 379_806,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-id-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.iden.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/id-en/spring-2024_Yl0wXq-iQE6G9PpA3AQfcg/exported/model.iden.intgemm.alphas.bin.gz",
+                sha256: "625c237e7d1cdc12b0d9e2e666c0d3b674e13d50461268467aaa0b78c2cc5d93",
+                size_hint: 13_010_657,
+            },
+            ModelFile {
+                name: "lex.50.50.iden.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/id-en/spring-2024_Yl0wXq-iQE6G9PpA3AQfcg/exported/lex.50.50.iden.s2t.bin.gz",
+                sha256: "029091e65df311e17c7e5a199505372dc3892937046b918ac18695aede08e344",
+                size_hint: 1_818_222,
+            },
+            ModelFile {
+                name: "vocab.iden.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/id-en/spring-2024_Yl0wXq-iQE6G9PpA3AQfcg/exported/vocab.iden.spm.gz",
+                sha256: "74daf618f0c78d508fda867f30983e9e5679a4e21c4cd42f5dcd5e501448f48e",
+                size_hint: 379_859,
+            },
+        ],
+    },
+    // The other languages of the app, for whole documents (services/localTranslator.ts): from and into
+    // English, and through it into each other. Those with a script of their own have two vocabularies.
+    ModelSpec {
+        id: "mt-en-zh",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enzh.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/model.enzh.intgemm.alphas.bin.gz",
+                sha256: "7f255403b3bb2502f08ac4d5ca397a8a5a13f899d2f2e987a4934e089d241d16",
+                size_hint: 33_375_922,
+            },
+            ModelFile {
+                name: "lex.50.50.enzh.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/lex.50.50.enzh.s2t.bin.gz",
+                sha256: "806f75821c0b838f4a8f4afe5bab3db8289cb7e5187753ba04c3bceadd75687a",
+                size_hint: 2_536_039,
+            },
+            ModelFile {
+                name: "srcvocab.enzh.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/srcvocab.enzh.spm.gz",
+                sha256: "7846e3c236388390f4e5d321f8413d67f34c1bab5f066165eeb673bfd07607cc",
+                size_hint: 407_784,
+            },
+            ModelFile {
+                name: "trgvocab.enzh.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/trgvocab.enzh.spm.gz",
+                sha256: "4d641ce165b1f8478ee2ffb5149d2d46fab3779dc8fa1e9b97f9af1d2206c091",
+                size_hint: 425_748,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-zh-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.zhen.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_icu_base_LQeOIbF7Sbq3XA8lsRPotw/exported/model.zhen.intgemm.alphas.bin.gz",
+                sha256: "820f50dc36b1e25c97208fff0470bae7fda62bd6f371c4c4bf94947a9de58497",
+                size_hint: 44_369_188,
+            },
+            ModelFile {
+                name: "lex.50.50.zhen.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_icu_base_LQeOIbF7Sbq3XA8lsRPotw/exported/lex.50.50.zhen.s2t.bin.gz",
+                sha256: "b1bef5f75f5068877afdb2db0eeb670129165976bfa2af4889928f59c264b7b9",
+                size_hint: 4_824_122,
+            },
+            ModelFile {
+                name: "vocab.zhen.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_icu_base_LQeOIbF7Sbq3XA8lsRPotw/exported/vocab.zhen.spm.gz",
+                sha256: "fd0cc08ddcbe480e3be06e6a86cb8aaf75f946263a5d9fc7d2773a197990cfb2",
+                size_hint: 738_862,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-ja",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enja.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/model.enja.intgemm.alphas.bin.gz",
+                sha256: "99fc8fc120189930beadacb2eef4b049d0794ac6132d1266340e457c95730368",
+                size_hint: 33_052_218,
+            },
+            ModelFile {
+                name: "lex.50.50.enja.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/lex.50.50.enja.s2t.bin.gz",
+                sha256: "7966382f7a9ba15993c67721526921d8901caa0f8add56eff04e4bb327d57c11",
+                size_hint: 2_341_409,
+            },
+            ModelFile {
+                name: "srcvocab.enja.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/srcvocab.enja.spm.gz",
+                sha256: "12d8ffc83fc0bb61494d95701f6a298bbad5c999a043d4a48a1c1bd61e092167",
+                size_hint: 404_352,
+            },
+            ModelFile {
+                name: "trgvocab.enja.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/trgvocab.enja.spm.gz",
+                sha256: "be7fec234b5fc94616276ee6cca69f3a8cbfa6762fdf278dfc6b11eaf669cc48",
+                size_hint: 431_278,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-ja-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.jaen.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ja-en/cjk_icu_base_U4VUAW3STh-bF0Sr-dX69g/exported/model.jaen.intgemm.alphas.bin.gz",
+                sha256: "483c9ad18e85fd0a8ccb15b305daf7929ee939abd606fdb55a4cacfa89a5be1f",
+                size_hint: 43_084_737,
+            },
+            ModelFile {
+                name: "lex.50.50.jaen.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ja-en/cjk_icu_base_U4VUAW3STh-bF0Sr-dX69g/exported/lex.50.50.jaen.s2t.bin.gz",
+                sha256: "266617374a94add490a115f0594c0df18bbb696c94a056b396ddc53e5393dc7b",
+                size_hint: 4_819_431,
+            },
+            ModelFile {
+                name: "vocab.jaen.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ja-en/cjk_icu_base_U4VUAW3STh-bF0Sr-dX69g/exported/vocab.jaen.spm.gz",
+                sha256: "339c8df4205f81e6a192ef2f7d1bbea928c183a2b07878723df895cf23daedac",
+                size_hint: 746_616,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-ko",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enko.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ko/cjk_hplt2_Fzrv_XPwTs6KVNkktUeuOA/exported/model.enko.intgemm.alphas.bin.gz",
+                sha256: "582f6dfeb263b3131f59e76155ce625d7147ae7961c271e2df7512a205268318",
+                size_hint: 45_488_445,
+            },
+            ModelFile {
+                name: "lex.50.50.enko.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ko/cjk_hplt2_Fzrv_XPwTs6KVNkktUeuOA/exported/lex.50.50.enko.s2t.bin.gz",
+                sha256: "edba23122463a94c4c6038ac6ac78ec3ae3655d73c717bc14a92b7a3a285cbe6",
+                size_hint: 3_697_379,
+            },
+            ModelFile {
+                name: "vocab.enko.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ko/cjk_hplt2_Fzrv_XPwTs6KVNkktUeuOA/exported/vocab.enko.spm.gz",
+                sha256: "898aaf7e3cb7a2c93f8cb7905f878b87624b1a00ab183f4338e5aa2ff793f203",
+                size_hint: 706_904,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-ko-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.koen.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ko-en/cjk_icu_base_BnKgBdd0Rzq87oUYN3L9-A/exported/model.koen.intgemm.alphas.bin.gz",
+                sha256: "ef93436a9acfcb21945379a08ca876b1a3bfa90d03d1040c28b3b03bf701a5bd",
+                size_hint: 43_140_465,
+            },
+            ModelFile {
+                name: "lex.50.50.koen.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ko-en/cjk_icu_base_BnKgBdd0Rzq87oUYN3L9-A/exported/lex.50.50.koen.s2t.bin.gz",
+                sha256: "18b4ecaf51d3aaaf96468d3132f27b4fd93e14b61ea2dc1450142533855ae0e8",
+                size_hint: 4_380_580,
+            },
+            ModelFile {
+                name: "vocab.koen.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ko-en/cjk_icu_base_BnKgBdd0Rzq87oUYN3L9-A/exported/vocab.koen.spm.gz",
+                sha256: "8b2222617bf1dff2f129dbd5f609e8576c3a57f6ea952111dfb2a6f2da848dd6",
+                size_hint: 706_864,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-es",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enes.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/model.enes.intgemm.alphas.bin.gz",
+                sha256: "fe4025fde24a4d5f80533cfb7acd53d0eb7f194dfc2d8f427f0d4563cfb6ac06",
+                size_hint: 22_698_792,
+            },
+            ModelFile {
+                name: "lex.50.50.enes.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/lex.50.50.enes.s2t.bin.gz",
+                sha256: "37a067966f28ff0ba430fddb7412bc5b07afa2cd2fd5a46d9ad74045a1a06380",
+                size_hint: 2_265_250,
+            },
+            ModelFile {
+                name: "vocab.enes.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/vocab.enes.spm.gz",
+                sha256: "ae2760c04bc6eb5362b16e5c2f145c376bb04bac421c33ba3c0766805e6f03b3",
+                size_hint: 409_312,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-es-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.esen.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/model.esen.intgemm.alphas.bin.gz",
+                sha256: "54247f1e057180bca1d404dfd5c12836f65bc96cef7af98e59e55acb8bd093b1",
+                size_hint: 23_288_494,
+            },
+            ModelFile {
+                name: "lex.50.50.esen.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/lex.50.50.esen.s2t.bin.gz",
+                sha256: "3d7856bfa3b12804bdc80f12fd828fd9062c462113ab73fbf87c5c3b68420813",
+                size_hint: 2_543_246,
+            },
+            ModelFile {
+                name: "vocab.esen.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/vocab.esen.spm.gz",
+                sha256: "1658b529b8858cf2e1e8cef2c4e2d69654d77b5f714ac52205864b336dfeb3ee",
+                size_hint: 409_312,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-fr",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enfr.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-fr/retrain_hr_NLIxDbE1TBGyOTI-zwZagw/exported/model.enfr.intgemm.alphas.bin.gz",
+                sha256: "22cdaf3dc9a1da6e5818b5576737182467f3cd97e6fd6f94e4273eb7b56d1e3f",
+                size_hint: 23_045_432,
+            },
+            ModelFile {
+                name: "lex.50.50.enfr.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-fr/retrain_hr_NLIxDbE1TBGyOTI-zwZagw/exported/lex.50.50.enfr.s2t.bin.gz",
+                sha256: "055987f0b585b61c4914fb4469e2392fda0b25d3f7784275974f920e7b631997",
+                size_hint: 2_297_334,
+            },
+            ModelFile {
+                name: "vocab.enfr.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-fr/retrain_hr_NLIxDbE1TBGyOTI-zwZagw/exported/vocab.enfr.spm.gz",
+                sha256: "5dcadaad8191fb4eb7677bce07098a20221dec95976a4db796f3a17cc82b4541",
+                size_hint: 409_706,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-fr-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.fren.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/model.fren.intgemm.alphas.bin.gz",
+                sha256: "06b1eeedd3944260d00a393d12ec7192490c5b7c930b97212faf4d5f5c90a2ee",
+                size_hint: 23_175_075,
+            },
+            ModelFile {
+                name: "lex.50.50.fren.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/lex.50.50.fren.s2t.bin.gz",
+                sha256: "395aa7767220e1bcfc085f2b2787ff98005d0075e55451f1e0832885e3d9642a",
+                size_hint: 2_649_934,
+            },
+            ModelFile {
+                name: "vocab.fren.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/vocab.fren.spm.gz",
+                sha256: "8d15b219ffd32327b4cabf0d94a05a4fecb8923a4f386badbcbe5e86ede453a7",
+                size_hint: 409_706,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-de",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.ende.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/model.ende.intgemm.alphas.bin.gz",
+                sha256: "e3a74458faba3ab2752ed8355c5e3979f13395279c8fc1bd3f54a3c2316e4975",
+                size_hint: 22_992_073,
+            },
+            ModelFile {
+                name: "lex.50.50.ende.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/lex.50.50.ende.s2t.bin.gz",
+                sha256: "0370d79cda6fed5dfa8f9b2a0009459bd2766893825bb5b8b5114169d18da6c4",
+                size_hint: 2_314_750,
+            },
+            ModelFile {
+                name: "vocab.ende.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/vocab.ende.spm.gz",
+                sha256: "3b2ddbfac73f994f151a8994447d6b3d41ab0d3435da56f79c233f34d03e45c2",
+                size_hint: 413_879,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-de-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.deen.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/model.deen.intgemm.alphas.bin.gz",
+                sha256: "38b245bcfc23f6d61fd98a187436ea1320a38f41896df411b103df3e83f51681",
+                size_hint: 22_403_755,
+            },
+            ModelFile {
+                name: "lex.50.50.deen.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/lex.50.50.deen.s2t.bin.gz",
+                sha256: "231e9caf62e0e867775d5f4c1f4cfae21e37c70d9bf2bd628fa468aeeb2ba869",
+                size_hint: 2_626_658,
+            },
+            ModelFile {
+                name: "vocab.deen.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/vocab.deen.spm.gz",
+                sha256: "88dcd7fdbf20dc60837ce837244d0d55b20f7079f2cbd2ba8e63530632028310",
+                size_hint: 413_879,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-ru",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enru.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ru/student_base_AYqN3ysXRp2EGkEqeaA5Rg/exported/model.enru.intgemm.alphas.bin.gz",
+                sha256: "3c6e3ffd275c96a220ae28ddb55b8c2b86b44ffecc1eeb6c8195c1536de4ac74",
+                size_hint: 30_698_731,
+            },
+            ModelFile {
+                name: "lex.50.50.enru.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ru/student_base_AYqN3ysXRp2EGkEqeaA5Rg/exported/lex.50.50.enru.s2t.bin.gz",
+                sha256: "6f00f5d955b8b259cb4a78e5badf0958e5fef3ce153fd77a6dea0324518bb1b8",
+                size_hint: 1_348_215,
+            },
+            ModelFile {
+                name: "vocab.enru.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ru/student_base_AYqN3ysXRp2EGkEqeaA5Rg/exported/vocab.enru.spm.gz",
+                sha256: "07ed9055319f2adc50a16bc7e636fe1547ab745eb986e40b6384956dc1fc6cfd",
+                size_hint: 419_005,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-ru-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.ruen.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ru-en/next26_RSpwfHrcSUC_rKTnhOEXzw/exported/model.ruen.intgemm.alphas.bin.gz",
+                sha256: "1dc70ffc7dce84d46ad13b8c1908c46f0dfbf4e2ed1daaffb8b8b04315e00aa3",
+                size_hint: 22_805_722,
+            },
+            ModelFile {
+                name: "lex.50.50.ruen.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ru-en/next26_RSpwfHrcSUC_rKTnhOEXzw/exported/lex.50.50.ruen.s2t.bin.gz",
+                sha256: "012674431e3a248e5f647e88e254331eca37f661960ea82ceb93dab78850ccd8",
+                size_hint: 2_139_703,
+            },
+            ModelFile {
+                name: "vocab.ruen.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ru-en/next26_RSpwfHrcSUC_rKTnhOEXzw/exported/vocab.ruen.spm.gz",
+                sha256: "20f7d8032b12a7c1bba99784fca60ccf1d49e782f3cad8791e8cf0c2063b334c",
+                size_hint: 441_622,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-ar",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enar.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ar/retrain_base-memory_G3CmhwG_TZext3cys-udHg/exported/model.enar.intgemm.alphas.bin.gz",
+                sha256: "88e85e33403cda6b1a529f32dc30c0977a4234285d6f8340e0d630da21b176e5",
+                size_hint: 22_857_819,
+            },
+            ModelFile {
+                name: "lex.50.50.enar.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ar/retrain_base-memory_G3CmhwG_TZext3cys-udHg/exported/lex.50.50.enar.s2t.bin.gz",
+                sha256: "b7466406d7f5e0c493bc65dc7de221aa3e6cd7f95c6fc7dd1e73759520c937ac",
+                size_hint: 1_639_219,
+            },
+            ModelFile {
+                name: "vocab.enar.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ar/retrain_base-memory_G3CmhwG_TZext3cys-udHg/exported/vocab.enar.spm.gz",
+                sha256: "3a4b9e81c0f73ef8ed02c254b3ae99d64f8265afa54a6b838a0870bb4f9d0369",
+                size_hint: 418_930,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-ar-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.aren.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ar-en/retrain_base-memory_X9fDxFreTOCslPKzb1CXTg/exported/model.aren.intgemm.alphas.bin.gz",
+                sha256: "31e032a402a8463a1e19c8e355529f73c0732926b22b1eadc8bade39ecc23a80",
+                size_hint: 23_224_456,
+            },
+            ModelFile {
+                name: "lex.50.50.aren.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ar-en/retrain_base-memory_X9fDxFreTOCslPKzb1CXTg/exported/lex.50.50.aren.s2t.bin.gz",
+                sha256: "59335a02934f19f5e9bf171de9db8b73b5e95a69dce03a7d2fe6e9e43e3f849e",
+                size_hint: 2_259_861,
+            },
+            ModelFile {
+                name: "vocab.aren.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ar-en/retrain_base-memory_X9fDxFreTOCslPKzb1CXTg/exported/vocab.aren.spm.gz",
+                sha256: "c379c52857c2f0886ae52a255ac770e5992524782ee20bb0966deca079e9595f",
+                size_hint: 416_700,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-en-pt",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.enpt.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-pt/retrain_hr_fix_names_Vnb0RUXTTd67hR-oLHM3eg/exported/model.enpt.intgemm.alphas.bin.gz",
+                sha256: "afb5ae08a2e40b622cd191584cca1df00721fea43de85cec74191fc180370f08",
+                size_hint: 23_340_019,
+            },
+            ModelFile {
+                name: "lex.50.50.enpt.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-pt/retrain_hr_fix_names_Vnb0RUXTTd67hR-oLHM3eg/exported/lex.50.50.enpt.s2t.bin.gz",
+                sha256: "265cff4ca31d3fc95628181de98cf668868b44903d69680284dc456aa4191545",
+                size_hint: 2_117_608,
+            },
+            ModelFile {
+                name: "vocab.enpt.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-pt/retrain_hr_fix_names_Vnb0RUXTTd67hR-oLHM3eg/exported/vocab.enpt.spm.gz",
+                sha256: "c2fbaf26f10563c77fa95cca465ad3666f61dd08bfaef5bb170abd582901f389",
+                size_hint: 408_686,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "mt-pt-en",
+        kind: ModelKind::Translation,
+        files: &[
+            ModelFile {
+                name: "model.pten.intgemm.alphas.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/pt-en/retrain_hr_drxrs5bGSsOWvfK9lyZISw/exported/model.pten.intgemm.alphas.bin.gz",
+                sha256: "f2d2bb46d452cef561d35504bd198fa6c6ffc47187ee987406a2ac05d9c3935f",
+                size_hint: 22_700_409,
+            },
+            ModelFile {
+                name: "lex.50.50.pten.s2t.bin.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/pt-en/retrain_hr_drxrs5bGSsOWvfK9lyZISw/exported/lex.50.50.pten.s2t.bin.gz",
+                sha256: "b31185389533a97177cbf68ea756b78bfbaa24d31a865d72c6ed203fa414b2f6",
+                size_hint: 2_487_847,
+            },
+            ModelFile {
+                name: "vocab.pten.spm.gz",
+                url: "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/pt-en/retrain_hr_drxrs5bGSsOWvfK9lyZISw/exported/vocab.pten.spm.gz",
+                sha256: "28c9eb4fb13f8eb661f6bb098560a1bf368d25ff890275028ea9d4f3f97b0416",
+                size_hint: 408_686,
+            },
+        ],
+    },
+    ModelSpec {
+        id: "letters-zh",
+        kind: ModelKind::Letters,
+        files: &[ModelFile {
+            name: "noto-sans-sc-regular.ttf",
+            url: "https://fonts.gstatic.com/s/notosanssc/v41/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYw.ttf",
+            sha256: "450625c8d46ab3df97b7904ded955ec2746d17ec76740cb1e91d1ba63a0f89af",
+            size_hint: 10_540_644,
+        }],
+    },
+    ModelSpec {
+        id: "letters-ja",
+        kind: ModelKind::Letters,
+        files: &[ModelFile {
+            name: "noto-sans-jp-regular.ttf",
+            url: "https://fonts.gstatic.com/s/notosansjp/v57/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFBEj75s.ttf",
+            sha256: "f037d714109f22d57ce75fd9a6b9d23439c903061fb11106c070b2dcc03f2021",
+            size_hint: 5_703_608,
+        }],
+    },
+    ModelSpec {
+        id: "letters-ko",
+        kind: ModelKind::Letters,
+        files: &[ModelFile {
+            name: "noto-sans-kr-regular.ttf",
+            url: "https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLQ.ttf",
+            sha256: "84e2b8acadd0a01af9f0de6b0a2d29117fb5b0eabd7c2f8353d9d2da0461d5fa",
+            size_hint: 6_170_740,
+        }],
+    },
+    ModelSpec {
+        id: "voice",
+        kind: ModelKind::Voice,
+        files: &[
+            ModelFile {
+                name: "duration_predictor.int8.onnx",
+                url: "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/duration_predictor.int8.onnx",
+                sha256: "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+                size_hint: 3_700_147,
+            },
+            ModelFile {
+                name: "text_encoder.int8.onnx",
+                url: "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/text_encoder.int8.onnx",
+                sha256: "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+                size_hint: 36_416_150,
+            },
+            ModelFile {
+                name: "vector_estimator.int8.onnx",
+                url: "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/vector_estimator.int8.onnx",
+                sha256: "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd",
+                size_hint: 78_400_833,
+            },
+            ModelFile {
+                name: "vocoder.int8.onnx",
+                url: "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/vocoder.int8.onnx",
+                sha256: "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152",
+                size_hint: 25_991_073,
+            },
+            ModelFile {
+                name: "tts.json",
+                url: "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/tts.json",
+                sha256: "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
+                size_hint: 8_253,
+            },
+            ModelFile {
+                name: "unicode_indexer.bin",
+                url: "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/unicode_indexer.bin",
+                sha256: "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30",
+                size_hint: 262_144,
+            },
+            ModelFile {
+                name: "voice.bin",
+                url: "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/voice.bin",
+                sha256: "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8",
+                size_hint: 517_168,
+            },
+        ],
+    },
 ];
 
 fn spec_for(id: &str) -> Result<&'static ModelSpec, String> {
@@ -207,11 +907,75 @@ fn spec_for(id: &str) -> Result<&'static ModelSpec, String> {
         .ok_or_else(|| format!("model tidak dikenal: {id}"))
 }
 
-/// The recogniser file and language of a small live model; None for the other models.
-pub(crate) fn small_live(model_id: &str) -> Option<(&'static str, &'static str)> {
-    match spec_for(model_id).ok()? {
-        ModelSpec { kind: ModelKind::SmallLive { lang }, files, .. } => Some((files[0].name, lang)),
-        _ => None,
+/// The recogniser file of a small live model, and what the library calls `lang`, which is one of
+/// its languages (None: its first one). None for the other models.
+pub(crate) fn small_live(model_id: &str, lang: Option<&str>) -> Option<(&'static str, &'static str)> {
+    let ModelSpec { kind: ModelKind::SmallLive { langs }, files, .. } = spec_for(model_id).ok()? else { return None };
+    let lang = match lang {
+        Some(wanted) => langs.iter().find(|l| **l == wanted)?,
+        None => langs.first()?,
+    };
+    Some((files[0].name, if *lang == "zh" { "zh-Hans" } else { lang }))
+}
+
+/// The folder of a small live model, if all of it is there and it knows this language.
+pub(crate) fn installed_small_live(app: &tauri::AppHandle, model_id: &str, lang: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let spec = spec_for(model_id)?;
+    small_live(model_id, lang).ok_or_else(|| format!("{model_id} does not know this language"))?;
+    let dir = model_dir(app, spec.id)?;
+    match spec.kind {
+        ModelKind::SmallLive { .. } if spec.files.iter().all(|f| dir.join(f.name).exists()) => Ok(dir),
+        _ => Err(format!("model belum terpasang: {model_id}")),
+    }
+}
+
+/// The model that tells which language is spoken, if it is there.
+pub(crate) fn installed_which_language(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let spec = spec_for("which-language").ok()?;
+    let file = model_dir(app, spec.id).ok()?.join(spec.files[0].name);
+    file.exists().then_some(file)
+}
+
+/// The languages the small live models know: those the subtitles can listen for.
+pub(crate) fn live_languages() -> Vec<&'static str> {
+    MODELS.iter().filter_map(|m| if let ModelKind::SmallLive { langs } = m.kind { Some(langs) } else { None }).flatten().copied().collect()
+}
+
+/// The folder of the voice, if all of it is there.
+pub(crate) fn installed_voice(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let spec = spec_for("voice")?;
+    let dir = model_dir(app, spec.id)?;
+    if spec.files.iter().all(|f| dir.join(f.name).exists()) { Ok(dir) } else { Err("model belum terpasang: voice".into()) }
+}
+
+pub(crate) fn voice_config(dir: &std::path::Path) -> sherpa_onnx::OfflineTtsConfig {
+    let f = |n: &str| Some(dir.join(n).to_string_lossy().into_owned());
+    sherpa_onnx::OfflineTtsConfig {
+        model: sherpa_onnx::OfflineTtsModelConfig {
+            supertonic: sherpa_onnx::OfflineTtsSupertonicModelConfig {
+                duration_predictor: f("duration_predictor.int8.onnx"),
+                text_encoder: f("text_encoder.int8.onnx"),
+                vector_estimator: f("vector_estimator.int8.onnx"),
+                vocoder: f("vocoder.int8.onnx"),
+                tts_json: f("tts.json"),
+                unicode_indexer: f("unicode_indexer.bin"),
+                voice_style: f("voice.bin"),
+            },
+            num_threads: 2,
+            ..Default::default()
+        },
+        max_num_sentences: 1,
+        silence_scale: 0.2,
+        ..Default::default()
+    }
+}
+
+/// File number `index` of an installed translation model or font.
+pub(crate) fn translation_file_path(app: &tauri::AppHandle, model_id: &str, index: usize) -> Result<std::path::PathBuf, String> {
+    let spec = spec_for(model_id)?;
+    match (&spec.kind, spec.files.get(index)) {
+        (ModelKind::Translation | ModelKind::Letters, Some(f)) => Ok(model_dir(app, spec.id)?.join(f.name)),
+        _ => Err(format!("no such file: {model_id} {index}")),
     }
 }
 
@@ -224,7 +988,8 @@ fn model_dir(app: &tauri::AppHandle, id: &str) -> Result<std::path::PathBuf, Str
         .join(id))
 }
 
-static DOWNLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// One download at a time; the next one waits. When it wanted the same model, it finds it there.
+static DOWNLOADS: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
 #[derive(serde::Serialize, Clone)]
 pub struct SttDownloadProgress {
@@ -357,16 +1122,13 @@ pub async fn download_stt_model(app: tauri::AppHandle, model_id: String) -> Resu
     use tauri::Emitter;
 
     let spec = spec_for(&model_id)?;
-    if DOWNLOADING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return Err("download sudah berjalan".into());
-    }
-    let result: Result<(), String> = async {
+    let _turn = DOWNLOADS.lock().await;
+    async {
         let dir = model_dir(&app, spec.id)?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         // Timeouts per connect and per read (not total: a 675MB file on a slow line legitimately
         // takes a long time). With none, a connection that stalled mid-file (sleep/wake, Wi-Fi
-        // change) waited forever, DOWNLOADING stayed set, and every retry answered "download
-        // sudah berjalan" until the app was restarted.
+        // change) waited forever, and so did every retry until the app was restarted.
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(20))
             .read_timeout(std::time::Duration::from_secs(45))
@@ -416,9 +1178,7 @@ pub async fn download_stt_model(app: tauri::AppHandle, model_id: String) -> Resu
         );
         Ok(())
     }
-    .await;
-    DOWNLOADING.store(false, std::sync::atomic::Ordering::SeqCst);
-    result
+    .await
 }
 
 /// Transcribe 16 kHz mono PCM16 audio (base64) with a local model.
@@ -520,7 +1280,7 @@ fn offline_model_config(
             num_threads: 4,
             ..Default::default()
         },
-        ModelKind::StreamingTransducer | ModelKind::SmallLive { .. } => {
+        ModelKind::StreamingTransducer | ModelKind::SmallLive { .. } | ModelKind::WhichLanguage | ModelKind::Translation | ModelKind::Letters | ModelKind::Voice => {
             // Wrong entry point: this model is decoded incrementally by stt_stream.rs. Loading
             // it as an offline recogniser would fail deep inside sherpa with an unhelpful error.
             return Err("model ini untuk mode live, bukan transkripsi sekali jalan".into());
@@ -624,7 +1384,7 @@ pub async fn prewarm_stt(
     language: Option<String>,
 ) -> Result<(), String> {
     let spec = spec_for(&model_id)?;
-    if matches!(spec.kind, ModelKind::StreamingTransducer | ModelKind::SmallLive { .. }) {
+    if matches!(spec.kind, ModelKind::StreamingTransducer | ModelKind::SmallLive { .. } | ModelKind::WhichLanguage | ModelKind::Translation | ModelKind::Letters | ModelKind::Voice) {
         return Ok(());
     }
     let dir = model_dir(&app, spec.id)?;
@@ -809,11 +1569,23 @@ mod download_tests {
     #[test]
     fn every_file_has_a_backup_name_of_its_own() {
         let mut names = std::collections::HashMap::new();
-        for f in MODELS.iter().flat_map(|m| m.files) {
+        for (kind, f) in MODELS.iter().flat_map(|m| m.files.iter().map(move |f| (&m.kind, f))) {
             let url = f.backup_url();
             let name = url.rsplit('/').next().unwrap().to_string();
             assert!(f.sha256.len() == 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)), "{name}");
-            assert!(f.url.starts_with("https://huggingface.co/") && f.url.contains("/resolve/") && !f.url.contains("/resolve/main"));
+            // From its makers only, and one fixed version: a commit there, one training run at
+            // Mozilla, a numbered version of a font at Google.
+            let from = |home: &str| f.url.strip_prefix(home).map(|rest| rest.split('/').collect::<Vec<_>>());
+            let fixed = if matches!(kind, ModelKind::Translation) {
+                from("https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/")
+                    .is_some_and(|p| p.len() == 4 && p[1].len() > 20 && p[2] == "exported" && p[3] == f.name)
+            } else if matches!(kind, ModelKind::Letters) {
+                from("https://fonts.gstatic.com/s/").is_some_and(|p| p.len() == 3 && p[1].starts_with('v') && p[1][1..].parse::<u32>().is_ok())
+            } else {
+                from("https://huggingface.co/")
+                    .is_some_and(|p| p[2] == "resolve" && p[3].len() == 40 && p[3].chars().all(|c| c.is_ascii_hexdigit()))
+            };
+            assert!(fixed, "{}", f.url);
             assert_eq!(names.entry(name).or_insert(f.sha256), &f.sha256);
         }
     }

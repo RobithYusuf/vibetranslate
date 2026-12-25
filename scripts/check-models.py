@@ -14,12 +14,17 @@ what is checked here. Nothing is loaded or run. A file is read as data, from its
   .onnx        every field known, every weight exactly as long as its shape says, only the operators
                of ONNX and ONNX Runtime, no reference to another file, no code
   .tzf         the TinyASR format: settings, weights, word pieces, and nothing after them
+  tinylid.bin  tells the language: its list of languages and its weights, and nothing after them
+  .intgemm.alphas.bin, .s2t.bin, .spm   the translator of the subtitles: weights, word list and word pieces,
+               each exactly as long as its own table says
+  .ttf         a font: known tables that fill the file, no program for drawing its letters
+  voice.bin, unicode_indexer.bin, tts.json   beside the .onnx files of the voice: numbers only
   tokens.txt   no control characters and no invisible or direction-changing ones in what is typed
   all          no program (Windows, Mac, Linux), script, web address or shell command in it
 
 Standard library only. Exit code 1 when anything is not as it should be.
 """
-import base64, hashlib, mmap, os, re, sys, time, unicodedata, urllib.request, zlib
+import base64, hashlib, json, mmap, os, re, sys, time, unicodedata, urllib.request, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 problems = []
@@ -34,7 +39,7 @@ def wanted():
     src = open(os.path.join(ROOT, "src-tauri/src/stt.rs"), encoding="utf-8").read()
     backup = re.search(r'const BACKUP: &str =\s*"([^"]+)"', src).group(1)
     out = {}
-    found = re.findall(r'name: ("[^"]+"|[\w:]+),\s*url: "(https://huggingface\.co/[^"?]+)[^"]*",\s*sha256: "([0-9a-f]{64})"', src)
+    found = re.findall(r'name: ("[^"]+"|[\w:]+),\s*url: "(https://(?:huggingface\.co|fonts\.gstatic\.com|storage\.googleapis\.com/moz-fx-translations-data--303e-prod-translations-data)/[^"?]+)[^"]*",\s*sha256: "([0-9a-f]{64})"', src)
     # Every file of the list must be read here: one that is not would go unchecked without a word.
     if not found or len(found) != len(re.findall(r'ModelFile \{\s*name:[^}]*size_hint: [\d_]+,', src)):
         sys.exit("the list in stt.rs was not understood")
@@ -242,6 +247,154 @@ def tzf(b):
     return cfg, words, names, pieces
 
 
+def tlid(b):
+    """Which language is spoken: sizes, languages, weights; as tinyasr 0.1.0 reads it (lid/mod.rs, from_bytes)."""
+    p = 0
+
+    def take(n):
+        nonlocal p
+        if p + n > len(b):
+            raise ValueError("ends early")
+        p += n
+        return bytes(b[p - n:p])
+
+    u32 = lambda: int.from_bytes(take(4), "little")
+    if take(4) != b"TLID" or u32() != 1:
+        raise ValueError("not a tinylid file")
+    mels, d, heads, layers, count = (u32() for _ in range(5))
+    if not (0 < heads and 0 < d <= 8192 and d % heads == 0 and layers <= 64 and 0 < mels <= 1024 and 0 < count <= 4096):
+        raise ValueError("strange sizes")
+    wide = [u32() for _ in range(layers)]
+    langs = [take(take(1)[0]).decode("ascii") for _ in range(count)]
+    # A code, and after a NUL the codes of those close to it.
+    if not all(re.fullmatch(r"[A-Za-z-]{2,12}(?:\0(?:[A-Za-z-]{2,12}(?:,[A-Za-z-]{2,12})*)?)?", l) for l in langs):
+        raise ValueError("languages that are more than names")
+    take(4 * mels * 201)
+    vec = lambda n: (n, 1)
+    shapes = [(d, mels * 3), vec(d), (d, d * 3), vec(d)]
+    for f in wide:
+        shapes += [vec(d), vec(d), (d, d), vec(d), (d, d), (d, d), vec(d), (d, d), vec(d), vec(d), vec(d), (f, d), vec(f), (d, f), vec(d)]
+    shapes += [vec(d), vec(d), (1, d), vec(1), vec(d), vec(d), (count, d), vec(count)]
+    for rows, cols in shapes:
+        kind, n = take(1)[0], rows * cols
+        if (u32(), u32()) != (rows, cols) or kind not in (0, 1):
+            raise ValueError("a weight of an unknown kind or shape")
+        if kind == 0:
+            take(4 * n)
+            continue
+        group = u32()
+        if not group or n % group or n % 2:
+            raise ValueError("a weight in strange groups")
+        take(n // group * 2 + n // 2)
+    if p != len(b):
+        raise ValueError(f"{len(b) - p} bytes after its end")
+    return langs, len(shapes)
+
+
+def u64(b, p):
+    return int.from_bytes(b[p:p + 8], "little")
+
+
+# Kinds of numbers in Marian's binary format: 8-bit text and the packed 8-bit weights, 32-bit floats.
+MARIAN = {0x101, 0x404, 0x4101}
+
+
+def marian(b):
+    """Weights of a translator, with its settings as text; as marian's io::binary reads it."""
+    if u64(b, 0) != 1:
+        raise ValueError("not a Marian file")
+    count = u64(b, 8)
+    if not 0 < count < 5000:
+        raise ValueError("a strange number of weights")
+    heads = [[u64(b, 16 + 32 * i + 8 * k) for k in range(4)] for i in range(count)]
+    p = 16 + 32 * count
+    names, settings = [], ""
+    for h in heads:
+        names.append(bytes(b[p:p + h[0]]).rstrip(b"\0").decode("ascii")); p += h[0]
+    sizes = []
+    for h in heads:
+        n = 1
+        for i in range(h[2]):
+            n *= int.from_bytes(b[p + 4 * i:p + 4 * i + 4], "little")
+        sizes.append(n); p += 4 * h[2]
+    p += 8 + u64(b, p)
+    for (_, kind, _, size), name, n in zip(heads, names, sizes):
+        if kind not in MARIAN:
+            raise ValueError(f"weight {name} of an unknown kind {kind:#x}")
+        need = n * (4 if kind == 0x404 else 1)
+        if not need <= size <= need + 512:  # the scale after packed weights, and filling up to 256
+            raise ValueError(f"weight {name} of {size} bytes where its shape says {need}")
+        if name == "special:model.yml":
+            settings = bytes(b[p:p + size]).rstrip(b"\0").decode("utf-8")
+        p += size
+    if p != len(b):
+        raise ValueError(f"{len(b) - p} bytes after its end")
+    if not settings or not all(re.fullmatch(r'(?:[a-z-]+: ?[\w". :+-]*(?:\[\])?|  - \d+)', r) for r in settings.strip().split("\n")):
+        raise ValueError("settings that are more than names and values")
+    return names, settings
+
+
+def shortlist(b):
+    """Which words can stand for which: two tables of numbers."""
+    if u64(b, 0) != 0xF11A48D5013417F5:
+        raise ValueError("not a word list")
+    offsets, words = u64(b, 32), u64(b, 40)
+    if 48 + 8 * offsets + 4 * words != len(b):
+        raise ValueError("not as long as it says")
+    at = [u64(b, 48 + 8 * i) for i in range(offsets)]
+    if at != sorted(at) or at[-1] > words:
+        raise ValueError("points outside itself")
+    return offsets - 1
+
+
+def pieces_of(b):
+    """A SentencePiece vocabulary: word pieces and the settings it was made with."""
+    out, notes = [], []
+    for no, v in fields(b, 0, len(b)):
+        if no == 1:
+            out.append(next(bytes(b[w[0]:w[1]]).decode("utf-8") for k, w in fields(b, *v) if k == 1))
+        elif no in (2, 3):
+            notes += [bytes(b[w[0]:w[1]]) for _, w in fields(b, *v) if isinstance(w, tuple)]
+        else:
+            raise ValueError(f"holds field {no}, which does not belong there")
+    return out, notes
+
+
+FONT_TABLES = {b"BASE", b"GDEF", b"GPOS", b"GSUB", b"OS/2", b"STAT", b"cmap", b"gasp", b"glyf", b"head", b"hhea", b"hmtx", b"loca", b"maxp", b"name", b"post", b"prep", b"vhea", b"vmtx"}
+# What every font without hints says: "fill the gaps of thin strokes". Any other program is refused.
+NO_HINTS = b"\xb8\x01\xff\x85\xb0\x04\x8d"
+FONT_PAGES = {"http://scripts.sil.org/OFL", "(c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'."}
+
+
+def font(b):
+    """A TrueType font: its tables, and the texts in it."""
+    def be(i, n=2):
+        if i + n > len(b):
+            raise ValueError("ends early")
+        return int.from_bytes(b[i:i + n], "big")
+    if be(0, 4) != 0x10000:
+        raise ValueError("is not a TrueType font")
+    count, tables, end = be(4), {}, 12 + 16 * be(4)
+    for i in range(12, end, 16):
+        tables[bytes(b[i:i + 4])] = (be(i + 8, 4), be(i + 12, 4))
+    if len(tables) != count or not tables.keys() <= FONT_TABLES or not {b"glyf", b"loca", b"name", b"cmap"} <= tables.keys():
+        raise ValueError(f"tables that do not belong there: {sorted(tables.keys() ^ FONT_TABLES)}")
+    for at, size in sorted(tables.values()):
+        if not 0 <= at - end < 4 or any(b[end:at]):
+            raise ValueError("something between its tables")
+        end = at + size
+    if not 0 <= len(b) - end < 4 or any(b[end:]):
+        raise ValueError("its tables do not end where the file ends")
+    at, size = tables.get(b"prep", (0, 0))
+    if size and bytes(b[at:at + size]) != NO_HINTS:
+        raise ValueError("holds a program for drawing its letters")
+    at, texts = tables[b"name"][0], []
+    for i in range(at + 6, at + 6 + 12 * be(at + 2), 12):
+        start = at + be(at + 4) + be(i + 10)
+        texts.append(bytes(b[start:start + be(i + 8)]).decode("utf-16-be" if be(i) != 1 else "latin-1"))
+    return tables, texts
+
+
 # ------------------------------------------------------------------ what no model should hold
 
 SIGNS = {
@@ -252,6 +405,10 @@ SIGNS = {
     "a web address": rb"(?i:https?://[a-z0-9])",
     "a pickle (Python objects)": rb"\x80[\x02-\x05]c(?:os|posix|nt|builtins|__builtin__|subprocess)\n",
 }
+
+# A vocabulary made from web pages knows the word PowerShell, as it knows Ritsumeikan and cathedral.
+# As a word piece of its own (its length, a space, the word, its score) it is a word and no command.
+WORD = b"\r\xe2\x96\x81PowerShell\x15"
 
 # Two models name the page of their maker in a note called "url", written there by the script that
 # exported them. It is text nobody opens. These two, letter for letter, and in that note only.
@@ -266,24 +423,27 @@ def signs(name, b):
             # The bytes of the note follow it without a gap; that it ends here is seen in look().
             if what == "a web address" and any(b[m.start():m.start() + len(u)] == u.encode() for u in MAKERS):
                 continue
+            if what == "a script" and name.endswith(".spm") and b[m.start() - 4:m.end() + 1] == WORD:
+                continue
             bad(name, f"holds {what} at byte {m.start()}: {bytes(b[max(0, m.start() - 10):m.end() + 50])!r}")
             break
 
 
-def typed(name, pieces):
+def typed(name, pieces, web=False):
     """Characters that act instead of being shown. Control characters (Escape, Enter) belong in no word
     piece. Those that turn the direction of text are left from Arabic web pages in what the model
-    learned from; the app takes them out (withoutActingChars), so they are only told."""
+    learned from; the app takes them out (withoutActingChars), so they are only told. `web`: a vocabulary
+    made from web pages with broken quotation marks (U+0080 to U+009F), taken out in the same way."""
     acting, turning = {}, {}
     for i, t in enumerate(pieces):
         for c in t:
-            into = acting if unicodedata.category(c) in ("Cc", "Cs") else turning if c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff" else None
+            into = turning if web and "\x80" <= c <= "\x9f" else acting if unicodedata.category(c) in ("Cc", "Cs") else turning if c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff" else None
             if into is not None:
                 into.setdefault(f"U+{ord(c):04X}", []).append(i)
     if acting:
         bad(name, f"word pieces with control characters: { {k: len(v) for k, v in acting.items()} }")
     if turning:
-        print(f"   note: characters that turn text around, taken out by the app: {', '.join(turning)}")
+        print(f"   note: characters that are not to be seen, taken out by the app: {', '.join(turning)}")
     return len(pieces)
 
 
@@ -321,6 +481,39 @@ def look(name, b):
             print(f"   {len(raw)} pieces (bytes)")
         else:
             print(f"   {typed(name, words)} word pieces")
+    elif name == "tinylid.bin":
+        langs, count = tlid(b)
+        print(f"   {count} weights, {len(langs)} languages; nothing after them")
+    elif name.endswith(".intgemm.alphas.bin"):
+        names, settings = marian(b)
+        print(f"   {len(names)} weights, {len(settings.splitlines())} settings; nothing after them")
+    elif name.endswith(".s2t.bin"):
+        print(f"   choices for {shortlist(b)} word pieces")
+    elif name.endswith(".spm"):
+        pieces, notes = pieces_of(b)
+        print(f"   {typed(name, pieces, web=True)} word pieces")
+    elif name.endswith(".ttf"):
+        tables, texts = font(b)
+        for t in texts:
+            if not t.isprintable() or (re.search(r"[:/\\]", t) and t not in FONT_PAGES):
+                bad(name, f"an unexpected text: {t[:80]!r}")
+        print(f"   {len(tables)} tables that fill the file, {len(texts)} texts, no program for its letters")
+    elif name == "unicode_indexer.bin":
+        numbers = memoryview(bytes(b)).cast("i")
+        if len(numbers) != 65536 or min(numbers) < -1 or max(numbers) > 65535:
+            bad(name, "is not one small number for every character")
+        print(f"   {sum(n >= 0 for n in numbers)} characters known")
+    elif name == "voice.bin":
+        shape = [u64(b, 8 * i) for i in range(6)]
+        if max(shape) > 4096 or len(b) != 48 + 4 * (shape[0] * shape[1] * shape[2] + shape[3] * shape[4] * shape[5]):
+            bad(name, "not as long as its shape says")
+        print(f"   {shape[0]} voices")
+    elif name == "tts.json":
+        def plain(v):
+            return all(map(plain, v.values())) if isinstance(v, dict) else all(map(plain, v)) if isinstance(v, list) \
+                else v is None or isinstance(v, (int, float)) or re.fullmatch(r"[\w. +-]{0,80}", v)
+        if not plain(json.loads(bytes(b))):
+            bad(name, "holds more than names and numbers")
     else:
         bad(name, "a kind of file this check does not know")
 
@@ -360,6 +553,30 @@ def self_test():
     small = lambda piece: b"TZF6" + n4(1) + word("d") + n4(4) + n4(1) + word("lang.0") + word("id") + n4(0) + n4(1) + word(piece)
     windows = b"PE\0\0\x64\x86\x06\0" + bytes(40)
     maker = sorted(MAKERS)[0]
+    n8 = lambda *n: b"".join(x.to_bytes(8, "little") for x in n)
+
+    def mar(settings=b"type: transformer\ndim-vocabs:\n  - 32000\n", kind=0x404):
+        names = [b"special:model.yml\0", b"w\0"]
+        return n8(1, 2, len(names[0]), 0x101, 1, len(settings), len(names[1]), kind, 2, 24) + b"".join(names) + n4(len(settings)) + n4(2) + n4(3) + n8(5) + bytes(5) + settings + bytes(24)
+
+    def ttf(text="http://scripts.sil.org/OFL", **more):
+        text = text.encode("utf-16-be")
+        name = b"".join(n.to_bytes(2, "big") for n in (0, 1, 18, 3, 1, 1033, 14, len(text), 0)) + text
+        tables = {"cmap": b"\0\0", "glyf": bytes(5), "loca": bytes(4), "name": name, "prep": NO_HINTS, **more}
+        head, body = b"\0\1\0\0" + len(tables).to_bytes(2, "big") + bytes(6), b""
+        for tag, t in tables.items():
+            body += bytes(-len(body) % 4)
+            head += tag.encode() + bytes(4) + (12 + 16 * len(tables) + len(body)).to_bytes(4, "big") + len(t).to_bytes(4, "big")
+            body += t
+        return head + body
+
+    def lid(lang="id\0ms", rows=2):
+        w = lambda r, c: b"\0" + n4(r) + n4(c) + bytes(4 * r * c)
+        d = 2
+        shapes = [(d, 3), (d, 1), (d, 3 * d), (d, 1), (d, 1), (d, 1), (1, d), (1, 1), (d, 1), (d, 1), (1, rows), (1, 1)]
+        return b"TLID" + b"".join(map(n4, (1, 1, d, 1, 0, 1))) + bytes([len(lang)]) + lang.encode() + bytes(4 * 201) + b"".join(w(*s) for s in shapes)
+
+    lex = lambda last: n8(0xF11A48D5013417F5, 1, 50, 50, 2, 3) + n8(0, last) + bytes(12)
     cases = [  # (sound?, name, content)
         (True, "m.onnx", onnx()), (True, "m.onnx.gz", pack(onnx())), (True, "m.tzf.gz", pack(small("ya"))),
         (True, "tokens.txt", "ya 0\n\u202etidak 1\n".encode()),
@@ -380,6 +597,19 @@ def self_test():
         (False, "m.onnx.gz", pack(onnx()) + pack(b"second")), (False, "m.tzf.gz", pack(small("ya") + b"x")),
         (False, "m.tzf.gz", pack(small("\x1b[201~"))), (False, "tokens.txt", b"ya 0\n\x1b 1\n"),
         (False, "m.bin", b"\x80\x04cos\nsystem\n"), (False, "m.pt", b"PK\3\4"),
+        (True, "m.intgemm.alphas.bin", mar()), (False, "m.intgemm.alphas.bin", mar() + b"more"),
+        (False, "m.intgemm.alphas.bin", mar(b"type: transformer\nrun: $(sh -c x)\n")), (False, "m.intgemm.alphas.bin", mar(kind=0x999)),
+        (True, "tinylid.bin.gz", pack(lid())), (False, "tinylid.bin", lid() + b"more"), (False, "tinylid.bin", lid()[:-1]),
+        (False, "tinylid.bin", lid("$(x)")), (False, "tinylid.bin", lid(rows=3)),
+        (True, "l.s2t.bin", lex(2)), (False, "l.s2t.bin", lex(2) + b"x"), (False, "l.s2t.bin", lex(9)),
+        (True, "v.spm", msg((1, msg((1, "ya\x92"))))), (False, "v.spm", msg((1, msg((1, "\x1b[201~"))))), (False, "v.spm", msg((1, msg((1, "ya"))), (9, "x"))),
+        (True, "v.spm", b"\n\x14\n" + WORD + bytes(4)), (False, "v.spm", msg((1, msg((1, "\u2581PowerShell -enc"))))),
+        (False, "m.bin", b"\n\x14\n" + WORD + bytes(4)),
+        (True, "f.ttf", ttf()), (False, "f.ttf", ttf() + b"more"), (False, "f.ttf", ttf(prep=b"\xb8\x01\xff\x85\xb0\x04\x8d\x2b")), (False, "f.ttf", ttf(fpgm=b"\x2c")),
+        (False, "f.ttf", ttf("https://example.com")), (False, "f.ttf", ttf()[:-9]), (False, "f.ttf", b"OTTO" + ttf()[4:]),
+        (True, "unicode_indexer.bin", bytes(4 * 65536)), (False, "unicode_indexer.bin", bytes(4 * 65537)),
+        (True, "voice.bin", b"".join(n.to_bytes(8, "little") for n in (1, 1, 2, 1, 1, 1)) + bytes(12)), (False, "voice.bin", b"".join(n.to_bytes(8, "little") for n in (1, 1, 2, 1, 1, 1)) + bytes(16)),
+        (True, "tts.json", b'{"a": [1, "v1.7.3"]}'), (False, "tts.json", b'{"a": "/bin/x"}'),
     ]
     import tempfile
     wrong = 0

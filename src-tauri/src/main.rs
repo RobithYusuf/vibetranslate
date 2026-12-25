@@ -16,14 +16,25 @@ mod mouse_hook;
 #[cfg(target_os = "macos")]
 mod mac_keys;
 #[cfg(target_os = "macos")]
+mod mac_panel;
+#[cfg(target_os = "macos")]
+mod mac_pointer;
+#[cfg(target_os = "macos")]
 mod origin;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod handover;
 mod stt;
 mod stt_stream;
 mod live_small;
+mod which_language;
 mod speech_worker;
+mod mic_level;
 mod native_audio;
+mod computer_sound;
+mod subtitles;
+mod film_text;
+mod files;
+mod dub;
 mod mt;
 mod diag;
 mod flac;
@@ -32,6 +43,7 @@ mod settings_file;
 mod sound;
 mod ocr;
 mod brain;
+mod quiet_apps;
 #[cfg(target_os = "windows")]
 mod priority;
 
@@ -63,6 +75,7 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -76,6 +89,7 @@ fn main() {
             if let Ok(dir) = app.path().app_data_dir() {
                 settings_file::keep_safe(&dir);
             }
+            tray::SUBTITLES.store(subtitles::subtitles_supported(), std::sync::atomic::Ordering::Relaxed);
             tray::setup_tray(app)?;
             #[cfg(target_os = "macos")]
             mac_keys::init(app.handle());
@@ -96,6 +110,10 @@ fn main() {
             priority::init(app.handle());
             // Shortcuts (saved from the last run) and the page that runs them, built on demand.
             brain::init(app.handle());
+            {
+                let handle = app.handle().clone();
+                tauri::Listener::listen(app, "tray-subtitles", move |_| subtitles::subtitles_toggle(handle.clone()));
+            }
             // Started at login: stay in the menu bar instead of opening Settings over whatever
             // the user is starting their day with (the autostart entry passes --minimized).
             if std::env::args().any(|a| a == "--minimized") {
@@ -110,6 +128,9 @@ fn main() {
             if let tauri::WindowEvent::Destroyed = event {
                 if window.label() == "settings" {
                     brain::settings_closed();
+                }
+                if window.label() == subtitles::LABEL {
+                    subtitles::window_gone(tauri::Manager::app_handle(window));
                 }
             }
             // Intercept close event on settings window - hide instead of close
@@ -142,16 +163,38 @@ fn main() {
             commands::show_settings_window,
             commands::settings_busy,
             commands::take_update_check,
+            subtitles::subtitles_supported,
+            subtitles::subtitles_toggle,
+            subtitles::subtitles_close,
+            subtitles::subtitles_are_open,
+            subtitles::subtitles_show,
+            subtitles::subtitles_place,
+            subtitles::subtitles_stop,
+            subtitles::subtitles_listen,
+            subtitles::subtitles_permission,
+            subtitles::translation_file,
+            subtitles::subtitles_can_speak,
+            subtitles::subtitles_say,
+            subtitles::subtitles_make,
+            subtitles::subtitles_play,
+            subtitles::subtitles_forget,
+            subtitles::subtitles_hold,
+            film_text::film_in_front,
+            film_text::film_text,
             brain::set_bindings,
             brain::suspend_mouse_bindings,
             brain::practice_shortcuts,
             brain::last_mic_used,
             brain::shortcut_problems,
+            quiet_apps::open_apps,
             native_audio::native_audio_start,
             native_audio::native_audio_devices,
             native_audio::native_audio_stop,
             native_audio::native_audio_take,
             native_audio::native_audio_cancel,
+            native_audio::mic_check_start,
+            native_audio::mic_check_stop,
+            native_audio::mic_check_sound,
             commands::hide_settings_window,
             commands::quit_app,
             commands::dev_log,
@@ -178,6 +221,7 @@ fn main() {
             commands::recording_layout,
             commands::set_recording_expanded,
             commands::set_recording_small,
+            commands::pointer_hand,
             commands::notch_available,
             stt_stream::stream_stt_release,
             stt_stream::stream_stt_warm,
@@ -190,6 +234,7 @@ fn main() {
             commands::show_loading,
             commands::hide_loading,
             commands::show_recording,
+            commands::recording_moved,
             commands::hide_recording,
             tray::set_tray_attention,
             tray::set_tray_update,
@@ -210,6 +255,13 @@ fn main() {
             ocr::screenshot_preview,
             ocr::text_language,
             brain::retake_screenshot,
+            brain::set_reading_aloud,
+            files::save_file,
+            files::show_saved_file,
+            files::recording_begin,
+            files::recording_hear,
+            files::recording_end,
+            brain::stop_reading_aloud,
             ocr::open_screen_recording_settings,
             ocr::screen_recording_status,
             ocr::request_screen_recording,

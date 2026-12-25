@@ -2,7 +2,8 @@ import { Check, AlertTriangle } from 'lucide-react';
 import ShortcutGuide from './KeyboardHint';
 import { useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/i18n';
-import { isMac, languageName, readsPictures } from '@/utils/helpers';
+import { useSubtitlesWork } from '@/services/subtitleSupport';
+import { isMac, languageName, readsAloud, readsPictures } from '@/utils/helpers';
 import { Section, Group, Row, Badge, Keys, btnLink, btnSecondary } from './settings/ui';
 
 interface Props {
@@ -32,6 +33,7 @@ function StepMark({ state, n }: { state: 'done' | 'warn' | 'todo'; n: number }) 
  */
 export default function TutorialTab({ permissions, onOpenTab, onPractise }: Props) {
   const { t } = useI18n();
+  const subtitles = useSubtitlesWork();
   const s = useAppStore();
   const MOD = isMac() ? '⌘' : 'Ctrl';
   const targetName = languageName(s.targetLang, s.uiLanguage);
@@ -48,9 +50,12 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
     );
   }
   shortcuts.push({ title: t('pasteLastLabel'), desc: t('pasteLastDesc'), keys: s.prefs.pasteLastShortcut });
+  if (readsAloud()) shortcuts.push({ title: t('readAloudLabel'), desc: t('readAloudDesc'), keys: s.prefs.readAloudShortcut });
+  if (subtitles) shortcuts.push({ title: t('subtitlesLabel'), desc: t('subtitlesDesc'), keys: s.prefs.subtitlesShortcut });
   if (readsPictures() && s.prefs.screenshotEnabled) {
     shortcuts.push({ title: t('screenshotTranslate'), desc: t('screenshotTranslateDesc'), keys: s.prefs.screenshotShortcut });
   }
+  if (readsPictures()) shortcuts.push({ title: t('screenTextLabel'), desc: t('screenTextDesc'), keys: s.prefs.screenTextShortcut });
 
   const missing = permissions.some((p) => p.ok === false);
 

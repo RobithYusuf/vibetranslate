@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+/**
+ * The live subtitles (src/utils/subtitleFlow.ts) and the parts they are spoken in
+ * (src/utils/speechCutter.ts), with a translator that only marks its text. Nothing said may be lost,
+ * said twice or come in another order. Node strips the types itself. Run: node scripts/test-subtitles.mjs
+ */
+import assert from 'node:assert/strict';
+import { RestingTranslator } from '../src/services/restingTranslator.ts';
+import { OtherLanguage } from '../src/utils/otherLanguage.ts';
+import { SpeechCutter } from '../src/utils/speechCutter.ts';
+import { SteadyText, SubtitleFlow } from '../src/utils/subtitleFlow.ts';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** One sentence, heard word by word. */
+const grow = (s) => s.split(' ').map((_, i, all) => all.slice(0, i + 1).join(' '));
+const plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+
+// ---- parts of a language without spaces
+{
+  const talk = ['今日は新しい機能について説明しますが、最初に設定を開いてください。', 'この部分はとても長いので途中で区切らないと聞いている人が最初に何を言っていたのか忘れてしまうかもしれませんから短い部分に分けて話します。', 'はい。'];
+  const c = new SpeechCutter('ja');
+  const parts = [];
+  for (const s of talk) {
+    for (let i = 1; i <= s.length; i++) parts.push(...c.hear([], s.slice(0, i)));
+    parts.push(...c.hear([s], ''));
+  }
+  assert.equal(parts.join(''), talk.join(''), 'every letter once, in order');
+  assert.ok(parts.length > 4 && parts.every((p) => p.length <= 52), parts.join(' | '));
+}
+// ---- parts
+{
+  const talk = [
+    'With a private blockchain, only authorized users can write to the chain.',
+    "They're primarily used in enterprise use cases, and that is not what I'm going to be talking about today because with Web3 what you are almost always talking about is a public blockchain.",
+    'Yes.',
+    'So this is a sentence without any comma that goes on and on until nobody knows any more what the beginning of it was about at all really.',
+  ];
+  const c = new SpeechCutter('en');
+  const parts = [];
+  for (const s of talk) {
+    for (const open of grow(s)) parts.push(...c.hear([], open));
+    parts.push(...c.hear([s], ''));
+  }
+  assert.equal(plain(parts.join(' ')), plain(talk.join(' ')), 'every word once, in order');
+  assert.ok(parts.every((p) => p.split(' ').length <= 20), 'no part is too long');
+  assert.ok(parts.length >= 6, `cut into parts: ${parts.length}`);
+}
+{
+  // The full stop turns out to be earlier than the part that was already given out.
+  const c = new SpeechCutter('en');
+  const a = c.hear([], 'Come to the lobby at eleven, and I thought, great, this is just the job for me, but then I');
+  const b = c.hear(['Come to the lobby at eleven.'], 'And I thought, great, this is just the job for me, but then I saw it');
+  const d = c.hear(['And I thought, great, this is just the job for me, but then I saw it was hard.'], '');
+  assert.equal(plain([...a, ...b, ...d].join(' ')), 'come to the lobby at eleven and i thought great this is just the job for me but then i saw it was hard');
+}
+{
+  // Heard like this: one long sentence that is taken apart afterwards, down to a single word.
+  const c = new SpeechCutter('en');
+  const rest = "we're not going to have death by PowerPoint this morning, and something else that I like to do, even though you may feel that your blood sugar levels are high, is I quite like prowling around";
+  const parts = [];
+  for (const o of grow(`That sort is always welcome something that I should say is that ${rest}`)) parts.push(...c.hear([], o));
+  parts.push(...c.hear(['That sort is always welcome'], `something that I should say is that ${rest}`));
+  parts.push(...c.hear(['something'], `that I should say is that ${rest} because`));
+  parts.push(...c.hear(['that I should say is that'], `${rest} because I think`));
+  parts.push(...c.hear([`${rest} because I think.`], ''));
+  assert.equal(plain(parts.join(' ')), plain(`That sort is always welcome something that I should say is that ${rest} because I think`));
+}
+{
+  // A word that was corrected after it was given out is not said again.
+  const c = new SpeechCutter('en');
+  const a = c.hear([], 'The first clerk was another rabbit, he came from the north');
+  const b = c.hear(['The first clerk was another Robert, he came from the north.'], '');
+  assert.equal(plain([...a, ...b].join(' ')), 'the first clerk was another rabbit he came from the north');
+}
+
+// ---- what is on the screen
+{
+  const s = new SteadyText();
+  assert.equal(s.draft('Saya akan pergi'), '', 'one draft alone is a guess');
+  assert.equal(s.draft('Saya akan pulang ke'), 'Saya akan', 'what two agree on');
+  assert.equal(s.draft('Aku mau pulang ke rumah'), 'Saya akan', 'a draft that turned around changes nothing');
+  assert.equal(s.draft('Aku mau pulang ke rumah saya'), 'Saya akan', 'not even twice');
+  assert.equal(s.final('Aku akan pulang ke rumah.'), 'Saya akan pulang ke rumah.', 'the whole goes on from where it stands');
+  assert.equal(s.draft('Besok kita'), '', 'the next one begins empty');
+  s.draft('Besok kita makan'); s.draft('Besok kita makan siang');
+  assert.equal(s.final('Besok kita makan!'), 'Besok kita makan!', 'only the mark is added');
+}
+{
+  // The sentence ended earlier than it seemed: the words that are too many stay where they are.
+  const s = new SteadyText();
+  s.draft('Itu bagus. Tidak ada yang');
+  assert.equal(s.draft('Itu bagus. Tidak ada yang perlu'), 'Itu bagus. Tidak ada');
+  assert.equal(s.final('Itu bagus.'), 'Itu bagus. Tidak ada');
+  assert.equal(s.joins, true);
+  s.draft('Tidak ada yang perlu kamu');
+  assert.equal(s.draft('Tidak ada yang perlu kamu takuti'), 'yang perlu', 'and are not shown twice');
+  assert.equal(s.final('Tidak ada yang perlu kamu takuti.'), 'yang perlu kamu takuti.');
+  assert.equal(s.joins, false);
+}
+{
+  const s = new SteadyText();
+  s.draft('Jenis yang mana'); s.draft('Jenis yang mana itu');
+  assert.equal(s.final('Seperti di rumah.'), 'Seperti di rumah.', 'a wrong beginning is not finished with the end of another sentence');
+}
+{
+  const views = [];
+  let running = 0;
+  const flow = new SubtitleFlow(async (s) => {
+    assert.equal(++running, 1, 'one translation at a time');
+    await wait(5);
+    running--;
+    if (s.startsWith('Bad')) throw new Error('engine');
+    return `<${s}>`;
+  }, (v) => views.push(structuredClone(v)));
+  for (const o of grow('One two three four five six seven')) { flow.hear([], o); await wait(130); }
+  const early = views.at(-1).open.out;
+  assert.ok(early.startsWith('<One two'), `shown before the sentence is over: ${early}`);
+  flow.hear(['One two three four five six seven.'], 'Eight');
+  assert.equal(views.at(-1).blocks[0].out, early, 'the draft stays until the final translation is there');
+  flow.hear(['Bad eight nine.', 'Ten eleven.'], '');
+  await wait(60);
+  const { blocks, open } = views.at(-1);
+  assert.deepEqual(blocks.map((b) => b.said), ['One two three four five six seven.', 'Bad eight nine.', 'Ten eleven.']);
+  assert.equal(blocks[0].out, '<One two three four five six seven.>');
+  assert.equal(blocks[2].out, '<Ten eleven.>', 'a failed one does not stop the next');
+  assert.equal(open.said, '');
+  flow.clear();
+  assert.equal(views.at(-1).blocks.length, 0);
+  const n = views.length;
+  flow.end();
+  flow.hear(['Twelve.'], '');
+  await wait(20);
+  assert.equal(views.length, n, 'nothing after the end');
+}
+{
+  const views = [];
+  const flow = new SubtitleFlow(null, (v) => views.push(v));
+  flow.hear(['Satu dua.'], 'tiga');
+  assert.deepEqual([views[0].blocks[0].out, views[0].open.out], ['Satu dua.', 'tiga'], 'without a translator the words themselves');
+}
+// ---- "this video is in …"
+{
+  let shown = null;
+  const o = new OtherLanguage((l) => { shown = l; });
+  o.hears('ja');
+  assert.equal(shown, 'ja');
+  o.names(null);
+  assert.equal(shown, 'ja', 'YouTube knows nothing of the next video: what is heard still counts');
+  o.names('ko');
+  assert.equal(shown, 'ko', 'what YouTube says goes first');
+  o.fits();
+  assert.equal(shown, null, 'the captions fit: it was the right language');
+  o.hears('ja');
+  o.refuse();
+  assert.equal(shown, null);
+  o.hears('ja');
+  assert.equal(shown, null, '"not now" is not asked again');
+  o.hears(null);
+  o.hears('ko');
+  assert.equal(shown, 'ko', 'another one is');
+}
+{
+  // The translator leaves memory when there is nothing to translate, and comes back by itself.
+  let started = 0, ended = 0, fail = false;
+  const t = new RestingTranslator(async () => {
+    if (fail) throw new Error('no model');
+    started++;
+    return { translate: async (x) => { await null; return `${x}!`; }, translateAll: async (x) => x, end: () => { ended++; } };
+  });
+  await t.wake();
+  assert.deepEqual(await Promise.all([t.translate('a'), t.translate('b')]), ['a!', 'b!']);
+  assert.equal(started, 1);
+  const working = t.translate('c');
+  assert.equal(t.rest(), false, 'not in the middle of a sentence');
+  assert.equal(await working, 'c!');
+  assert.equal(t.rest(), true);
+  assert.equal(t.rest(), false, 'it rests already');
+  assert.equal(await t.translate('d'), 'd!');
+  assert.deepEqual([started, ended], [2, 1]);
+  t.rest();
+  fail = true;
+  await assert.rejects(t.translate('e'));
+  fail = false;
+  assert.equal(await t.translate('f'), 'f!', 'one failure is not for ever');
+  t.end();
+  await assert.rejects(t.translate('g'));
+  await null;
+  assert.equal(ended, started, 'none stays behind');
+}
+console.log('subtitles: ok');

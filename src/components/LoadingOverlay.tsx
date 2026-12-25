@@ -3,6 +3,7 @@ import { listen, emit } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { TextCursor, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { useHandCursor } from '@/hooks/useHandCursor';
 import { useAppStore } from '@/stores/appStore';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import { NotchShape, NO_NOTCH, type NotchLayout } from '@/components/NotchShape';
@@ -19,6 +20,7 @@ const AT_WORK: LoadingState = { status: 'loading' };
  * page paints the capsule and its hairline edge.
  */
 export default function LoadingOverlay() {
+  useHandCursor();
   const { t, language } = useI18n();
   const targetLang = useAppStore((st) => st.targetLang);
   const [state, setState] = useState<LoadingState>(AT_WORK);
@@ -115,7 +117,7 @@ export default function LoadingOverlay() {
   // It came back as it was: "Translated" above "nothing to change" said two things.
   const same = state.note === 'lnSame';
   const title = nothing ? t(state.note === 'lnNothingYet' ? 'loadingNothingYet' : 'loadingNoText') : same ? t('lnSame') : isError ? t('loadingFailed')
-    : status === 'done' ? t(what === 'enhance' ? 'loadingDoneEnhance' : what === 'copy' ? 'vsCopied' : what === 'paste' ? 'vsDone' : 'loadingDone')
+    : status === 'done' ? t(what === 'enhance' ? 'loadingDoneEnhance' : what === 'copy' ? 'vsCopied' : what === 'speak' ? 'loadingSpeak' : what === 'paste' ? 'vsDone' : 'loadingDone')
     : what === 'translate' && targetName && !layout?.notch ? t('loadingTranslatingTo').replace('{lang}', targetName)
     : t(what === 'enhance' ? 'loadingEnhancing' : what === 'read' ? 'loadingReading' : 'loadingTranslating');
 

@@ -9,6 +9,9 @@ export type BrainActionName =
   | 'voiceOriginal'
   | 'voiceEdit'
   | 'pasteLast'
+  | 'subtitles'
+  | 'readAloud'
+  | 'screenText'
   | 'screenshot'
   | 'screenshotRegion';
 
@@ -28,10 +31,13 @@ export interface BindingsSpec {
     voice: string;
     voiceOriginal: string;
     voiceEdit: string;
+    subtitles: string;
     voiceEnabled: boolean;
   };
   autoUpdate: boolean;
   skippedUpdate: string;
+  /** Apps in which no shortcut works. */
+  quietApps: string[];
 }
 
 export interface BindingsInput {
@@ -44,11 +50,15 @@ export interface BindingsInput {
   voiceOriginalShortcut: string;
   voiceEditShortcut: string;
   pasteLastShortcut: string;
+  subtitlesShortcut: string;
+  readAloudShortcut: string;
+  screenTextShortcut: string;
   screenshotOn: boolean;
   screenshotShortcut: string;
   screenshotOnePress: boolean;
   autoUpdateCheck: boolean;
   skippedUpdateVersion: string | null;
+  quietApps: string[];
 }
 
 // A standalone function key (F1–F24) is a valid global hotkey on its own.
@@ -75,6 +85,9 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       [s.popupShortcut, 'popup'],
       [s.enhanceShortcut, 'enhance'],
       [s.pasteLastShortcut, 'pasteLast'],
+      [s.subtitlesShortcut, 'subtitles'],
+      [s.readAloudShortcut, 'readAloud'],
+      [s.screenTextShortcut, 'screenText'],
     );
     if (s.voiceEnabled) active.push([s.voiceShortcut, 'voice'], [s.voiceOriginalShortcut, 'voiceOriginal'], [s.voiceEditShortcut, 'voiceEdit']);
     if (s.screenshotOn) {
@@ -86,10 +99,11 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
   }
   const keys: BindingsSpec['keys'] = [];
   const mouse: BindingsSpec['mouse'] = [];
-  // These came later, with a default some people already gave to something else: theirs wins.
-  const later: BrainActionName[] = ['voiceEdit', 'pasteLast'];
+  // These came later, in this order, with a default some people already gave to something else:
+  // what was there before wins.
+  const later: BrainActionName[] = ['voiceEdit', 'pasteLast', 'subtitles', 'readAloud', 'screenText'];
   for (const [shortcut, action] of active) {
-    if (later.includes(action) && active.some(([other, does]) => other === shortcut && does !== action)) continue;
+    if (active.some(([other, does]) => other === shortcut && later.indexOf(does) < later.indexOf(action))) continue;
     const key = encodeMouseShortcut(shortcut);
     if (key !== null) mouse.push({ key, action });
     else if (isKeyboardShortcut(shortcut)) keys.push({ shortcut, action });
@@ -104,9 +118,11 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       voice: s.voiceShortcut,
       voiceOriginal: s.voiceOriginalShortcut,
       voiceEdit: s.voiceEditShortcut,
+      subtitles: s.subtitlesShortcut,
       voiceEnabled: s.voiceEnabled,
     },
     autoUpdate: s.autoUpdateCheck,
     skippedUpdate: s.skippedUpdateVersion ?? '',
+    quietApps: s.quietApps,
   };
 }

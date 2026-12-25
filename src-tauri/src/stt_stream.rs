@@ -133,7 +133,7 @@ fn model_dir(app: &tauri::AppHandle, id: &str) -> Result<std::path::PathBuf, Str
 fn live_model_dir(app: &tauri::AppHandle, model_id: &str) -> Result<std::path::PathBuf, String> {
     let dir = model_dir(app, model_id)?;
     // Report a missing file here, before a worker is started.
-    match crate::stt::small_live(model_id) {
+    match crate::stt::small_live(model_id, None) {
         Some((file, _)) => {
             if let Some(gone) = [file, crate::live_small::VAD_FILE].into_iter().find(|f| !dir.join(f).exists()) {
                 return Err(format!("model belum lengkap: {gone}"));

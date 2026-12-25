@@ -21,11 +21,12 @@ interface SelectProps {
   minWidth?: number;
   dropUp?: boolean; // Force dropdown to open upward
   searchable?: boolean; // show a filter box when there are many options
+  placeholder?: string; // shown while nothing is chosen
   ariaLabel?: string;   // what is chosen here, when no visible label says it
   menuWidth?: number;   // the menu can be wider than the trigger; it then lines up on the right
 }
 
-export function Select({ value, onChange, options, className = '', maxHeight = 200, minWidth, dropUp = false, searchable = false, menuWidth, ariaLabel }: SelectProps) {
+export function Select({ value, onChange, options, className = '', maxHeight = 200, minWidth, dropUp = false, searchable = false, menuWidth, placeholder, ariaLabel }: SelectProps) {
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [openDirection, setOpenDirection] = useState<'up' | 'down'>('down');
@@ -104,7 +105,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
       >
         <span className="flex items-center gap-2 min-w-0">
           {selectedOption?.icon && <span className="shrink-0 inline-flex text-ink-2">{selectedOption.icon}</span>}
-          <span className="truncate">{selectedOption?.label || t('selectNone')}</span>
+          <span className="truncate">{selectedOption?.label || placeholder || t('selectNone')}</span>
         </span>
         <ChevronsUpDown size={13} className="flex-shrink-0 text-ink-2" />
       </button>

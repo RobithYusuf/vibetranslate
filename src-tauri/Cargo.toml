@@ -1,6 +1,6 @@
 [package]
 name = "vibetranslate"
-version = "1.0.111"
+version = "1.0.112"
 edition = "2021"
 
 [build-dependencies]
@@ -16,6 +16,9 @@ tauri-plugin-shell = "2.0"
 tauri-plugin-autostart = "2.0"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# "Save as" for a translated file (src/files.rs); only Rust opens it, no page can.
+tauri-plugin-dialog = "2"
+percent-encoding = "2.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 enigo = "0.2"

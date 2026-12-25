@@ -53,7 +53,8 @@ pub fn log(area: &str, msg: &str) {
             let _ = std::fs::rename(&path, path.with_extension("log.1"));
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(f, "{line}");
+            // In one piece: writeln! sends the end of the line by itself, and another thread gets in between.
+            let _ = f.write_all(format!("{line}\n").as_bytes());
         }
     }
 }

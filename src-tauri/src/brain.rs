@@ -39,6 +39,9 @@ pub struct Bindings {
     auto_update: bool,
     #[serde(default)]
     skipped_update: String,
+    /// Apps in which no shortcut works (quiet_apps.rs).
+    #[serde(default)]
+    quiet_apps: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -77,6 +80,9 @@ static BUILDING: AtomicBool = AtomicBool::new(false);
 static MOUSE_SUSPENDED: AtomicBool = AtomicBool::new(false);
 /// The welcome page is in front, waiting for the translate shortcut on its own practice text.
 static PRACTICE: AtomicBool = AtomicBool::new(false);
+/// An app of the user's choice is in front: nothing is registered.
+static QUIET: AtomicBool = AtomicBool::new(false);
+static WATCHING: AtomicBool = AtomicBool::new(false);
 static LAST_MOUSE_FIRE: Mutex<Option<Instant>> = Mutex::new(None);
 /// The last keyboard press per action: a key bouncing (or held, repeating) is one press.
 static LAST_KEY_PRESS: Mutex<Option<(String, Instant)>> = Mutex::new(None);
@@ -95,6 +101,7 @@ pub fn init(app: &AppHandle) {
         Some(b) => {
             apply(app, &b);
             *lock(&BINDINGS) = Some(b);
+            watch_front(app);
         }
         None => ensure(app),
     }
@@ -180,6 +187,13 @@ fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
         let _ = app.emit_to("settings", "practice-action", a);
         return;
     }
+    // Nothing here is for the brain: the window does its own work.
+    if action == "subtitles" {
+        if pressed {
+            crate::subtitles::subtitles_toggle(app.clone());
+        }
+        return;
+    }
     let mut st = lock(&STATE);
     st.last_used = Some(Instant::now());
     if st.ready && app.get_webview_window(LABEL).is_some() {
@@ -199,6 +213,28 @@ fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
 #[tauri::command]
 pub fn retake_screenshot(app: AppHandle) {
     dispatch(&app, "screenshotRegion", true);
+}
+
+/// The window in which something is being read aloud, if any.
+static READING: Mutex<Option<String>> = Mutex::new(None);
+
+/// A page says that it begins to read aloud, or is done.
+#[tauri::command]
+pub fn set_reading_aloud(window: tauri::WebviewWindow, on: bool) {
+    let mut reading = lock(&READING);
+    if on {
+        *reading = Some(window.label().to_string());
+    } else if reading.as_deref() == Some(window.label()) {
+        *reading = None;
+    }
+}
+
+/// Stops the reading, whichever window does it. Whether there was any.
+#[tauri::command]
+pub fn stop_reading_aloud(app: AppHandle) -> bool {
+    let Some(label) = lock(&READING).take() else { return false };
+    let _ = app.emit_to(label.as_str(), "read-aloud-stop", ());
+    app.get_webview_window(&label).is_some()
 }
 
 /// Build the brain (hidden) unless it is there or on its way. Never blocks the caller: the mouse
@@ -245,7 +281,8 @@ fn start_reaper(app: AppHandle) {
         let busy = ["recording", "popup", "loading"]
             .iter()
             .any(|l| app.get_webview_window(l).is_some_and(|w| w.is_visible().unwrap_or(true)))
-            || crate::ocr::choosing();
+            || crate::ocr::choosing()
+            || lock(&READING).as_deref() == Some(LABEL);
         let mut st = lock(&STATE);
         if busy {
             st.last_used = Some(Instant::now());
@@ -275,6 +312,42 @@ pub fn set_bindings(app: AppHandle, bindings: Bindings) {
     }
     apply(&app, &bindings);
     save(&app, &bindings);
+    watch_front(&app);
+}
+
+/// Looks who is in front, for as long as there are apps in which the shortcuts stand aside.
+fn watch_front(app: &AppHandle) {
+    let chosen = || lock(&BINDINGS).as_ref().map(|b| b.quiet_apps.clone()).unwrap_or_default();
+    if chosen().is_empty() || WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(400));
+        let apps = chosen();
+        let quiet = !apps.is_empty() && crate::quiet_apps::front().is_some_and(|f| apps.contains(&f));
+        // A dictation is ended with the shortcut that began it: that one is not taken away meanwhile.
+        let dictating = || app.get_webview_window("recording").is_some_and(|w| w.is_visible().unwrap_or(false));
+        if quiet != QUIET.load(Ordering::SeqCst) && !(quiet && dictating()) {
+            QUIET.store(quiet, Ordering::SeqCst);
+            crate::diag::log("shortcut", if quiet { "off: an app without shortcuts is in front" } else { "on again" });
+            // On the main thread in one go, like set_bindings, so that the two never mix.
+            let h = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let now = lock(&BINDINGS).clone();
+                if let Some(b) = now {
+                    apply(&h, &b);
+                }
+            });
+        }
+        if apps.is_empty() {
+            WATCHING.store(false, Ordering::SeqCst);
+            // One may have been chosen just now.
+            if chosen().is_empty() || WATCHING.swap(true, Ordering::SeqCst) {
+                return;
+            }
+        }
+    });
 }
 
 /// Settings is recording a shortcut (true) or done (false).
@@ -308,6 +381,10 @@ pub fn last_mic_used() -> String {
 fn apply(app: &AppHandle, b: &Bindings) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
+    if QUIET.load(Ordering::SeqCst) {
+        apply_mouse();
+        return;
+    }
     let mut seen = std::collections::HashSet::new();
     let mut failed = Vec::new();
     for kb in &b.keys {
@@ -362,7 +439,7 @@ pub fn shortcut_problems() -> ShortcutProblems {
 }
 
 fn apply_mouse() {
-    let keys = if MOUSE_SUSPENDED.load(Ordering::SeqCst) {
+    let keys = if MOUSE_SUSPENDED.load(Ordering::SeqCst) || QUIET.load(Ordering::SeqCst) {
         Vec::new()
     } else {
         lock(&BINDINGS).as_ref().map(|b| b.mouse.iter().map(|m| m.key).collect()).unwrap_or_default()

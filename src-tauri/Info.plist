@@ -4,5 +4,7 @@
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>VibeTranslate uses your microphone for voice-to-text input to transcribe and translate speech.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>VibeTranslate listens to the sound your computer plays to show live subtitles. It is understood on this computer and never sent or saved.</string>
 </dict>
 </plist>

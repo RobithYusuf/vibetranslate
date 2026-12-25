@@ -57,9 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for l in apache-2.0 mit gpl-3.0 cc-by-4.0; do
+          for l in apache-2.0 mit gpl-3.0 cc-by-4.0 mpl-2.0 ofl-1.1; do
             printf '\n\n======== %s ========\n\n' "$l"; gh api "licenses/$l" --jq .body
           done > models/LICENSES.txt
+          { printf '\n\n======== OpenRAIL-M (Supertonic 3) ========\n\n'; cat src-tauri/resources/SUPERTONIC-LICENSE.txt; } >> models/LICENSES.txt
           # Never "latest": the app's updater and the website read the latest release.
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \

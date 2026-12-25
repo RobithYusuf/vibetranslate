@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.112',
+    date: '2026-12-25',
+    changes: [
+      { en: 'Live subtitles for any video or call on Mac and Windows, translated on your computer; on a Mac the translation can also be spoken', id: 'Subtitle langsung untuk video atau panggilan apa pun di Mac dan Windows, diterjemahkan di komputermu; di Mac terjemahannya bisa diucapkan juga' },
+      { en: 'New Files page: translate PDF and Word files, and turn recordings into text or subtitles', id: 'Halaman File baru: terjemahkan file PDF dan Word, dan ubah rekaman jadi teks atau subtitle' },
+      { en: 'Microphone check with a score, a recording popup you can move, copy text from the screen, read aloud, and quick texts', id: 'Cek mic dengan nilai, popup rekaman yang bisa dipindah, salin teks dari layar, bacakan teks, dan teks cepat' },
+    ],
+  },
+  {
     version: '1.0.111',
     date: '2026-12-25',
     changes: [

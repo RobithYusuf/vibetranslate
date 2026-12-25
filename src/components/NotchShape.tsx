@@ -11,6 +11,8 @@ export interface NotchLayout {
   drawn: boolean;
   /** The big popup; in the notch it reaches `panel` below the bar. */
   big?: boolean;
+  /** The big one may be dragged. */
+  movable?: boolean;
   panel?: number;
 }
 

@@ -6,8 +6,11 @@ import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
 import { configureHistory } from './services/history';
 import { pasteLast } from './services/pasteLast';
+import { readSelected, stopReading } from './services/readAloud';
+import { copyScreenText } from './services/screenText';
 import { diag } from './services/diag';
-import { readsPictures } from './utils/helpers';
+import { useSubtitlesWork } from './services/subtitleSupport';
+import { readsAloud, readsPictures } from './utils/helpers';
 import { useTranslation } from './hooks/useTranslation';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { useAppStatus } from './hooks/useAppStatus';
@@ -25,6 +28,7 @@ const settingsCode = () => import('./components/Settings');
 const Settings = lazy(() => settingsCode());
 const Paywall = lazy(() => import('./components/Paywall').then((m) => ({ default: m.Paywall })));
 const UpdateModal = lazy(() => import('./components/UpdateModal'));
+const SubtitleOverlay = lazy(() => import('./components/SubtitleOverlay'));
 import { useApplyTheme } from './components/settings/theme';
 import BootScreen, { firstOpen } from './components/BootScreen';
 
@@ -35,6 +39,7 @@ function App() {
   const translateScreenshot = useScreenshotTranslate();
   const screenshotOn = readsPictures() && prefs.screenshotEnabled;
   const { translate, translatePopup, enhance } = useTranslation();
+  const subtitles = useSubtitlesWork();
   const { voiceTranslate, voiceOriginal, voiceEdit, startVoice, stopVoice } = useVoiceInput();
   const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
   const [paywallDismissed, setPaywallDismissed] = useState(false);
@@ -60,7 +65,7 @@ function App() {
   // press and closes it after a few idle minutes (brain.rs), so Settings is only a window.
   const hash = window.location.hash;
   const isBrain = hash === '#/brain';
-  const isMainWindow = hash !== '#/popup' && hash !== '#/loading' && hash !== '#/recording' && hash !== '#/transcript' && !isBrain;
+  const isMainWindow = hash !== '#/popup' && hash !== '#/loading' && hash !== '#/recording' && hash !== '#/transcript' && hash !== '#/subtitles' && !isBrain;
 
   // In-app auto-update (main window only): auto-checks then shows a confirm modal.
   const updater = useUpdater(isMainWindow);
@@ -91,6 +96,7 @@ function App() {
       if ((action === 'voice' || action === 'voiceOriginal') && s.voiceEnabled && hold) stopVoice();
       return;
     }
+    if (action.startsWith('voice')) void stopReading(); // it would be heard as what is said
     switch (action) {
       case 'translate': void translate(); break;
       case 'popup': void translatePopup(); break;
@@ -104,6 +110,8 @@ function App() {
       // Always press to start, press to finish: the text is copied first, so there is no moment
       // at which holding the key could mean "I am speaking".
       case 'pasteLast': void pasteLast(); break;
+      case 'readAloud': void readSelected(); break;
+      case 'screenText': if (readsPictures()) void copyScreenText(); break;
       case 'voiceEdit':
         if (s.voiceEnabled) void voiceEdit();
         break;
@@ -148,11 +156,12 @@ function App() {
     const bindings = buildBindings({
       appEnabled, shortcut, popupShortcut, enhanceShortcut,
       voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, pasteLastShortcut: prefs.pasteLastShortcut, screenshotOn,
+      subtitlesShortcut: subtitles ? prefs.subtitlesShortcut : '', readAloudShortcut: readsAloud() ? prefs.readAloudShortcut : '', screenTextShortcut: readsPictures() ? prefs.screenTextShortcut : '',
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
-      autoUpdateCheck, skippedUpdateVersion,
+      autoUpdateCheck, skippedUpdateVersion, quietApps: prefs.quietApps.map((a) => a.id),
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, autoUpdateCheck, skippedUpdateVersion]);
+  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, prefs.subtitlesShortcut, subtitles, prefs.readAloudShortcut, prefs.screenTextShortcut, prefs.quietApps, autoUpdateCheck, skippedUpdateVersion]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {
@@ -287,6 +296,10 @@ function App() {
 
   if (hash === '#/recording') {
     return <RecordingOverlay />;
+  }
+
+  if (hash === '#/subtitles') {
+    return <Suspense fallback={null}><SubtitleOverlay /></Suspense>;
   }
 
   const paywall = shouldShowPaywall && !paywallDismissed;

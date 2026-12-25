@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { emit, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Languages, Maximize2, RotateCcw, ScanText, TextCursorInput, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Languages, Maximize2, RotateCcw, ScanText, Square, TextCursorInput, Volume2, X } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { LANGUAGES } from '@/utils/constants';
+import { LANGUAGES, LANGUAGE_MAP } from '@/utils/constants';
 import { diag, errorKind } from '@/services/diag';
 import { enhanceText, translateText } from '@/services/openai';
 import ReadableText from '@/components/ReadableText';
 import { VoiceBloom } from '@/components/VoiceBloom';
-import { useAppStore } from '@/stores/appStore';
-import { loadSettings } from '@/services/storage';
-import { loadAllApiKeys } from '@/services/secrets';
+import ReplyBox from '@/components/ReplyBox';
+import { currentEngine } from '@/services/currentEngine';
+import { readAloud, stopReading } from '@/services/readAloud';
 import { recordHistory } from '@/services/history';
 import { openPopup, type PopupData } from '@/services/popup';
 import type { Landed } from '@/services/keyboard';
-import type { AIProvider } from '@/types';
-import { useI18n } from '@/i18n';
+import { useI18n, type TranslationKey } from '@/i18n';
 import { failureNote } from '@/utils/failure';
-import { isMac, languageName } from '@/utils/helpers';
+import { isMac, languageName, readsAloud } from '@/utils/helpers';
 
 /** Large for a phrase, calmer for a page of text, so neither feels wrong in the same window. */
 function translationSize(text: string): string {
@@ -66,10 +65,6 @@ export default function TranslationPopup() {
   const innerRef = useRef<HTMLDivElement>(null);
   const [zoomed, setZoomed] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
-
-  // Get store values for API calls
-  const { apiKeys, provider, model } = useAppStore();
-  const apiKey = apiKeys[provider];
 
   // Target languages (exclude 'auto')
   const targetLanguages = LANGUAGES.filter(l => l.code !== 'auto');
@@ -228,25 +223,11 @@ export default function TranslationPopup() {
     setIsRetranslating(true);
     const requestId = ++retranslateIdRef.current;
     try {
-      // This window is created once and reused, so its store holds the settings from whenever
-      // it was first opened. Read the CURRENT provider, key and model: a provider switched
-      // since then was ignored. Also resolve 'auto' and pass the custom endpoint the way the
-      // main flow does; the raw 'auto' model made every bring-your-own-key re-translate fail.
-      const saved = (await loadSettings().catch(() => null)) as
-        | { provider?: AIProvider; model?: string; customBaseURL?: string; customModel?: string }
-        | null;
-      const keys = await loadAllApiKeys().catch(() => ({} as Record<string, string | null>));
-      const prov = saved?.provider ?? provider;
-      const isCustom = prov === 'custom';
-      const chosenModel = isCustom ? saved?.customModel : (saved?.model ?? model);
       const result = await (improve ? enhanceText : translateText)({
         text: data.original,
         sourceLang: data.sourceLang,
         targetLang: newLang,
-        apiKey: keys[prov] || (prov === provider ? apiKey : '') || '',
-        provider: prov,
-        model: chosenModel && chosenModel !== 'auto' ? chosenModel : undefined,
-        baseURL: isCustom ? saved?.customBaseURL : undefined,
+        ...(await currentEngine()),
       });
       // A newer translation (or another language pick) arrived while this one was in flight.
       if (requestId !== retranslateIdRef.current) return;
@@ -265,7 +246,7 @@ export default function TranslationPopup() {
     } finally {
       if (requestId === retranslateIdRef.current) setIsRetranslating(false);
     }
-  }, [data, apiKey, provider, model]);
+  }, [data]);
 
   const pickLanguage = (lang: string) => {
     if (!data || (lang === selectedTargetLang && !data.improved && !data.stage)) setShowLangDropdown(false);
@@ -279,6 +260,37 @@ export default function TranslationPopup() {
     setCopied(true);
     setPressed(true);
     setTimeout(() => setPressed(false), 1200);
+  };
+
+  // Which way an answer goes: into the language this was written in, not the one it was set to.
+  const [spoken, setSpoken] = useState({ text: '', lang: '' });
+  const read = data?.original ?? '';
+  useEffect(() => {
+    if (!read) return;
+    let gone = false;
+    void invoke<string>('text_language', { text: read.slice(0, 2000) }).catch(() => '').then((lang) => { if (!gone) setSpoken({ text: read, lang }); });
+    return () => { gone = true; };
+  }, [read]);
+  const writtenIn = spoken.text === read && LANGUAGE_MAP[spoken.lang] ? spoken.lang : data?.sourceLang ?? 'auto';
+  const canReply = !!data?.translated && !data.stage && !data.improved && writtenIn !== 'auto' && writtenIn !== selectedTargetLang;
+
+  // Reading aloud, with the computer's own voice; it ends with the window and with another text.
+  const [reading, setReading] = useState(false);
+  const readingRef = useRef(false);
+  const [mute, setMute] = useState<TranslationKey | null>(null);
+  const shown = data?.translated ?? '';
+  useEffect(() => {
+    setMute(null);
+    return () => { if (readingRef.current) void stopReading(); };
+  }, [shown]);
+  const toggleReading = async () => {
+    if (readingRef.current) return void stopReading();
+    readingRef.current = true;
+    setReading(true);
+    const how = await readAloud(shown, selectedTargetLang);
+    readingRef.current = false;
+    setReading(false);
+    setMute(how === 'novoice' ? 'leNoVoice' : how === 'failed' ? 'leVoiceFailed' : null);
   };
 
   const [replacing, setReplacing] = useState(false);
@@ -309,7 +321,7 @@ export default function TranslationPopup() {
   const nothingRead = failed && !data?.original;
   // While it is being translated the text itself stands where its translation will come.
   const waiting = !!data && !data.translated;
-  const reading = data?.stage === 'reading' || (waiting && !data.original);
+  const lookingAt = data?.stage === 'reading' || (waiting && !data.original);
   const noteText = data?.note
     ? (isMac() ? t(data.note) : t(data.note).replace('⌘V', 'Ctrl+V')).replace('{lang}', targetLangName)
     : '';
@@ -319,7 +331,7 @@ export default function TranslationPopup() {
   return (
     <div className="h-screen w-screen bg-group text-ink flex flex-col overflow-hidden">
       {/* Language bar: source (static) → target (menu) */}
-      <div data-tauri-drag-region className={`h-[46px] shrink-0 bg-window border-b border-line flex items-center justify-center gap-2.5 ${isMac() ? 'px-[76px]' : 'px-4'}`}>
+      <div data-tauri-drag-region className={`relative h-[46px] shrink-0 bg-window border-b border-line flex items-center justify-center gap-2.5 ${isMac() ? 'px-[76px]' : 'px-4'}`}>
         {data?.improved ? (
           <>
             <span data-tauri-drag-region className="min-w-0 truncate text-[13px] text-ink-2">{t('popupImproved')}</span>
@@ -375,6 +387,19 @@ export default function TranslationPopup() {
               )}
             </div>
           </>
+        )}
+        {shown && !failed && readsAloud() && (
+          <button
+            type="button"
+            onClick={() => void toggleReading()}
+            disabled={busy}
+            aria-pressed={reading}
+            title={t(reading ? 'popupStopReading' : 'readAloudLabel')}
+            aria-label={t(reading ? 'popupStopReading' : 'readAloudLabel')}
+            className={`vt-press vt-fade absolute right-3 top-[9px] grid h-7 w-7 place-items-center rounded-control transition-colors disabled:opacity-50 ${reading ? 'bg-accent-soft text-accent-ink' : 'text-ink-2 hover:bg-ink/[0.06] hover:text-ink'}`}
+          >
+            {reading ? <Square size={12} fill="currentColor" /> : <Volume2 size={16} />}
+          </button>
         )}
       </div>
 
@@ -454,10 +479,12 @@ export default function TranslationPopup() {
                 <p role="alert" className="vt-fade mb-3 rounded-[8px] bg-danger/10 px-3 py-2 text-[12px] leading-[1.45] text-danger">
                   {t('popupLangFailed').replace('{lang}', languageName(failedLang, language))}
                 </p>
+              ) : mute ? (
+                <p role="alert" className="vt-fade mb-3 rounded-[8px] bg-group-2 px-3 py-2 text-[12px] leading-[1.45] text-ink-2">{t(mute)}</p>
               ) : noteText && (
                 <p className="vt-fade mb-3 rounded-[8px] bg-group-2 px-3 py-2 text-[12px] leading-[1.45] text-ink-2">{noteText}</p>
               )}
-              {reading ? (
+              {lookingAt ? (
                 !failed && (
                   <div aria-hidden="true" className="vt-shimmer space-y-3 py-1">
                     {['w-full', 'w-[92%]', 'w-[58%]'].map((w) => <div key={w} className={`h-3 rounded-full bg-line ${w}`} />)}
@@ -500,6 +527,7 @@ export default function TranslationPopup() {
                       <ReadableText text={original} className="min-w-0 text-[13px] leading-[1.55] text-ink-2" />
                     </div>
                   )}
+                  {canReply && <ReplyBox key={`${original}${writtenIn}`} lang={writtenIn} />}
                 </>
               )}
             </div>
@@ -515,7 +543,7 @@ export default function TranslationPopup() {
               <VoiceBloom done={!busy} size={20} checkClassName="text-accent" />
               <span key={`${busy}${copied}`} className={`truncate ${busy ? 'vt-shimmer' : 'vt-swap max-[430px]:hidden'}`}>
                 {busy
-                  ? t(reading ? 'loadingReading' : data.improved && working ? 'loadingEnhancing' : 'loadingTranslating')
+                  ? t(lookingAt ? 'loadingReading' : data.improved && working ? 'loadingEnhancing' : 'loadingTranslating')
                   : t(copied ? 'popupCopied' : data.improved ? 'loadingDoneEnhance' : 'loadingDone')}
               </span>
             </>

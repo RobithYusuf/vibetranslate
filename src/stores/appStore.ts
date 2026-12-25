@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { Translation, TranslationMode, TranslationStatus, VoiceStatus, AIProvider, LicenseStatus } from '@/types';
 import { VoiceCorrection } from '@/utils/voiceCorrections';
+import { sanitizeQuickTexts, type QuickText } from '@/utils/quickTexts';
+import { sanitizeQuietApps, type QuietApp } from '@/utils/quietApps';
 import { Language } from '@/i18n';
 import {
   DEFAULT_SHORTCUT,
@@ -48,6 +50,12 @@ export interface Prefs {
   voiceEditShortcut: string;
   /** Paste the last result once more, where the user is now. */
   pasteLastShortcut: string;
+  /** Live subtitles on and off. */
+  subtitlesShortcut: string;
+  /** The selected text read aloud; once more: stop. */
+  readAloudShortcut: string;
+  /** The text in a region of the screen, copied as it is. */
+  screenTextShortcut: string;
   /** The final full stop of a dictation: 'asis' as heard, 'add' always, 'remove' never. */
   voiceEndPeriod: 'asis' | 'add' | 'remove';
   /** The first-run welcome was finished or skipped. */
@@ -60,8 +68,16 @@ export interface Prefs {
   voiceTo: string;
   /** The recording popup: 'compact', or 'big' with the sound of the voice across it. */
   voicePopupSize: 'compact' | 'big';
+  /** The big one can be dragged, and comes back where it was left. */
+  voicePopupMovable: boolean;
+  /** How much louder the microphone is made, in dB; -1 = as much as it needs (services/micMemory.ts). */
+  micBoostDb: number;
   /** The model that writes live text (utils/liveModels.ts); '' = never chosen. */
   voiceLiveModel: string;
+  /** Phrases that are written as something longer when they are said on their own. */
+  quickTexts: QuickText[];
+  /** Apps in which the shortcuts stand aside (src-tauri/src/quiet_apps.rs). */
+  quietApps: QuietApp[];
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -77,13 +93,20 @@ export const DEFAULT_PREFS: Prefs = {
   screenshotOnePress: false,
   voiceEditShortcut: 'CommandOrControl+Alt+Shift+E',
   pasteLastShortcut: 'CommandOrControl+Alt+Shift+L',
+  subtitlesShortcut: 'CommandOrControl+Alt+Shift+U',
+  readAloudShortcut: 'CommandOrControl+Alt+Shift+R',
+  screenTextShortcut: 'CommandOrControl+Alt+Shift+C',
   voiceEndPeriod: 'asis',
   welcomeDone: false,
   micDeviceName: '',
   voiceFrom: '',
   voiceTo: '',
   voicePopupSize: 'compact',
+  voicePopupMovable: false,
+  micBoostDb: -1,
   voiceLiveModel: '',
+  quickTexts: [],
+  quietApps: [],
 };
 
 /** Keep only known keys whose saved value has the default's type. */
@@ -94,10 +117,13 @@ export function sanitizePrefs(raw: unknown): Prefs {
   (Object.keys(DEFAULT_PREFS) as (keyof Prefs)[]).forEach((k) => {
     if (typeof r[k] === typeof DEFAULT_PREFS[k]) (out as unknown as Record<string, unknown>)[k] = r[k];
   });
+  out.quickTexts = sanitizeQuickTexts(out.quickTexts);
+  out.quietApps = sanitizeQuietApps(out.quietApps);
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
   if (out.historyView !== 'cards' && out.historyView !== 'list') out.historyView = 'cards';
   if (out.voicePopupSize !== 'compact' && out.voicePopupSize !== 'big') out.voicePopupSize = 'compact';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
+  if (!(out.micBoostDb >= 0 && out.micBoostDb <= 24)) out.micBoostDb = -1;
   if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;
   if (!(out.historyDays >= 1 && out.historyDays <= 3650)) out.historyDays = DEFAULT_PREFS.historyDays;
   return out;

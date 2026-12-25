@@ -23,13 +23,20 @@ export async function blobToPcm16k(blob: Blob): Promise<Float32Array> {
 }
 
 export async function blobToPcm16kBase64(blob: Blob): Promise<string> {
-  const f32 = await blobToPcm16k(blob);
-  const i16 = new Int16Array(f32.length);
-  for (let i = 0; i < f32.length; i++) {
-    const s = Math.max(-1, Math.min(1, f32[i]));
+  return pcm16Base64(toPcm16(await blobToPcm16k(blob)));
+}
+
+function toPcm16(samples: Float32Array): Int16Array {
+  const i16 = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
     i16[i] = s < 0 ? s * 32768 : s * 32767;
   }
-  const bytes = new Uint8Array(i16.buffer);
+  return i16;
+}
+
+export function pcm16Base64(pcm: Int16Array): string {
+  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   let bin = '';
   const CHUNK = 0x8000; // keep String.fromCharCode within arg limits
   for (let i = 0; i < bytes.length; i += CHUNK) {
@@ -39,17 +46,16 @@ export async function blobToPcm16kBase64(blob: Blob): Promise<string> {
 }
 
 /** 16-bit PCM mono WAV. Every Whisper endpoint (Groq, OpenAI, the local engine) reads it. */
-export function encodeWav16(samples: Float32Array, sampleRate = 16000): Blob {
-  const buf = new ArrayBuffer(44 + samples.length * 2);
+export const encodeWav16 = (samples: Float32Array, sampleRate = 16000): Blob => wavOf(toPcm16(samples), sampleRate);
+
+export function wavOf(pcm: Int16Array, sampleRate = 16000): Blob {
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
   const v = new DataView(buf);
   const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
-  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE');
+  str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE');
   str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  str(36, 'data'); v.setUint32(40, samples.length * 2, true);
-  for (let i = 0; i < samples.length; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    v.setInt16(44 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
-  }
+  str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, pcm[i], true);
   return new Blob([buf], { type: 'audio/wav' });
 }

@@ -9,6 +9,7 @@ import { diag, errorKind } from '@/services/diag';
 import { LANGUAGES } from '@/utils/constants';
 import { isMac, languageName, readsPictures } from '@/utils/helpers';
 import Select from '@/components/Select';
+import SelectShow from '@/components/SelectShow';
 import logoMark from '@/assets/logo-mark.png';
 import { Banner, Segmented, btnGhost, btnLink, btnPrimary, btnSecondary } from '@/components/settings/ui';
 import ShortcutGuide, { KeyPicture, useShortcutHint } from '@/components/KeyboardHint';
@@ -77,6 +78,9 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   const sample = s.targetLang !== language ? SAMPLE[language] : language === 'id' ? SAMPLE.en : SAMPLE.es;
   const [text, setText] = useState(sample);
   const [selected, setSelected] = useState(false);
+  // Drawn by us, in the same look as SelectShow: a field shows its own only while it has the keyboard.
+  const [range, setRange] = useState<[from: number, to: number]>([0, 0]);
+  const [scrolled, setScrolled] = useState(0);
   const [phase, setPhase] = useState<Phase>('idle');
   const [missed, setMissed] = useState(false); // pressed with nothing selected
   const [stuck, setStuck] = useState(false);   // selected, but no press for a while
@@ -99,12 +103,21 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   }, [sample]);
   useEffect(() => { reset(); }, [reset]);
 
-  const readSelection = () => {
+  const readSelection = useCallback(() => {
     const f = field.current;
     const has = !!f && f.value.slice(f.selectionStart, f.selectionEnd).trim() !== '';
     setSelected(has);
-    if (has) setMissed(false);
-  };
+    if (has) {
+      setRange([f.selectionStart, f.selectionEnd]);
+      setMissed(false);
+    }
+  }, []);
+  // onSelect waits for the mouse button to come up; the block has to grow while it is dragged.
+  useEffect(() => {
+    const on = () => { if (document.activeElement === field.current) readSelection(); };
+    document.addEventListener('selectionchange', on);
+    return () => document.removeEventListener('selectionchange', on);
+  }, [readSelection]);
 
   // The real thing on the practice text: only the selected part is translated and replaced.
   const practise = useCallback(async () => {
@@ -183,6 +196,11 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   const held = useHeldKeys(ids, fired);
   const selecting = phase === 'idle' && (missed || !selected) && !held.length;
 
+  // Shown on the sentence itself, until the pointer is there: then it is the user's turn.
+  const [near, setNear] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const showing = selecting && !near && text.trim() !== '';
+
   const next = () => setStep(steps[Math.min(at + 1, steps.length - 1)]);
   const heading = 'text-[26px] font-semibold leading-[1.2] tracking-[-0.02em] text-ink text-balance';
   const body = 'mt-2 max-w-[52ch] text-[14px] leading-[1.55] text-ink-2 text-pretty';
@@ -193,17 +211,26 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
       <p className={body}>{t('welTryBody')}</p>
 
       <div className="vt-practice-box mt-7 [@media(max-height:620px)]:mt-4 rounded-[14px] border border-line bg-group">
+        <div className="relative overflow-hidden rounded-t-[14px]" onPointerEnter={() => setNear(true)} onPointerLeave={() => setNear(false)}>
         <textarea
           ref={field}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onSelect={readSelection}
+          onScroll={(e) => setScrolled(e.currentTarget.scrollTop)}
           readOnly={phase === 'working'}
           spellCheck={false}
           rows={2}
           aria-label={t('welFieldLabel')}
           className={`vt-practice block [@media(max-height:620px)]:h-[62px] w-full resize-none rounded-t-[14px] bg-transparent px-5 pb-3 pt-5 text-[18px] leading-[1.5] text-ink outline-none ${phase === 'working' ? 'is-working' : ''}`}
         />
+        {selected && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 whitespace-pre-wrap break-words px-5 pt-5 text-[18px] leading-[1.5] text-transparent" style={{ transform: `translateY(${-scrolled}px)` }}>
+            {text.slice(0, range[0])}<span className={`vt-select-block ${phase === 'working' ? 'opacity-60' : ''}`}>{text.slice(...range)}</span>
+          </div>
+        )}
+        {showing && <SelectShow text={text} onDown={setDragging} className="px-5 pt-5 text-[18px] leading-[1.5]" />}
+        </div>
         <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-2.5">
           <span className="text-[12.5px] text-ink-2">{t('welTo')}</span>
           <Select
@@ -222,8 +249,8 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
               ids={selecting ? ['m0'] : ids}
               drawn={hint.unknown ? ['m0'] : [...ids, 'm0']}
               times={selecting ? 3 : hint.times}
-              held={selecting ? undefined : held}
-              play={phase === 'idle'}
+              held={showing ? (dragging ? ['m0'] : undefined) : selecting ? undefined : held}
+              play={phase === 'idle' && !showing}
               again={stuck}
               className="max-h-full"
             />

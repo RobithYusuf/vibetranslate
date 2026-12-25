@@ -8,6 +8,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { diag } from '@/services/diag';
+import { knownBoosts, learnMic } from '@/services/micMemory';
+import type { Heard } from '@/utils/micScore';
 
 import type { AutoStopReason, RecordingResult, StartOptions } from '@/services/audioRecorder';
 
@@ -24,12 +26,13 @@ export interface NativeRecordingResult extends RecordingResult {
 }
 
 interface StartInfo { device: string; builtIn: boolean; fallbackFrom: string | null }
-interface StopInfo {
+interface StopInfo extends Heard {
   voicedMs: number; hadSpeech: boolean; loudMs: number; heardMs: number; peak: number;
   boostMin: number; noSignal: boolean; bytes: number; trimmed: boolean;
 }
 
 let active = false;
+let device = '';
 let unlisten: UnlistenFn[] = [];
 let startGen = 0;
 let last: StopInfo | null = null;
@@ -97,6 +100,8 @@ export async function startRecording(opts: NativeStartOptions = {}): Promise<voi
       opts: {
         device: opts.deviceName || null,
         autoGain: opts.autoGain !== false,
+        boostDb: opts.boostDb !== undefined && opts.boostDb >= 0 ? opts.boostDb : null,
+        boosts: knownBoosts(),
         autoStop: opts.autoStop !== false,
         silenceMs: opts.silenceMs ?? null,
         maxMs: opts.maxMs ?? null,
@@ -108,6 +113,7 @@ export async function startRecording(opts: NativeStartOptions = {}): Promise<voi
       throw new StartCancelled();
     }
     active = true;
+    device = info.device;
     // No voice processing on any microphone: the speakers are muted while recording, so there
     // is no echo to cancel, and on a Mac's built-in array it was what pumped room noise up.
     opts.onDeviceLabel?.(info.device, false);
@@ -138,6 +144,7 @@ export async function stopRecording(flac = false): Promise<NativeRecordingResult
   dropListeners();
   const info = await invoke<StopInfo>('native_audio_stop');
   last = info;
+  learnMic(device, info);
   const blob = await take('full', flac);
   const trimmed = info.trimmed ? await take('trimmed', flac).catch(() => null) : null;
   console.log(`[Voice] Recording stopped (native, ${blob.size} bytes, voiced ${Math.round(info.voicedMs)}ms, hadSpeech ${info.hadSpeech})`);

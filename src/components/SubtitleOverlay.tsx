@@ -1,0 +1,471 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { ArrowRight, Captions, ChevronDown, ChevronLeft, Download, SlidersHorizontal, Volume2, VolumeX, X } from 'lucide-react';
+import { useI18n, type TranslationKey } from '@/i18n';
+import { useHandCursor } from '@/hooks/useHandCursor';
+import { useAppStore } from '@/stores/appStore';
+import { diag, errorKind } from '@/services/diag';
+import { FilmFollower } from '@/services/filmFollower';
+import { startTranslator } from '@/services/localTranslator';
+import { RestingTranslator } from '@/services/restingTranslator';
+import { downloadModels, missingModels, type ModelNeed } from '@/services/models';
+import { intoLanguage, readSubtitlePrefs, saveSubtitlePrefs, subtitleModels, type SubtitlePrefs } from '@/services/subtitlePrefs';
+import { SpeechCutter } from '@/utils/speechCutter';
+import { pageOf } from '@/utils/filmPlan';
+import { OtherLanguage } from '@/utils/otherLanguage';
+import { together } from '@/utils/script';
+import { HEARD, SPOKEN, canSay, isSpoken, type Spoken } from '@/utils/spokenLanguages';
+import { SubtitleFlow, type SubtitleView } from '@/utils/subtitleFlow';
+import { isMac, languageName } from '@/utils/helpers';
+
+type Stage =
+  | { is: 'checking' | 'loading' | 'listening' | 'nothing' }
+  | { is: 'missing'; need: ModelNeed[] }
+  | { is: 'downloading'; done: number; need: ModelNeed[] }
+  | { is: 'failed'; note: TranslationKey; need?: ModelNeed[] };
+
+const SIZES = {
+  // `letters`: what surely fits in one line.
+  s: { px: 17, width: 670, letters: 58 },
+  m: { px: 22, width: 810, letters: 56 },
+  l: { px: 29, width: 1010, letters: 54 },
+} as const;
+/** Languages beside each other in the list. */
+const COLUMNS = 3;
+const LINE = 1.36;
+const LINES = 2;
+/** Above and below the text. */
+const EDGE = 26;
+const BUTTON = 26;
+/** The messages with a button need this much. */
+const LEAST_HEIGHT = 88;
+/** Nothing said for this long: the text goes, and with it the box over the picture. */
+const CLEAR_MS = 5000;
+
+const EMPTY: SubtitleView = { blocks: [], open: { said: '', out: '', joins: false } };
+
+/**
+ * Subtitles over whatever the computer plays (src-tauri/src/subtitles.rs listens). The window only
+ * exists while they are on, and everything they need lives and ends with it.
+ */
+export default function SubtitleOverlay() {
+  useHandCursor();
+  const { t, language } = useI18n();
+  const settingsLoaded = useAppStore((s) => s.settingsLoaded);
+  const [prefs, setPrefs] = useState<SubtitlePrefs>(readSubtitlePrefs);
+  const [stage, setStage] = useState<Stage>({ is: 'checking' });
+  const [view, setView] = useState<SubtitleView>(EMPTY);
+  const [options, setOptions] = useState(false);
+  /** The list of languages is open, for this side of the translation. */
+  const [choosing, setChoosing] = useState<'from' | 'to' | null>(null);
+  /** Another language is spoken than the one that is listened to. */
+  const [other, setOther] = useState<Spoken | null>(null);
+  const otherRef = useRef<OtherLanguage | null>(null);
+  const [round, setRound] = useState(0); // start again with the same choices
+  const { from, translate } = prefs;
+  const to = intoLanguage(from, prefs.to, language);
+  // Only where the film can be made softer under the voice (a Mac, so far).
+  const [canSpeak, setCanSpeak] = useState<boolean | null>(null);
+  const [mute, setMute] = useState(false);
+  useEffect(() => { void invoke<boolean>('subtitles_can_speak').then(setCanSpeak, () => setCanSpeak(false)); }, []);
+  const speak = translate && prefs.voice !== 'off' && canSpeak === true && canSay(to);
+  const voiceRef = useRef(prefs.voice);
+  voiceRef.current = prefs.voice;
+  const lettersRef = useRef(0);
+  lettersRef.current = SIZES[prefs.size].letters;
+  const followerRef = useRef<FilmFollower | null>(null);
+  useEffect(() => followerRef.current?.fits(SIZES[prefs.size].letters), [prefs.size]);
+
+  const change = (next: Partial<SubtitlePrefs>) => {
+    setPrefs((p) => {
+      const now = { ...p, ...next, at: readSubtitlePrefs().at }; // it may have been dragged since
+      saveSubtitlePrefs(now);
+      return now;
+    });
+  };
+
+  const choice = `${from} ${translate && to} ${speak}`;
+  const choiceRef = useRef(choice);
+  choiceRef.current = choice;
+
+  // Listen, for as long as these choices stand.
+  useEffect(() => {
+    if (canSpeak === null) return;
+    let over = false;
+    let translator: RestingTranslator | null = null;
+    let flow: SubtitleFlow | null = null;
+    let film: FilmFollower | null = null;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    let turning: ReturnType<typeof setTimeout> | undefined;
+    const offs: Promise<() => void>[] = [];
+    setView(EMPTY);
+    setMute(false);
+    setOther(null);
+    const others = otherRef.current = new OtherLanguage((l) => { if (!over) setOther(l); });
+    setStage({ is: 'checking' });
+    // The reason and the way on have to be seen: not behind the last sentence or the options.
+    const halt = (why: Stage) => {
+      film?.end();
+      flow?.end();
+      translator?.end();
+      setView(EMPTY);
+      setOptions(false);
+      setChoosing(null);
+      setStage(why);
+    };
+    void (async () => {
+      try {
+        const need = await missingModels(subtitleModels({ from, to: translate ? to : null, speak }));
+        if (over) return;
+        if (need.length) return halt({ is: 'missing', need });
+        setStage({ is: 'loading' });
+        const t0 = performance.now();
+        if (translate) {
+          translator = new RestingTranslator(() => startTranslator(from, to));
+          await translator.wake();
+        }
+        if (over) return translator?.end();
+        diag('subtitles', `translator ready in ${Math.round(performance.now() - t0)}ms`);
+        // Of a video on YouTube every line is known beforehand; of anything else once it was said.
+        let live = EMPTY, exact = false;
+        // With the voice on, only what the voice says at this moment: once it has begun to speak.
+        let spoken: { text: string; said: string; from: number; seconds: number; id: number } | null = null;
+        const originals = new Map<string, string>();
+        const showSpoken = () => {
+          clearTimeout(turning);
+          if (!spoken || exact || over) return;
+          const part = (performance.now() - spoken.from) / 1000 / spoken.seconds;
+          const on = part < 1 + 1.2 / spoken.seconds;
+          setView({ blocks: on ? [{ id: spoken.id, said: spoken.said, out: pageOf(spoken.text, part, lettersRef.current), joins: false }] : [], open: EMPTY.open });
+          if (on) turning = setTimeout(showSpoken, 100);
+        };
+        flow = new SubtitleFlow(translator?.translate ?? null, (v) => { live = v; if (!exact && !spoken) setView(v); });
+        film = followerRef.current = new FilmFollower({
+          from,
+          to: translate ? to : from,
+          translate: translator?.translate ?? null,
+          translated: () => { if (translator?.rest()) diag('subtitles', 'every line is translated, the translator rests'); },
+          voice: () => (speak ? voiceRef.current : null),
+          show: (l) => {
+            if (l && !exact) { exact = true; flow?.restart(); }
+            exact = l !== null;
+            if (l) spoken = null;
+            setView(l ? { blocks: l.out ? [{ ...l, joins: false }] : [], open: EMPTY.open } : live);
+            if (l) others.fits();
+          },
+          speaks: (all) => others.names(all.find((l): l is Spoken => isSpoken(l)) ?? null),
+        });
+        film.fits(lettersRef.current);
+        const cutter = speak ? new SpeechCutter(from) : null;
+        let saying: Promise<unknown> = Promise.resolve(); // one after the other, in the order they were said
+        const sayAll = (parts: string[]) => parts.forEach((part) => {
+          saying = saying
+            .then(() => translator?.translate(part))
+            .then((text) => {
+              if (!text || over || film?.leads) return;
+              originals.set(text, part);
+              if (originals.size > 40) originals.delete(originals.keys().next().value!);
+              return invoke('subtitles_say', { text, lang: to, voice: voiceRef.current });
+            })
+            .catch((e) => diag('subtitles', `not said: ${errorKind(String(e))}`));
+        });
+        offs.push(
+          listen<{ said: string[]; open: string }>('subtitle', ({ payload }) => {
+            film?.hear(payload.said, payload.open);
+            if (!film?.leads) flow?.hear(payload.said, payload.open);
+            const parts = cutter?.hear(payload.said, payload.open) ?? [];
+            if (!film?.voiceWaits) sayAll(parts);
+            clearTimeout(quiet);
+            quiet = setTimeout(() => flow?.clear(), CLEAR_MS);
+          }),
+          listen<{ on: boolean; ago: number }>('subtitle-sound', ({ payload }) => film?.sound(payload.on, payload.ago)),
+          listen<{ language: string | null }>('subtitle-other', ({ payload }) => {
+            const l = payload.language;
+            // While the captions of the film fit what is heard, it is the right language.
+            others.hears(isSpoken(l) && !film?.leads ? l : null);
+          }),
+          listen<{ text: string; seconds: number }>('subtitle-spoken', ({ payload }) => {
+            spoken = { ...payload, said: originals.get(payload.text) ?? '', from: performance.now(), id: (spoken?.id ?? 0) + 1 };
+            showSpoken();
+          }),
+          listen<{ state: 'loading' | 'listening' | 'nothing' | 'mute' | 'failed'; why?: string }>('subtitle-state', ({ payload }) => {
+            if (payload.state === 'failed') halt({ is: 'failed', note: 'subFailed' });
+            else if (payload.state === 'mute') { spoken = null; setMute(true); }
+            else setStage({ is: payload.state });
+          }),
+        );
+        await Promise.all(offs);
+        if (!over) await invoke('subtitles_listen', { model: HEARD[from][0], lang: from, speak });
+      } catch (e) {
+        diag('subtitles', `not started: ${errorKind(String(e))}`);
+        if (!over) halt({ is: 'failed', note: 'subFailed' });
+      }
+    })();
+    return () => {
+      over = true;
+      clearTimeout(quiet);
+      clearTimeout(turning);
+      film?.end();
+      flow?.end();
+      translator?.end();
+      offs.forEach((off) => void off.then((f) => f()));
+      void invoke('subtitles_stop').catch(() => {});
+    };
+  }, [from, to, translate, speak, canSpeak, round]);
+
+  const download = async (needed: ModelNeed[]) => {
+    // Something else may be chosen meanwhile, and already be running: then it is only downloaded.
+    const wanted = () => choiceRef.current === choice;
+    setStage({ is: 'downloading', done: 0, need: needed });
+    try {
+      await downloadModels(needed, (done) => { if (wanted()) setStage({ is: 'downloading', done, need: needed }); });
+      if (wanted()) setRound((n) => n + 1);
+    } catch (e) {
+      diag('subtitles', `download failed: ${errorKind(String(e))}`);
+      if (wanted()) setStage({ is: 'failed', note: 'subNoDownload', need: needed });
+    }
+  };
+
+  const size = SIZES[prefs.size];
+  const original = prefs.original && prefs.translate;
+  const usual = Math.max(LEAST_HEIGHT, Math.ceil(size.px * LINE * LINES + EDGE + (original ? size.px * 0.62 * 1.4 + 6 : 0)));
+  const voices = canSpeak && translate && canSay(to);
+  const rows = 3 + (voices ? 1 : 0) + (isMac() ? 1 : 0);
+  const listed = SPOKEN.filter((l) => choosing !== 'to' || l !== from);
+  const height = !options ? usual : Math.max(usual, choosing ? EDGE + 34 + Math.ceil(listed.length / COLUMNS) * 34 + 22 : EDGE + rows * 34 - 6 + (speak ? 24 : 0));
+  useLayoutEffect(() => {
+    if (settingsLoaded) void invoke('subtitles_show', { width: size.width, height, at: readSubtitlePrefs().at ?? null, plain: prefs.plain }).catch(() => {});
+  }, [settingsLoaded, size.width, height, prefs.plain]);
+
+  // Where the user drags it, it opens next time.
+  const usualRef = useRef(usual);
+  usualRef.current = usual;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = getCurrentWindow().onMoved(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void invoke<[number, number] | null>('subtitles_place').then((at) => {
+          // While the options are open the window is higher, and it grew upwards.
+          if (at) saveSubtitlePrefs({ ...readSubtitlePrefs(), at: [at[0], at[1] + window.innerHeight - usualRef.current] });
+        }).catch(() => {});
+      }, 400);
+    });
+    return () => { clearTimeout(timer); void off.then((f) => f()); };
+  }, []);
+
+  // The newest line is always the lowest one. A new line pushes the others up, in one short move.
+  const textRef = useRef<HTMLDivElement>(null);
+  // The box is as high as its text. Once that took two lines it stays so until the text goes: a box
+  // that goes up and down with every sentence is no rest for the eyes.
+  const [both, setBoth] = useState(false);
+  const tallRef = useRef(0);
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) { tallRef.current = 0; setBoth(false); return; }
+    const line = size.px * LINE;
+    if (el.scrollHeight > line * 1.5) setBoth(true);
+    const more = Math.round((el.scrollHeight - Math.max(tallRef.current, el.clientHeight)) / line);
+    if (tallRef.current && more > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.firstElementChild?.animate([{ transform: `translateY(${Math.min(more, LINES) * line}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    }
+    tallRef.current = el.scrollHeight;
+    el.scrollTop = el.scrollHeight;
+  }, [view, size.px, height, options]);
+
+  // What each language would still have to download, while they are listed.
+  const [sizes, setSizes] = useState<Partial<Record<Spoken, number>>>({});
+  useEffect(() => {
+    if (!choosing) return;
+    let over = false;
+    setSizes({});
+    for (const l of SPOKEN) {
+      const [a, b] = choosing === 'from' ? [l, intoLanguage(l, prefs.to, language)] : [from, l];
+      if (a === b) continue;
+      void missingModels(subtitleModels({ from: a, to: translate ? b : null, speak: false })).then((all) => {
+        if (!over) setSizes((s) => ({ ...s, [l]: all.reduce((n, m) => n + m.mb, 0) }));
+      }).catch(() => {});
+    }
+    return () => { over = true; };
+  }, [choosing, from, prefs.to, translate, language]);
+  const choose = (l: Spoken) => {
+    change(choosing === 'to' ? { to: l } : { from: l });
+    setChoosing(null);
+  };
+
+  const close = useCallback(() => void invoke('subtitles_close'), []);
+  // The sentence being said keeps its line when it is finished (the next id is its own).
+  const lines: { id: number; text: string }[] = [];
+  for (const l of [...view.blocks, { id: (view.blocks[view.blocks.length - 1]?.id ?? 0) + 1, ...view.open }]) {
+    const before = lines[lines.length - 1];
+    if (!l.out) continue;
+    if (l.joins && before) before.text = together([before.text, l.out]);
+    else lines.push({ id: l.id, text: l.out });
+  }
+  const said = [...view.blocks.slice(-1).map((b) => b.said), view.open.said].filter(Boolean).reduce((a, b) => (a ? together([a, b]) : b), '');
+  // Heard with the ears for another language it is nonsense: better the way out of it.
+  const wrong = other !== null && other !== from && stage.is === 'listening';
+  const text = lines.length > 0 && !wrong;
+  const resting = !text && !options && !wrong && stage.is === 'listening';
+  const [greeted, setGreeted] = useState(false);
+  useEffect(() => {
+    if (stage.is !== 'listening') return setGreeted(false);
+    const timer = setTimeout(() => setGreeted(true), CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [stage.is]);
+  // Between two scenes only the two buttons stay, faint.
+  const bare = resting && greeted;
+  // Only the words: what has to be read or pressed keeps its box.
+  const plain = isMac() && prefs.plain && text && !options;
+  const boxless = isMac() && (bare || plain);
+
+  const button = 'grid h-[26px] w-[26px] place-items-center rounded-[7px] text-white/75 hover:bg-white/15 hover:text-white transition-colors';
+  const chip = (on: boolean) => `h-7 rounded-[7px] px-2.5 text-[12.5px] transition-colors ${on ? 'bg-white text-black font-medium' : 'bg-white/10 text-white/80 hover:bg-white/20'}`;
+  const action = 'vt-press flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-white px-3.5 text-[13px] font-medium text-black hover:bg-white/90';
+  const need = 'need' in stage ? stage.need ?? [] : [];
+  const mb = need.reduce((n, m) => n + m.mb, 0);
+  // The subtitles are there already, only the voice is not.
+  const voiceOnly = need.length > 0 && need.every((m) => m.id === 'voice');
+  // The two everybody begins with are not named.
+  const added = [from, to].find((l) => l !== 'en' && l !== 'id' && need.some((m) => m.id === HEARD[l][0] || m.id.split('-').includes(l)));
+  const done = stage.is === 'downloading' ? stage.done : 0;
+  const pair = `${languageName(from, language)}${translate ? ` → ${languageName(to, language)}` : ''}`;
+
+  return (
+    <div className="vt-subtitles flex h-screen w-screen select-none items-end">
+      <div
+        data-tauri-drag-region
+        className={`relative flex w-full items-end overflow-hidden text-white transition-colors duration-200 ${isMac() ? 'rounded-[14px]' : 'h-full'} ${boxless ? 'bg-transparent' : 'bg-[rgb(18_18_20/0.86)]'}`}
+      >
+        <div data-tauri-drag-region className="min-w-0 flex-1 py-[13px] pl-5">
+          {options && choosing ? (
+            <div data-tauri-drag-region className="text-[12.5px]">
+              <div data-tauri-drag-region className="flex h-7 items-center gap-1.5">
+                <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
+                <span data-tauri-drag-region className="font-semibold">{t(choosing === 'from' ? 'subHeard' : 'subInto')}</span>
+              </div>
+              <div data-tauri-drag-region className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
+                {listed.map((l) => {
+                  const on = l === (choosing === 'from' ? from : to);
+                  return (
+                    <button key={l} type="button" aria-pressed={on} onClick={() => choose(l)} className={`${chip(on)} flex items-center justify-between gap-2`}>
+                      <span className="truncate">{languageName(l, language)}</span>
+                      {sizes[l] ? <span className={`shrink-0 text-[11px] tabular-nums ${on ? 'text-black/60' : 'text-white/60'}`}>{sizes[l]} MB</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+              <p data-tauri-drag-region className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{choosing === 'from' && `${t('subLanguagesLight')} `}{t('subLanguagesNote')}</p>
+            </div>
+          ) : options ? (
+            <div data-tauri-drag-region className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12.5px] text-white/70">
+              <span>{t('subLanguages')}</span>
+              <span className="flex items-center gap-1.5">
+                <button type="button" onClick={() => setChoosing('from')} aria-label={`${t('subHeard')}: ${languageName(from, language)}`} className={`${chip(false)} flex items-center gap-1`}>{languageName(from, language)}<ChevronDown size={13} className="text-white/60" /></button>
+                {translate && (
+                  <>
+                    <ArrowRight size={13} className="shrink-0 text-white/60" />
+                    <button type="button" onClick={() => setChoosing('to')} aria-label={`${t('subInto')}: ${languageName(to, language)}`} className={`${chip(false)} flex items-center gap-1`}>{languageName(to, language)}<ChevronDown size={13} className="text-white/60" /></button>
+                  </>
+                )}
+              </span>
+              <span>{t('subShown')}</span>
+              <span className="flex gap-1.5">
+                {([['subShowTranslation', true, false], ['subShowBoth', true, true], ['subShowSaid', false, false]] as const).map(([k, tr, or]) => {
+                  const on = translate === tr && (!tr || prefs.original === or);
+                  return <button key={k} type="button" aria-pressed={on} onClick={() => change({ translate: tr, original: or })} className={chip(on)}>{t(k)}</button>;
+                })}
+              </span>
+              {voices && (
+                <>
+                  <span>{t('subVoice')}</span>
+                  <span className="flex gap-1.5">
+                    {([['off', 'subVoiceOff'], ['auto', 'subVoiceAuto'], ['high', 'subVoiceHigh'], ['low', 'subVoiceLow']] as const).map(([v, k]) => (
+                      <button key={v} type="button" aria-pressed={prefs.voice === v} onClick={() => change({ voice: v })} className={chip(prefs.voice === v)}>{t(k)}</button>
+                    ))}
+                  </span>
+                  {speak && <span className="col-start-2 -mt-0.5 text-[11.5px] leading-[18px] text-white/60">{t(mute ? 'subVoiceMute' : 'subVoiceNote')}</span>}
+                </>
+              )}
+              <span>{t('subSize')}</span>
+              <span className="flex gap-1.5">
+                {(['s', 'm', 'l'] as const).map((s) => <button key={s} type="button" aria-pressed={prefs.size === s} onClick={() => change({ size: s })} className={chip(prefs.size === s)}>{t(s === 's' ? 'subSmall' : s === 'm' ? 'subMedium' : 'subLarge')}</button>)}
+              </span>
+              {isMac() && (
+                <>
+                  <span>{t('subLook')}</span>
+                  <span className="flex gap-1.5">
+                    {([false, true] as const).map((p) => <button key={String(p)} type="button" aria-pressed={prefs.plain === p} onClick={() => change({ plain: p })} className={chip(prefs.plain === p)}>{t(p ? 'subLookPlain' : 'subLookBox')}</button>)}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : text ? (
+            <>
+              <div ref={textRef} data-tauri-drag-region className="overflow-hidden font-medium" style={{ fontSize: size.px, lineHeight: LINE, minHeight: both ? Math.ceil(size.px * LINE * LINES) : undefined, maxHeight: Math.ceil(size.px * LINE * LINES) }}>
+                <div data-tauri-drag-region>
+                  {lines.map((l) => <p key={l.id} dir="auto" data-tauri-drag-region><span data-tauri-drag-region className={plain ? 'vt-over-film' : ''}>{l.text}</span></p>)}
+                </div>
+              </div>
+              {original && said && (
+                // Its end is what is being said now.
+                <p data-tauri-drag-region dir={from === 'ar' ? 'ltr' : 'rtl'} className={`mt-1.5 truncate ${from === 'ar' ? 'text-right' : 'text-left'} ${plain ? 'text-white/85' : 'text-white/60'}`} style={{ fontSize: size.px * 0.62, lineHeight: 1.4 }}><bdi dir="auto" className={plain ? 'vt-over-film' : ''}>{said}</bdi></p>
+              )}
+            </>
+          ) : !bare && (
+            <div data-tauri-drag-region role="status" className="vt-fade flex min-h-[40px] items-center gap-3.5 text-[13.5px] leading-[1.45]">
+              <Captions size={20} className="pointer-events-none shrink-0 text-white/70" />
+              <span data-tauri-drag-region className="min-w-0 flex-1">
+                {wrong ? (
+                  <>
+                    <span className="block font-semibold">{t('subOther').replace('{language}', languageName(other, language))}</span>
+                    <span className="block text-white/70">{t('subOtherNote').replace('{language}', languageName(from, language))}</span>
+                  </>
+                ) : stage.is === 'missing' || stage.is === 'downloading' ? (
+                  <>
+                    <span className="block font-semibold tabular-nums">{stage.is === 'downloading' ? `${t('subGetting')} ${Math.floor(done * 100)}%` : t(voiceOnly ? 'subVoiceGet' : added ? 'subLanguageGet' : 'subGetTitle').replace('{mb}', String(mb)).replace('{language}', languageName(added ?? from, language))}</span>
+                    {stage.is === 'missing'
+                      ? <span className="block text-white/70">{t('subGetNote')}</span>
+                      : <span className="mt-2 block h-1.5 max-w-[340px] overflow-hidden rounded-full bg-white/20"><span className="block h-full rounded-full bg-white transition-[width] duration-200" style={{ width: `${Math.round(done * 100)}%` }} /></span>}
+                  </>
+                ) : stage.is === 'nothing' ? (
+                  <>
+                    <span className="block font-semibold">{t('subNothing')}</span>
+                    <span className="block text-white/70">{t(isMac() ? 'subNothingMac' : 'subNothingNote')}</span>
+                  </>
+                ) : stage.is === 'failed' ? <span className="font-semibold">{t(stage.note)}</span> : (
+                  <>
+                    <span className={`block font-semibold ${stage.is === 'listening' ? '' : 'vt-shimmer'}`}>{t(stage.is === 'listening' ? 'subListening' : 'subPreparing')}</span>
+                    <span className="block text-white/70">{pair}</span>
+                  </>
+                )}
+              </span>
+              {wrong && (
+                <span className="flex shrink-0 gap-1.5">
+                  <button type="button" onClick={() => otherRef.current?.refuse()} className="vt-press h-8 rounded-[8px] bg-white/10 px-3 text-[13px] text-white/85 hover:bg-white/20">{t('subOtherNo')}</button>
+                  <button type="button" onClick={() => change({ from: other })} className={action}>{t('subOtherYes').replace('{language}', languageName(other, language))}</button>
+                </span>
+              )}
+              {stage.is === 'missing' && <button type="button" onClick={() => void download(need)} className={action}><Download size={14} />{t('subGet')}</button>}
+              {stage.is === 'failed' && <button type="button" onClick={() => (stage.note === 'subNoDownload' ? void download(need) : setRound((n) => n + 1))} className={action}>{t('popupRetry')}</button>}
+              {stage.is === 'nothing' && isMac() && <button type="button" onClick={() => void invoke('subtitles_permission')} className={action}>{t('subAllow')}</button>}
+            </div>
+          )}
+        </div>
+        <div
+          // Always at the same place, beside the lowest line: also when the text or the options grow above it.
+          style={{ marginBottom: (size.px * LINE + EDGE - BUTTON) / 2 - 4 }}
+          className={`mx-2 flex shrink-0 gap-0.5 self-end p-1 transition-opacity duration-200 ${bare || plain ? 'opacity-40 hover:opacity-100' : ''} ${boxless ? 'rounded-[11px] bg-black/70' : ''}`}
+        >
+          {voices && (
+            <button type="button" onClick={() => change({ voice: speak ? 'off' : 'auto' })} aria-pressed={speak} aria-label={t(speak ? 'subVoiceStop' : 'subVoiceStart')} title={t(speak ? 'subVoiceStop' : 'subVoiceStart')} className={`${button} ${speak ? 'text-white' : ''}`}>{speak ? <Volume2 size={15} /> : <VolumeX size={15} />}</button>
+          )}
+          <button type="button" onClick={() => { setOptions((v) => !v); setChoosing(null); }} aria-expanded={options} aria-label={t('subOptions')} title={t('subOptions')} className={`${button} ${options ? 'bg-white/20 text-white' : ''}`}><SlidersHorizontal size={14} /></button>
+          <button type="button" onClick={close} aria-label={t('subClose')} title={t('subClose')} className={button}><X size={15} /></button>
+        </div>
+      </div>
+    </div>
+  );
+}

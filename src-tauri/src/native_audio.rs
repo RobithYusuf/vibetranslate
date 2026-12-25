@@ -28,8 +28,14 @@ use serde::{Deserialize, Serialize};
 use sherpa_onnx::{LinearResampler, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
 use tauri::{Emitter, Manager};
 
+use crate::computer_sound::TAP_NAME;
+use crate::mic_level::{db, Heard, Pieces, PIECE};
+
 const SR: usize = 16000;
+/// As much louder as "Boost" makes a microphone nothing is known about yet: 8 dB.
 const MIC_BOOST_GAIN: f32 = 2.5;
+/// And never more than this: 24 dB.
+const MIC_BOOST_MOST: f32 = 15.85;
 const NO_SPEECH_MS: u64 = 8000;
 const DEFAULT_SILENCE_MS: u32 = 1500;
 const DEFAULT_MAX_MS: u32 = 600_000;
@@ -47,11 +53,22 @@ pub struct StartOpts {
     /// Microphone name from Settings; empty = the system default.
     device: Option<String>,
     auto_gain: bool,
+    /// How much louder it may get, in dB: measured for this microphone, or set by hand.
+    boost_db: Option<f32>,
+    /// What each microphone was found to need, by name: only here is known which one it will be.
+    #[serde(default)]
+    boosts: std::collections::HashMap<String, f32>,
     auto_stop: bool,
     silence_ms: Option<u32>,
     max_ms: Option<u32>,
     /// Send 100ms PCM chunks to the overlay for live dictation.
     live: bool,
+}
+
+impl StartOpts {
+    fn known_boost(&self) -> Option<f32> {
+        self.boost_db.filter(|d| d.is_finite()).map(|d| 10f32.powf(d / 20.0).clamp(1.0, MIC_BOOST_MOST))
+    }
 }
 
 #[derive(Serialize)]
@@ -76,6 +93,8 @@ pub struct StopInfo {
     no_signal: bool,
     bytes: usize,
     trimmed: bool,
+    #[serde(flatten)]
+    heard: Heard,
 }
 
 // --- device choice -------------------------------------------------------------------------
@@ -103,7 +122,7 @@ fn device_name(d: &cpal::Device) -> String {
 /// The device to record from, and the loopback default it replaced, if any.
 fn pick_device(wanted: Option<&str>) -> Result<(cpal::Device, Option<String>), String> {
     let host = cpal::default_host();
-    let inputs: Vec<cpal::Device> = host.input_devices().map(|i| i.collect()).unwrap_or_default();
+    let inputs: Vec<cpal::Device> = host.input_devices().map(|i| i.filter(|d| !device_name(d).starts_with(TAP_NAME)).collect()).unwrap_or_default();
     if let Some(w) = wanted.map(|w| w.trim().trim_start_matches("Default - ")).filter(|w| !w.is_empty()) {
         if let Some(d) = inputs.iter().find(|d| device_name(d) == w) {
             return Ok((d.clone(), None));
@@ -246,6 +265,7 @@ impl Meter {
 /// The boost graph: adaptive gain, then a limiter.
 struct Boost {
     rate: f32,
+    most: f32,
     gain: f32,
     target: f32,
     coef: f32,
@@ -258,16 +278,20 @@ struct Boost {
     rel: f32,
 }
 impl Boost {
-    fn new(rate: f32) -> Self {
+    /// `known`: what this microphone needs, so it is right from the first word on. Otherwise it is
+    /// found out while somebody speaks.
+    fn new(rate: f32, known: Option<f32>) -> Self {
+        let from = known.unwrap_or(1.0);
         Self {
             rate,
-            gain: 1.0,
-            target: 1.0,
+            most: known.unwrap_or(MIC_BOOST_GAIN).max(1.0),
+            gain: from,
+            target: from,
             coef: 0.0,
             held: 0.0,
             tick_peak: 0.0,
             tick_left: (rate / 20.0) as usize,
-            min: MIC_BOOST_GAIN,
+            min: known.unwrap_or(MIC_BOOST_GAIN),
             env: 0.0,
             att: 1.0 - (-1.0 / (0.003 * rate)).exp(),
             rel: 1.0 - (-1.0 / (0.25 * rate)).exp(),
@@ -281,7 +305,7 @@ impl Boost {
             self.held = self.tick_peak.max(self.held * 0.97);
             self.tick_peak = 0.0;
             if self.held >= 0.008 {
-                let target = (0.7 / self.held).clamp(0.25, MIC_BOOST_GAIN);
+                let target = (0.7 / self.held).clamp(0.25, self.most);
                 let tc = if target < self.gain { 0.01 } else { 0.4 };
                 self.coef = 1.0 - (-1.0 / (tc * self.rate)).exp();
                 self.target = target;
@@ -333,6 +357,9 @@ struct Recorded {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Level {
+    /// This moment: how loud, in dBFS, and whether it was too loud for the microphone.
+    db: f32,
+    cut: bool,
     bars: [f32; BAR_COUNT],
     // The running microphone summary, so a no-speech verdict can tell a dead mic from a
     // quiet user before the recording is stopped.
@@ -347,6 +374,17 @@ enum Event {
     Stop(&'static str),
 }
 type Sink = Box<dyn FnMut(Event) + Send>;
+
+/// The check in Settings only wants to know how loud it is, and when it is over.
+fn check_sink(app: tauri::AppHandle, window: String) -> Sink {
+    Box::new(move |e| {
+        let _ = match e {
+            Event::Level(l) => app.emit_to(&window, "mic-check-level", (l.db, l.cut)),
+            Event::Pcm(_) => Ok(()),
+            Event::Stop(r) => app.emit_to(&window, "mic-check-stop", r),
+        };
+    })
+}
 
 fn overlay_sink(app: tauri::AppHandle) -> Sink {
     Box::new(move |e| {
@@ -372,9 +410,11 @@ struct Proc {
     pcm: Vec<f32>,
     live_carry: Vec<f32>,
     trim_ranges: Vec<(usize, usize)>,
+    pieces: Pieces,
     // stats on the high-passed raw signal, per PROC_FRAME block
     blk: usize,
     blk_sum: f32,
+    blk_cut: usize,
     peak: f32,
     frames: u64,
     loud_ms: f64,
@@ -402,11 +442,14 @@ impl Proc {
 
     fn feed(&mut self, raw: &[f32]) {
         let mut rec = Vec::with_capacity(raw.len());
+        let piece = self.rate * PIECE / SR;
         for &x in raw {
             // Analysis path: high-passed raw signal -> stats + bars.
             let h = self.hp.run(x);
             self.meter.push(h);
+            self.pieces.push(x, h, piece);
             self.blk_sum += h * h;
+            self.blk_cut += usize::from(x.abs() >= 0.985);
             self.peak = self.peak.max(h.abs());
             self.blk += 1;
             if self.blk == PROC_FRAME {
@@ -420,7 +463,8 @@ impl Proc {
                 self.blk_sum = 0.0;
                 let scale = if self.opts.auto_gain { self.boost.as_ref().map_or(1.0, |b| b.target) } else { 1.0 };
                 let bars = self.meter.bars(scale);
-                let lvl = Level { bars, peak: self.peak, heard_ms: self.frames as f64 * fm, loud_ms: self.loud_ms };
+                let cut = std::mem::take(&mut self.blk_cut) >= 3;
+                let lvl = Level { db: db(rms * rms), cut, bars, peak: self.peak, heard_ms: self.frames as f64 * fm, loud_ms: self.loud_ms };
                 (self.sink)(Event::Level(lvl));
             }
             // Recorded path: boosted + limited when "Boost quiet mic" is on, raw otherwise.
@@ -513,6 +557,7 @@ impl Proc {
             peak: (self.peak * 1000.0).round() / 1000.0,
             boost_min: (boost_min * 100.0).round() / 100.0,
             no_signal: self.frames >= 20 && self.peak == 0.0,
+            heard: self.pieces.heard(&self.trim_ranges),
             ..Default::default()
         };
         Recorded { pcm: self.pcm, trim_ranges: self.trim_ranges, info }
@@ -626,6 +671,8 @@ struct Active {
     stop: Arc<AtomicBool>,
     capture: std::thread::JoinHandle<()>,
     process: std::thread::JoinHandle<Recorded>,
+    /// Settings is checking the microphone, in this window; not a dictation.
+    check: Option<String>,
 }
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
@@ -669,6 +716,9 @@ fn build_stream(device: &cpal::Device, tx: SyncSender<Msg>) -> Result<(cpal::Str
     let config: cpal::StreamConfig = cfg.into();
     let etx = tx.clone();
     let err = move |e: cpal::Error| {
+        if crate::computer_sound::passing(&e) {
+            return;
+        }
         let _ = etx.try_send(Msg::Gone(e.to_string()));
     };
     macro_rules! build {
@@ -710,7 +760,17 @@ fn fake_microphone() -> bool {
 }
 
 /// A buzz at speaking pitch, coming and going like syllables, in 10 ms pieces.
+/// VT_FAKE_MICROPHONE may also be a recording (48 kHz mono s16le): that is played instead, once.
 fn play_test_tone(tx: &SyncSender<Msg>, stop: &AtomicBool) {
+    let clip = std::env::var_os("VT_FAKE_MICROPHONE").and_then(|p| std::fs::read(p).ok());
+    if let Some(clip) = clip {
+        let mut pieces = clip.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0);
+        while !stop.load(Ordering::SeqCst) {
+            let _ = tx.try_send(Msg::Data((0..480).map(|_| pieces.next().unwrap_or(0.0)).collect()));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        return;
+    }
     let mut n = 0u32;
     while !stop.load(Ordering::SeqCst) {
         let piece = (0..480)
@@ -754,7 +814,7 @@ pub async fn native_audio_devices() -> Vec<InputDevice> {
         host.input_devices()
             .map(|it| {
                 it.map(|d| device_name(&d))
-                    .filter(|n| !n.is_empty() && seen.insert(n.clone()))
+                    .filter(|n| !n.is_empty() && !n.starts_with(TAP_NAME) && seen.insert(n.clone()))
                     .map(|name| InputDevice {
                         built_in: is_built_in(&name),
                         is_default: name == default,
@@ -771,13 +831,19 @@ pub async fn native_audio_devices() -> Vec<InputDevice> {
 
 #[tauri::command]
 pub async fn native_audio_start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || start(app, opts))
+    tauri::async_runtime::spawn_blocking(move || start(app, opts, None))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
-    let _ = stop_active(); // never two at once
+/// `check`: the window that checks the microphone, instead of a dictation.
+fn start(app: tauri::AppHandle, mut opts: StartOpts, check: Option<String>) -> Result<StartInfo, String> {
+    // Never two at once. A dictation ends a check, and the check is told.
+    let checked = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|a| a.check.clone());
+    let _ = stop_active();
+    if let Some(window) = checked {
+        let _ = app.emit_to(&window, "mic-check-stop", "taken");
+    }
     let model = vad_model_path(&app);
     let (device, name, fallback_from) = if fake_microphone() {
         (None, "Test tone".to_string(), None)
@@ -786,6 +852,7 @@ fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
         let name = device_name(&d);
         (Some(d), name, from)
     };
+    opts.boost_db = opts.boost_db.or_else(|| opts.boosts.get(&name).copied());
 
     // The stream lives on its own thread (it is not Send on every platform) until `stop`.
     let stop = Arc::new(AtomicBool::new(false));
@@ -841,9 +908,14 @@ fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
             (None, None)
         }
     };
-    let proc = Proc::new(overlay_sink(app.clone()), rate, opts, vad_end, vad_trim);
+    let boost = if opts.auto_gain { opts.boost_db.map_or("auto".to_string(), |d| format!("{d:.0} dB")) } else { "off".to_string() };
+    let sink = || match &check {
+        Some(window) => check_sink(app.clone(), window.clone()),
+        None => overlay_sink(app.clone()),
+    };
+    let mut gone_sink = sink();
+    let proc = Proc::new(sink(), rate, opts, vad_end, vad_trim);
     let stop_p = stop.clone();
-    let app_p = app.clone();
     let process = std::thread::Builder::new()
         .name("native-audio-process".into())
         .spawn(move || {
@@ -858,7 +930,7 @@ fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
                         if !gone {
                             gone = true;
                             crate::diag::log("audio", &format!("microphone stream ended: {}", e.chars().take(60).collect::<String>()));
-                            let _ = app_p.emit_to("recording", "native-audio-stop", "maxed");
+                            gone_sink(Event::Stop("maxed"));
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {}
@@ -875,8 +947,8 @@ fn start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
         })
         .map_err(|e| e.to_string())?;
 
-    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Active { stop, capture, process });
-    crate::diag::log("audio", &format!("native capture {rate}Hz"));
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Active { stop, capture, process, check: check.clone() });
+    crate::diag::log("audio", &format!("native capture {rate}Hz boost {boost}{}", if check.is_some() { " (check)" } else { "" }));
     Ok(StartInfo { built_in: is_built_in(&name), device: name, fallback_from })
 }
 
@@ -894,7 +966,7 @@ impl Proc {
         rate,
         hp: HighPass::new(rate as f32, 200.0, 0.707),
         meter: Meter::new(),
-        boost: if opts.auto_gain { Some(Boost::new(rate as f32)) } else { None },
+        boost: opts.auto_gain.then(|| Boost::new(rate as f32, opts.known_boost())),
         rs_raw: resampler(),
         rs_rec: resampler(),
         vad_end,
@@ -902,8 +974,10 @@ impl Proc {
         pcm: Vec::with_capacity(SR * 30),
         live_carry: Vec::new(),
         trim_ranges: Vec::new(),
+        pieces: Pieces::default(),
         blk: 0,
         blk_sum: 0.0,
+        blk_cut: 0,
         peak: 0.0,
         frames: 0,
         loud_ms: 0.0,
@@ -954,6 +1028,53 @@ pub fn native_audio_take(which: String, flac: Option<bool>) -> Result<tauri::ipc
     Ok(tauri::ipc::Response::new(packed.unwrap_or_else(|| wav16(&pcm))))
 }
 
+/// The recording of the last check, for "Listen". It never leaves this computer.
+static CHECKED: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+
+fn checking() -> Option<bool> {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|a| a.check.is_some())
+}
+
+/// Settings › Voice: hear how this microphone does. Ends by itself after a sentence ("silence"),
+/// when nobody speaks ("nospeech"), or after twelve seconds ("maxed").
+#[tauri::command]
+pub async fn mic_check_start(window: tauri::WebviewWindow, device: Option<String>) -> Result<StartInfo, String> {
+    if checking() == Some(false) {
+        return Err("busy".into());
+    }
+    let (app, label) = (window.app_handle().clone(), window.label().to_string());
+    let opts = StartOpts {
+        device,
+        auto_gain: false,
+        boost_db: None,
+        boosts: Default::default(),
+        auto_stop: true,
+        silence_ms: Some(1200),
+        max_ms: Some(12_000),
+        live: false,
+    };
+    tauri::async_runtime::spawn_blocking(move || start(app, opts, Some(label))).await.map_err(|e| e.to_string())?
+}
+
+/// None: there was no check any more, a dictation has taken its place.
+#[tauri::command]
+pub async fn mic_check_stop(keep: bool) -> Option<StopInfo> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let rec = if checking() == Some(true) { stop_active() } else { None };
+        let sound = rec.as_ref().filter(|_| keep).map(|r| to_i16(&r.pcm)).unwrap_or_default();
+        *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = sound;
+        rec.map(|r| r.info)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command(async)]
+pub fn mic_check_sound() -> tauri::ipc::Response {
+    tauri::ipc::Response::new(wav16(&CHECKED.lock().unwrap_or_else(|e| e.into_inner())))
+}
+
 #[tauri::command]
 pub async fn native_audio_cancel() {
     let _ = tauri::async_runtime::spawn_blocking(|| {
@@ -986,7 +1107,7 @@ mod tests {
             };
             ev.lock().unwrap().push((t, s));
         });
-        let opts = StartOpts { device: None, auto_gain, auto_stop: true, silence_ms: Some(1500), max_ms: None, live: true };
+        let opts = StartOpts { device: None, auto_gain, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(1500), max_ms: None, live: true };
         let mut p = Proc::new(sink, 48000, opts, vad(model, 1.4, 0.4), vad(model, 0.7, 0.1));
         for c in raw.chunks(480) {
             fed.fetch_add(c.len() as u64, Ordering::SeqCst);
@@ -1016,6 +1137,42 @@ mod tests {
             std::fs::write(format!("{dir}/{name}-full.wav"), wav16(&to_i16(&rec.pcm))).unwrap();
             if let Some(t) = tr {
                 std::fs::write(format!("{dir}/{name}-trimmed.wav"), wav16(&to_i16(&t))).unwrap();
+            }
+        }
+    }
+
+    /// How quiet a voice may get before the detector misses it, as it is and made louder first.
+    /// NATIVE_AUDIO_CLIPS=<48k mono s16le,...>
+    #[test]
+    #[ignore]
+    fn native_audio_quiet_voices() {
+        let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../public/silero_vad_v5.onnx");
+        for path in std::env::var("NATIVE_AUDIO_CLIPS").unwrap().split(',') {
+            let clip: Vec<f32> = std::fs::read(path).unwrap().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+            for (down, room) in [(0.0, -70.0), (-20.0, -70.0), (-30.0, -70.0), (-40.0, -75.0), (-45.0, -80.0), (0.0, -45.0), (-10.0, -45.0), (-20.0, -45.0)] {
+                let (g, r) = (10f32.powf(down / 20.0), 10f32.powf(room / 20.0) * 1.732);
+                let mut seed = 7u32;
+                let raw: Vec<f32> = clip.iter().map(|x| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    x * g + (seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * r
+                }).collect();
+                let heard_with = |boost_db: Option<f32>, auto_gain: bool| {
+                    let opts = StartOpts { device: None, auto_gain, boost_db, boosts: Default::default(), auto_stop: false, silence_ms: None, max_ms: None, live: false };
+                    let mut p = Proc::new(Box::new(|_| {}), 48000, opts, None, vad(model, 0.7, 0.1));
+                    raw.chunks(480).for_each(|c| p.feed(c));
+                    p.finish()
+                };
+                let show = |r: &Recorded| format!("{:>5}ms", r.trim_ranges.iter().map(|(a, b)| (b - a) / 16).sum::<usize>());
+                let (plain, auto) = (heard_with(None, false), heard_with(None, true));
+                let known: Vec<Recorded> = [12.0, 18.0, 24.0].iter().map(|d| heard_with(Some(*d), true)).collect();
+                if let Ok(dir) = std::env::var("NATIVE_AUDIO_OUT") {
+                    let name = std::path::Path::new(path).file_stem().unwrap().to_string_lossy().into_owned();
+                    for (how, r) in ["plain", "auto", "12", "18", "24"].iter().zip([&plain, &auto].into_iter().chain(&known)) {
+                        std::fs::write(format!("{dir}/{name}_{down}_{room}_{how}.wav"), wav16(&to_i16(&r.pcm))).unwrap();
+                    }
+                }
+                let known: Vec<String> = known.iter().map(show).collect();
+                println!("{down:>4} dB, room {room} dB: as it is {} auto {} at most 12/18/24 dB {} | {:?}", show(&plain), show(&auto), known.join(" "), auto.info.heard);
             }
         }
     }

@@ -21,9 +21,10 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{json, Value};
-use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer, OnlineStream};
+use sherpa_onnx::{GenerationConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTts, OnlineRecognizer, OnlineStream};
 
 use crate::live_small::SmallLive;
+use crate::which_language::WhichLanguage;
 
 pub const WORKER_ARG: &str = "--speech-worker";
 const MARK: &str = "@@vt ";
@@ -158,11 +159,15 @@ enum Live {
 struct State {
     /// The live model and its current stream.
     online: Option<Live>,
+    /// Beside the live model, for subtitles: is it the language that is spoken?
+    which: Option<WhichLanguage>,
     /// The offline model, with the key (model, folder, language) it was built for.
     offline: Option<(String, OfflineRecognizer)>,
+    /// The voice that reads aloud (stt.rs, ModelKind::Voice).
+    voice: Option<OfflineTts>,
 }
 
-fn pcm_from_b64(b64: &str) -> Result<Vec<f32>, String> {
+pub(crate) fn pcm_from_b64(b64: &str) -> Result<Vec<f32>, String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(b64.as_bytes())
         .map_err(|e| format!("base64: {e}"))?;
@@ -180,8 +185,9 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
             let dir = req.get("dir").and_then(|d| d.as_str()).ok_or("load: no dir")?;
             let dir = std::path::Path::new(dir);
             let id = req.get("model").and_then(|m| m.as_str()).unwrap_or("");
+            let lang = req.get("lang").and_then(|l| l.as_str());
             let t0 = std::time::Instant::now();
-            *model = Some(if let Some((file, lang)) = crate::stt::small_live(id) {
+            *model = Some(if let Some((file, lang)) = crate::stt::small_live(id, lang) {
                 Live::Small(Box::new(SmallLive::load(dir, file, lang)?))
             } else {
                 let cfg = crate::stt_stream::config_from_dir(dir)?;
@@ -189,7 +195,11 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
                 let stream = rec.create_stream();
                 Live::Multi(rec, stream)
             });
-            Ok(json!({ "ms": t0.elapsed().as_millis() as u64 }))
+            // Only a hint: without it the subtitles are as good.
+            state.which = req.get("which").and_then(|w| w.as_str()).zip(lang).and_then(|(file, lang)| {
+                WhichLanguage::load(file.as_ref(), &dir.join(crate::live_small::VAD_FILE), lang, crate::stt::live_languages()).ok()
+            });
+            Ok(json!({ "ms": t0.elapsed().as_millis() as u64, "which": state.which.is_some() }))
         }
         "renew" => {
             // A NEW stream, never reset(): once input_finished() has been called the stream is
@@ -215,6 +225,21 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
             }
             let text = rec.get_result(stream).map(|r| r.text).unwrap_or_default();
             Ok(json!({ "text": text }))
+        }
+        "caption" => {
+            let Live::Small(small) = model.as_mut().ok_or("model not loaded")? else { return Err("caption: wrong model".into()) };
+            let samples = pcm_from_b64(req.get("pcm").and_then(|p| p.as_str()).unwrap_or(""))?;
+            let (said, open) = small.caption(&samples);
+            let mut answer = json!({ "said": said, "open": open });
+            // Only when there is news: the other language that is spoken, or null: it is the right one after all.
+            if let Some(other) = state.which.as_mut().and_then(|w| w.hear(&samples)) {
+                answer["other"] = json!(other);
+            }
+            Ok(answer)
+        }
+        "recorded" => {
+            let Live::Small(small) = model.as_mut().ok_or("model not loaded")? else { return Err("recorded: wrong model".into()) };
+            Ok(json!({ "said": small.recorded(&pcm_from_b64(req.get("pcm").and_then(|p| p.as_str()).unwrap_or(""))?) }))
         }
         "finish" => {
             let (rec, stream) = match model.as_mut().ok_or("model not loaded")? {
@@ -254,6 +279,32 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
             }
             let (_, rec) = state.offline.as_ref().expect("loaded above");
             Ok(json!({ "text": crate::stt::decode_offline(rec, &samples, rate, whisper) }))
+        }
+        "voice" => {
+            let dir = req.get("dir").and_then(|d| d.as_str()).ok_or("voice: no dir")?;
+            state.voice = Some(OfflineTts::create(&crate::stt::voice_config(std::path::Path::new(dir))).ok_or("gagal memuat suara")?);
+            Ok(json!({}))
+        }
+        "say" => {
+            let voice = state.voice.as_ref().ok_or("voice not loaded")?;
+            let number = |k: &str, or: f64| req.get(k).and_then(|v| v.as_f64()).unwrap_or(or);
+            // A NUL would end the text (and the process) on its way to the C side.
+            let text = req.get("text").and_then(|t| t.as_str()).unwrap_or("").replace('\0', " ");
+            if text.trim().is_empty() {
+                return Err("nothing to say".into());
+            }
+            let lang = req.get("lang").and_then(|l| l.as_str()).unwrap_or("id");
+            let how = GenerationConfig {
+                sid: (number("voice", 0.0) as i32).clamp(0, voice.num_speakers().max(1) - 1),
+                speed: number("speed", 1.0).clamp(0.7, 2.0) as f32,
+                num_steps: number("steps", 5.0).clamp(2.0, 12.0) as i32,
+                silence_scale: 0.2,
+                extra: Some([("lang".to_string(), json!(lang))].into()),
+                ..Default::default()
+            };
+            let made = voice.generate_with_config(&text, &how, None::<fn(&[f32], f32) -> bool>).ok_or("nothing was said")?;
+            let pcm: Vec<u8> = made.samples().iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+            Ok(json!({ "rate": made.sample_rate(), "pcm": base64::engine::general_purpose::STANDARD.encode(pcm) }))
         }
         other => Err(format!("unknown op {other:?}")),
     }

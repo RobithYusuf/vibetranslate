@@ -786,6 +786,81 @@ pub(crate) mod pid_focus {
         }
     }
 
+    /// What the front window of a browser says about the page it shows.
+    #[allow(dead_code)] // only the app itself asks (film_text.rs), not the library
+    #[derive(Default)]
+    pub struct Page {
+        pub title: String,
+        /// Where the window was when the page was loaded: a page that turns into another one without
+        /// loading, as YouTube does with every video, still has the old address here.
+        pub loaded: String,
+        /// What stands in the address field; not while somebody types there.
+        pub field: Option<String>,
+    }
+
+    /// `look`: whether a page loaded from there is worth looking for the address field.
+    #[allow(dead_code)]
+    pub fn front_page(pid: i32, look: fn(&str) -> bool) -> Option<Page> {
+        unsafe {
+            let ax = app_element(pid);
+            if ax.is_null() {
+                return None;
+            }
+            let page = copy_attr(ax, "AXFocusedWindow").or_else(|| copy_attr(ax, "AXMainWindow")).and_then(|w| {
+                AXUIElementSetMessagingTimeout(w, AX_TIMEOUT_SECS);
+                let page = text_attr(w, "AXDocument").map(|loaded| Page {
+                    title: text_attr(w, "AXTitle").unwrap_or_default(),
+                    field: if look(&loaded) { address_field(w) } else { None },
+                    loaded,
+                });
+                CFRelease(w);
+                page
+            });
+            CFRelease(ax);
+            page
+        }
+    }
+
+    /// Breadth first through the bars of the window, never into the page. About 60 parts in 20 ms.
+    unsafe fn address_field(window: CFTypeRef) -> Option<String> {
+        const MOST: usize = 300;
+        let since = std::time::Instant::now();
+        let mut found = None;
+        let mut queue = std::collections::VecDeque::from([(core_foundation::base::CFRetain(window), 0)]);
+        let mut looked = 0;
+        while let Some((el, deep)) = queue.pop_front() {
+            looked += 1;
+            if found.is_none() && looked <= MOST && since.elapsed().as_millis() < 300 {
+                AXUIElementSetMessagingTimeout(el, 0.1);
+                match text_attr(el, "AXRole").as_deref() {
+                    Some("AXWebArea") => {}
+                    Some("AXTextField" | "AXComboBox") => {
+                        let typing = copy_attr(el, "AXFocused").is_some_and(|v| {
+                            let yes = CFEqual(v, CFBoolean::true_value().as_CFTypeRef()) != 0;
+                            CFRelease(v);
+                            yes
+                        });
+                        found = text_attr(el, "AXValue").filter(|v| !typing && v.contains('.') && !v.contains(' '));
+                    }
+                    _ if deep < 14 => {
+                        if let Some(all) = copy_attr(el, "AXChildren") {
+                            if core_foundation::base::CFGetTypeID(all) == core_foundation::array::CFArrayGetTypeID() {
+                                for i in 0..CFArrayGetCount(all as CFArrayRef).min(40) {
+                                    let child = CFArrayGetValueAtIndex(all as CFArrayRef, i) as CFTypeRef;
+                                    queue.push_back((core_foundation::base::CFRetain(child), deep + 1));
+                                }
+                            }
+                            CFRelease(all);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            CFRelease(el);
+        }
+        found
+    }
+
     unsafe fn text_attr(el: CFTypeRef, name: &'static str) -> Option<String> {
         let v = copy_attr(el, name)?;
         let text = (core_foundation::base::CFGetTypeID(v) == CFString::type_id())
@@ -1384,7 +1459,7 @@ fn get_process_name_from_hwnd(hwnd: windows::Win32::Foundation::HWND) -> String 
 // terminal detection ran on window titles alone: a Chrome tab titled "Terminal - GitHub" got
 // Ctrl+Shift+C, which opens DevTools. QueryFullProcessImageNameW works with the limited right.
 #[cfg(target_os = "windows")]
-unsafe fn process_exe_name(handle: windows::Win32::Foundation::HANDLE) -> Option<String> {
+pub(crate) unsafe fn process_exe_name(handle: windows::Win32::Foundation::HANDLE) -> Option<String> {
     use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;

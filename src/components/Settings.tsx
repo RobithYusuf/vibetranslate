@@ -3,10 +3,10 @@ import { warmLive, releaseLive } from '@/services/sttStream';
 import ShortcutStage from './ShortcutStage';
 import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
 import {
-  KeyRound, Keyboard, Sparkles, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
+  KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon, SquareTerminal, Globe, House, Info, ExternalLink, Power,
+  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -25,18 +25,26 @@ import { enable as enableAutostart, disable as disableAutostart, isEnabled as is
 import { translateText, fetchModels } from '@/services/openai';
 import { engineInUse } from '@/services/engine';
 import APP_CONFIG from '@/config';
+import { knownBoost } from '@/services/micMemory';
+import { readPlace, savePlace } from '@/services/popupPlace';
 import { diag, diagReport, diagClear, diagOpenFolder } from '@/services/diag';
 import { getDeviceId } from '@/utils/deviceId';
 import Toggle from './Toggle';
+import FilesTab from './settings/FilesTab';
 import HomeTab from './settings/HomeTab';
+import QuickTexts from './settings/QuickTexts';
 import { VoiceLanguageRows } from './settings/Languages';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
+import MicBoost from './settings/MicBoost';
+import MicCheck from './settings/MicCheck';
 import SoundPicker from './settings/SoundPicker';
 import SoundVolume from './settings/SoundVolume';
 import HistoryTab from './settings/HistoryTab';
 import FreeAllowance from './settings/FreeAllowance';
+import QuietApps from './settings/QuietApps';
+import SettingsFile from './settings/SettingsFile';
 import {
   Section, Group, Row, PageHeader, Badge, Banner, Segmented, Keys, shortcutKeys,
   btnPrimary, btnSecondary, btnLink, btnGhost, fieldClass, type Tint, type Tone,
@@ -44,13 +52,20 @@ import {
 import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { isLinux, languageName, readsPictures } from '@/utils/helpers';
+import { useSubtitlesWork } from '@/services/subtitleSupport';
+import { isLinux, languageName, readsAloud, readsPictures } from '@/utils/helpers';
 import { formatModifierTap, sideModifierFromCode, withShift } from '@/utils/mouseShortcut';
 import logo from '@/assets/logo.png';
 import logoMark from '@/assets/logo-mark.png';
 
 
-type TabType = 'home' | 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
+/** The shortcuts that can be recorded. The later ones live in the preferences, under `<kind>Shortcut`. */
+const PREF_SHORTCUTS = ['voiceEdit', 'pasteLast', 'subtitles', 'readAloud', 'screenText', 'screenshot'] as const;
+type PrefShortcut = (typeof PREF_SHORTCUTS)[number];
+const isPrefShortcut = (k: string): k is PrefShortcut => (PREF_SHORTCUTS as readonly string[]).includes(k);
+type RecKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | PrefShortcut;
+
+type TabType = 'home' | 'files' | 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -137,6 +152,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   } = useAppStore();
   
   const { t } = useI18n();
+  const subtitles = useSubtitlesWork();
   
   const apiKey = apiKeys[provider];
 
@@ -224,10 +240,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     }
   }, [provider, serverAvailable, serverDefaultModel, serverModels, model, setModel]);
   const [activeTab, setActiveTab] = useState<TabType>('home');
+  const [filesOpened, setFilesOpened] = useState(false);
+  useEffect(() => { if (activeTab === 'files') setFilesOpened(true); }, [activeTab]);
   const panelScrollRef = useRef<HTMLDivElement>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState<'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot' | null>(null);
+  const [isRecording, setIsRecording] = useState<RecKind | null>(null);
   const [savedShortcut, setSavedShortcut] = useState<{ which: string; shortcut: string } | null>(null);
 
   // Microphone list for the voice-input device picker. Labels only appear once the app has mic
@@ -280,6 +298,19 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     };
   }, []);
   const defaultMicName = nativeMics.find((m) => m.isDefault)?.name ?? '';
+  // The one a dictation records from. (With a loopback device as the system's, another is taken.)
+  const micInUse = prefs.micDeviceName || (nativeMics.find((m) => m.isDefault)?.virtualInput ? lastMicUsed : defaultMicName) || lastMicUsed || '';
+  // The recording popup writes down what a microphone needs and where it was dragged to.
+  const [, setLooks] = useState(0);
+  const lookAgain = useCallback(() => setLooks((n) => n + 1), []);
+  useEffect(() => {
+    window.addEventListener('focus', lookAgain);
+    window.addEventListener('storage', lookAgain);
+    return () => {
+      window.removeEventListener('focus', lookAgain);
+      window.removeEventListener('storage', lookAgain);
+    };
+  }, [lookAgain]);
 
   // Choose a microphone by name (the native engine's key), keeping the web engine's id in step
   // when the web view knows that device, so switching engines keeps the same microphone.
@@ -620,9 +651,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     else if (which === 'enhance') setEnhanceShortcut(newShortcut);
     else if (which === 'voice') setVoiceShortcut(newShortcut);
     else if (which === 'voiceOriginal') setVoiceOriginalShortcut(newShortcut);
-    else if (which === 'voiceEdit') setPref('voiceEditShortcut', newShortcut);
-    else if (which === 'pasteLast') setPref('pasteLastShortcut', newShortcut);
-    else if (which === 'screenshot') setPref('screenshotShortcut', newShortcut);
+    else if (isPrefShortcut(which)) setPref(`${which}Shortcut`, newShortcut);
     setSavedShortcut({ which, shortcut: newShortcut });
     setIsRecording(null);
     setRecordedKeys([]);
@@ -633,7 +662,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     const others = ([
       ['translate', shortcut], ['popup', popupShortcut],
       ['enhance', enhanceShortcut], ['voice', voiceShortcut], ['voiceOriginal', voiceOriginalShortcut],
-      ['voiceEdit', prefs.voiceEditShortcut], ['pasteLast', prefs.pasteLastShortcut], ['screenshot', prefs.screenshotShortcut],
+      ...PREF_SHORTCUTS.map((k) => [k, prefs[`${k}Shortcut`]] as const),
     ] as const).filter(([k]) => k !== which).map(([, v]) => v);
     const reserved = macNow
       ? ['CommandOrControl+Space', 'CommandOrControl+Tab', 'CommandOrControl+Q', 'CommandOrControl+W', 'CommandOrControl+H', 'CommandOrControl+M', 'CommandOrControl+C', 'CommandOrControl+V', 'CommandOrControl+X', 'CommandOrControl+Z', 'CommandOrControl+A']
@@ -664,7 +693,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     } else {
       toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut)));
     }
-  }, [isRecording, setShortcut, setPopupShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs.screenshotShortcut, prefs.voiceEditShortcut, prefs.pasteLastShortcut, setPref, t]);
+  }, [isRecording, setShortcut, setPopupShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs, setPref, t]);
 
   // Modifier tokens (used to tell whether the combo already has a "real" key).
   const MODIFIER_TOKENS = ['CommandOrControl', 'Control', 'Super', 'Alt', 'Shift'];
@@ -1079,7 +1108,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     if (on) void askScreen();
   };
 
-  type RecKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | 'voiceEdit' | 'pasteLast' | 'screenshot';
   const stopRecordingShortcut = () => { setIsRecording(null); setRecordedKeys([]); };
   // The shortcut as key caps in a well, and Rekam; while recording, the well turns into the
   // "press keys" target and the button into Batal.
@@ -1203,11 +1231,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
 
   const NAV: { id: TabType; label: string; icon: typeof Mic; tint: Tint }[] = [
     { id: 'home', label: t('tabHome'), icon: House, tint: 'green' },
+    { id: 'files', label: t('tabFiles'), icon: FileText, tint: 'purple' },
+    { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
     { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'red' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
-    { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'tutorial', label: t('tabTutorial'), icon: BookOpen, tint: 'indigo' },
     { id: 'about', label: t('tabAbout'), icon: Info, tint: 'green' },
   ];
@@ -1243,7 +1272,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           <Group>
             <div className="p-2.5 grid grid-cols-2 gap-2">
               {([
-                { id: 'server', icon: Sparkles, title: t('providerFreeTitle'), desc: t('providerFreeLong'), on: isServer, disabled: !serverAvailable, pick: () => { if (serverAvailable) setProvider('server'); } },
+                { id: 'server', icon: Cloud, title: t('providerFreeTitle'), desc: t('providerFreeLong'), on: isServer, disabled: !serverAvailable, pick: () => { if (serverAvailable) setProvider('server'); } },
                 { id: 'own', icon: KeyRound, title: t('providerOwnTitle'), desc: t('providerOwnLong'), on: !isServer, disabled: false, pick: () => { if (isServer) setProvider('groq'); } },
               ] as const).map((c) => (
                 <button
@@ -1401,19 +1430,35 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           </Group>
         </Section>
 
-        <Section title={t('sectionApp')}>
+      </div>
+
+      <Section title={t('sectionApp')}>
         <Group>
+          <Row
+            title={t('language')}
+            desc={t('uiLanguageDesc')}
+            aside={
+              <Select
+                value={uiLanguage}
+                onChange={(value) => setUiLanguage(value as Language)}
+                options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
+                className="w-[220px]"
+                maxHeight={150}
+              />
+            }
+          />
           <Row
             title={t('startAtLogin')}
             desc={t('startAtLoginDesc')}
             aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} label={t('startAtLogin')} />}
           />
+          {!isLinux() && <QuietApps />}
+          <SettingsFile />
         </Group>
-        </Section>
+      </Section>
 
-        {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
-        {!permsNeedAttention && permissionsSection}
-      </div>
+      {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
+      {!permsNeedAttention && permissionsSection}
     </>
   );
 
@@ -1638,10 +1683,17 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   </div>
                 }
               />
-              <Row
-                title={<span title={t('micBoostDesc')}>{t('micBoost')}</span>}
-                desc={t('micBoostShortDesc')}
-                aside={<Toggle enabled={micAutoGain} onChange={setMicAutoGain} label={t('micBoost')} />}
+              <MicCheck
+                device={prefs.micDeviceName}
+                boost={!micAutoGain ? 0 : prefs.micBoostDb < 0 ? 'auto' : prefs.micBoostDb}
+                onChecked={lookAgain}
+              />
+              <MicBoost
+                on={micAutoGain}
+                db={prefs.micBoostDb}
+                mic={micInUse}
+                known={micInUse ? knownBoost(micInUse) : null}
+                onChange={(on, db) => { setMicAutoGain(on); setPref('micBoostDb', db); }}
               />
             </Group>
           </Section>
@@ -1670,6 +1722,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                   />
                 }
               />
+              <QuickTexts />
               {/* Correction dictionary — collapsible so it doesn't dominate the section */}
               <div>
                 <button
@@ -1814,6 +1867,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           <Row title={t('translatePopup')} desc={t('translatePopupDesc')} aside={shortcutControl('popup', popupShortcut)}>{shortcutStage('popup')}</Row>
           <Row title={t('enhanceMode')} desc={t('enhanceModeOff')} aside={shortcutControl('enhance', enhanceShortcut)}>{shortcutStage('enhance')}</Row>
           <Row title={t('pasteLastLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('pasteLastDesc')} aside={shortcutControl('pasteLast', prefs.pasteLastShortcut)}>{shortcutStage('pasteLast')}</Row>
+          {readsAloud() && <Row title={t('readAloudLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('readAloudDesc')} aside={shortcutControl('readAloud', prefs.readAloudShortcut)}>{shortcutStage('readAloud')}</Row>}
         </Group>
       </Section>
 
@@ -1834,9 +1888,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
         )}
       </Section>
 
-      {readsPictures() && (
-        <Section title={t('screenshotSection')} footnote={t('screenshotNote')}>
+      {!isLinux() && (
+        <Section title={t('homeScreen')} footnote={readsPictures() ? t('screenshotNote') : undefined}>
           <Group>
+            {subtitles && <Row title={t('subtitlesLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('subtitlesDesc')} aside={shortcutControl('subtitles', prefs.subtitlesShortcut)}>{shortcutStage('subtitles')}</Row>}
+            {readsPictures() && <Row title={t('screenTextLabel')} badge={<Badge>{t('badgeNew')}</Badge>} desc={t('screenTextDesc')} aside={shortcutControl('screenText', prefs.screenTextShortcut)}>{shortcutStage('screenText')}</Row>}
+            {readsPictures() && <>
             <Row
               title={t('screenshotTranslate')}
               desc={t('screenshotTranslateDesc')}
@@ -1880,6 +1937,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 aside={<button type="button" className={btnPrimary} onClick={() => void askScreen()}>{t('screenshotAllow')}</button>}
               />
             )}
+            </>}
           </Group>
         </Section>
       )}
@@ -1918,19 +1976,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const appearanceTab = (
     <div className="space-y-6">
       <Group>
-        <Row
-          title={t('language')}
-          desc={t('uiLanguageDesc')}
-          aside={
-            <Select
-              value={uiLanguage}
-              onChange={(value) => setUiLanguage(value as Language)}
-              options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
-              className="w-[220px]"
-              maxHeight={150}
-            />
-          }
-        />
         <Row
           title={t('theme')}
           desc={t('themeDesc')}
@@ -2000,6 +2045,18 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
               />
             }
           />
+          {big && (
+            <Row
+              title={t('voicePopupMovable')}
+              desc={t(!prefs.voicePopupMovable ? 'voicePopupMovableDesc' : voicePopupPosition === 'notch' ? 'voicePopupMovableNotch' : 'voicePopupMovableOn')}
+              aside={<>
+                {prefs.voicePopupMovable && readPlace() && (
+                  <button type="button" onClick={() => { savePlace(null); lookAgain(); }} className={btnGhost}>{t('voicePopupPutBack')}</button>
+                )}
+                <Toggle enabled={prefs.voicePopupMovable} onChange={(v) => setPref('voicePopupMovable', v)} label={t('voicePopupMovable')} />
+              </>}
+            />
+          )}
           <div className="p-2.5 grid gap-2" role="radiogroup" aria-label={t('voicePopupPosition')} style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
             {positions.map((p) => {
               const on = voicePopupPosition === p.value;
@@ -2159,7 +2216,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   const keyGlyph = (k: string) => (menuKey === 'Cmd' ? `⌘${k}` : `Ctrl+${k}`);
   const moreItems: MoreItem[] = [
     { label: t('checkForUpdates'), action: 'check-updates', icon: RefreshCw, busy: checkingUpdate },
-    { label: t('whatsNew'), action: 'whats-new', icon: Sparkles },
+    { label: t('whatsNew'), action: 'whats-new', icon: ScrollText },
     { type: 'separator' },
     { label: t('reportProblem'), action: 'report', icon: MessageSquare },
     { label: t('visitWebsite'), action: 'website', icon: Globe, external: true },
@@ -2192,11 +2249,12 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
     green: 'text-tile-green', indigo: 'text-tile-indigo', orange: 'text-tile-orange', red: 'text-tile-red',
     gray: 'text-ink', purple: 'text-tile-purple', blue: 'text-tile-blue', pink: 'text-tile-pink',
   };
-  // Settings, then help: the guide and About are not settings, so they sit apart.
-  const NAV_GROUPS = [
-    { id: 'settings', label: t('navGroupSettings'), items: NAV.filter((n) => n.id !== 'about' && n.id !== 'tutorial') },
-    { id: 'help', label: t('navGroupHelp'), items: NAV.filter((n) => n.id === 'about' || n.id === 'tutorial') },
-  ];
+  // What is used, how it is set, and help.
+  const NAV_GROUPS = ([
+    ['main', t('navGroupMain'), ['home', 'files', 'history']],
+    ['settings', t('navGroupSettings'), ['general', 'voice', 'shortcuts', 'appearance']],
+    ['help', t('navGroupHelp'), ['tutorial', 'about']],
+  ] as [string, string, TabType[]][]).map(([id, label, tabs]) => ({ id, label, items: NAV.filter((n) => tabs.includes(n.id)) }));
   // A narrow window keeps the content readable: the sidebar folds to an icon rail.
   const [railMode, setRailMode] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760);
   useEffect(() => {
@@ -2227,7 +2285,6 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
   // First run: one sentence translated with the real shortcut says more than a page of settings.
   // "Try it here" in the guide brings it back.
   const [practising, setPractising] = useState(false);
-  const statusDot = !appEnabled ? 'bg-ink-3' : permsNeedAttention ? 'bg-warn' : 'bg-accent';
 
   // ---------------------------------------------------------------- window
 
@@ -2340,7 +2397,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           {NAV_GROUPS.map((g, gi) => (
             <div key={g.id} className={gi ? 'mt-4' : ''}>
               {railMode
-                ? (gi > 0 && <div className="mx-2 mb-3 h-px bg-line" aria-hidden="true" />)
+                ? (gi > 0 && <div className="mx-2 mb-3 h-px bg-line-strong" aria-hidden="true" />)
                 : <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink-3">{g.label}</div>}
               <div className="space-y-0.5">
                 {g.items.map((n) => {
@@ -2400,38 +2457,26 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} />
         </div>
 
-        {/* Status and the master switch in one place; "saved" shows here for a moment instead
-            of holding a row of its own. */}
+        {/* The master switch is the last row of the sidebar, on the same lines as the tabs. It speaks
+            up only when there is something to say; the words change in place, so nothing moves. */}
         {railMode ? (
-          <div className="mx-2 mb-3 flex flex-col items-center gap-2 rounded-group bg-group border border-line py-2.5" title={appEnabled ? t('masterOn') : t('masterOff')}>
-            <span className={`h-2 w-2 rounded-full ${statusDot}`} aria-hidden="true" />
-            <Toggle enabled={appEnabled} onChange={setAppEnabled} label={t('masterOn')} />
+          <div className="mx-2 flex justify-center border-t border-line-strong py-3.5" title={appEnabled ? t('masterOn') : t('masterOff')}>
+            <Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />
           </div>
         ) : (
-          <div className="mx-3 mb-3 rounded-group bg-group border border-line px-3 py-2.5">
-            {/* Title and switch on one row; the line under it gets the card's full width, so
-                "Permission needed" never has to squeeze in beside the switch. */}
-            <div className="flex items-center gap-2.5">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot} ${appEnabled && !permsNeedAttention ? 'vt-breathe' : ''}`} aria-hidden="true" />
-              <div className="flex-1 min-w-0 text-[13px] font-semibold text-ink leading-tight truncate">{appEnabled ? t('masterOn') : t('masterOff')}</div>
-              <Toggle enabled={appEnabled} onChange={setAppEnabled} label={t('masterOn')} />
-            </div>
-            <div className="pl-[18px] mt-1 min-w-0" aria-live="polite">
-              {saveStatus !== 'idle' ? (
-                <span key={saveStatus} className="vt-swap flex items-center gap-1 text-[11px] text-ink-2 leading-tight">
-                  {saveStatus === 'saving' ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} className="text-accent" />}
-                  {saveStatus === 'saving' ? t('saving') : t('saved')}
-                </span>
-              ) : appEnabled && permsNeedAttention ? (
-                <button
-                  onClick={() => setActiveTab('home')}
-                  className="block max-w-full text-left text-[11px] font-medium text-warn leading-snug hover:underline"
-                >
-                  {t('permBadge')} →
-                </button>
-              ) : (
-                <div key="desc" className="vt-swap text-[11px] text-ink-2 leading-snug">{appEnabled ? t('masterOnDesc') : t('masterOffDesc')}</div>
-              )}
+          <div className="mx-3 border-t border-line-strong py-2">
+            <div className="flex h-8 items-center gap-2.5 px-2 text-[13px]">
+              <Power size={16} strokeWidth={1.8} className={`shrink-0 transition-colors duration-150 ${appEnabled ? 'text-ink-2' : 'text-ink-3'}`} aria-hidden="true" />
+              <div className="min-w-0 flex-1" aria-live="polite">
+                {saveStatus !== 'idle' ? (
+                  <span key={saveStatus} className="vt-swap block truncate text-ink-2">{saveStatus === 'saving' ? t('saving') : t('saved')}</span>
+                ) : appEnabled && permsNeedAttention ? (
+                  <button onClick={() => setActiveTab('home')} className="block max-w-full truncate text-left font-medium text-warn hover:underline">{t('permBadge')}</button>
+                ) : (
+                  <span key={appEnabled ? 'on' : 'off'} className="vt-swap block truncate text-ink-2">{appEnabled ? t('masterOn') : t('masterOff')}</span>
+                )}
+              </div>
+              <Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />
             </div>
           </div>
         )}
@@ -2513,6 +2558,8 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
             </div>
           )}
 
+          {/* Stays once it was opened: a long file goes on while another page is looked at. */}
+          {(activeTab === 'files' || filesOpened) && <div className={activeTab === 'files' ? 'vt-tab' : 'hidden'}><FilesTab /></div>}
           {/* Keyed on the tab so each switch replays the entrance (see .vt-tab). */}
           <div key={activeTab} className="vt-tab space-y-6">
           {activeTab === 'home' && (
@@ -2522,6 +2569,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
                 onShortcuts={() => setActiveTab('shortcuts')}
                 onPractise={() => setPractising(true)}
                 onScreenshots={setScreenshotEnabled}
+                onFiles={() => setActiveTab('files')}
               />
             </>
           )}
@@ -2609,7 +2657,7 @@ export default function Settings({ onCheckForUpdates }: SettingsProps = {}) {
           >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
               <div className="flex items-center gap-2">
-                <Sparkles size={15} className="text-accent" />
+                <ScrollText size={15} className="text-accent" />
                 <span className="text-[14px] font-semibold text-ink">{t('whatsNew')}</span>
               </div>
               <button onClick={() => setShowChangelog(false)} className={`${btnGhost} w-7 !px-0`} aria-label={t('updateClose')}>

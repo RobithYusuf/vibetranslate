@@ -6,21 +6,21 @@ import { VoiceMode, AIProvider } from '@/types';
 import { captureForegroundHwnd } from '@/services/keyboard';
 import { DEFAULT_VOICE_MAX_MINUTES, DEFAULT_VOICE_SILENCE_SEC } from '@/utils/constants';
 import type { VoiceCorrection } from '@/utils/voiceCorrections';
+import type { QuickText } from '@/utils/quickTexts';
 import { formatShortcut } from '@/utils/helpers';
 import { diag } from '@/services/diag';
 import { warmLiveAtPress } from '@/services/sttStream';
 import { liveModelOf, type LiveModel } from '@/utils/liveModels';
 import { readSelection, type Selection } from '@/services/selection';
-
-const bigPopup = () => useAppStore.getState().prefs.voicePopupSize === 'big';
+import { popupShape } from '@/services/popupPlace';
 
 /** Build the overlay if it is not there; true = just built (and its page is ready, or 3s passed). */
-async function prepareOverlay(position: string): Promise<boolean> {
+async function prepareOverlay({ position, big }: { position: string; big: boolean }): Promise<boolean> {
   let ready = () => {};
   const readyP = new Promise<void>((r) => { ready = r; });
   const un = await listen('recording-ready', () => ready());
   try {
-    const created = await invoke<boolean>('prepare_recording_window', { position, big: bigPopup() });
+    const created = await invoke<boolean>('prepare_recording_window', { position, big });
     if (created) {
       const t0 = performance.now();
       const ok = await Promise.race([readyP.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]);
@@ -86,6 +86,7 @@ export interface VoiceStartPayload {
     voiceSilenceMs: number; // AUTO-STOP: pause length that ends the utterance
     micDeviceId: string; // preferred microphone ('' = system default)
     voiceCorrections: VoiceCorrection[]; // post-transcription dictionary
+    quickTexts?: QuickText[];   // phrases that stand for a text of the user's own
     soundEnabled: boolean;
     voiceSoundEnabled: boolean;
     voiceStartSound?: string;
@@ -93,7 +94,8 @@ export interface VoiceStartPayload {
     nativeAudio?: boolean;   // record with the app's own audio engine (always, since 1.0.79)
     micDeviceName?: string;  // the chosen microphone's name, for that engine
     voiceDoneSound?: string;
-    micAutoGain: boolean;       // AGC: boost quiet mics (single mic knob)
+    micAutoGain: boolean;       // boost quiet mics
+    micBoostDb?: number;        // by how much; -1 = what this microphone needs
     voiceSttEngine: string;     // 'auto' | 'omnilingual-300m' (offline, experimental)
     voiceLiveMode: boolean;     // show text while speaking
     voiceLiveModel: LiveModel;  // the model that writes it
@@ -135,7 +137,7 @@ export function useVoiceInput() {
   }, [endSession]);
 
   const toggleVoice = useCallback(async (mode: VoiceMode) => {
-    const { isRecording, apiKeys, provider, model, voiceAutoStop, soundEnabled, voiceSoundEnabled, voicePopupPosition, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, customBaseURL, customModel, voiceShortcut, voiceOriginalShortcut, voiceHoldToTalk } =
+    const { isRecording, apiKeys, provider, model, voiceAutoStop, soundEnabled, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, customBaseURL, customModel, voiceShortcut, voiceOriginalShortcut, voiceHoldToTalk } =
       useAppStore.getState();
     const { from: sourceLang, to: targetLang } = voiceLanguages(useAppStore.getState());
     const finishKey = formatShortcut(mode === 'translate' ? voiceShortcut : mode === 'edit' ? useAppStore.getState().prefs.voiceEditShortcut : voiceOriginalShortcut);
@@ -174,7 +176,8 @@ export function useVoiceInput() {
     // The overlay is built on demand (closed after a few idle minutes): build it now, alongside
     // the capture, and wait for its page to say its listeners are ready before showing it.
     // Built hidden and unfocused, so the capture still sees the user's own app in front.
-    const overlay = prepareOverlay(voicePopupPosition);
+    const shape = popupShape();
+    const overlay = prepareOverlay(shape);
     try { targetApp = await capture; } catch (e) { console.warn('[Voice] capture foreground:', e); }
     const tCapture = performance.now();
     // Snapshot the captured window's position NOW: the recording can run for minutes, and a
@@ -201,7 +204,7 @@ export function useVoiceInput() {
     // Show the overlay FIRST. Only mark recording + hand off if it actually showed —
     // otherwise isRecording would be stuck true and the next press would misfire as a stop.
     try {
-      await invoke('show_recording', { position: voicePopupPosition, big: bigPopup() });
+      await invoke('show_recording', shape);
     } catch (e) {
       console.error('[Voice] show_recording failed, aborting voice start:', e);
       return;
@@ -232,7 +235,7 @@ export function useVoiceInput() {
       targetPos,
       targetPid,
       edit,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't

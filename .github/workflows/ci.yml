@@ -45,6 +45,8 @@ jobs:
       # tsc and the bundler both accepted happily — an async promise reset from inside its
       # own body — and it shipped. Compilation was never the gate that was missing.
       - run: node scripts/test-live-session.mjs
+      # Subtitles, documents, recordings, the microphone check, terminals, the settings file.
+      - run: for t in terminal-prompt subtitles features documents film mic; do node "scripts/test-$t.mjs" || exit 1; done
       # The check every speech model goes through before it is copied to our release (models.yml).
       - run: python3 -I scripts/check-models.py --self-test && python3 -I scripts/check-models.py --list
 
