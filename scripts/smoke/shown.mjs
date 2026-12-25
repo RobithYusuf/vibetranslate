@@ -84,7 +84,8 @@ try {
       shot(`15-film-${name}`);
       const ours = []; // [when, what stands in our window]
       for (const end = Date.now() + ROUND + 1000; Date.now() < end;) { ours.push([Date.now(), run('texts', program)]); await sleep(60); }
-      const seen = [...new Set(ours.map((o) => o[1]).filter(Boolean))];
+      // It says once that the film shows the words itself: that is a message, not a subtitle.
+      const seen = [...new Set(ours.map((o) => o[1]).filter((x) => x && !x.includes('Following the film')))];
       say(`     our text meanwhile: ${seen.join(' ').slice(0, 900) || 'none'}`);
       if (k) check('it is Indonesian already: ours is gone', ours.length > 20 && !seen.length, `${ours.length} looks`);
       else {

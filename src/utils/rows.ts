@@ -82,6 +82,8 @@ export class PacedRows {
   /** The lowest line on the screen, and since when. */
   private low: Row | null = null;
   private since = 0;
+  /** Somebody else shows the words now. */
+  private away = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private show: (rows: Row[]) => void;
 
@@ -91,7 +93,17 @@ export class PacedRows {
 
   put(lines: { id: number; text: string }[], room: number): void {
     this.all = this.rows.put(lines, Math.min(room, GLANCE));
+    // What was heard meanwhile is long over: go on at its end.
+    if (this.away) [this.low, this.since] = [this.all[this.all.length - 1] ?? null, performance.now()];
+    this.away = false;
     this.go();
+  }
+
+  /** The film's own words stand there instead. */
+  rest(): void {
+    clearTimeout(this.timer);
+    this.away = true;
+    this.show([]);
   }
 
   end(): void {

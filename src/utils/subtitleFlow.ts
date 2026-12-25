@@ -7,6 +7,8 @@ export interface Block {
   out: string;
   /** Its first words stand at the end of the sentence before: it goes on in the same line. */
   joins: boolean;
+  /** The translation of the whole sentence, once it is there; `out` is what stood on the screen before it. */
+  final?: string;
 }
 
 export interface SubtitleView {
@@ -154,7 +156,7 @@ export class SubtitleFlow {
     said.forEach((text, i) => {
       // Until its own translation is there, the draft of it stays.
       const first = this.translate && i === 0;
-      const block: Block = { id: this.nextId++, said: text, out: this.translate ? (first ? this.open.out : '') : text, joins: first ? this.open.joins : false };
+      const block: Block = { id: this.nextId++, said: text, out: this.translate ? (first ? this.open.out : '') : text, joins: first ? this.open.joins : false, final: this.translate ? undefined : text };
       this.blocks.push(block);
       if (this.translate) this.todo.push(block);
     });
@@ -222,7 +224,7 @@ export class SubtitleFlow {
     const block = this.todo.shift();
     if (block) {
       block.joins = this.steady.joins;
-      run(block.said, (out) => { block.out = this.steady.final(out); this.open.joins = this.steady.joins; this.tell(); }, () => this.steady.skip());
+      run(block.said, (out) => { block.out = this.steady.final(out); block.final = out; this.open.joins = this.steady.joins; this.tell(); }, () => this.steady.skip());
       return;
     }
     const { said } = this.open;

@@ -193,6 +193,16 @@ const plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, 
   assert.ok(last < 4000, `the last line after ${Math.round(last)}ms`);
   paced.put([], 80);
   assert.deepEqual(at, [], 'an empty screen is empty at once');
+
+  // The film's own subtitle stood there for a while: what was heard meanwhile is over, only its end comes.
+  const back = [];
+  const after = new PacedRows((r) => back.push(r.map((x) => x.text)));
+  after.put([{ id: 1, text: 'Bawa payungnya!' }], 80);
+  after.rest();
+  back.length = 0;
+  after.put([{ id: 1, text: 'Bawa payungnya!' }, { id: 2, text: 'Keretanya terlambat dua jam.' }, { id: 3, text: 'Tunggu di sini.' }], 80);
+  assert.deepEqual(back.map((r) => r.at(-1)), ['Tunggu di sini.'], 'not one old line after the other');
+  after.end();
   paced.end();
 }
 {
@@ -203,6 +213,19 @@ const plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, 
   assert.equal(plainSpeech('Uh.', 'en'), 'Uh.', 'something is left');
   assert.equal(plainSpeech('Um dia, um homem e um cachorro.', 'pt'), 'Um dia, um homem e um cachorro.', 'a word in another language');
   assert.equal(plainSpeech('hahaha that that that is it', 'en'), 'hahaha that that is it');
+}
+{
+  // Who looks for the subtitle of the film compares it with the whole sentence, not with the part of it
+  // that stood on the screen when it ended.
+  const views = [];
+  const flow = new SubtitleFlow(async (s) => { await wait(20); return s.toUpperCase(); }, (v) => views.push(structuredClone(v)));
+  for (const open of ['the train is', 'the train is two hours', 'the train is two hours late because']) { flow.hear([], open); await wait(700); }
+  flow.hear(['the train is two hours late because of the rain.'], '');
+  await wait(60);
+  const [early, late] = [views.find((v) => v.blocks.length), views.at(-1)].map((v) => v.blocks[0]);
+  assert.ok(early.out && early.final === undefined, `a part of it stands there: "${early.out}"`);
+  assert.equal(late.final, 'THE TRAIN IS TWO HOURS LATE BECAUSE OF THE RAIN.');
+  flow.end();
 }
 // ---- one word for "you"
 {

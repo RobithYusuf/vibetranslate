@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { diag, errorKind } from '@/services/diag';
 import type { FilmView } from '@/services/filmFollower';
-import { ShownSubtitle, same, type ReadLine, type Shown } from '@/utils/shownSubtitle';
+import { MOVES, ShownSubtitle, same, type ReadLine, type Shown } from '@/utils/shownSubtitle';
 
 /** What src-tauri/src/film_lines.rs brings. */
 interface Look { window: number | null; lines: ReadLine[] }
@@ -43,6 +43,7 @@ export class ShownFollower {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private began = seconds();
   private talked = 0;
+  private talking = false;
   private shown: Shown | null = null;
   private said = -1;
   /** Just found: what stood there until now may still need a voice. */
@@ -64,9 +65,15 @@ export class ShownFollower {
     return this.led && !this.want.rests();
   }
 
+  /** Somebody speaks: what stands in the window now belongs to it. */
+  talks(): void {
+    this.talking = true;
+  }
+
   /** A sentence was heard; `out` is our translation of it. */
   heard(said: string, out: string): void {
     this.talked++;
+    this.talking = true;
     this.subtitle.heard(seconds(), said, out);
     if (this.tell() && this.led) this.put(this.subtitle.stands());
   }
@@ -90,11 +97,12 @@ export class ShownFollower {
 
   private async look(): Promise<void> {
     // Nobody has spoken yet: nothing could be proved.
-    if (this.want.rests() || !this.talked) return this.next(SEARCH_MS);
+    if (this.want.rests() || !this.talking) return this.next(SEARCH_MS);
     const { where } = this.subtitle, t0 = performance.now();
-    // It may take a line more or fewer than the last time.
-    const top = where ? Math.max(0, where.y - 5 * where.h) : LOW[0];
-    const part = where ? [top, Math.min(1, where.y + 1.5 * where.h) - top] : LOW;
+    // It may take a line more or fewer than the last time, and players move it out of the way of their
+    // buttons, and back.
+    const top = where ? Math.max(0, where.y - (MOVES + 3) * where.h) : LOW[0];
+    const part = where ? [top, Math.min(1, where.y + (MOVES + 0.5) * where.h) - top] : LOW;
     try {
       const at = seconds();
       const seen = await invoke<Look>('film_lines', { only: this.want.app, window: this.window, stay: this.led, part, languages: this.want.languages });

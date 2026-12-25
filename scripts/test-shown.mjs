@@ -98,6 +98,14 @@ const FREE = ['Ayo jalan selagi masih gelap.', 'Payung orang lain menghalangi.',
   assert.ok(seen.every((x) => x.i < 18), 'the second chance line is not enough');
   assert.equal(s.leads, false);
 }
+{
+  // The mouse moves: the player lifts the subtitle over its buttons, and lets it down again. Meanwhile
+  // something is written in the picture itself, near the middle but large, or small and beside it.
+  const { s, seen } = play((i) => [wide(TALK[i % 8][2], i % 6 > 2 ? 0.72 : 0.8)], { also: (i, k) => (i > 5 && k > 12 ? [{ text: 'TOKO', x: 0.47, y: 0.7, w: 0.08, h: 0.07 }, { text: 'BUKA', x: 0.55, y: 0.78, w: 0.04, h: 0.03 }] : []) });
+  assert.equal(s.leads, true);
+  assert.deepEqual(seen.map((x) => x.text), seen.map((x) => TALK[x.i % 8][2]), 'followed up and down, and nothing else is read');
+  assert.equal(seen.length, 24 - seen[0].i, 'each of them once');
+}
 // Another language is burned into the picture, above our subtitle or right behind it: it is never taken for ours.
 for (const [text, lang, ok] of [
   ['Hôm nay trời đẹp quá nhỉ?', 'id', false], ['Hôm nay trời đẹp quá nhỉ?', 'en', false], ['Kuncinya ada di bawah pot bunga.', 'id', true],

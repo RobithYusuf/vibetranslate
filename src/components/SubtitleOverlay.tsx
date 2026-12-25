@@ -62,6 +62,8 @@ const APP_ROWS = 7;
 const CLEAR_MS = 5000;
 /** Between two languages that are fetched beforehand. */
 const FETCH_EVERY_MS = 45_000;
+/** Our words go because the film shows them itself: that is said once, for so long. */
+const FOLLOWS_MS = 5000;
 /** The question whether to follow the film's own subtitle goes away by itself. */
 const ASK_MS = 20_000;
 
@@ -80,6 +82,8 @@ export default function SubtitleOverlay() {
   const [prefs, setPrefs] = useState<SubtitlePrefs>(readSubtitlePrefs);
   const [stage, setStage] = useState<Stage>({ is: 'checking' });
   const [view, setView] = useState<SubtitleView>(EMPTY);
+  // The film shows our words itself: an empty window without a word looked as if it had stopped. null: not said yet.
+  const [follows, setFollows] = useState<boolean | null>(null);
   const [options, setOptions] = useState(false);
   /** A list is open: of the languages, for this side of the translation, or of the apps. */
   const [choosing, setChoosing] = useState<'from' | 'to' | 'app' | null>(null);
@@ -191,7 +195,7 @@ export default function SubtitleOverlay() {
         let told = 0; // the last sentence the other one knows of
         flow = new SubtitleFlow(into, (v) => {
           live = v;
-          for (const b of v.blocks) if (b.id > told && b.out) { told = b.id; own?.heard(b.said, b.out); }
+          for (const b of v.blocks) if (b.id > told && b.final) { told = b.id; own?.heard(b.said, b.final); }
           if (!exact && !own?.leads) setView(v);
         });
         film = followerRef.current = new FilmFollower({
@@ -220,6 +224,7 @@ export default function SubtitleOverlay() {
             show: (l) => {
               if (exact) return;
               setView(l ? whole(l) : live);
+              if (l?.said && !l.out) setFollows((was) => was ?? true);
               if (l) others.fits();
             },
             say: (text) => { if (speakRef.current && !over && !film?.leads) void say(text).catch((e) => diag('subtitles', `not said: ${errorKind(String(e))}`)); },
@@ -241,6 +246,7 @@ export default function SubtitleOverlay() {
         offs.push(
           listen<{ said: string[]; open: string }>('subtitle', ({ payload }) => {
             film?.hear(payload.said, payload.open);
+            own?.talks();
             const followed = own?.leads; // these words may be the ones by which it is found
             if (!film?.leads) flow?.hear(payload.said, payload.open);
             const parts = cutter?.hear(payload.said, payload.open) ?? [];
@@ -368,7 +374,8 @@ export default function SubtitleOverlay() {
   useEffect(() => () => pacedRef.current?.end(), []);
   useLayoutEffect(() => {
     pacedRef.current ??= new PacedRows(setRows);
-    pacedRef.current.put(view.whole ? [] : lines, letters);
+    if (view.whole) pacedRef.current.rest();
+    else pacedRef.current.put(lines, letters);
   }, [view, letters]);
   const shown = view.whole ? lines.map((l) => ({ key: String(l.id), text: l.text })) : rows.map((r) => ({ key: `${r.of}.${r.at}`, text: r.text }));
   const said = [...view.blocks.slice(-1).map((b) => b.said), view.open.said].filter(Boolean).reduce((a, b) => (a ? together([a, b]) : b), '');
@@ -384,6 +391,11 @@ export default function SubtitleOverlay() {
     return () => { clearTimeout(timer); setAsking(false); };
   }, [stage.is]);
   const asks = asking && prefs.read === undefined && !wrong && !view.whole;
+  useEffect(() => {
+    if (!follows) return;
+    const timer = setTimeout(() => setFollows(false), FOLLOWS_MS);
+    return () => clearTimeout(timer);
+  }, [follows]);
   const text = lines.length > 0 && !asks;
 
   const resting = !text && !options && !wrong && stage.is === 'listening';
@@ -394,7 +406,7 @@ export default function SubtitleOverlay() {
     return () => clearTimeout(timer);
   }, [stage.is]);
   // Between two scenes only the two buttons stay, faint.
-  const bare = resting && greeted && !asks;
+  const bare = resting && greeted && !asks && !follows;
   const original = prefs.original && prefs.translate;
   const usual = Math.max(LEAST_HEIGHT, Math.ceil(size.px * LINE * LINES + EDGE + (original ? size.px * 0.62 * 1.4 + 6 : 0)));
   const voices = canSpeak && translate && canSay(to);
@@ -686,6 +698,11 @@ export default function SubtitleOverlay() {
                   <>
                     <span className="block font-semibold">{t('subReadFilm')}</span>
                     <span className="block text-white/70">{t(maySee === false ? 'subReadFilmAllow' : 'subReadFilmNote')}</span>
+                  </>
+                ) : follows ? (
+                  <>
+                    <span className="block font-semibold">{t('subFollows')}</span>
+                    <span className="block text-white/70">{t('subFollowsNote')}</span>
                   </>
                 ) : (
                   <>

@@ -6,7 +6,7 @@ export interface ReadLine { text: string; x: number; y: number; w: number; h: nu
 export interface Shown { id: number; text: string; is: 'to' | 'from' }
 
 /** `alien`: not one word of it was said, although somebody spoke. */
-interface Text { at: number; x: number; w: number; text: string; words: string[]; fits: 'to' | 'from' | null; alien: boolean }
+interface Text { at: number; x: number; w: number; h: number; text: string; words: string[]; fits: 'to' | 'from' | null; alien: boolean }
 /** What was heard: its words, and those of our translation. */
 interface Said { at: number; from: Set<string>; to: Set<string> }
 /** A place in the window where text comes and goes. */
@@ -14,6 +14,11 @@ interface Place { x: number; y: number; h: number; texts: Text[]; is: 'to' | 'fr
 
 /** Words that were spoken count for a text that is shown this much earlier or later. */
 const BEFORE = 4, AFTER = 9;
+/** A player lifts its subtitle over its buttons while the mouse moves, and lets it down again: so many heights
+ *  of a line. */
+export const MOVES = 4.5;
+/** What else is written in the picture (a shop, a jersey) is not in its middle or not as large. */
+const BESIDE = 0.03, SMALLER = 0.6, LARGER = 1.7;
 /** So many texts at one place have to fit what is said before it is believed: a menu never does, … */
 const PROOF = 2;
 /** … but one is enough where so many came and went in this time, each of another length and all with the same
@@ -42,6 +47,8 @@ const ALIKE = new Map(['kamu kau anda engkau', 'tidak tak nggak enggak', 'aku sa
 const rootOf = (w: string) => ALIKE.get(w) ?? (w.length > 5 ? w.replace(/(nya|lah|kah|ku|mu)$/, '') : w);
 /** So many words with the same root are as good as two that are the same. */
 const ROOTS = 3;
+
+const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1];
 
 const wordsOf = (text: string) => pieces(text).map(bare).filter(Boolean);
 
@@ -119,14 +126,20 @@ export class ShownSubtitle {
     const all = blocks(lines.filter(ours));
     this.places = this.places.filter((p) => p === this.found || now - p.last < 40);
     const seen = new Set<Place>();
+    const { found } = this;
+    // The one we follow comes first: at its place, or moved, but not to where something else has its own.
+    const mine = found && all.filter((b) => like(found, b) && !this.places.some((q) => q !== found && q.texts.length > 1 && here(q, b) && sized(q, b) && !here(found, b)))
+      .sort((a, b) => Math.abs(a.y - found.y) - Math.abs(b.y - found.y))[0];
     for (const b of all) {
-      const p = this.places.find((q) => !seen.has(q) && here(q, b)) ?? this.add(b);
+      const p = b === mine ? found! : this.places.find((q) => q !== found && !seen.has(q) && here(q, b)) ?? this.add(b);
       seen.add(p);
       p.last = now;
       if (same(p.now, b.text)) continue;
       p.now = b.text;
-      [p.x, p.y, p.h] = [b.x, b.y, b.h];
-      const t: Text = { at: now, x: b.x, w: b.w, text: b.text, words: wordsOf(b.text), fits: null, alien: false };
+      p.y = b.y;
+      // Followed, it keeps its middle and its size: else it wanders off, one strange text after the other.
+      if (p !== found) [p.x, p.h] = [b.x, b.h];
+      const t: Text = { at: now, x: b.x, w: b.w, h: b.h, text: b.text, words: wordsOf(b.text), fits: null, alien: false };
       p.texts = [...p.texts, t].slice(-8);
       this.weigh(t);
     }
@@ -190,7 +203,12 @@ export class ShownSubtitle {
         if (enough && (!best || (best.is === 'from' && is === 'to'))) { p.is = is; best = p; }
       }
     }
-    if (best && (!this.found || (this.found.is === 'from' && best.is === 'to'))) { this.found = best; this.was = null; this.words = 0; }
+    if (best && (!this.found || (this.found.is === 'from' && best.is === 'to'))) {
+      this.found = best;
+      [best.x, best.h] = [median(best.texts.map((t) => t.x)), median(best.texts.map((t) => t.h))];
+      this.was = null;
+      this.words = 0;
+    }
     const f = this.found;
     if (!f) return;
     const old = f.texts.filter((t) => t.alien || t.fits || t.words.length < SHORT || this.said.some((s) => s.at > t.at)).slice(-STRANGE);
@@ -218,6 +236,10 @@ function comesAndGoes(p: Place): boolean {
 
 /** Is it the same place in the window? */
 const here = (a: ReadLine | Place, b: ReadLine | Place) => Math.abs(a.x - b.x) < 0.06 && Math.abs(a.y - b.y) < Math.max(a.h, b.h) * 1.3;
+
+const sized = (p: Place, b: ReadLine) => b.h > p.h * SMALLER && b.h < p.h * LARGER;
+/** Can this be the subtitle that stood there, perhaps moved up or down? */
+const like = (p: Place, b: ReadLine) => sized(p, b) && Math.abs(p.x - b.x) < BESIDE && Math.abs(p.y - b.y) < p.h * MOVES;
 
 /** Lines under each other, in the middle over one another and equally large, are one text. */
 function blocks(lines: ReadLine[]): ReadLine[] {
