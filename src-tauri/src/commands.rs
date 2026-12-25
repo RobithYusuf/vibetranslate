@@ -1004,7 +1004,7 @@ fn place_loading(app: &AppHandle, window: &tauri::WebviewWindow, position: &str)
     #[cfg(target_os = "windows")]
     {
         if position == "notch" {
-            layout = win_notch::place(window, LOADING_WING, 0.0).unwrap_or(PILL_LAYOUT);
+            layout = win_notch::place(window, LOADING_WING, 0.0, false).unwrap_or(PILL_LAYOUT);
         }
         LOADING_IN_NOTCH.store(layout.notch, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1531,6 +1531,17 @@ mod notch_native {
         let _: () = msg_send![ns, setFrame: r display: YES];
     }
 
+    /// Back to its place, at the size it has. True when it was somewhere else.
+    pub unsafe fn hold(ns: id, x: f64, y: f64, primary_h: f64) -> bool {
+        let f: NSRect = msg_send![ns, frame];
+        let top = primary_h - (f.origin.y + f.size.height);
+        let moved = (f.origin.x - x).abs() > 0.5 || (top - y).abs() > 0.5;
+        if moved {
+            set_frame_tl(ns, x, y, f.size.width, f.size.height, primary_h);
+        }
+        moved
+    }
+
     unsafe fn style_layer(ns: id, radius: f64, bottom_only: bool) {
         let view: id = msg_send![ns, contentView];
         if view == nil {
@@ -1795,6 +1806,11 @@ pub async fn recording_moved(app: AppHandle) -> Option<(f64, f64)> {
     if recording_layout().notch {
         return None; // the notch has no place of its own
     }
+    // Closing, it glides towards its edge: kept as its place, it came back a little higher.
+    #[cfg(target_os = "macos")]
+    if overlay_motion::LEAVING.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
     if app.get_webview_window("transcript").is_some_and(|t| t.is_visible().unwrap_or(false)) {
         position_transcript_window(&app);
     }
@@ -1857,6 +1873,17 @@ fn fit_pill(window: &tauri::WebviewWindow) {
         let _ = window.set_min_size(Some(size));
     }
     let _ = window.set_size(size);
+}
+
+/// macOS may push a window that comes on screen out from under the menu bar (seen once, on a very
+/// slow Mac): the notch then hung below it, away from the edge, and pointing at the edge missed it.
+#[cfg(target_os = "macos")]
+fn hold_in_notch(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let (Some((x, y, _, _, primary_h)), Ok(ptr)) = (NOTCH_FRAME.lock().ok().and_then(|g| *g), window.ns_window()) else { return };
+    let ns = ptr as usize;
+    if on_main(app, move || unsafe { notch_native::hold(ns as cocoa::base::id, x, y, primary_h) }) == Some(true) {
+        crate::diag::log("voice", "the notch had been moved, put back");
+    }
 }
 
 #[tauri::command]
@@ -2147,6 +2174,8 @@ mod overlay_motion {
     /// bottom of the screen). The notch is animated by the page itself (its shape opens out
     /// of the camera housing over a transparent window); only the pill moves natively.
     pub static SHAPE: std::sync::Mutex<(bool, bool)> = std::sync::Mutex::new((false, false));
+    /// It glides away, or is gone: that movement is not the user's (recording_moved).
+    pub static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// Where the pill starts its entrance / ends its exit: a little toward its screen edge.
     pub fn offset(frame: NSRect, from_below: bool) -> NSRect {
@@ -2816,10 +2845,13 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, big: Optio
             // Activate only after the overlay is on screen on THIS desktop. Otherwise macOS
             // switches to the desktop that holds the Settings window. See the function above.
             present_overlay_on_active_space(&app, "recording");
+            overlay_motion::LEAVING.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         let _ = window.set_focus();
         #[cfg(target_os = "macos")]
         set_overlay_level(&window); // keep it floating above everything
+        #[cfg(target_os = "macos")]
+        hold_in_notch(&app, &window);
         // Re-focus shortly after: activation is asynchronous, and if another of our windows
         // (e.g. settings) grabs key status first, Enter/Esc would land there instead. The
         // same asynchrony can let a raised window slip back up, so re-apply the ordering too.
@@ -2830,7 +2862,10 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, big: Optio
             std::thread::sleep(std::time::Duration::from_millis(200));
             let _ = w.set_focus();
             #[cfg(target_os = "macos")]
-            order_back_other_windows(&app2, "recording");
+            {
+                order_back_other_windows(&app2, "recording");
+                hold_in_notch(&app2, &w);
+            }
         });
     }
     Ok(())
@@ -2845,6 +2880,7 @@ pub async fn hide_recording(app: AppHandle) -> Result<(), String> {
         {
             use std::sync::atomic::Ordering;
             let gen = overlay_motion::GEN.fetch_add(1, Ordering::SeqCst) + 1;
+            overlay_motion::LEAVING.store(true, Ordering::SeqCst);
             let shape = *overlay_motion::SHAPE.lock().unwrap_or_else(|e| e.into_inner());
             if let Ok(ptr) = window.ns_window() {
                 let ns = ptr as usize;

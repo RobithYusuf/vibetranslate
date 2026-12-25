@@ -43,6 +43,43 @@ final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindo
   }
 }
 
+/// A stand-in for Orca: pages that also open by themselves, ⌘⌥← and ⌘⌥→ between them, and files
+/// from which its command line tool (written by smoke.mjs) answers. "general" is a bot's chat; the
+/// two others are terminals in projects of their own.
+final class Pages: NSObject, NSApplicationDelegate, NSTextViewDelegate {
+  let dir = a[2]
+  let win = NSWindow(contentRect: NSRect(x: 60, y: 120, width: 640, height: 260), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  let views = Dictionary(uniqueKeysWithValues: ["general", "session", "other"].map { ($0, NSTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))) })
+  var visited = ["general"], at = 0
+  func write(_ s: String, _ name: String) { try? s.write(toFile: "\(dir)/\(name)", atomically: true, encoding: .utf8) }
+  func show() {
+    let page = visited[at], view = views[page]!
+    win.title = "Orca: \(page)"; win.contentView = view; win.makeFirstResponder(view)
+    let bot = page == "general"
+    write(#"{"ok":true,"result":{"worktrees":[{"worktreeId":"\#(bot ? "folder:" : "")\#(page)","isActive":true}]}}"#, "ps")
+    let pane = #"{"type":"terminal","leafId":"a","handle":"\#(page)","connected":true}"#
+    let root = #"{"type":"group","activeTabId":"t","tabs":[{"tabId":"t","activeLeafId":"a","panes":\#(pane)}]}"#
+    write(#"{"ok":true,"result":{"visualLayouts":[\#(bot ? "" : #"{"worktreeId":"\#(page)","root":\#(root)}"#)]}}"#, "list")
+    write(page, "page")
+  }
+  func applicationDidFinishLaunching(_ n: Notification) {
+    views.values.forEach { $0.font = .systemFont(ofSize: 22); $0.delegate = self }
+    DistributedNotificationCenter.default().addObserver(forName: .init("smoke.orca"), object: nil, queue: .main) { [self] n in
+      let page = n.object as? String ?? ""
+      if page == "forget" { visited = [visited[at]]; at = 0; return }
+      if page != visited[at] { visited = Array(visited[...at]) + [page]; at += 1; show() }
+    }
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] e in
+      guard e.modifierFlags.contains([.command, .option]), [123, 124].contains(e.keyCode) else { return e }
+      let to = at + (e.keyCode == 123 ? -1 : 1)
+      if visited.indices.contains(to) { at = to; show() }
+      return nil
+    }
+    show(); win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+  }
+  func textDidChange(_ n: Notification) { views.forEach { write($1.string, "\($0).txt") } }
+}
+
 /// The Edit menu: the app copies through it before it falls back to the keyboard.
 func menu() -> NSMenu {
   let bar = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
@@ -62,6 +99,10 @@ switch a[1] {
 case "edit":
   let app = NSApplication.shared, d = Editor()
   app.setActivationPolicy(.regular); app.mainMenu = menu(); app.delegate = d; app.run()
+case "orca":
+  let app = NSApplication.shared, d = Pages()
+  app.setActivationPolicy(.regular); app.mainMenu = menu(); app.delegate = d; app.run()
+case "orca-go": DistributedNotificationCenter.default().postNotificationName(.init("smoke.orca"), object: a[2], userInfo: nil, deliverImmediately: true)
 case "keys":
   var flags: CGEventFlags = []
   var down: [CGKeyCode] = []

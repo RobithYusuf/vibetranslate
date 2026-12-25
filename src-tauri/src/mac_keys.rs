@@ -24,6 +24,11 @@ const FLAG_COMMAND: u64 = 0x0010_0000;
 const FLAG_LEFT_COMMAND: u64 = 0x8;
 const FLAG_CONTROL: u64 = 0x0004_0000;
 const FLAG_LEFT_CONTROL: u64 = 0x1;
+const FLAG_OPTION: u64 = 0x0008_0000;
+const FLAG_LEFT_OPTION: u64 = 0x20;
+/// What a real arrow key carries: it is on the number pad, for macOS, and a function key.
+const FLAG_ARROW: u64 = 0x0020_0000 | 0x0080_0000;
+const LEFT_ARROW: u16 = 123;
 const RIGHT_ARROW: u16 = 124;
 const BACKSPACE: u16 = 51;
 const SESSION_STATE: i32 = 0; // kCGEventSourceStateCombinedSessionState
@@ -164,6 +169,13 @@ pub fn command(ch: char) -> bool {
 /// Press ⌘ + `ch` only when no window of ours would receive it. False when nothing was sent.
 pub fn command_outside(ch: char) -> bool {
     enabled() && ask_main(ch).filter(|m| !m.we_have_keyboard).and_then(|m| m.code).map_or(false, post_command)
+}
+
+/// Press ⌘⌥← or ⌘⌥→, "back" and "forward" in Orca, only when no window of ours would receive it.
+/// False when nothing was sent.
+pub fn history_outside(back: bool) -> bool {
+    let flags = FLAG_COMMAND | FLAG_LEFT_COMMAND | FLAG_OPTION | FLAG_LEFT_OPTION | FLAG_ARROW;
+    enabled() && !we_have_keyboard() && post(if back { LEFT_ARROW } else { RIGHT_ARROW }, flags, 8)
 }
 
 /// Take the last `n` characters of what was typed in a terminal back, and paste. None when nothing

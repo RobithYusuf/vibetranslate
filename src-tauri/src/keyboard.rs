@@ -667,6 +667,7 @@ pub(crate) mod pid_focus {
     use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
     use core_foundation::base::{CFEqual, CFRelease, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
+    use core_foundation::number::CFNumber;
     use core_foundation::string::{CFString, CFStringRef};
     use objc::rc::autoreleasepool;
     use objc::{class, msg_send, sel, sel_impl};
@@ -821,28 +822,45 @@ pub(crate) mod pid_focus {
         }
     }
 
-    /// Breadth first through the bars of the window, never into the page. About 60 parts in 20 ms.
     unsafe fn address_field(window: CFTypeRef) -> Option<String> {
+        let mut field = None;
+        search_bars(window, |el, role| {
+            if !matches!(role, "AXTextField" | "AXComboBox") {
+                return Look::Inside;
+            }
+            let typing = copy_attr(el, "AXFocused").is_some_and(|v| {
+                let yes = CFEqual(v, CFBoolean::true_value().as_CFTypeRef()) != 0;
+                CFRelease(v);
+                yes
+            });
+            field = text_attr(el, "AXValue").filter(|v| !typing && v.contains('.') && !v.contains(' '));
+            if field.is_some() { Look::Found } else { Look::Past }
+        });
+        field
+    }
+
+    enum Look {
+        Inside,
+        Past,
+        Found,
+    }
+
+    /// Breadth first through the bars of the window, never into the page. About 60 parts in 20 ms.
+    unsafe fn search_bars(window: CFTypeRef, mut look: impl FnMut(CFTypeRef, &str) -> Look) {
         const MOST: usize = 300;
         let since = std::time::Instant::now();
-        let mut found = None;
+        let mut found = false;
         let mut queue = std::collections::VecDeque::from([(core_foundation::base::CFRetain(window), 0)]);
         let mut looked = 0;
         while let Some((el, deep)) = queue.pop_front() {
             looked += 1;
-            if found.is_none() && looked <= MOST && since.elapsed().as_millis() < 300 {
+            if !found && looked <= MOST && since.elapsed().as_millis() < 300 {
                 AXUIElementSetMessagingTimeout(el, 0.1);
-                match text_attr(el, "AXRole").as_deref() {
-                    Some("AXWebArea") => {}
-                    Some("AXTextField" | "AXComboBox") => {
-                        let typing = copy_attr(el, "AXFocused").is_some_and(|v| {
-                            let yes = CFEqual(v, CFBoolean::true_value().as_CFTypeRef()) != 0;
-                            CFRelease(v);
-                            yes
-                        });
-                        found = text_attr(el, "AXValue").filter(|v| !typing && v.contains('.') && !v.contains(' '));
-                    }
-                    _ if deep < 14 => {
+                let role = text_attr(el, "AXRole").unwrap_or_default();
+                let next = if role == "AXWebArea" { Look::Past } else { look(el, &role) };
+                match next {
+                    Look::Found => found = true,
+                    Look::Inside if deep < 14 => {
                         if let Some(all) = copy_attr(el, "AXChildren") {
                             if core_foundation::base::CFGetTypeID(all) == core_foundation::array::CFArrayGetTypeID() {
                                 for i in 0..CFArrayGetCount(all as CFArrayRef).min(40) {
@@ -858,7 +876,89 @@ pub(crate) mod pid_focus {
             }
             CFRelease(el);
         }
-        found
+    }
+
+    /// A tab of a browser, held so that it can be chosen again.
+    pub struct Tab {
+        el: CFTypeRef,
+    }
+    // As for a Field.
+    unsafe impl Send for Tab {}
+    impl Drop for Tab {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.el) }
+        }
+    }
+
+    /// The tab in front of the front window. None when the bars do not name one.
+    pub fn selected_tab(pid: i32) -> Option<Tab> {
+        unsafe {
+            let ax = app_element(pid);
+            if ax.is_null() {
+                return None;
+            }
+            // A browser that has not been in front yet names neither.
+            let window = copy_attr(ax, "AXFocusedWindow").or_else(|| copy_attr(ax, "AXMainWindow")).or_else(|| {
+                let all = copy_attr(ax, "AXWindows")?;
+                let first = (CFArrayGetCount(all as CFArrayRef) > 0)
+                    .then(|| core_foundation::base::CFRetain(CFArrayGetValueAtIndex(all as CFArrayRef, 0) as CFTypeRef));
+                CFRelease(all);
+                first
+            });
+            CFRelease(ax);
+            let window = window?;
+            AXUIElementSetMessagingTimeout(window, AX_TIMEOUT_SECS);
+            let mut tab = None;
+            search_bars(window, |el, role| {
+                if role != "AXRadioButton" {
+                    return Look::Inside;
+                }
+                if !chosen(el).unwrap_or(false) {
+                    return Look::Past;
+                }
+                tab = Some(Tab { el: core_foundation::base::CFRetain(el) });
+                Look::Found
+            });
+            CFRelease(window);
+            tab
+        }
+    }
+
+    /// Whether a tab or another button of a group is the one in use. None when it is no more.
+    unsafe fn chosen(el: CFTypeRef) -> Option<bool> {
+        let v = copy_attr(el, "AXValue")?;
+        let kind = core_foundation::base::CFGetTypeID(v);
+        let yes = if kind == CFBoolean::type_id() {
+            Some(CFEqual(v, CFBoolean::true_value().as_CFTypeRef()) != 0)
+        } else if kind == CFNumber::type_id() {
+            CFNumber::wrap_under_get_rule(v as _).to_i64().map(|n| n != 0)
+        } else {
+            None
+        };
+        CFRelease(v);
+        yes
+    }
+
+    impl Tab {
+        pub fn selected(&self) -> Option<bool> {
+            unsafe { chosen(self.el) }
+        }
+
+        /// Bring the tab to the front. True when it is there.
+        pub fn select(&self) -> bool {
+            unsafe {
+                AXUIElementPerformAction(self.el, CFString::from_static_string("AXPress").as_concrete_TypeRef());
+            }
+            let there = (0..15).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                self.selected() == Some(true)
+            });
+            if there {
+                // The page takes the keyboard a moment after its tab.
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            there
+        }
     }
 
     unsafe fn text_attr(el: CFTypeRef, name: &'static str) -> Option<String> {
@@ -902,6 +1002,12 @@ pub(crate) mod pid_focus {
         })
     }
 
+    /// The bundle of a running app: "/Applications/Notes.app".
+    pub fn bundle(pid: i32) -> Option<std::path::PathBuf> {
+        let exe = executable(pid)?;
+        exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(Into::into)
+    }
+
     /// A text field of another app, held so that the keyboard can be put back into it.
     pub struct Field {
         el: CFTypeRef,
@@ -937,7 +1043,7 @@ pub(crate) mod pid_focus {
     }
 
     impl Field {
-        fn has_keyboard(&self) -> bool {
+        pub fn has_keyboard(&self) -> bool {
             unsafe {
                 focused_element(self.pid).map_or(false, |now| {
                     let same = CFEqual(now, self.el) != 0;
@@ -2953,7 +3059,7 @@ pub async fn simulate_terminal_copy() -> Result<(), String> {
 // the result always lands where the user started.
 //
 // `text` is what is on the clipboard, and `left` says that the user went elsewhere since the
-// start: then the text goes back to the very field (see origin.rs). Returns "shown" when it was
+// start. Either way the text goes back to the very field, tab or session (see origin.rs). Returns "shown" when it was
 // written into a terminal that is on the screen now, "terminal" when it may not be, so nothing
 // shows it arrived;
 // "untaken" when nothing took it, so there is no text field in front, and "unsure" when a browser
@@ -2995,28 +3101,27 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
             };
             let pid = pid.or_else(last_target_pid);
             if let (Some(pid), Some(text)) = (pid, text.as_deref()) {
-                if left.unwrap_or(false) || !crate::mac_keys::we_have_keyboard() {
-                    let show = || {
-                        if frontmost_pid_fast() != Some(pid) || crate::mac_keys::we_have_keyboard() {
-                            pid_focus::focus(pid, pos);
-                        }
-                        frontmost_pid_fast() == Some(pid)
-                    };
-                    match crate::origin::go_back(pid, text, show) {
-                        crate::origin::Outcome::Shown => {
-                            done("to the terminal it started in, now on the screen");
-                            return Ok(Some("shown".to_string()));
-                        }
-                        crate::origin::Outcome::Sent => {
-                            done("to the terminal it started in");
-                            return Ok(Some("terminal".to_string()));
-                        }
-                        crate::origin::Outcome::Gone => {
-                            done("not done: the field is gone");
-                            return Ok(Some("gone".to_string()));
-                        }
-                        crate::origin::Outcome::Paste => {}
+                let left = left.unwrap_or(false) || !crate::mac_keys::we_have_keyboard();
+                let show = || {
+                    if frontmost_pid_fast() != Some(pid) || crate::mac_keys::we_have_keyboard() {
+                        pid_focus::focus(pid, pos);
                     }
+                    frontmost_pid_fast() == Some(pid)
+                };
+                match crate::origin::go_back(pid, text, left, show) {
+                    crate::origin::Outcome::Shown => {
+                        done("to the terminal it started in, now on the screen");
+                        return Ok(Some("shown".to_string()));
+                    }
+                    crate::origin::Outcome::Sent => {
+                        done("to the terminal it started in");
+                        return Ok(Some("terminal".to_string()));
+                    }
+                    crate::origin::Outcome::Gone => {
+                        done("not done: the place it started in is gone");
+                        return Ok(Some("gone".to_string()));
+                    }
+                    crate::origin::Outcome::Paste => {}
                 }
             }
             if paste_in_place(pid, pos) {

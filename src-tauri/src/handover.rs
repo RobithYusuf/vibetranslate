@@ -163,6 +163,12 @@ fn is_chromium(app: &std::path::Path) -> bool {
         .any(|version| names(&dir.join(version)).iter().any(|n| n.to_lowercase().ends_with("_elf.dll")))
 }
 
+/// Whether an app has web pages in tabs that can be chosen again (see origin.rs).
+#[cfg(target_os = "macos")]
+pub fn is_browser(app: &std::path::Path) -> bool {
+    app.ends_with("Safari.app") || is_chromium(app)
+}
+
 /// Nothing was pasted: the user may still do it by hand.
 pub fn watch_on(app: &tauri::AppHandle) {
     if let Some(which) = current() {

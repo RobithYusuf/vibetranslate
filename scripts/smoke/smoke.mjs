@@ -7,7 +7,7 @@
 // The app has to be built with VITE_API_URL=http://localhost:3000: this script answers there, so
 // no text or sound leaves the machine.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -142,6 +142,24 @@ const listen = async (combo, meanwhile, settle = 1800) => {
   keys(combo); meanwhile?.();
   if (!await until(20_000, () => opened() > n)) console.log('     the app did not say that it listens');
   await sleep(settle);
+};
+// A stand-in for Orca: the app knows the real one by its program file and asks its command line tool.
+const pretendOrca = () => {
+  const dir = path.join(out, 'orca');
+  const inside = path.join(dir, 'Orca.app/Contents');
+  for (const d of ['MacOS', 'Resources/bin']) mkdirSync(path.join(inside, d), { recursive: true });
+  copyFileSync(tool, path.join(inside, 'MacOS/Orca'));
+  writeFileSync(path.join(inside, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Orca</string><key>CFBundleIdentifier</key><string>id.vibetranslate.smoke.orca</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`);
+  writeFileSync(path.join(inside, 'Resources/bin/orca'), `#!/bin/sh
+cd '${dir}'
+case "$2" in
+  send) printf '%s' "$6" >> "sent-$4"; echo '{"ok":true,"result":{"send":{"accepted":true}}}';;
+  switch) '${tool}' orca-go "$4"; echo '{"ok":true,"result":{"focus":{"navigated":true}}}';;
+  *) cat "$2";;
+esac
+`, { mode: 0o755 });
+  const p = spawn(path.join(inside, 'MacOS/Orca'), ['orca', dir], { stdio: 'inherit' });
+  return { on: () => read(path.join(dir, 'page')), has: (f) => read(path.join(dir, f)).split('this was spoken').length - 1, go: (page) => run(tool, ['orca-go', page]), close: () => p.kill() };
 };
 // The large notch may be pulled out of the edge: then it is a popup of its own, there and the next time.
 const pulledNotch = async (combo) => {
@@ -362,6 +380,38 @@ try {
     check('pasted by hand, the words arrive', count() === had + 1, `text "${read(text)}"`);
     check('and the message leaves', read(logs).includes('pasted by hand'));
     check('the clipboard holds an ordinary text again', !kinds().includes('TransientType') && getClip().trim().startsWith('this was spoken'), kinds());
+
+    // Orca opens another page by itself while somebody dictates, without a click: the words belong
+    // to the chat or the terminal the dictation was started in, never to the new one.
+    const o = pretendOrca();
+    await until(15_000, () => o.on() === 'general'); await sleep(1500);
+    await speak(async () => {});
+    check('Orca: words land in the chat', o.has('general.txt') === 1, o.on());
+    await speak(async () => { o.go('session'); });
+    shot('6-orca-chat');
+    check('a session opened meanwhile: the chat comes back and gets them', o.on() === 'general' && o.has('general.txt') === 2, `on "${o.on()}", chat ${o.has('general.txt')}`);
+    check('and the session does not', o.has('session.txt') === 0 && o.has('sent-session') === 0);
+    o.go('session'); await sleep(500);
+    await speak(async () => { o.go('other'); });
+    shot('6-orca-terminal');
+    check('the same between two terminals', o.on() === 'session' && o.has('sent-session') === 1 && o.has('other.txt') + o.has('sent-other') === 0, `on "${o.on()}", sent ${o.has('sent-session')}`);
+    o.go('general'); await sleep(500);
+    await speak(async () => { o.go('other'); await sleep(300); o.go('forget'); });
+    shot('6-orca-no-way-back');
+    check('no way back: nobody gets them, the clipboard does', o.has('general.txt') === 2 && o.has('other.txt') + o.has('sent-other') === 0 && getClip().trim().startsWith('this was spoken'), getClip().slice(0, 60));
+    o.close(); await sleep(9000);
+
+    // The same between two tabs of a browser.
+    const chrome = (page) => spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [`--user-data-dir=${path.join(out, 'browser-tabs')}`, '--no-first-run', '--no-default-browser-check', '--window-size=900,500', `http://localhost:3000/${page}`], { stdio: 'ignore' }).on('error', (e) => console.log(`     no browser: ${e.message}`));
+    focused = false; typed = '';
+    const b = chrome('write');
+    if (!await until(30_000, () => focused)) console.log('     the browser did not come to the front');
+    await sleep(2000);
+    await speak(async () => { chrome('read'); await sleep(3000); });
+    shot('6-browser-tab');
+    check('browser: the tab it started in comes back and gets the words', typed.includes('this was spoken'), `typed "${typed}"`);
+    b.kill(); await sleep(1500);
+    go('text'); await sleep(800);
   }
 
   // Windows: the notch, a black shape at the top edge of the screen. Its window is see-through,
