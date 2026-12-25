@@ -2136,37 +2136,47 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     </div>
   );
 
+  // All of it fits the window as it opens: 820 px high, a warning on top included.
   const aboutTab = (
     <div className="space-y-6">
       <Section>
         <Group>
-          <div className="flex items-center gap-3.5 px-3.5 py-3.5">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-3.5 py-3.5">
             <img src={logo} alt="" className="h-11 w-11 shrink-0 rounded-[11px]" draggable={false} />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-[180px] flex-1">
               <div className="font-brand text-[15px] font-bold leading-tight text-ink">VibeTranslate</div>
-              <div className="mt-0.5 text-[12px] text-ink-2">{t('versionLabel').replace('{v}', appVersion)}</div>
+              <div className="mt-0.5 text-[12px] text-ink-2">
+                {t('versionLabel').replace('{v}', appVersion)}
+                {(update?.waiting || update?.checkedAt) && ` · ${update.waiting ? t('aboutWaiting').replace('{v}', update.waiting) : t('aboutLatest')}`}
+              </div>
             </div>
-            <button onClick={() => setShowChangelog(true)} className={btnSecondary}>{t('whatsNew')}</button>
+            <div className="flex shrink-0 gap-2">
+              <button onClick={() => setShowChangelog(true)} className={btnSecondary}>{t('whatsNew')}</button>
+              {update?.waiting ? (
+                <button onClick={update.show} className={btnPrimary}><Download size={13} />{t('updateNow')}</button>
+              ) : (
+                <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
+                  <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
+                  {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
+                </button>
+              )}
+            </div>
           </div>
           <p className="px-3.5 py-3 text-[13px] leading-[1.55] text-ink-2 text-pretty">{t('aboutApp')}</p>
-        </Group>
-      </Section>
-
-      <Section title={t('aboutUpdates')}>
-        <Group>
           <Row
-            title={update?.waiting ? t('aboutWaiting').replace('{v}', update.waiting) : update?.checkedAt ? t('upToDate') : t('aboutNotChecked')}
-            desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : undefined}
-            aside={update?.waiting ? (
-              <button onClick={update.show} className={btnPrimary}><Download size={13} />{t('updateNow')}</button>
-            ) : (
-              <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
-                <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
-                {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
-              </button>
-            )}
+            title={t('autoUpdateLabel')}
+            desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('autoUpdateDesc')}
+            aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />}
           />
-          <Row title={t('autoUpdateLabel')} desc={t('autoUpdateDesc')} aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />} />
+          <div className="flex flex-wrap gap-2 px-3.5 py-2.5">
+            {([
+              ['aboutSite', 'aboutSiteDesc', 'https://vibetranslate.web.id'],
+              ['aboutCode', 'aboutCodeDesc', 'https://github.com/RobithYusuf/vibetranslate'],
+              ['aboutParts', 'aboutPartsDesc', 'https://github.com/RobithYusuf/vibetranslate/blob/main/src-tauri/resources/THIRD-PARTY-NOTICES.md'],
+            ] as const).map(([title, desc, url]) => (
+              <button key={title} onClick={() => { void openShell(url); }} title={t(desc)} className={btnSecondary}>{t(title)}<ExternalLink size={13} /></button>
+            ))}
+          </div>
         </Group>
       </Section>
 
@@ -2174,18 +2184,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         <Group>
           <Row title={t('aboutSent')} desc={t('aboutSentDesc')} />
           <Row title={t('tabHistory')} desc={t('aboutHistoryDesc')} aside={<button onClick={() => setActiveTab('history')} className={btnSecondary}>{t('aboutOpenHistory')}</button>} />
-        </Group>
-      </Section>
-
-      <Section title={t('aboutMore')}>
-        <Group>
-          {([
-            ['aboutSite', 'aboutSiteDesc', 'https://vibetranslate.web.id'],
-            ['aboutCode', 'aboutCodeDesc', 'https://github.com/RobithYusuf/vibetranslate'],
-            ['aboutParts', 'aboutPartsDesc', 'https://github.com/RobithYusuf/vibetranslate/blob/main/src-tauri/resources/THIRD-PARTY-NOTICES.md'],
-          ] as const).map(([title, desc, url]) => (
-            <Row key={title} title={t(title)} desc={t(desc)} aside={<button onClick={() => { void openShell(url); }} aria-label={`${t('aboutOpen')}: ${t(title)}`} className={btnSecondary}>{t('aboutOpen')}<ExternalLink size={13} /></button>} />
-          ))}
         </Group>
       </Section>
 
@@ -2197,7 +2195,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               value={diagNote}
               onChange={(e) => setDiagNote(e.target.value.slice(0, 2000))}
               placeholder={t('diagNotePlaceholder')}
-              rows={3}
+              rows={2}
               className={`${fieldClass} h-auto py-2 resize-none leading-[1.45]`}
             />
             <div className="flex flex-wrap items-center gap-2">
