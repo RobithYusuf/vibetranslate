@@ -174,6 +174,7 @@ export class FilmFollower {
   }
 
   private leave(): void {
+    this.lose('left');
     this.film?.voice.reset();
     this.report();
     this.film = null;
@@ -205,13 +206,20 @@ export class FilmFollower {
     const at = film.clock.at(now);
     const { paused, rate } = film.clock;
     if (at !== null) this.lostAt = now;
-    this.foundAt = at === null ? null : this.foundAt ?? now;
+    if (at === null) this.lose('lost');
+    else this.foundAt ??= now;
     this.hold(at !== null && paused);
     if (this.want.voice()) film.voice.tick(now, at, rate, paused);
     else film.voice.reset();
     if (at === null) return this.put(null);
     void this.translateFrom(film, at);
     this.put(this.lineAt(film, at));
+  }
+
+  /** For the log, each time: the voice may stop here. Never which film it is. */
+  private lose(how: 'lost' | 'left'): void {
+    if (this.foundAt !== null) diag('subtitles', `the place in the film is ${how} after ${Math.round(seconds() - this.foundAt)}s`);
+    this.foundAt = null;
   }
 
   /** The voice stands still with the film. */

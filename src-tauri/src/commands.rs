@@ -2344,7 +2344,9 @@ pub fn dress_subtitles(window: &tauri::WebviewWindow) {
 
 pub fn place_subtitles(app: &AppHandle, window: &tauri::WebviewWindow, width: f64, height: f64, at: Option<(f64, f64)>) -> Result<(), String> {
     let first = !window.is_visible().unwrap_or(false);
-    let before = (window_place(window), window_size_in_space(window));
+    // Without the frame Windows lays around it, unseen: set_size leaves that out too, and with it the
+    // window went a few pixels to the side with every other size.
+    let before = (window_place(window), window.inner_size().map(|s| (s.width as f64, s.height as f64)).unwrap_or_default());
     // Its size and its place in one step: in two it jumps while somebody drags its edge.
     #[cfg(target_os = "macos")]
     if !first {

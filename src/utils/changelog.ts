@@ -23,6 +23,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     changes: [
       { en: 'Live subtitles are easier to move: take them anywhere, not just by the words, and drag', id: 'Subtitle langsung lebih mudah digeser: pegang di bagian mana saja, tidak harus tepat di tulisannya, lalu tarik' },
       { en: 'They open exactly where you left them; until now they stood a little farther to the right every time', id: 'Subtitle muncul persis di tempat terakhir Anda meletakkannya; sebelumnya bergeser sedikit ke kanan setiap kali dibuka' },
+      { en: 'The translated voice on YouTube no longer stops when a few words were misheard, and the film is loud again while no voice comes', id: 'Suara terjemahan di YouTube tidak lagi terputus saat beberapa kata salah terdengar, dan suara video kembali normal selama tidak ada terjemahan' },
     ],
   },
   {

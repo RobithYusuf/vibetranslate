@@ -167,6 +167,9 @@ struct Shared {
     broken: AtomicBool,
     /// The model is loaded: before that the film is not made softer for it.
     ready: AtomicBool,
+    /// Something was said since the voice was last told to forget, so more will come: until then the film
+    /// stays as loud as it is, also while somebody talks in it.
+    coming: AtomicBool,
     /// It could not be loaded.
     silent: AtomicBool,
     closed: AtomicBool,
@@ -180,6 +183,8 @@ struct Shared {
     /// of them have begun.
     asked: Mutex<VecDeque<Instant>>,
     begun: AtomicUsize,
+    /// How often the film did not come in time, and nothing of it was heard for a moment.
+    gaps: AtomicUsize,
     /// Made, and not yet told when to be heard.
     clips: Mutex<HashMap<u64, Vec<f32>>>,
 }
@@ -234,6 +239,7 @@ impl Dub {
             born: Instant::now(),
             broken: AtomicBool::new(false),
             ready: AtomicBool::new(false),
+            coming: AtomicBool::new(false),
             silent: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             played: AtomicU64::new(0),
@@ -241,6 +247,7 @@ impl Dub {
             round: AtomicU64::new(0),
             asked: Mutex::default(),
             begun: AtomicUsize::new(0),
+            gaps: AtomicUsize::new(0),
             clips: Mutex::default(),
         });
         let (film, s, bad) = (through.clone(), shared.clone(), shared.clone());
@@ -260,7 +267,7 @@ impl Dub {
                     // A little before it begins, so that the first word is not lost under the film.
                     let soon = count + rate as u64 / 8;
                     let timed = !held && speech.as_ref().and_then(|sp| sp.timed.front()).is_some_and(|c| c.start < soon);
-                    let quiet = speaking || timed || (talked > 0 && s.ready.load(Relaxed) && s.now().saturating_sub(talked) < 1800);
+                    let quiet = speaking || timed || (talked > 0 && s.ready.load(Relaxed) && s.coming.load(Relaxed) && s.now().saturating_sub(talked) < 1800);
                     // Down in about 0.1 s, up in about 0.6 s.
                     let (to, pace) = if quiet { (UNDER, 9.0) } else { (1.0, 1.7) };
                     let pace = 1.0 - (-pace / rate as f32).exp();
@@ -310,6 +317,7 @@ impl Dub {
                         }
                     }
                     s.played.store(count, Relaxed);
+                    s.gaps.store(reader.gaps, Relaxed);
                 },
                 move |e| {
                     if !crate::computer_sound::passing(&e) {
@@ -344,6 +352,7 @@ impl Dub {
     }
 
     pub fn say(&self, text: String, lang: String, voice: i32) {
+        self.shared.coming.store(true, Relaxed);
         let _ = self.asks.send(Ask { text, lang, voice, came: Instant::now(), clip: None });
     }
 
@@ -363,6 +372,7 @@ impl Dub {
     pub fn play(&self, id: u64, at: Instant) {
         let s = &self.shared;
         let Some(pcm) = s.clips.lock().ok().and_then(|mut c| c.remove(&id)) else { return };
+        s.coming.store(true, Relaxed);
         let wait = at.saturating_duration_since(Instant::now()).as_secs_f64();
         let start = s.played.load(Relaxed) + (wait * self.rate as f64) as u64;
         if let Ok(mut sp) = s.speech.lock() {
@@ -374,6 +384,7 @@ impl Dub {
     pub fn forget(&self) {
         let s = &self.shared;
         s.round.fetch_add(1, Relaxed);
+        s.coming.store(false, Relaxed);
         if let Ok(mut c) = s.clips.lock() {
             c.clear();
         }
@@ -510,7 +521,7 @@ fn speak(dir: &std::path::Path, asks: Receiver<Ask>, shared: &Shared, rate: u32)
         }
     }
     waits.sort_unstable();
-    crate::diag::log("subtitles", &format!("voice ended: said={said} left out={left_out} made in {}ms, slowest {slowest}ms", waits.get(waits.len() / 2).copied().unwrap_or(0)));
+    crate::diag::log("subtitles", &format!("voice ended: said={said} left out={left_out} made in {}ms, slowest {slowest}ms, holes in the film={}", waits.get(waits.len() / 2).copied().unwrap_or(0), shared.gaps.load(Relaxed)));
 }
 
 /// Is it a man or a woman who speaks? From the pitch of the last seconds, so that the voice of the

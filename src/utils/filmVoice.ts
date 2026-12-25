@@ -23,6 +23,13 @@ const FASTEST = 1.7;
 /** Further behind its place than this: left out, so that the rest is in time again. */
 const TOO_LATE = 2.5;
 const BREATH = 0.06;
+/** Not where we thought by more than this: the film was moved. */
+const MOVED = 1.3;
+/** The place is lost when some words in a row are misheard, and known again a little later: so long the
+ *  voice goes on by the clock. (Tried with 6 s of misheard words: known again within 5 s, three times in four.) */
+const GOES_ON = 5;
+/** Found again, the film is where we thought to 0.2 s, or it is somewhere else. */
+const BESIDE = 0.5;
 
 interface Made { id: number; line: number; begin: number; end: number; given: boolean }
 
@@ -38,6 +45,8 @@ export class FilmVoice {
   private round = 0;
   private id = 0;
   private last: { now: number; film: number } | null = null;
+  /** When the place was last known, and not only counted on. */
+  private knownAt = 0;
   /** Letters it says in a second at speed 1. */
   private pace = 14;
   /** What is being said, or was said last. */
@@ -74,17 +83,21 @@ export class FilmVoice {
     return c && { line: c.line, part: (film - c.begin) / (c.end - c.begin), over: film - c.end };
   }
 
-  /** Several times a second: where the film is (null: unknown). */
+  /** Several times a second: where the film is (null: unknown, and for a moment the voice goes on without). */
   tick(now: number, film: number | null, rate: number, paused: boolean): void {
-    if (film === null) {
-      if (this.last) this.reset();
+    const { last } = this;
+    // A pause is noticed a moment late, and the film was not quite as far as we thought.
+    const thought = last && last.film + (paused ? 0 : (now - last.now) * rate);
+    const near = last && last.now > this.knownAt ? BESIDE : MOVED;
+    if (film !== null) this.knownAt = now;
+    else if (thought !== null && now - this.knownAt < GOES_ON) film = thought;
+    else {
+      if (last) this.reset();
       return;
     }
-    const { last } = this;
     // From here on it is said on time: not what the slower voice still had to say.
-    if (!last) this.voice.forget();
-    // A pause is noticed a moment late, and the film was not quite as far as we thought.
-    else if (Math.abs(film - (last.film + (paused ? 0 : (now - last.now) * rate))) > 1.3) this.reset();
+    if (thought === null) this.voice.forget();
+    else if (Math.abs(film - thought) > near) this.reset();
     this.last = { now, film };
     if (paused) return;
     for (const m of this.made) {
