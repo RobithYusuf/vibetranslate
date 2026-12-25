@@ -544,7 +544,8 @@ try {
       keys(DICTATE); await until(10_000, () => speech() > n); await sleep(3500);
       check(`dictation works from the big ${name}`, there === 'pressed' && read(text).toLowerCase().split('this was spoken').length === had + 1, `${there}, text "${read(text)}"`);
     }
-    press('^(Can be moved|Bisa dipindah)$'); await sleep(1500);
+    // Settings saves a moment after the choice, and the page behind the shortcuts reads it again after that.
+    press('^(Can be moved|Bisa dipindah)$'); await sleep(3500);
     await pulledNotch(DICTATE);
     press('^(Can be moved|Bisa dipindah)$'); press('^(Compact|Ringkas)$'); press('^(Top|Atas)$'); await sleep(2500);
     ed3.kill();
