@@ -196,6 +196,12 @@ case "probe":
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { print(spot.hit ? "yes" : "no"); exit(0) }
   }
   NSApplication.shared.run()
+// Which pointer is on the screen: "open" (a hand that can take something), "hand", "arrow" or "other".
+case "cursor":
+  _ = NSApplication.shared
+  let now = NSCursor.currentSystem
+  let known: [(String, NSCursor)] = [("open", .openHand), ("hand", .pointingHand), ("arrow", .arrow)]
+  print(known.first { $0.1.hotSpot == now?.hotSpot && $0.1.image.size == now?.image.size }?.0 ?? "other \(now.map { "\($0.image.size) \($0.hotSpot)" } ?? "none")")
 case "trusted": print(AXIsProcessTrusted())
 default: exit(2)
 }

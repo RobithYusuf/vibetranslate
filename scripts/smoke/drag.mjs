@@ -76,7 +76,15 @@ try {
         const [x, y, w, h] = where(620) ?? words;
         const [px, py] = at(w, h);
         const [dx, dy] = i % 2 ? far.map((n) => -n) : far;
-        if (i === 1) { run('point', Math.round(x + px), Math.round(y + py)); await sleep(700); shot('14-drag-pointed-at'); }
+        if (i === 1) {
+          run('point', Math.round(x + px), Math.round(y + py));
+          await sleep(900);
+          shot('14-drag-pointed-at');
+          const pointer = run('cursor');
+          run('point', 60, 400);
+          await sleep(900);
+          check('there the pointer is an open hand, and outside it is not', pointer === 'open' && run('cursor') !== 'open', `${pointer}, outside ${run('cursor')}`);
+        }
         pull(x + px, y + py, dx, dy);
         await sleep(900);
         const now = where(620);

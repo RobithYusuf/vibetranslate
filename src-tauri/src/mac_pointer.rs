@@ -135,6 +135,9 @@ pub fn shape(window: &WebviewWindow, shape: Shape) {
             if at.is_none() {
                 TURN.fetch_add(1, Ordering::SeqCst);
                 show(Shape::Arrow);
+            } else {
+                // After the window was moved macOS shows its arrow again, and the page knows of no change.
+                show(shape);
             }
             let _ = tell.emit_to(&name, "pointer-at", at);
         });
