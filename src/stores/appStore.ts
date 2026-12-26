@@ -60,6 +60,8 @@ export interface Prefs {
   screenTextShortcut: string;
   /** The final full stop of a dictation: 'asis' as heard, 'add' always, 'remove' never. */
   voiceEndPeriod: 'asis' | 'add' | 'remove';
+  /** Somebody went elsewhere while dictating (a Mac): once the words are in, to the app they went into, or stay. */
+  voiceReturn: 'there' | 'stay';
   /** The first-run welcome was finished or skipped. */
   welcomeDone: boolean;
   /** Name of the microphone chosen in Settings (the native audio engine selects by name). */
@@ -105,6 +107,7 @@ export const DEFAULT_PREFS: Prefs = {
   readAloudShortcut: 'CommandOrControl+Alt+Shift+R',
   screenTextShortcut: 'CommandOrControl+Alt+Shift+C',
   voiceEndPeriod: 'asis',
+  voiceReturn: 'there',
   welcomeDone: false,
   micDeviceName: '',
   voiceFrom: '',
@@ -133,6 +136,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
   if (!POPUP_SIZES.includes(out.popupSize)) out.popupSize = DEFAULT_PREFS.popupSize;
   if (!isLook(out.popupLook)) out.popupLook = 'wave';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
+  if (out.voiceReturn !== 'stay') out.voiceReturn = 'there';
   if (!(out.micBoostDb >= 0 && out.micBoostDb <= 24)) out.micBoostDb = -1;
   if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;
   if (!(out.historyDays >= 1 && out.historyDays <= 3650)) out.historyDays = DEFAULT_PREFS.historyDays;

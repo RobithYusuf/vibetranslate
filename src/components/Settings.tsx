@@ -1,12 +1,13 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { warmLive, releaseLive } from '@/services/sttStream';
+import { INSTANT_ENGINE } from '@/services/onThisComputer';
 import ShortcutStage from './ShortcutStage';
 import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
 import {
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput,
+  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput, Zap,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -1159,7 +1160,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   );
 
   // What the voice engine will actually use right now (shown as the Suara tab's status pill).
-  const sttStatus: { tone: Tone; text: string } = voiceSttEngine in LOCAL_STT_MODELS
+  const sttStatus: { tone: Tone; text: string } = voiceSttEngine === INSTANT_ENGINE
+    ? { tone: 'accent', text: t('voiceSttActiveLocal') }
+    : voiceSttEngine in LOCAL_STT_MODELS
     ? (sttReady[voiceSttEngine] === false ? { tone: 'warn', text: t('sttStatusNoModel') } : { tone: 'accent', text: t('voiceSttActiveLocal') })
     : voiceSttEngine === 'groq' || voiceSttEngine === 'openai'
       ? ((apiKeys[voiceSttEngine as 'groq' | 'openai'] || '').trim()
@@ -1181,10 +1184,16 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     : sttReady[id] ? <span className="text-accent">{t('sttDownloaded')}</span> : undefined;
   const online = t('sttGroupOnline');
   const offline = t('sttGroupOffline');
+  const liveChosen = liveModelOf(prefs.voiceLiveModel);
+  const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(prefs.voiceFrom || (uiLanguage === 'id' ? 'id' : sourceLang)) : liveChosen;
   const sttOptions = [
     { value: 'auto', group: online, label: t('sttEngineAuto'), description: t('sttEngineAutoDesc'), icon: <Cloud size={14} /> },
     { value: 'groq', group: online, label: t('sttEngineGroq'), description: t('sttEngineGroqDesc'), icon: <KeyRound size={14} /> },
     { value: 'openai', group: online, label: t('sttEngineOpenai'), description: t('sttEngineOpenaiDesc'), icon: <Lock size={14} /> },
+    {
+      value: INSTANT_ENGINE, group: offline, label: t('sttEngineLive'), description: t('sttEngineLiveDesc'),
+      icon: <Zap size={14} />, badge: tag(t('sttBadgeFastest'), 'accent'), aside: localStatus(liveUsed),
+    },
     {
       value: 'whisper-turbo', group: offline, label: t('sttEngineTurbo'), description: t('sttEngineTurboDesc'),
       icon: <HardDrive size={14} />, badge: tag(t('sttBadgeRecommended'), 'accent'), aside: localStatus('whisper-turbo'),
@@ -1210,8 +1219,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // Live text. The model in use stays in use until another one is on disk, so choosing a language
   // never leaves the user without live text while it downloads.
   const [liveWanted, setLiveWanted] = useState<LiveModel | null>(null);
-  const liveChosen = liveModelOf(prefs.voiceLiveModel);
-  const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(prefs.voiceFrom || (uiLanguage === 'id' ? 'id' : sourceLang)) : liveChosen;
   const liveShown = liveWanted ?? liveUsed;
   const switchLive = useCallback((model: LiveModel) => {
     setLiveWanted(null);
@@ -1221,6 +1228,15 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   useEffect(() => {
     if (liveWanted && sttReady[liveWanted]) switchLive(liveWanted);
   }, [liveWanted, sttReady, switchLive]);
+  /** Its result is the live text: that is switched on with it, and fetched when it is not here yet. */
+  const chooseEngine = (engine: string) => {
+    setVoiceSttEngine(engine);
+    if (engine !== INSTANT_ENGINE) return;
+    setPref('voiceLiveModel', liveUsed);
+    setVoiceLiveMode(true);
+    if (sttReady[liveUsed]) void warmLive(liveUsed).catch(() => { /* first use will load it */ });
+    else if (!sttDl[liveUsed]) { setLiveWanted(liveUsed); downloadStt(liveUsed); }
+  };
   const liveDownload = (
     sttDl[liveShown] ? (
       <span className="text-[12px] text-ink-2 tabular-nums">
@@ -1313,7 +1329,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     </Group>
   );
   /** Who writes down what is said, with the engine chosen on its own page. */
-  const voiceBy = voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] !== false ? 'here'
+  const voiceBy = voiceSttEngine === INSTANT_ENGINE || (voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] !== false) ? 'here'
     : (voiceSttEngine === 'openai' ? apiKeys.openai : voiceSttEngine === 'groq' ? apiKeys.groq : apiKeys.groq || apiKeys.openai)?.trim()
       ? (speaksToo && apiKeyStatus === 'invalid' ? 'broken' : 'own')
       : 'free';
@@ -1639,7 +1655,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             <Row
               title={t('sttEngine')}
               desc={sttOptions.find((o) => o.value === voiceSttEngine)?.description}
-              aside={<Select value={voiceSttEngine} onChange={setVoiceSttEngine} options={sttOptions} className="w-[220px]" maxHeight={460} menuWidth={400} />}
+              aside={<Select value={voiceSttEngine} onChange={chooseEngine} options={sttOptions} className="w-[220px]" maxHeight={460} menuWidth={400} />}
             >
               {/* Offline model chosen but not installed -> inline download */}
               {voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] === false && (
@@ -1673,52 +1689,50 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               )}
             </Row>
             <>
-              {/* Live dictation (Beta). The toggle only arms once a model for it is on disk. */}
+              {/* Live dictation (Beta): the language of its model and the switch are one thing. The
+                  switch only arms once a model is on disk. */}
               <Row
                 title={<span title={t('voiceLiveHint')}>{t('voiceLiveShort')}</span>}
                 badge={<Badge>Beta</Badge>}
                 desc={t('voiceLiveShortDesc')}
-                aside={
-                  sttReady[liveUsed] === undefined ? (
-                    // Status check still in flight: a Toggle here would arm live mode with no model.
-                    <Loader2 size={14} className="text-ink-3 animate-spin" />
-                  ) : !sttReady[liveUsed] ? liveDownload : (
-                    <Toggle
-                      enabled={voiceLiveMode}
-                      label={t('voiceLiveShort')}
-                      onChange={(on) => {
-                        setPref('voiceLiveModel', liveUsed);
-                        setVoiceLiveMode(on);
-                        // Load now, while the user is still in Settings, rather than on the
-                        // first shortcut press when they are already talking.
-                        if (on) void warmLive(liveUsed).catch(() => { /* first use will load it */ });
-                        else void releaseLive().catch(() => { /* */ });
-                      }}
-                    />
-                  )
-                }
-              />
-              {(voiceLiveMode || !sttReady[liveUsed]) && <Row
-                title={t('voiceLiveLang')}
-                desc={t(liveShown === 'streaming-multi' ? 'voiceLiveMultiDesc' : 'voiceLiveOneDesc')}
-                aside={
+                aside={<>
                   <Select
                     value={liveShown}
+                    ariaLabel={t('voiceLiveLang')}
                     onChange={(v) => {
                       const model = liveModelOf(v);
                       if (sttReady[model]) switchLive(model);
                       else setLiveWanted(model === liveUsed ? null : model);
                     }}
                     options={liveOptions}
-                    className="w-[220px]"
+                    className="w-[165px]"
                     maxHeight={300}
-                    menuWidth={400}
+                    menuWidth={360}
                   />
-                }
+                  {sttReady[liveUsed] === undefined ? (
+                    // Status check still in flight: a Toggle here would arm live mode with no model.
+                    <Loader2 size={14} className="text-ink-3 animate-spin" />
+                  ) : sttReady[liveUsed] && (
+                    <Toggle
+                      enabled={voiceLiveMode}
+                      label={t('voiceLiveShort')}
+                      onChange={(on) => {
+                        setPref('voiceLiveModel', liveUsed);
+                        setVoiceLiveMode(on);
+                        // Without it there would be nothing to paste.
+                        if (!on && voiceSttEngine === INSTANT_ENGINE) setVoiceSttEngine('auto');
+                        // Load now, while the user is still in Settings, rather than on the
+                        // first shortcut press when they are already talking.
+                        if (on) void warmLive(liveUsed).catch(() => { /* first use will load it */ });
+                        else void releaseLive().catch(() => { /* */ });
+                      }}
+                    />
+                  )}
+                </>}
               >
-                {/* Another language chosen, its model not here yet. */}
-                {sttReady[liveUsed] && sttReady[liveShown] === false && <div className="mt-2.5">{liveDownload}</div>}
-              </Row>}
+                {/* The model of the chosen language is not here yet. */}
+                {sttReady[liveShown] === false && <div className="mt-2.5">{liveDownload}</div>}
+              </Row>
             </>
         </Group>
       </Section>
@@ -1878,6 +1892,20 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                   />
                 }
               />
+              {isMac && (
+                <Row
+                  title={t('voiceReturn')}
+                  desc={t(prefs.voiceReturn === 'stay' ? 'voiceReturnStayDesc' : 'voiceReturnThereDesc')}
+                  aside={
+                    <Segmented
+                      className="w-[300px]"
+                      value={prefs.voiceReturn}
+                      onChange={(v) => setPref('voiceReturn', v)}
+                      options={[{ value: 'there', label: t('voiceReturnThere') }, { value: 'stay', label: t('voiceReturnStay') }]}
+                    />
+                  }
+                />
+              )}
               <QuickTexts />
               {/* Correction dictionary — collapsible so it doesn't dominate the section */}
               <div>

@@ -27,6 +27,12 @@ const VOICE_WITHIN: f32 = 0.7;
 /// Voice from this probability on. Low, so that a soft voice counts.
 const VOICE_FROM: f32 = 0.2;
 
+/// A sentence that is only a thank-you is what these models write over a breath or a pause, also right beside
+/// real words, where the rule above lets it through. It is kept only when somebody speaks clearly while it is
+/// said: so sure of a voice, for so many pieces of 32 ms (a quarter of a second; the words take twice that).
+const SURE_FROM: f32 = 0.5;
+const SURE_PIECES: usize = 8;
+
 /// The files of a small model's folder.
 pub const VAD_FILE: &str = "silero_vad.onnx.gz";
 
@@ -48,6 +54,7 @@ struct Voice {
     rest: Vec<f32>,
     /// One per 512 samples (32 ms).
     heard: Vec<bool>,
+    sure: Vec<bool>,
 }
 
 impl Voice {
@@ -55,13 +62,16 @@ impl Voice {
         self.state = VadState::new();
         self.rest.clear();
         self.heard.clear();
+        self.sure.clear();
     }
 
     fn push(&mut self, samples: &[f32]) {
         self.rest.extend_from_slice(samples);
         let whole = self.rest.len() / 512 * 512;
         for chunk in self.rest[..whole].chunks_exact(512) {
-            self.heard.push(self.vad.chunk(&mut self.state, chunk) > VOICE_FROM);
+            let p = self.vad.chunk(&mut self.state, chunk);
+            self.heard.push(p > VOICE_FROM);
+            self.sure.push(p > SURE_FROM);
         }
         self.rest.drain(..whole);
     }
@@ -70,6 +80,29 @@ impl Voice {
 fn near_voice(heard: &[bool], start: f32, end: f32) -> bool {
     let at = |s: f32| ((s.max(0.0) * 16_000.0 / 512.0) as usize).min(heard.len());
     heard[at(start - VOICE_WITHIN)..(at(end + VOICE_WITHIN) + 1).min(heard.len())].contains(&true)
+}
+
+/// Which of these words are a thank-you that stands alone as a sentence and that nobody said.
+fn made_up(words: &[Word], sure: &[bool]) -> Vec<bool> {
+    let mut out = vec![false; words.len()];
+    let ends = |w: &Word| w.text.trim_end().ends_with(['.', '!', '?', '…']);
+    let mut from = 0;
+    for i in 0..words.len() {
+        if !ends(&words[i]) && i + 1 < words.len() {
+            continue;
+        }
+        let said: String = words[from..=i].iter().map(|w| key(&w.text)).collect::<Vec<_>>().join(" ");
+        if matches!(said.as_str(), "terima kasih" | "terimakasih" | "makasih" | "thank you" | "thanks" | "thank you very much" | "terima kasih banyak") {
+            // The times of the words are a little off, on either side.
+            let at = |s: f32| ((s.max(0.0) * 16_000.0 / 512.0) as usize).min(sure.len());
+            let voiced = sure[at(words[from].start - 0.1)..(at(words[i].end + 0.1) + 1).min(sure.len())].iter().filter(|s| **s).count();
+            if voiced < SURE_PIECES {
+                out[from..=i].fill(true);
+            }
+        }
+        from = i + 1;
+    }
+    out
 }
 
 pub fn unzip(path: &std::path::Path) -> Result<Vec<u8>, String> {
@@ -127,7 +160,7 @@ fn new_session(models: &'static Models, lang: &str) -> Session<'static> {
 impl SmallLive {
     pub fn load(dir: &std::path::Path, model_file: &str, lang: &'static str) -> Result<Self, String> {
         let (asr, vad) = (unzip(&dir.join(model_file))?, unzip(&dir.join(VAD_FILE))?);
-        let voice = Voice { vad: Vad::from_onnx(&vad).map_err(|e| format!("voice detector: {e}"))?, state: VadState::new(), rest: vec![], heard: vec![] };
+        let voice = Voice { vad: Vad::from_onnx(&vad).map_err(|e| format!("voice detector: {e}"))?, state: VadState::new(), rest: vec![], heard: vec![], sure: vec![] };
         let mut models = Models::load(Files { asr: &asr, vad: &vad }).map_err(|e| format!("live model: {e}"))?;
         first_in_line();
         #[cfg(target_os = "macos")]
@@ -229,7 +262,8 @@ impl SmallLive {
     }
 
     fn spoken<'a>(&self, words: &'a [Word]) -> Vec<&'a Word> {
-        words.iter().filter(|w| near_voice(&self.voice.heard, w.start, w.end)).collect()
+        let made_up = made_up(words, &self.voice.sure);
+        words.iter().zip(made_up).filter(|(w, no)| !no && near_voice(&self.voice.heard, w.start, w.end)).map(|(w, _)| w).collect()
     }
 
     /// The whole text, once the speaker is done.
@@ -374,6 +408,44 @@ mod tests {
         assert_eq!(join(&p.iter().collect::<Vec<_>>()), "今日は「猫」と、iPhone 15を。");
         assert!(p.windows(2).all(|p| p[0].start < p[1].start) && !p[0].join && p[1].join);
         assert_eq!(parts(vec![w("Hello."), w("안녕하세요.")]).len(), 2, "with spaces: as they are");
+    }
+
+    #[test]
+    fn a_thank_you_that_nobody_said_is_left_out() {
+        let at = |text: &str, start: f32, end: f32| Word { start, end, ..words(text).remove(0) };
+        // Six seconds: a voice from 1.0 to 2.0 and from 4.0 to 5.0.
+        let sure: Vec<bool> = (0..188).map(|i| (31..63).contains(&i) || (125..157).contains(&i)).collect();
+        let no = |w: &[Word]| made_up(w, &sure);
+        let pause = [at("besok.", 1.5, 2.0), at("Terima", 2.1, 2.4), at("kasih.", 2.4, 2.9), at("Lalu", 4.1, 4.3)];
+        assert_eq!(no(&pause), [false, true, true, false], "right after a sentence, in the pause");
+        assert_eq!(no(&[at("Terima", 4.1, 4.4), at("kasih.", 4.4, 4.9)]), [false, false], "really said");
+        assert_eq!(no(&[at("Terima", 2.6, 2.9), at("kasih", 2.9, 3.2)]), [true, true], "without its full stop yet");
+        assert_eq!(no(&[at("Sudah,", 2.5, 2.7), at("terima", 2.7, 2.9), at("kasih.", 2.9, 3.2)]), [false; 3], "part of a sentence: not judged here");
+        assert_eq!(no(&[at("Thank", 5.4, 5.5), at("you.", 5.5, 5.8)]), [true, true]);
+        assert!(no(&[]).is_empty());
+    }
+
+    /// Not a check: how often it happens in the recordings of a folder, with and without the rule.
+    /// THANKS_DIR=<wavs> THANKS_MODEL=<folder of live-id> cargo test --bin vibetranslate -- --ignored --nocapture thank_yous
+    #[test]
+    #[ignore]
+    fn thank_yous_in_recordings() {
+        let (Ok(dir), Ok(model)) = (std::env::var("THANKS_DIR"), std::env::var("THANKS_MODEL")) else { return };
+        let mut live = SmallLive::load(std::path::Path::new(&model), "id-ms.tzf.gz", "id").unwrap();
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+        files.sort();
+        let thanks = |w: &[&Word]| join(w).to_lowercase().matches("terima kasih").count();
+        for f in files {
+            let bytes = std::fs::read(&f).unwrap();
+            let pcm: Vec<f32> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+            live.renew();
+            pcm.chunks(3200).for_each(|c| { live.push(c); });
+            let _ = live.finish();
+            let all = [live.done.clone(), live.open.clone()].concat();
+            let before: Vec<&Word> = all.iter().filter(|w| near_voice(&live.voice.heard, w.start, w.end)).collect();
+            let now = [live.spoken(&live.done), live.spoken(&live.open)].concat();
+            println!("{:<16} model {} | rule until now {} | new rule {}", f.file_stem().unwrap().to_string_lossy(), thanks(&all.iter().collect::<Vec<_>>()), thanks(&before), thanks(&now));
+        }
     }
 
     #[test]

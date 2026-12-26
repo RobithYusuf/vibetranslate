@@ -40,6 +40,7 @@ mod internet;
 mod files;
 mod dub;
 mod say;
+mod strain;
 mod mt;
 mod diag;
 mod flac;
@@ -254,6 +255,7 @@ fn main() {
             commands::recording_leave_notch,
             commands::hide_recording,
             say::say_aloud,
+            strain::computer_strain,
             tray::set_tray_attention,
             tray::set_tray_update,
             keyboard::foreground_context,

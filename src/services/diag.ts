@@ -34,6 +34,8 @@ export function errorKind(msg: string): string {
   if (/no speech/.test(m)) return 'no-speech';
   if (/permission|denied|not allowed/.test(m)) return 'permission';
   if (/daily free quota/.test(m)) return 'daily-quota';
+  // The allowance all users share. Its message also speaks of an API key, and was logged as a bad one.
+  if (/used up for today/.test(m)) return 'server-used-up';
   if (/quota|rate limit|too many|429/.test(m)) return 'rate-limit';
   // Before 'auth': "server unavailable … or use your own API key" was logged as a bad key.
   if (/network|fetch|unreachable|server unavailable|load failed|could not reach/.test(m)) return 'network';

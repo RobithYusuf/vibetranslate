@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.127',
+    date: '2026-12-27',
+    changes: [
+      { en: 'New engine “Instant”: pastes the live text the moment you stop, without internet or a daily limit (Settings › Voice to text); when the free server is full, dictation goes on by itself on your computer', id: 'Mesin baru “Langsung”: teks langsung ditempel begitu kamu selesai bicara, tanpa internet dan tanpa jatah harian (Pengaturan › Suara ke teks); kalau server gratis penuh, dikte lanjut sendiri di komputermu' },
+      { en: 'Fewer thank-yous nobody said, live text that rests when the computer is busy, and on a Mac you choose where you are after dictating: back in that app, or where you went', id: 'Jauh lebih jarang muncul “Terima kasih” yang tidak diucapkan, teks langsung istirahat saat komputer berat, dan di Mac bisa dipilih setelah dikte: kembali ke aplikasi tadi atau tetap di tempat' },
+      { en: 'The birds of the themes are real 3D: they look at your mouse, beat their wings and go round when you click', id: 'Burung di tiap tema kini 3D sungguhan: menoleh ke arah mouse, mengepakkan sayap, dan berputar saat diklik' },
+    ],
+  },
+  {
     version: '1.0.126',
     date: '2026-12-27',
     changes: [

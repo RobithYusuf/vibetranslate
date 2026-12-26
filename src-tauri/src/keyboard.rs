@@ -3123,18 +3123,29 @@ pub async fn simulate_terminal_copy() -> Result<(), String> {
 // does not let us know (see handover.rs); "gone"
 // when the field it started in is no longer there, and nothing was pressed.
 #[tauri::command]
-pub async fn simulate_paste_to_app(handle: tauri::AppHandle, app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>) -> Result<Option<String>, String> {
+pub async fn simulate_paste_to_app(handle: tauri::AppHandle, app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>, stay: Option<bool>) -> Result<Option<String>, String> {
     // The popup gives its keys back before anything is pasted. Who still has the keyboard where the
     // dictation started did not leave.
     #[cfg(target_os = "macos")]
     let stayed = crate::popup_keys::end(&handle);
     #[cfg(not(target_os = "macos"))]
     let stayed = false;
-    let landed = paste_to_app(app, win_x, win_y, pid, text, left, stayed).await;
+    // Where the user is now, to be left there when they asked for it (macOS).
+    let stay = stay.unwrap_or(false);
+    #[cfg(target_os = "macos")]
+    let now = frontmost_pid_fast().filter(|p| stay && Some(*p) != pid && *p != std::process::id() as i32);
+    let landed = paste_to_app(app, win_x, win_y, pid, text, left, stayed, stay).await;
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         match landed.as_ref().map(|to| to.as_deref()) {
-            Ok(None) => return Ok(crate::handover::what_became(&handle).map(Into::into)),
+            Ok(None) => {
+                let became = crate::handover::what_became(&handle).map(Into::into);
+                #[cfg(target_os = "macos")]
+                if let Some(now) = now {
+                    pid_focus::focus(now, None);
+                }
+                return Ok(became);
+            }
             Ok(Some("gone")) => crate::handover::watch_on(&handle),
             _ => crate::handover::make_ordinary(&handle),
         }
@@ -3144,7 +3155,7 @@ pub async fn simulate_paste_to_app(handle: tauri::AppHandle, app: String, win_x:
     landed
 }
 
-async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>, stayed: bool) -> Result<Option<String>, String> {
+async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>, stayed: bool, stay: bool) -> Result<Option<String>, String> {
     resume_tracker(); // uses the explicit target, so the pin (from capture) can lift now
     #[cfg(target_os = "macos")]
     {
@@ -3171,7 +3182,7 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
                     }
                     frontmost_pid_fast() == Some(pid)
                 };
-                match crate::origin::go_back(pid, text, left, show) {
+                match crate::origin::go_back(pid, text, left, stay, show) {
                     crate::origin::Outcome::Shown => {
                         done("to the terminal it started in, now on the screen");
                         return Ok(Some("shown".to_string()));
@@ -3221,7 +3232,7 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, win_x, win_y, pid, text, left, stayed); // Windows uses HWND-based restore in simulate_paste
+        let _ = (app, win_x, win_y, pid, text, left, stayed, stay); // Windows uses HWND-based restore in simulate_paste
         paste_here().await.map(|_| None)
     }
 }

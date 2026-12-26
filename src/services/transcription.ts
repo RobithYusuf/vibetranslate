@@ -159,6 +159,8 @@ const OUTRO_TAIL_RE = /(^|[\s,]+|[.!?])(?:terima\s*kasih\s+(?:telah|sudah|banyak
 // dropped when a second opinion (the live model's text) shows it was never said.
 const THANKS_TAIL_RE = /(^|[\s,]+|[.!?])(?:terima\s*kasih(?:\s+banyak)?|makasih|thank\s+you(?:\s+very\s+much)?|thanks)[\s.!?]*$/i;
 const THANKS_SAID_RE = /terima\s*kasih|makasih|thank/i;
+// The same standing alone between two sentences: a pause to think is enough for it.
+const THANKS_ALONE_RE = /(^|[.!?…]\s+)(?:terima\s*kasih(?:\s+banyak)?|makasih|thank\s+you(?:\s+very\s+much)?|thanks)[.!?…]+\s*(?=\S)/gi;
 
 // "Hai" / "halo" / "hi" that Whisper writes over the breath or click at either end of a
 // recording (seen in the transcript log: "Hai coba kamu..." and "...gitu hai hai" where the live
@@ -197,7 +199,7 @@ export function stripHallucinatedTail(text: string, witness?: string): string {
     t = next;
   }
   if (witness !== undefined && witness.trim() && !THANKS_SAID_RE.test(witness)) {
-    t = cutTail(t, THANKS_TAIL_RE);
+    t = cutTail(t.replace(THANKS_ALONE_RE, '$1'), THANKS_TAIL_RE);
   }
   if (witness !== undefined && witness.trim()) t = stripGhostGreetings(t, witness);
   t = t.trim();

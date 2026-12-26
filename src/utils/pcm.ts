@@ -26,7 +26,7 @@ export async function blobToPcm16kBase64(blob: Blob): Promise<string> {
   return pcm16Base64(toPcm16(await blobToPcm16k(blob)));
 }
 
-function toPcm16(samples: Float32Array): Int16Array {
+export function toPcm16(samples: Float32Array): Int16Array {
   const i16 = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i++) {
     const s = Math.max(-1, Math.min(1, samples[i]));

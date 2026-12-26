@@ -103,6 +103,8 @@ const editor = (t) => {
   return win || mac ? spawn(tool, ['edit', text, t]) : spawn('python3', [path.join(here, 'editor.py'), text, t], { stdio: 'inherit' });
 };
 const click = (x, y) => (win || mac ? run(tool, ['click', String(x), String(y)]) : run('xdotool', ['mousemove', String(x), String(y), 'click', '1']));
+/** macOS: the app that has the keyboard. */
+const inFront = () => run('sh', ['-c', 'lsappinfo info -only name "$(lsappinfo front)"']).stdout.trim();
 // The window with the translation, if it is on the screen.
 const popup = () => {
   let at;
@@ -412,6 +414,7 @@ try {
     await speak(async () => { run('open', ['-a', 'Finder']); });
     shot('6-back-from-another-app');
     check('words come back from another app', count() === had + 1, `text "${read(text)}"`);
+    check('and that app is in front again, ready for Enter', /tool\.exe/.test(inFront()), inFront());
 
     await speak(async () => { go('page'); });
     shot('6-field-gone');
@@ -901,7 +904,7 @@ try {
       await stop();
       const file = path.join(data, 'settings.json');
       const saved = JSON.parse(read(file) || '{}');
-      saved.settings = { ...saved.settings, voicePopupPosition: 'center', prefs: { ...saved.settings?.prefs, popupSize: 'medium', popupLook: look, voicePopupMovable: false, welcomeDone: true } };
+      saved.settings = { ...saved.settings, voicePopupPosition: 'center', prefs: { ...saved.settings?.prefs, popupSize: 'medium', popupLook: look, voicePopupMovable: false, welcomeDone: true, ...(look === 'light' ? { voiceReturn: 'stay' } : {}) } };
       writeFileSync(file, JSON.stringify(saved));
       start(); await sleep(8000);
       const ed9 = editor('halo');
@@ -919,6 +922,16 @@ try {
       await sleep(3500);
       check(`dictation works with it (${look})`, read(text).toLowerCase().includes('this was spoken'), `text "${read(text)}"`);
       if (mac) { const left = run(tool, ['window', '376']).stdout.trim(); check(`and the popup is gone again (${look})`, !/\d/.test(left), left); }
+      if (mac && look === 'light') {
+        // Somebody who wants to stay where they went meanwhile does.
+        const was = read(text).split('this was spoken').length;
+        await listen(DICTATE);
+        run('open', ['-a', 'Finder']); await sleep(1500);
+        keys(DICTATE);
+        check('with "Stay here" the words arrive all the same', await until(20_000, () => read(text).split('this was spoken').length > was), read(text));
+        await sleep(1500);
+        check('and the Finder is in front again', /Finder/.test(inFront()), inFront());
+      }
       ed9.kill(); await sleep(500);
     }
     await stop();

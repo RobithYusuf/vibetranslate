@@ -14,10 +14,36 @@ import type { LiveModel } from '@/utils/liveModels';
  *    model is ready; pushing a fresh chunk directly would let it overtake queued audio and
  *    scramble the transcript.
  * 3. The queue must be bounded. It also absorbs the model-load window, so a failed start
- *    would otherwise grow it for the whole dictation (~30s cap, counted in samples since the
- *    chunk length depends on the recorder).
+ *    would otherwise grow it for the whole dictation (~12s cap, counted in samples since the
+ *    chunk length depends on the recorder). So far behind, a preview is none.
  */
-const LIVE_QUEUE_MAX_SAMPLES = 30 * 16000;
+const LIVE_QUEUE_MAX_SAMPLES = 12 * 16000;
+
+/** This computer could not keep up: the live text, which is only a preview, rests for a while. */
+export class TooSlow extends Error {}
+const RESTS_KEY = 'vt-live-rests';
+const RESTS_MS = 10 * 60_000;
+export function restLive(): void {
+  try { localStorage.setItem(RESTS_KEY, String(Date.now() + RESTS_MS)); } catch { /* it is tried again next time */ }
+}
+export function liveRests(): boolean {
+  try {
+    const left = Number(localStorage.getItem(RESTS_KEY)) - Date.now();
+    return left > 0 && left <= RESTS_MS;
+  } catch { return false; }
+}
+
+/** A whole recording through the live model, when nothing else could write it down. */
+export async function listenAfterwards(model: LiveModel, pcm: Int16Array): Promise<string> {
+  await startLive(model);
+  try {
+    for (let i = 0; i < pcm.length; i += 16000) await pushLive(pcm.slice(i, i + 16000));
+  } catch (e) {
+    void cancelLive();
+    throw e;
+  }
+  return finishLive();
+}
 export class LiveSession {
   private queue: Int16Array[] = [];
   private queuedSamples = 0;
@@ -41,15 +67,13 @@ export class LiveSession {
 
   /** Begin bringing the model up. Never awaited by the caller — see note 1 above. */
   begin(onUnavailable?: (err: unknown) => void): void {
-    this.queue = [];
-    this.queuedSamples = 0;
-    this.failed = false;
+    // Sound may be waiting already: on a busy computer the microphone comes first.
     this.onUnavailable = onUnavailable;
     void startLive(this.model)
       .then(() => {
         // The load can outlive the dictation: a session cancelled while its model was
         // still loading must stay dead, not wake up and start consuming.
-        if (this.cancelled || this.finished) return;
+        if (this.cancelled || this.finished || this.failed) return;
         this.active = true;
         void this.drain();
       })
@@ -69,13 +93,14 @@ export class LiveSession {
     this.queue.push(pcm);
     this.queuedSamples += pcm.length;
     if (this.queuedSamples > LIVE_QUEUE_MAX_SAMPLES) {
-      // The cap is only ever hit while the model is still loading. Splicing chunks out of
-      // the middle of a stateful stream garbles it — but the one-shot fallback still has
-      // the COMPLETE recording blob, so failing over loses nothing at all.
+      // Splicing chunks out of the middle of a stateful stream garbles it — but the one-shot
+      // fallback still has the COMPLETE recording blob, so failing over loses nothing at all.
       this.failed = true;
+      if (this.active) void cancelLive();
+      this.active = false;
       this.queue = [];
       this.queuedSamples = 0;
-      this.onUnavailable?.(new Error('model load outlasted the audio queue'));
+      this.onUnavailable?.(new TooSlow('the live text is too far behind'));
       return;
     }
     void this.drain();

@@ -111,14 +111,29 @@ pub fn remember(pid: i32) {
 
 /// Bring `text` back to where the dictation in `pid` started. `left`: the user has been elsewhere
 /// since. `show` brings the window to the front and says whether it is there.
-pub fn go_back(pid: i32, text: &str, left: bool, show: impl Fn() -> bool) -> Outcome {
+/// `stay`: the user wants to go on where they are now, so a terminal gets its text without being shown.
+pub fn go_back(pid: i32, text: &str, left: bool, stay: bool, show: impl Fn() -> bool) -> Outcome {
     let Some(origin) = held(&ORIGIN).take().filter(|o| o.pid == pid) else {
         return Outcome::Paste;
     };
     if let Some(orca) = held(&origin.orca).take() {
-        return back_in_orca(&orca, text, left, &show, &|back| {
+        if let (true, true, Some(handle)) = (stay, left, &orca.spot.handle) {
+            return match orca_takes(&orca.cli, handle, text) { Some(true) => Outcome::Sent, _ => Outcome::Gone };
+        }
+        let outcome = back_in_orca(&orca, text, left, &show, &|back| {
             pid_focus::frontmost_pid() == Some(pid) && crate::mac_keys::history_outside(back)
         });
+        if let (Outcome::Shown, Some(handle)) = (&outcome, orca.spot.handle.clone()) {
+            // The terminal was chosen while its window was still behind, and then the keyboard is not
+            // always in it: Enter did nothing before a click. Once more, now that it is in front.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                if pid_focus::frontmost_pid() == Some(pid) {
+                    orca_shows(&orca.cli, &handle);
+                }
+            });
+        }
+        return outcome;
     }
     let tab = held(&origin.tab).take();
     if let Some(tab) = tab {
@@ -144,6 +159,22 @@ pub fn go_back(pid: i32, text: &str, left: bool, show: impl Fn() -> bool) -> Out
     if pid_focus::text_field(pid).is_some() { Outcome::Paste } else { Outcome::Gone }
 }
 
+/// Whether the terminal took the text. None: Orca gave no answer.
+fn orca_takes(cli: &Path, handle: &str, text: &str) -> Option<bool> {
+    match orca(cli, &["terminal", "send", "--terminal", handle, "--text", &for_terminal(text), "--json"]) {
+        Reply::Json(v) if v["ok"] == true && v["result"]["send"]["accepted"] != false => Some(true),
+        Reply::Json(v) => {
+            crate::diag::log("voice", &format!("the Orca terminal did not take it: {}", v["error"]["code"].as_str().unwrap_or("?")));
+            Some(false)
+        }
+        Reply::None => None,
+    }
+}
+
+fn orca_shows(cli: &Path, handle: &str) -> bool {
+    matches!(orca(cli, &["terminal", "switch", "--terminal", handle, "--json"]), Reply::Json(v) if v["result"]["focus"]["navigated"] == true)
+}
+
 fn back_in_orca(orca_app: &Orca, text: &str, left: bool, show: &dyn Fn() -> bool, press: &dyn Fn(bool) -> bool) -> Outcome {
     let (cli, start) = (&orca_app.cli, &orca_app.spot);
     // Somebody who stayed has the right page in front, unless Orca changed it by itself. Looked at
@@ -160,29 +191,23 @@ fn back_in_orca(orca_app: &Orca, text: &str, left: bool, show: &dyn Fn() -> bool
         }
     }
     if let Some(handle) = &start.handle {
-        let typed = for_terminal(text);
-        return match orca(cli, &["terminal", "send", "--terminal", handle, "--text", &typed, "--json"]) {
-            Reply::Json(v) if v["ok"] == true && v["result"]["send"]["accepted"] != false => {
+        return match orca_takes(cli, handle, text) {
+            Some(true) => {
                 // The text first: it must not depend on the page. The page before the window, so
                 // that Orca does not come up with another page and then change it.
-                let turn = || matches!(orca(cli, &["terminal", "switch", "--terminal", handle, "--json"]), Reply::Json(v) if v["result"]["focus"]["navigated"] == true);
-                let mut page = turn();
+                let mut page = orca_shows(cli, handle);
                 let front = show();
                 if front && !page {
                     // No window of Orca said yes. It is in front by now: once more.
                     std::thread::sleep(Duration::from_millis(250));
-                    page = turn();
+                    page = orca_shows(cli, handle);
                     crate::diag::log("voice", if page { "Orca showed the page when asked again" } else { "Orca does not show the page it started in" });
                 }
                 if front && page { Outcome::Shown } else { Outcome::Sent }
             }
             // No answer: it may have arrived, and pasting as well could type it twice. Not taken:
             // the terminal was closed, and the one in front is another.
-            Reply::None => Outcome::Gone,
-            Reply::Json(v) => {
-                crate::diag::log("voice", &format!("the Orca terminal did not take it: {}", v["error"]["code"].as_str().unwrap_or("?")));
-                Outcome::Gone
-            }
+            _ => Outcome::Gone,
         };
     }
     if show() && step_back(start, &|| orca_spot(cli), press) {
@@ -515,17 +540,19 @@ mod tests {
     #[test]
     fn the_text_is_sent_and_then_shown() {
         let orca_app = Pretend::new("sent");
-        let back = |in_front| {
+        let back = |in_front, wanted: &str| {
             let (outcome, asked) = orca_app.back(place("w", "terminal", Some("t1")), true, in_front, &no_keys);
-            assert_eq!(asked, SENT);
+            assert_eq!(asked, wanted);
             outcome
         };
-        assert!(matches!(back(true), Outcome::Shown));
-        assert!(matches!(back(false), Outcome::Sent), "macOS kept the window back");
+        // The text once, whatever happens to the page.
+        let again = format!("{SENT}switch term_t1\n");
+        assert!(matches!(back(true, SENT), Outcome::Shown));
+        assert!(matches!(back(false, SENT), Outcome::Sent), "macOS kept the window back");
         orca_app.answers("switch", json!({ "ok": true, "result": { "focus": { "navigated": false } } }));
-        assert!(matches!(back(true), Outcome::Sent));
+        assert!(matches!(back(true, &again), Outcome::Sent), "asked once more for the page");
         orca_app.answers("switch", json!({ "ok": false, "error": { "code": "x" } }));
-        assert!(matches!(back(true), Outcome::Sent), "an Orca without the command");
+        assert!(matches!(back(true, &again), Outcome::Sent), "an Orca without the command");
     }
 
     /// The user touched nothing, and Orca put another session in front meanwhile.

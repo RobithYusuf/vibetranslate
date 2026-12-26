@@ -139,7 +139,7 @@ function Card({ id, on, onPick }: { id: Skin; on: boolean; onPick: () => void })
             <i className="block h-[10px] w-[38%] rounded-[3px]" style={{ background: c('accent') }} />
           </div>
         </div>
-        <Bird skin={id} className="absolute bottom-[14px] right-[2px] w-[128px]" />
+        <Bird skin={id} body className="absolute bottom-[14px] right-[2px] w-[128px]" />
       </div>
       <div className="flex items-center gap-1.5 px-1 pb-0.5 pt-2 text-[12.5px] text-ink">
         {on ? <CheckCircle2 size={14} className="text-accent" /> : <Circle size={14} className="text-line-strong" />}

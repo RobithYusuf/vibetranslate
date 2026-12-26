@@ -344,5 +344,50 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   is(popularModels('id').length, ids.length, 'a broken note');
   console.log('fetched beforehand, into Indonesian:', popularModels('id').reduce((n, m) => n + m.mb, 0), 'MB with those that are needed anyway');
 }
+
+// ---- a thank-you that only one of the two models heard was not said
+{
+  const { stripHallucinatedTail: strip } = await load('services/transcription.ts');
+  is(strip('Kita mulai besok. Terima kasih. Lalu lanjut lusa.', 'kita mulai besok lalu lanjut lusa'), 'Kita mulai besok. Lalu lanjut lusa.', 'in a pause between two sentences');
+  is(strip('Terima kasih. Menurutku ini bagus.', 'menurutku ini bagus'), 'Menurutku ini bagus.', 'before the first word');
+  is(strip('Kita mulai besok. Terima kasih.', 'kita mulai besok'), 'Kita mulai besok.', 'at the end');
+  is(strip('Oke. Thank you. Next one.', 'oke next one'), 'Oke. Next one.', 'in English');
+  is(strip('Kita mulai besok. Terima kasih. Lalu lanjut.', 'kita mulai besok terima kasih lalu lanjut'), 'Kita mulai besok. Terima kasih. Lalu lanjut.', 'both heard it: it stays');
+  is(strip('Saya mau bilang terima kasih kepada tim. Lanjut.', 'saya mau bilang kepada tim lanjut'), 'Saya mau bilang terima kasih kepada tim. Lanjut.', 'part of a sentence is never cut out');
+  is(strip('Kita mulai besok. Terima kasih. Lalu lanjut.', ''), 'Kita mulai besok. Terima kasih. Lalu lanjut.', 'nobody to ask: it stays');
+}
+
+// ---- the free server says no: a model on this computer writes, and nobody is told
+{
+  const { errorKind } = await load('services/diag.ts');
+  const { refused, noteRefusal, serverRests, skipServer, writeHere } = await load('services/onThisComputer.ts');
+  const usedUp = new Error('The free server is used up for today. Add your own free Groq API key in Settings, or try again later.');
+  is(errorKind(String(usedUp)), 'server-used-up', 'was logged as a bad key');
+  is([usedUp, new Error('Daily free quota reached (150 dictations). Add your own free Groq API key'), new Error('Too many requests — wait a moment and try again.'), new Error('Could not reach transcription server: x'), new Error('Voice server unavailable')].map(refused), [true, true, true, true, true], 'done here instead');
+  is([new Error('No speech detected. Please try again.'), new Error('Transcription cancelled'), new Error('Invalid API key')].map(refused), [false, false, false], 'not these');
+
+  const asked = [];
+  let there = true, says = 'Kita mulai besok. Terima kasih.';
+  globalThis.window = globalThis;
+  globalThis.AudioContext = class { decodeAudioData = async () => ({ duration: 0.01 }); close() {} };
+  globalThis.OfflineAudioContext = class { createBufferSource = () => ({ connect() {}, start() {} }); startRendering = async () => ({ getChannelData: () => new Float32Array(160) }); };
+  globalThis.tauri = async (name, args) => { asked.push([name, args?.modelId]); if (name === 'stt_model_status') return there; if (name === 'transcribe_local') { if (says instanceof Error) throw says; return says; } };
+  const sound = new Blob(['x']);
+  is(await skipServer(false), false, 'nothing was refused yet: the server is asked');
+  noteRefusal(new Error('Too many requests — wait a moment and try again.'));
+  is(await skipServer(false), false, 'too many at once: the next one may pass');
+  noteRefusal(usedUp);
+  is([await skipServer(false), serverRests(false)], [true, true], 'used up: not asked again for a while');
+  is([await skipServer(true), serverRests(true)], [false, false], 'a key of one\'s own has nothing to do with it');
+  is(await writeHere(sound, { witness: 'kita mulai besok', seconds: 1 }), 'Kita mulai besok.', 'written here, and checked against what the live model heard');
+  is(asked.at(-1), ['transcribe_local', 'whisper-turbo'], 'the good one');
+  is(await writeHere(sound, { model: 'parakeet-v3', seconds: 1 }), 'Kita mulai besok. Terima kasih.', 'the one the user chose');
+  is(asked.at(-1), ['transcribe_local', 'parakeet-v3'], 'and no other');
+  there = false;
+  is([await skipServer(false), serverRests(false), await writeHere(sound, { seconds: 1 })], [false, true, ''], 'no model here: the server is asked again, unless there is live text');
+  there = true; says = new Error('worker gone');
+  await assert.rejects(writeHere(sound, { seconds: 1 }), /worker gone/); n += 1;
+  globalThis.tauri = undefined;
+}
 console.log(`features: ${n} checks ok`);
 process.exit(0); // a request's timer would keep it open for two minutes

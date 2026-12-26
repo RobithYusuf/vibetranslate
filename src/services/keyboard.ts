@@ -55,11 +55,11 @@ export async function simulatePaste(): Promise<Landed> {
 // a terminal that is on the screen now, to 'terminal' when it may not be; to 'untaken' when no text
 // field took it, to 'unsure' when a browser does not let us know, and to 'gone' when the field it started in is no longer there (the text is still on the clipboard).
 export type Landed = 'shown' | 'terminal' | 'untaken' | 'unsure' | 'gone' | null;
-export async function simulatePasteToApp(app: string, pos: [number, number] | null, pid: number | null, text: string, left: boolean): Promise<Landed> {
+export async function simulatePasteToApp(app: string, pos: [number, number] | null, pid: number | null, text: string, left: boolean, stay = false): Promise<Landed> {
   // pos = the target window's position snapshotted at operation START (voice) — without it
   // the Rust side falls back to the live-tracked slot, which another operation may have
   // overwritten while a long recording was in flight.
-  return await invoke('simulate_paste_to_app', { app, winX: pos?.[0] ?? null, winY: pos?.[1] ?? null, pid, text, left });
+  return await invoke('simulate_paste_to_app', { app, winX: pos?.[0] ?? null, winY: pos?.[1] ?? null, pid, text, left, stay });
 }
 
 // Put a text on the clipboard for the paste that follows, so that it is known whether anything

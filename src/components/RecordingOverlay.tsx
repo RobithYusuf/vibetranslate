@@ -17,10 +17,11 @@ import { VOICE_STATUS_MESSAGES, VOICE_BAR_COUNT, MAX_TRANSLATE_CHARS, VOICE_AUTO
 import { startRecording, stopRecording, cancelRecording, micDeliveredNoSignal, micLevelSummary, isVirtualInput, loadWebRecorder, usingNative } from '@/services/recorder';
 import { onLiveTranscript } from '@/services/sttStream';
 import { dropForeignGuess, latinOnlySource } from '@/utils/liveScript';
-import { writesCase } from '@/utils/liveModels';
-import { LiveSession } from '@/services/liveSession';
+import { liveModelOf, writesCase } from '@/utils/liveModels';
+import { listenAfterwards, LiveSession, restLive, TooSlow } from '@/services/liveSession';
 import { LiveEditor } from '@/services/liveEditor';
 import { transcribe, prewarmTranscription, QuotaExceededError } from '@/services/transcription';
+import { INSTANT_ENGINE, noteRefusal, OFFLINE_ENGINES, refused, serverRests, skipServer, warmHere, writeHere } from '@/services/onThisComputer';
 import type { Allowance } from '@/services/allowance';
 import { useHandCursor } from '@/hooks/useHandCursor';
 import { useDraggedPlace } from '@/hooks/useDraggedPlace';
@@ -29,7 +30,7 @@ import { translateText } from '@/services/openai';
 import { setClipboardText } from '@/services/clipboard';
 import { offerText, simulatePasteToApp, textTakenLater } from '@/services/keyboard';
 import { cleanupTranscript, editText, withTimeout } from '@/services/openai';
-import { blobToPcm16kBase64 } from '@/utils/pcm';
+import { blobToPcm16k, blobToPcm16kBase64, toPcm16 } from '@/utils/pcm';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
 import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
 import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voiceCorrections';
@@ -147,10 +148,10 @@ function micHearsNothing(): boolean {
 }
 
 /**
- * The free server's daily allowance ran out. Said once a day: before 1.0.93 the less accurate
- * live text was pasted without a word, 48 times in three days for one user.
+ * The free server's daily allowance ran out and nothing on this computer could write the words down either.
+ * Said once a day. Where a model here did it, nothing is said: the user has their text.
  */
-function warnQuota(quota: Allowance, liveTextUsed: boolean): void {
+function warnQuota(quota: Allowance): void {
   const KEY = 'quotaNoticeFor';
   if (localStorage.getItem(KEY) === String(quota.resetAt)) return;
   localStorage.setItem(KEY, String(quota.resetAt));
@@ -159,7 +160,7 @@ function warnQuota(quota: Allowance, liveTextUsed: boolean): void {
   const time = clockTime(quota.resetAt, uiLanguage);
   void notify(
     t.quotaNoticeTitle,
-    (liveTextUsed ? t.quotaNoticeLive : t.quotaNoticeStop).replace('{limit}', String(quota.limit)).replace('{time}', time),
+    t.quotaNoticeStop.replace('{limit}', String(quota.limit)).replace('{time}', time),
   );
 }
 
@@ -453,7 +454,7 @@ export default function RecordingOverlay() {
         announce('transcribing');
         // An online engine gets the audio losslessly compressed: the same samples in about a
         // third fewer bytes. The offline ones read it on this machine, so WAV is simplest.
-        const offline = ['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(config.voiceSttEngine);
+        const instant = config.voiceSttEngine === INSTANT_ENGINE, offline = instant || OFFLINE_ENGINES.includes(config.voiceSttEngine);
         const { blob, voicedMs, hadSpeech, trimmed, bytes } = await stopRecording(!offline);
         const audioBytes = bytes ?? blob.size;
         if (sessionIdRef.current !== runId) return;
@@ -522,7 +523,7 @@ export default function RecordingOverlay() {
         // Whisper was refused (limits) and the rough live text is all there is: see the tidy step.
         let liveOnly = false;
         // Which path produced the text, for the diagnostics log.
-        let sttPath = ['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(config.voiceSttEngine) ? 'offline' : 'online';
+        let sttPath = offline ? 'offline' : 'online';
         // Detach the live session on EVERY branch, not just the active one. A session whose
         // model was still loading when the user stopped used to stay referenced through the
         // whole transcribe→translate→paste pipeline; when the load finally resolved it went
@@ -553,11 +554,13 @@ export default function RecordingOverlay() {
           // recording and paste that instead. Bounded, and any failure keeps the live text:
           // this step can only improve the result, never lose it. Edited text always wins,
           // because a fresh transcript would bring the deleted words back.
-          const onlineEngine = !['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(config.voiceSttEngine);
+          const onlineEngine = !offline;
+          const ownKey = !!(config.apiKeys.groq || config.apiKeys.openai);
+          let here = onlineEngine && serverRests(ownKey);
           // Also when the live text is EMPTY: that is exactly when the live model failed to hear
           // anything, and requiring live text first turned a working recording into "No speech
           // detected" (diagnostics 3TS3SKQK: every live run chars=0, every normal run fine).
-          if (onlineEngine && !editorRef.current.edited && blob.size > 0) {
+          if (onlineEngine && !here && !editorRef.current.edited && blob.size > 0) {
             const hc = new AbortController();
             const onAbort = () => hc.abort();
             controller.signal.addEventListener('abort', onAbort, { once: true });
@@ -581,7 +584,8 @@ export default function RecordingOverlay() {
             } catch (e) {
               if (controller.signal.aborted) throw e; // user cancelled: not a fallback case
               console.warn('[Voice] live: whole-recording pass failed, keeping live text:', e);
-              if (e instanceof QuotaExceededError) warnQuota(e.quota, true);
+              noteRefusal(e);
+              here = refused(e);
               diag('stt', `live: whole-recording pass skipped (${errorKind(String(e))}), kept live text`);
               liveOnly = e instanceof QuotaExceededError || /429|busy|too many|rate limit|used up for today/i.test(String(e));
             } finally {
@@ -589,7 +593,20 @@ export default function RecordingOverlay() {
               controller.signal.removeEventListener('abort', onAbort);
             }
           }
-        } else if (['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(config.voiceSttEngine)) {
+          // The model on this computer that the user chose writes it. (Until 1.0.126 the live text was pasted as it
+          // was, so that choosing Whisper changed nothing while live text was on.) When the server refused, or
+          // the instant text was chosen, the live text stays: Whisper takes 4 to 9 seconds here on a busy Mac
+          // (measured), so it only steps in where there is no live text at all.
+          if ((onlineEngine || instant ? (here || instant) && !liveFinal.trim() : true) && !editorRef.current.edited && blob.size > 0) {
+            const t0 = performance.now();
+            const better = await writeHere(sttBlob, { model: onlineEngine || instant ? undefined : config.voiceSttEngine, language: config.sourceLang, witness: liveFinal, seconds: recMs / 1000 }).catch((e) => {
+              diag('stt', `live: offline pass skipped after ${Math.round(performance.now() - t0)}ms (${errorKind(String(e))}), kept live text`);
+              return '';
+            });
+            if (controller.signal.aborted) throw new DOMException('cancelled', 'AbortError');
+            if (better) { rawTranscript = better; sttPath = 'live+offline'; liveOnly = false; }
+          }
+        } else if (OFFLINE_ENGINES.includes(config.voiceSttEngine)) {
           try {
             const t0 = performance.now();
             const samplesB64 = await blobToPcm16kBase64(sttBlob);
@@ -612,15 +629,55 @@ export default function RecordingOverlay() {
             });
           }
         } else {
-          rawTranscript = await transcribe({
-            blob: sttBlob,
-            provider: config.provider,
-            apiKeys: config.apiKeys,
-            preferProvider: config.voiceSttEngine,
-            language: config.sourceLang || 'auto',
-            fallbackLanguage: VOICE_AUTODETECT_FALLBACK_LANG,
-            signal: controller.signal,
+          const written = () => writeHere(sttBlob, { language: config.sourceLang, seconds: recMs / 1000 }).catch((why) => {
+            diag('stt', `offline did not do it either: ${errorKind(String(why))}`);
+            return '';
           });
+          try {
+            // The live text was the result, and it rested: the same model writes it afterwards, below.
+            if (instant) throw new Error('live text was not ready');
+            const early = (await skipServer(!!(config.apiKeys.groq || config.apiKeys.openai))) ? await written() : '';
+            if (early) sttPath = 'offline, server used up';
+            rawTranscript = early || await transcribe({
+              blob: sttBlob,
+              provider: config.provider,
+              apiKeys: config.apiKeys,
+              preferProvider: config.voiceSttEngine,
+              language: config.sourceLang || 'auto',
+              fallbackLanguage: VOICE_AUTODETECT_FALLBACK_LANG,
+              signal: controller.signal,
+            });
+          } catch (e) {
+            noteRefusal(e);
+            // The server refused, or cannot be reached: a model on this computer does it, without a word about it.
+            const own = !controller.signal.aborted && refused(e) ? await written() : '';
+            if (stale()) return;
+            if (own) {
+              rawTranscript = own;
+              sttPath = 'offline instead';
+            } else {
+              // The live text was to be there for this. It rested, or did not get ready: its model writes
+              // the recording down now, late but not lost.
+              if (controller.signal.aborted || !(config.voiceLiveMode || config.liveRested)) throw e;
+              const late = await blobToPcm16k(sttBlob).then((pcm) => listenAfterwards(liveModelOf(config.voiceLiveModel), toPcm16(pcm))).catch((why) => {
+                diag('live', `not afterwards either: ${errorKind(String(why))}`);
+                return '';
+              });
+              if (stale()) return;
+              if (!late.trim()) {
+                const last = instant ? await written() : '';
+                if (stale()) return;
+                if (!last) throw e;
+                rawTranscript = last;
+              } else {
+                diag('stt', `online failed (${errorKind(String(e))}): written down by the live model afterwards`);
+                editorRef.current.reset(writesCase(config.voiceLiveModel));
+                rawTranscript = editorRef.current.finalText(late);
+              }
+              sttPath = 'live afterwards';
+              liveOnly = true;
+            }
+          }
         }
         if (stale()) return;
         diag('stt', `${sttPath} ok ${Math.round(performance.now() - tStt)}ms chars=${rawTranscript.length} sent=${Math.round(sttBlob.size / 1024)}KB ${sttBlob.type.replace('audio/', '').split(';')[0]}`);
@@ -775,7 +832,7 @@ export default function RecordingOverlay() {
         void invoke('hide_transcript').catch(() => { /* cosmetic */ });
         await offerText(out);
         await sleep(50); // the clipboard write is synchronous; this only lets the pasteboard settle
-        const landed = await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current, out, leftRef.current);
+        const landed = await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current, out, leftRef.current, config.voiceReturn === 'stay');
         const nowhere = landed === 'untaken' || landed === 'gone';
 
         diag('voice', `${nowhere ? `left on the clipboard (${landed})` : 'pasted'} chars=${out.length} mode=${modeRef.current}`);
@@ -858,7 +915,7 @@ export default function RecordingOverlay() {
           diag('voice', `failed: ${errorKind(msg)}`);
           cancelRecording();
           if (err instanceof QuotaExceededError) {
-            warnQuota(err.quota, false);
+            warnQuota(err.quota);
             announce('error', shortVoiceError(msg));
           } else {
             announce('error', reportVoiceError(msg));
@@ -912,7 +969,7 @@ export default function RecordingOverlay() {
         const eng = cfg.voiceSttEngine;
         setEngineTag(
           cfg.voiceLiveMode ? 'live'
-          : ['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(eng) ? 'offline'
+          : OFFLINE_ENGINES.includes(eng) ? 'offline'
           : eng === 'groq' ? ((cfg.apiKeys.groq || '').trim() ? 'Groq' : 'server')
           : eng === 'openai' ? ((cfg.apiKeys.openai || '').trim() ? 'OpenAI' : 'server')
           : (cfg.apiKeys.groq || '').trim() ? 'Groq'
@@ -966,8 +1023,12 @@ export default function RecordingOverlay() {
       // Warm the connection to the transcription server now, while the user speaks, so the
       // request at the end skips the TLS handshake (the step measured stalling on flaky
       // networks). Offline engines never contact it.
-      if (!['omnilingual-300m', 'whisper-turbo', 'parakeet-v3'].includes(payload.config.voiceSttEngine)) {
+      const engine = payload.config.voiceSttEngine;
+      if (engine === INSTANT_ENGINE) {
+        // The live model is all it needs.
+      } else if (!OFFLINE_ENGINES.includes(engine)) {
         prewarmTranscription();
+        if (!payload.config.voiceLiveMode) void warmHere(!!(payload.config.apiKeys.groq || payload.config.apiKeys.openai), payload.config.sourceLang);
       } else {
         // Offline: load the model now, while the user speaks, instead of after they stop.
         // Same language value as the transcribe call, so the loaded model is the one it uses.
@@ -1001,6 +1062,7 @@ export default function RecordingOverlay() {
       if (import.meta.env.DEV) {
         void invoke('dev_log', { msg: `voice-start wantLive=${wantLive} engine=${payload.config.voiceSttEngine} mic=${payload.config.micDeviceId || 'default'} boost=${payload.config.micAutoGain}` }).catch(() => {});
       }
+      let beginLive = () => {};
       liveRef.current = null;
       editorRef.current.reset(writesCase(payload.config.voiceLiveModel));
       livePartialsRef.current = 0;
@@ -1008,14 +1070,20 @@ export default function RecordingOverlay() {
       if (wantLive) {
         const session = new LiveSession(payload.config.voiceLiveModel);
         liveRef.current = session;
-        session.begin((e) => {
+        beginLive = () => session.begin((e) => {
           if (import.meta.env.DEV) void invoke('dev_log', { msg: `live unavailable: ${e}` }).catch(() => {});
           console.warn('[Voice] live mode unavailable, using one-shot transcription:', e);
           diag('live', `unavailable, using one-shot: ${errorKind(String(e))}`);
           // Only detach OUR session: a stale rejection from a previous press must not
           // kill the live mode of the session that replaced it.
           if (liveRef.current === session) liveRef.current = null;
+          if (e instanceof TooSlow) {
+            restLive();
+            setLiveText('');
+            void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+          }
         });
+        if (!payload.config.liveLater) beginLive();
       }
 
       muteSessionRef.current += 1;
@@ -1095,6 +1163,7 @@ export default function RecordingOverlay() {
         captureLiveRef.current = true;
         captureLiveAtRef.current = performance.now();
         diag('voice', `capturing after ${Date.now() - tBegin}ms`);
+        if (payload.config.liveLater) beginLive();
         announce('recording', payload.mode === 'edit' ? 'Say what to change' : undefined);
         recStartedAtRef.current = Date.now();
         setRecStartedAt(recStartedAtRef.current); // fresh ticker for THIS session (see the ticker effect below)

@@ -103,7 +103,8 @@ OpenAI-compatible endpoint.
 | Streaming Zipformer | 340 MB | Live dictation that guesses among 8 languages incl. Indonesian |
 
 Live dictation is a preview: with an online engine, the finished recording is transcribed once
-more on the server for accuracy.
+more on the server for accuracy. With the engine **Instant** the live text itself is the result:
+nothing is sent. When the free server is full, dictation goes on with what is on your computer.
 
 Speech-to-text therefore works with no internet at all. (Offline *text* translation via
 NLLB-200 exists in the code but has no installer yet — the option only appears once the
@@ -239,7 +240,8 @@ merging. See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## 🧱 Stack
 
 Tauri 2 · React 19 + TypeScript · Rust · Tailwind CSS · sherpa-onnx (offline speech) ·
-[TinyASR](https://github.com/dkaraush/tinyasr) (live dictation, GPL-3.0-or-later).
+[TinyASR](https://github.com/dkaraush/tinyasr) (live dictation, GPL-3.0-or-later) ·
+[three.js](https://threejs.org) (the birds of the themes, MIT).
 
 ## 📄 License
 

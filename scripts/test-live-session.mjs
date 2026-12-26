@@ -51,7 +51,7 @@ export const commitLive = async (): Promise<{ text: string; seg: number }> => {
 `);
 
   writeFileSync(join(dir, 'run.ts'), `
-import { LiveSession } from './liveSession.ts';
+import { LiveSession, listenAfterwards, liveRests, restLive, TooSlow } from './liveSession.ts';
 import { getPushes, getPushesAtCommit } from './sttStream.ts';
 
 const CHUNKS = 12;
@@ -67,6 +67,37 @@ const timer = setInterval(() => {
   clearInterval(timer);
   void edit();
 }, 20);
+
+// On a busy computer the microphone comes first and the model later: nothing said meanwhile is lost.
+// One that never catches up says so, once, and takes nothing more.
+async function busy(): Promise<void> {
+  const fail = (what: string): never => { console.log('FAIL: ' + what); process.exit(1); };
+  const before = getPushes();
+  const later = new LiveSession();
+  for (let i = 0; i < 5; i++) later.feed(new Int16Array(1600));
+  later.begin(() => fail('the later one is unavailable'));
+  await new Promise((r) => setTimeout(r, 120));
+  await later.finish();
+  if (getPushes() - before !== 5) fail('sound from before the model was lost');
+
+  const told: unknown[] = [];
+  const slow = new LiveSession();
+  slow.begin((e) => told.push(e));
+  for (let i = 0; i < 14; i++) slow.feed(new Int16Array(16000));
+  await new Promise((r) => setTimeout(r, 120));
+  if (told.length !== 1 || !(told[0] instanceof TooSlow) || slow.isActive) fail('too far behind, and it goes on');
+
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } });
+  if (liveRests()) fail('it rests without a reason');
+  restLive();
+  if (!liveRests()) fail('it does not rest');
+  kept.set('vt-live-rests', String(Date.now() + 86_400_000));
+  if (liveRests()) fail('a clock that was wrong keeps it resting');
+
+  const at = getPushes();
+  if (await listenAfterwards('live-id' as never, new Int16Array(40_000)) !== 'ok' || getPushes() - at !== 3) fail('a recording afterwards');
+}
 
 // After the last chunk, not after some time: on a busy computer 600 ms were over before all were fed.
 async function edit(): Promise<void> {
@@ -84,6 +115,7 @@ async function edit(): Promise<void> {
     console.log(\`FAIL: fed \${CHUNKS + 3} chunks, only \${pushed} reached the recogniser\`);
     process.exit(1);
   }
+  await busy();
   console.log(\`ok - all \${CHUNKS + 3} chunks reached the recogniser, including those fed during model load and after a live edit\`);
 }
 `);

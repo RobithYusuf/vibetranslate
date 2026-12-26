@@ -20,6 +20,9 @@
 .vt-bird-depth { display: block; transform-style: preserve-3d; transition: transform 260ms cubic-bezier(0.2, 0.7, 0.3, 1); transform: rotateY(calc(var(--px, 0) * 26deg)) rotateX(calc(var(--py, 0) * -18deg)); }
 .vt-bird img { transform-origin: 50% 82%; animation: vt-breath 2.6s ease-in-out infinite; }
 .vt-bird.is-alive { cursor: pointer; }
+/* With a body it floats by itself; the picture only keeps its place. */
+.vt-bird.has-body { animation: none; }
+.vt-bird.has-body .vt-bird-depth { visibility: hidden; transform: none; }
 .vt-bird img.vt-bird-round { animation: vt-round 900ms cubic-bezier(0.3, 0, 0.2, 1), vt-breath 2.6s ease-in-out 900ms infinite; }
 @keyframes vt-float { 0%, 100% { translate: 0 0; rotate: -2.5deg; } 50% { translate: 0 -7px; rotate: 2.5deg; } }
 @keyframes vt-arrive { from { opacity: 0; transform: scale(0.6); } }

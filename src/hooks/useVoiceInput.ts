@@ -11,6 +11,7 @@ import type { QuickText } from '@/utils/quickTexts';
 import { formatShortcut } from '@/utils/helpers';
 import { diag } from '@/services/diag';
 import { warmLiveAtPress } from '@/services/sttStream';
+import { liveRests } from '@/services/liveSession';
 import { liveModelOf, type LiveModel } from '@/utils/liveModels';
 import { readSelection, type Selection } from '@/services/selection';
 import { popupShape } from '@/services/popupPlace';
@@ -93,6 +94,7 @@ export interface VoiceStartPayload {
     voiceSoundEnabled: boolean;
     voiceStartSound?: string;
     voiceEndPeriod?: 'asis' | 'add' | 'remove';
+    voiceReturn?: 'there' | 'stay';
     nativeAudio?: boolean;   // record with the app's own audio engine (always, since 1.0.79)
     micDeviceName?: string;  // the chosen microphone's name, for that engine
     voiceDoneSound?: string;
@@ -100,6 +102,8 @@ export interface VoiceStartPayload {
     micBoostDb?: number;        // by how much; -1 = what this microphone needs
     voiceSttEngine: string;     // 'auto' | 'omnilingual-300m' (offline, experimental)
     voiceLiveMode: boolean;     // show text while speaking
+    liveLater?: boolean;        // the computer is busy: only once the microphone is open
+    liveRested?: boolean;       // wanted, but not on this computer now
     voiceLiveModel: LiveModel;  // the model that writes it
     voiceCleanup: boolean;      // Original mode: AI transcript proofreading
     customBaseURL: string; // for provider === 'custom' (voice→translate step)
@@ -155,7 +159,12 @@ export function useVoiceInput() {
     // The live model takes 2-3s to load when it is not in memory; begin now, alongside the
     // popup and the microphone, so the live text is not seconds behind the voice.
     const voiceLiveModel = liveModelOf(useAppStore.getState().prefs.voiceLiveModel);
-    if (voiceLiveMode) warmLiveAtPress(voiceLiveModel);
+    // Not on a computer that is busy as it is: the popup and the microphone come first there, and with
+    // hardly any memory left the preview does without its model altogether.
+    const resting = voiceLiveMode && liveRests();
+    const strain = voiceLiveMode && !resting
+      ? invoke<'none' | 'cpu' | 'memory'>('computer_strain').catch(() => 'none' as const).then((s) => { if (s === 'none') warmLiveAtPress(voiceLiveModel); return s; })
+      : Promise.resolve('none' as const);
 
     // NOTE: no pre-start key guard. Voice transcription ALWAYS falls back to the built-in
     // free server when there's no personal Groq/OpenAI key (see transcription.ts) — so it
@@ -231,6 +240,9 @@ export function useVoiceInput() {
       void invoke('set_audio_muted', { mute: false }).catch(() => {});
     }, voiceMaxMs + watchdogGraceMs(voiceMaxMs));
 
+    const strained = await strain;
+    const live = voiceLiveMode && !resting && strained !== 'memory';
+    if (voiceLiveMode && (!live || strained !== 'none')) diag('live', live ? 'after the microphone: the computer is busy' : `rests: ${resting ? 'it was too slow before' : 'hardly any memory left'}`);
     // Hand the whole run off to the overlay with a plain config snapshot.
     const payload: VoiceStartPayload = {
       sessionId: ++sessionCounterRef.current,
@@ -240,7 +252,7 @@ export function useVoiceInput() {
       targetPid,
       edit,
       practice: tried,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, popupLook: useAppStore.getState().prefs.popupLook, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' && !tried },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, voiceReturn: useAppStore.getState().prefs.voiceReturn, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode: live, liveLater: strained === 'cpu', liveRested: voiceLiveMode && !live, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, popupLook: useAppStore.getState().prefs.popupLook, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' && !tried },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't
