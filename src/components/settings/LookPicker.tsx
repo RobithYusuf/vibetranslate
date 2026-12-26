@@ -52,13 +52,28 @@ export default function LookPicker({ value, onChange }: { value: Look; onChange:
       title={t('lookTitle')}
       desc={t('lookDesc')}
       aside={
-        <button ref={button} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={btnSecondary}>
-          {t(NAMES[value])}<ChevronRight size={13} className="-mr-1 text-ink-3" />
+        <button ref={button} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={`${btnSecondary} !h-auto !py-1 !pl-1`}>
+          <Sample look={value} />{t(NAMES[value])}<ChevronRight size={13} className="-mr-1 text-ink-3" />
         </button>
       }
     >
       {open && createPortal(<Looks value={value} onChange={onChange} onClose={close} />, document.body)}
     </Row>
+  );
+}
+
+/** The chosen one at work, small, on the button that opens the choice. Drawn in its usual size and made
+ *  smaller as a picture: in so little room it would leave its riders out. */
+function Sample({ look }: { look: Look }) {
+  const { act, level } = usePretended();
+  return (
+    <span aria-hidden="true" className="relative block h-[30px] w-[92px] shrink-0 overflow-hidden rounded-[5px] bg-[#1c1c1e] text-[#F5F5F7]">
+      <span className="absolute left-[4px] top-0 block h-[50px] w-[140px] origin-top-left scale-[0.6]">
+        {look === 'wave'
+          ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="h-full w-full" />
+          : <PopupLook look={look} level={level} act={act} className="h-full w-full" />}
+      </span>
+    </span>
   );
 }
 

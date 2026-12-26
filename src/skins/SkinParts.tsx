@@ -8,12 +8,12 @@ export function SkinBackdrop() {
   return skin === 'emerald' ? null : <SkinScene skin={skin} className="absolute inset-0 -z-10 h-full w-full" />;
 }
 
-/** In the empty corner of the sidebar, where the window is high enough to have one. */
+/** In the empty corner of the sidebar, where there is one (Settings knows). */
 export function SkinCorner() {
   const [skin] = useSkin();
   if (skin === 'emerald') return null;
   return (
-    <div className="relative mx-2 mb-1 hidden [@media(min-height:740px)]:block">
+    <div className="relative mx-2 mb-1">
       <div className="overflow-hidden rounded-[10px] border border-line"><SkinScene skin={skin} className="h-[118px] w-full" /></div>
       <Bird key={skin} skin={skin} alive className="absolute -top-[26px] right-[2px] w-[104px]" />
     </div>

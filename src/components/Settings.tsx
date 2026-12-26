@@ -14,7 +14,7 @@ import { useSettings } from '@/hooks/useSettings';
 import { useServerNotice } from '@/hooks/useServerNotice';
 import { useServerModels } from '@/hooks/useServerModels';
 import toast, { Toaster } from 'react-hot-toast';
-import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, FONT_OPTIONS, UI_SCALE_OPTIONS } from '@/utils/constants';
+import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, FONT_OPTIONS, scaleValueFor } from '@/utils/constants';
 import { CHANGELOG } from '@/utils/changelog';
 import { AIProvider } from '@/types';
 import { invoke } from '@tauri-apps/api/core';
@@ -40,6 +40,7 @@ import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
 import LookPicker from './settings/LookPicker';
+import TextSize from './settings/TextSize';
 import SkinPicker from '@/skins/SkinPicker';
 import { SkinCorner, SkinHat } from '@/skins/SkinParts';
 import MicBoost from './settings/MicBoost';
@@ -2107,9 +2108,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     </span>
   );
 
-  const scaleNames: Record<string, TranslationKey> = { sm: 'scaleSm', md: 'scaleMd', lg: 'scaleLg', xl: 'scaleXl' };
-  const scaleGlyph: Record<string, string> = { sm: 'text-[13px]', md: 'text-[15px]', lg: 'text-[17px]', xl: 'text-[19px]' };
-
   const appearanceTab = (
     <div className="space-y-6">
       <Group>
@@ -2141,27 +2139,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             />
           }
         />
-        <Row
-          title={t('textSize')}
-          desc={t('textSizeDesc')}
-          aside={
-            <Segmented
-              tall
-              className="w-[300px]"
-              value={uiScale}
-              onChange={setUiScale}
-              options={UI_SCALE_OPTIONS.map((s) => ({
-                value: s.id,
-                label: (
-                  <span className="flex flex-col items-center leading-none gap-0.5 py-0.5">
-                    <span className={`${scaleGlyph[s.id] ?? 'text-[15px]'} font-bold`}>A</span>
-                    <span className="text-[10.5px]">{t(scaleNames[s.id] ?? 'scaleMd')}</span>
-                  </span>
-                ),
-              }))}
-            />
-          }
-        />
+        <TextSize value={uiScale} onChange={setUiScale} />
       </Group>
 
       <Section
@@ -2409,6 +2387,18 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
   }, []);
+  // The window buttons of macOS end 82 px from the edge whatever the text size; the rail holds them
+  // with the same margin on both sides.
+  const zoom = scaleValueFor(uiScale);
+  const railWidth = isMac ? Math.max(72, Math.round(94 / zoom) - 8) : 60;
+  // The picture of a theme needs a corner that is empty: large text fills the sidebar earlier.
+  const [roomy, setRoomy] = useState(false);
+  useEffect(() => {
+    const look = () => setRoomy(window.innerHeight / zoom >= 740);
+    look();
+    window.addEventListener('resize', look);
+    return () => window.removeEventListener('resize', look);
+  }, [zoom]);
   // Where the sliding selection sits: measured, since group labels and dividers move rows.
   const navRef = useRef<HTMLElement | null>(null);
   const [navTop, setNavTop] = useState(0);
@@ -2416,7 +2406,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     // offsetTop, not getBoundingClientRect: under the Text size zoom the rect is in zoomed
     // pixels while the transform below is not, which left the selection rows away.
     const el = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (el) setNavTop(el.offsetTop);
+    if (!el) return;
+    setNavTop(el.offsetTop);
+    el.scrollIntoView({ block: 'nearest' });
   }, [activeTab, railMode, uiScale]);
   // Cmd/Ctrl+1..6 jumps to a tab, in sidebar order.
   useEffect(() => {
@@ -2470,9 +2462,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       {/* Sidebar: brand, sections, and the master switch for every shortcut. A panel floating
           inside the window, as in macOS 26; on macOS the window buttons sit in its top row
           (the window has no title bar of its own). */}
-      <aside className={`${railMode ? (isMac ? 'w-[72px]' : 'w-[60px]') : 'w-[220px]'} shrink-0 flex flex-col my-2 ml-2 rounded-[14px] bg-sidebar border border-line shadow-[0_1px_3px_rgba(0,0,0,0.06)] select-none transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]`}>
+      <aside style={{ width: railMode ? railWidth : 220 }} className={`shrink-0 flex flex-col my-2 ml-2 rounded-[14px] bg-sidebar border border-line shadow-[0_1px_3px_rgba(0,0,0,0.06)] select-none transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]`}>
         {isMac && <div data-tauri-drag-region className="h-[34px] shrink-0" />}
-        <div data-tauri-drag-region className={`flex items-center gap-2.5 ${isMac ? 'pt-1' : 'pt-4'} pb-4 ${railMode ? 'px-0 justify-center' : 'px-4'}`}>
+        <div data-tauri-drag-region className={`flex shrink-0 items-center gap-2.5 ${isMac ? 'pt-1' : 'pt-4'} pb-4 ${railMode ? 'px-0 justify-center' : 'px-4'}`}>
           <span className="relative w-[30px] h-[30px] rounded-[7px] bg-group-2 border border-line grid place-items-center shrink-0">
             <SkinHat />
             <img src={logoMark} alt="" data-vt-home className="w-[20px] h-[20px] object-contain" draggable={false} />
@@ -2540,7 +2532,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           </div>}
         </div>
 
-        <nav ref={navRef} className={`relative ${railMode ? 'px-2' : 'px-3'}`} aria-label="Settings">
+        {/* Too low for all of them: the list moves, and what is above and below it stays. */}
+        <nav ref={navRef} className={`vt-bare relative min-h-0 overflow-y-auto ${railMode ? 'px-2' : 'px-3'}`} aria-label="Settings">
           {NAV_GROUPS.map((g, gi) => (
             <div key={g.id} className={gi ? 'mt-4' : ''}>
               {railMode
@@ -2601,18 +2594,18 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             for it, it wraps into a second column, which is out of sight: the list of tabs goes first. */}
         <div className="flex-1 min-h-0 flex flex-col flex-wrap content-start justify-end overflow-clip">
           <div className="w-full h-0" />
-          {!railMode && <SkinCorner />}
+          {!railMode && roomy && <SkinCorner />}
           <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} />
         </div>
 
         {/* The master switch is the last row of the sidebar, on the same lines as the tabs. It speaks
             up only when there is something to say; the words change in place, so nothing moves. */}
         {railMode ? (
-          <div className="mx-2 flex justify-center border-t border-line-strong py-3.5" title={appEnabled ? t('masterOn') : t('masterOff')}>
+          <div className="mx-2 flex shrink-0 justify-center border-t border-line-strong py-3.5" title={appEnabled ? t('masterOn') : t('masterOff')}>
             <Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />
           </div>
         ) : (
-          <div className="mx-3 border-t border-line-strong py-2">
+          <div className="mx-3 shrink-0 border-t border-line-strong py-2">
             <div className="flex h-8 items-center gap-2.5 px-2 text-[13px]">
               <Power size={16} strokeWidth={1.8} className={`shrink-0 transition-colors duration-150 ${appEnabled ? 'text-ink-2' : 'text-ink-3'}`} aria-hidden="true" />
               <div className="min-w-0 flex-1" aria-live="polite">

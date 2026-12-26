@@ -2747,6 +2747,8 @@ pub async fn show_transcript(app: AppHandle) -> Result<(), String> {
         let _ = w.set_always_on_top(true);
         #[cfg(target_os = "macos")]
         set_overlay_level(&w);
+        #[cfg(target_os = "macos")]
+        let _ = w.set_focusable(!crate::popup_keys::quiet());
         // Without the keyboard: the listening pill is where Enter and Esc belong. (Showing it used
         // to take the keyboard, and giving it back brought our app to the front again, over
         // whatever the user had clicked on since starting to speak.) Elsewhere the window
@@ -2828,6 +2830,11 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, size: Opti
         // (popup_keys.rs). Where that cannot be, our app comes to the front with the popup.
         #[cfg(target_os = "macos")]
         let keyboard = beside || !crate::popup_keys::borrow(&app);
+        #[cfg(target_os = "macos")]
+        {
+            crate::popup_keys::set_quiet(!keyboard);
+            let _ = window.set_focusable(keyboard); // its buttons take clicks all the same
+        }
         #[cfg(not(target_os = "macos"))]
         let keyboard = true;
         #[cfg(target_os = "macos")]

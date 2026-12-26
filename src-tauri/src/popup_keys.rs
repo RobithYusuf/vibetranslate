@@ -35,6 +35,18 @@ static BORROWED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
 static TURN: AtomicU64 = AtomicU64::new(0);
 /// The user is still where this dictation started, and has the keyboard there.
 static STAYED: AtomicBool = AtomicBool::new(false);
+/// This dictation leaves the keyboard alone from beginning to end, a click on the popup included:
+/// macOS gives the keyboard to a window that is clicked although its app stays behind, and the words
+/// were then pasted into the popup itself.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quiet(on: bool) {
+    QUIET.store(on, SeqCst);
+}
+
+pub fn quiet() -> bool {
+    QUIET.load(SeqCst)
+}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {

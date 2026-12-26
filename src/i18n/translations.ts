@@ -313,7 +313,7 @@ export const translations = {
     uiLanguageDesc: "The language of these windows.",
     font: 'Font',
     textSize: 'Text size',
-    textSizeDesc: "For all windows.",
+    textSizeDesc: "For this window.",
 
     // Voice Input
     voiceInput: 'Voice input',
@@ -621,6 +621,8 @@ export const translations = {
     scaleMd: "Normal",
     scaleLg: "Large",
     scaleXl: "Extra",
+    scaleOwn: "Custom",
+    scaleSample: "This is how the text will look.",
     versionLabel: "Version {v}",
     visitWebsite: "Visit website",
     updateTo: "Update to {v}",
@@ -1258,7 +1260,7 @@ export const translations = {
     uiLanguageDesc: "Bahasa untuk menu dan jendela ini.",
     font: 'Font',
     textSize: 'Ukuran teks',
-    textSizeDesc: "Untuk semua jendela.",
+    textSizeDesc: "Untuk jendela ini.",
 
     // Voice Input
     voiceInput: 'Input suara',
@@ -1566,6 +1568,8 @@ export const translations = {
     scaleMd: "Normal",
     scaleLg: "Besar",
     scaleXl: "Ekstra",
+    scaleOwn: "Custom",
+    scaleSample: "Teksnya akan terlihat seperti ini.",
     versionLabel: "Versi {v}",
     visitWebsite: "Kunjungi situs",
     updateTo: "Update ke {v}",

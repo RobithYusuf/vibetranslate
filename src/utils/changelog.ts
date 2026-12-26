@@ -22,6 +22,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-27',
     changes: [
       { en: 'Mac: dictate into fields that close at a touch, such as the name of a tab or a file; the voice popup no longer takes the keyboard away from your app', id: 'Mac: bisa mendikte ke kolom yang gampang tertutup, misalnya nama tab atau nama file; popup suara tidak lagi merebut keyboard dari aplikasi Anda' },
+      { en: 'A text size of your own in pixels, and small moving pictures on the buttons for the theme and the animation (Settings › Appearance)', id: 'Ukuran teks bisa diatur sendiri dalam piksel, dan tombol tema serta animasi kini punya gambar kecil yang bergerak (Pengaturan › Tampilan)' },
     ],
   },
   {

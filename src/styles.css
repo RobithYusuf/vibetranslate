@@ -109,6 +109,10 @@ html, body, #root { height: 100%; }
   }
 }
 
+/* A list that can be moved without showing a scrollbar for it. */
+.vt-bare { scrollbar-width: none !important; }
+.vt-bare::-webkit-scrollbar { display: none; }
+
 /* Minimal scrollbar, themed */
 * {
   scrollbar-width: thin;

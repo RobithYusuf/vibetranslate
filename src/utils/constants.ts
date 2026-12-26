@@ -197,7 +197,16 @@ export const UI_SCALE_OPTIONS: { id: string; name: string; value: number }[] = [
 
 export const DEFAULT_UI_SCALE = 'md';
 
+/** The size of ordinary text in pixels: as it is made, and the least and most one may ask for. Beyond
+ *  that the pages no longer fit into their window. */
+export const TEXT_PX = { min: 11, normal: 13, max: 18 };
+
+/** One's own size is kept as "16px" in the same setting. */
+export const customScaleId = (px: number): string => `${px}px`;
+
 export function scaleValueFor(id: string): number {
+  const px = Number(/^(\d{1,3})px$/.exec(id)?.[1]);
+  if (px) return Math.min(TEXT_PX.max, Math.max(TEXT_PX.min, px)) / TEXT_PX.normal;
   return (UI_SCALE_OPTIONS.find((s) => s.id === id) || UI_SCALE_OPTIONS[1]).value;
 }
 

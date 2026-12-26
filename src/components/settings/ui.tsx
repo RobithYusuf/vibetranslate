@@ -73,15 +73,16 @@ export function Row({ title, desc, badge, aside, children, className = '', align
 }) {
   return (
     <div className={`px-3.5 py-2.5 min-h-[44px] ${className}`}>
-      <div className={`flex ${align === 'start' ? 'items-start' : 'items-center'} gap-4`}>
-        <div className="flex-1 min-w-0">
+      {/* What does not fit beside the title (large text, a small window) goes under it. */}
+      <div className={`flex flex-wrap ${align === 'start' ? 'items-start' : 'items-center'} gap-x-4 gap-y-2`}>
+        <div className="flex-1 min-w-[min(100%,120px)]">
           <div className="flex items-center gap-2 text-[13px] leading-[1.35] text-ink">
             <span className="min-w-0">{title}</span>
             {badge}
           </div>
           {desc && <div className="text-[11.5px] leading-[1.45] text-ink-2 mt-0.5">{desc}</div>}
         </div>
-        {aside && <div className="shrink-0 flex items-center gap-2">{aside}</div>}
+        {aside && <div className="shrink-0 max-w-full flex items-center gap-2">{aside}</div>}
       </div>
       {children}
     </div>
@@ -191,7 +192,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
   return (
     <div
       role="radiogroup"
-      className={`relative grid gap-0.5 p-[2px] rounded-[7px] bg-group-2 border border-line ${className}`}
+      className={`relative grid max-w-full gap-0.5 p-[2px] rounded-[7px] bg-group-2 border border-line ${className}`}
       style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}
     >
       {/* The selection slides between segments instead of jumping (2px padding, 2px gaps). */}

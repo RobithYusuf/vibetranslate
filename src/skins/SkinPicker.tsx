@@ -28,8 +28,12 @@ export default function SkinPicker() {
       title={t('skinTitle')}
       desc={t('skinDesc')}
       aside={
-        <button ref={button} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={btnSecondary}>
-          <span className="h-3 w-3 rounded-full bg-accent" aria-hidden="true" />{t(SKIN_NAMES[skin])}<ChevronRight size={13} className="-mr-1 text-ink-3" />
+        <button ref={button} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={`${btnSecondary} !h-auto !py-1 !pl-1`}>
+          <span className="relative block h-[30px] w-[92px] shrink-0 overflow-hidden rounded-[5px]" aria-hidden="true">
+            <SkinScene skin={skin} className="h-full w-full" />
+            <Bird key={skin} skin={skin} className="absolute right-[3px] top-[3px] w-[38px]" />
+          </span>
+          {t(SKIN_NAMES[skin])}<ChevronRight size={13} className="-mr-1 text-ink-3" />
         </button>
       }
     >

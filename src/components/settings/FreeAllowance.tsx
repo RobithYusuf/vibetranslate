@@ -87,8 +87,8 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
         <button key={id} type="button" onClick={() => onOpen(tab)} title={tip} aria-label={`${name}: ${tip}`}
           className="flex h-6 w-full items-center gap-2 rounded-[6px] px-2 text-[11.5px] text-ink-2 transition-colors duration-150 hover:bg-selected/50 hover:text-ink">
           <Icon size={13} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate text-left">{name}</span>
-          <span className="h-[3px] w-[44px] shrink-0 overflow-hidden rounded-full bg-group-2" aria-hidden="true">
+          <span className="min-w-0 shrink-0 text-left">{name}</span>
+          <span className="ml-auto h-[3px] w-[44px] min-w-0 shrink overflow-hidden rounded-full bg-group-2" aria-hidden="true">
             <span className={`block h-full rounded-full ${low ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${share * 100}%` }} />
           </span>
           <span className={`min-w-[22px] text-right tabular-nums ${low ? 'font-semibold text-warn' : 'text-ink'}`}>{n}</span>

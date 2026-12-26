@@ -373,6 +373,11 @@ try {
     shot('6-name-of-a-tab');
     check('the name of a tab stays open while somebody dictates', !existsSync(`${text}.name`), read(`${text}.name`));
     keys('back'); await sleep(300);
+    { // Neither does a click on the popup take the keyboard: this one is on the time, which does nothing.
+      const [x, y, w, h] = run(tool, ['window', '376']).stdout.trim().split(' ').map(Number);
+      if (w) { click(x + 120, y + h - 18); await sleep(600); }
+      check('nor does a click on the popup close it', w === 376 && !existsSync(`${text}.name`), `${[x, y, w, h]}`);
+    }
     keys('enter');
     check('Enter ends the dictation', await until(30_000, () => ends() > n));
     await sleep(2500);

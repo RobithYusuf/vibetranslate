@@ -158,6 +158,11 @@ is(bestVoice(voices, 'ja') ?? null, null, 'no voice for it');
 const long = `${'Ini kalimat yang cukup panjang untuk dibacakan. '.repeat(30)}`;
 is(spokenParts(long).join(' ').replace(/\s+/g, ' ').trim(), long.trim(), 'nothing is lost when it is divided');
 assert.ok(spokenParts(long).every((p) => p.length <= 400), "parts stay short");
+// A text size of one's own, in pixels, within what the pages can bear. Anything else is the usual size.
+const { scaleValueFor, customScaleId, TEXT_PX } = await load('utils/constants.ts');
+is(['sm', 'md', 'xl', customScaleId(13), 'nonsense', '', '0px'].map(scaleValueFor), [0.9, 1, 1.3, 1, 1, 1, 1], 'text sizes');
+is([customScaleId(5), customScaleId(99), '-4px', '16pxx'].map(scaleValueFor), [TEXT_PX.min / 13, TEXT_PX.max / 13, 1, 1], 'a size of one’s own stays within bounds');
+assert.ok(/^[\w-]{1,40}$/.test(customScaleId(16)), 'and it can be backed up like the others');
 // Listening to an entry of the history: a translation in its two languages, a dictation in the app's and in English.
 const both = { kind: 'popup', source: 'besok', result: 'tomorrow', sourceLang: 'id', targetLang: 'en' };
 const said = { kind: 'voice-original', source: 'stealth', result: 'stealth', sourceLang: 'auto', targetLang: 'en' };

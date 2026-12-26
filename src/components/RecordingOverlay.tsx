@@ -1491,21 +1491,24 @@ export default function RecordingOverlay() {
     // What could not be put in place, or went wrong, needs the room the wave had.
     const said = status === 'error' || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done);
     if (!leaving) {
-      const button = `flex ${layout.medium ? 'h-[25px] rounded-[7px] text-[11.5px]' : 'h-[28px] rounded-[8px] text-[12px]'} cursor-pointer items-center gap-1.5 pl-2.5 pr-1 font-medium transition-all duration-150 active:scale-[0.97] `;
+      const button = `flex ${layout.medium ? 'h-[25px] rounded-[7px] text-[11.5px]' : 'h-[28px] rounded-[8px] text-[12px]'} cursor-pointer items-center gap-1.5 px-2 font-medium transition-all duration-150 active:scale-[0.97] `;
       const caps = config?.holdToTalk ? [] : finishCaps(config?.finishKey ?? '');
       heldRef.current = (
         <>
-          <span key={`msg-${status}`} className={`vt-swap min-w-0 truncate font-medium ${wordSize}` + (processing ? ' vt-shimmer' : '')}>{shownMessage}</span>
-          {busy && <span className={`shrink-0 tabular-nums text-hud-2 ${layout.medium ? 'text-[11.5px]' : 'text-[12.5px]'}`}>{recording ? elapsedLabel : procLabel}</span>}
+          {/* On one line of writing: the time is smaller, and centred beside the word it stood higher. */}
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span key={`msg-${status}`} className={`vt-swap min-w-0 truncate font-medium ${wordSize}` + (processing ? ' vt-shimmer' : '')}>{shownMessage}</span>
+            {busy && <span className={`shrink-0 tabular-nums text-hud-2 ${layout.medium ? 'text-[11.5px]' : 'text-[12.5px]'}`}>{recording ? elapsedLabel : procLabel}</span>}
+          </span>
           <span className="flex-1" />
           {busy && (
-            <button type="button" onClick={() => cancelHandlerRef.current()} title={t('bigCancel') + ' (Esc)'} className={button + 'text-hud-2 hover:bg-hud-ink/[0.06] hover:text-hud-ink' + (layout.medium ? ' !px-2' : '')}>
-              {/* The medium one has no room for it beside a shortcut of four keys. */}
-              {t('bigCancel')}{!layout.medium && <Cap>esc</Cap>}
+            <button type="button" onClick={() => cancelHandlerRef.current()} title={t('bigCancel') + ' (Esc)'} aria-label={t('bigCancel')} className={button + 'shrink-0 text-hud-2 hover:bg-hud-ink/[0.06] hover:text-hud-ink' + (layout.medium ? ' w-[25px] justify-center !px-0' : '')}>
+              {/* The medium one has no room for the word beside a shortcut of four keys. */}
+              {layout.medium ? <X size={14} strokeWidth={2.2} aria-hidden="true" /> : <>{t('bigCancel')}<Cap>esc</Cap></>}
             </button>
           )}
           {recording && (
-            <button type="button" onClick={() => processHandlerRef.current()} title={t('voiceDoneTitle')} className={button + 'bg-accent-soft text-accent-ink hover:brightness-95' + (caps.length ? '' : ' pr-2.5')}>
+            <button type="button" onClick={() => processHandlerRef.current()} title={t('voiceDoneTitle')} className={button + 'shrink-0 bg-accent-soft text-accent-ink hover:brightness-95' + (caps.length ? '' : ' !px-2.5')}>
               {config?.holdToTalk ? t('bigRelease') : t('bigFinish')}
               {caps.length > 0 && <span className="flex gap-0.5">{caps.map((c, i) => <Cap key={i}>{c}</Cap>)}</span>}
             </button>
