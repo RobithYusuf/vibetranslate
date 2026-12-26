@@ -3,7 +3,7 @@ import { useAppStore, sanitizePrefs } from '@/stores/appStore';
 import { inIndonesia } from '@/utils/inIndonesia';
 import { loadSettings, saveSettings } from '@/services/storage';
 import { apiKeysKnown, loadAllApiKeys, saveAllApiKeys, migratePlaintextKeys } from '@/services/secrets';
-import { Settings, AIProvider, LicenseStatus } from '@/types';
+import { Settings, AIProvider } from '@/types';
 import { Language } from '@/i18n';
 import { sanitizeCorrections } from '@/utils/voiceCorrections';
 import { isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
@@ -19,8 +19,6 @@ let loadStarted = false;
 
 export function useSettings() {
   const {
-    licenseKey,
-    licenseStatus,
     appEnabled,
     uiLanguage,
     apiKeys,
@@ -56,8 +54,6 @@ export function useSettings() {
     autoUpdateCheck,
     skippedUpdateVersion,
     prefs,
-    setLicenseKey,
-    setLicenseStatus,
     setAppEnabled,
     setSettingsLoaded,
     setUiLanguage,
@@ -99,8 +95,8 @@ export function useSettings() {
       console.log('[Settings] Loading settings from storage...');
       try {
         const settings = await loadSettings();
-        // Never log the raw settings — it contains API keys + license key. Log only shape.
-        console.log('[Settings] Loaded:', settings ? { ...settings, apiKey: settings.apiKey ? '***' : undefined, apiKeys: '***', licenseKey: (settings as { licenseKey?: string }).licenseKey ? '***' : null } : null);
+        // Never log the raw settings — it contains API keys. Log only shape.
+        console.log('[Settings] Loaded:', settings ? { ...settings, apiKey: settings.apiKey ? '***' : undefined, apiKeys: '***' } : null);
         if (settings) {
           // Load provider first (this sets its default model too).
           if (settings.provider) setProvider(settings.provider as AIProvider);
@@ -279,11 +275,6 @@ export function useSettings() {
           if ((settings as { uiLanguage?: Language }).uiLanguage) {
             setUiLanguage((settings as { uiLanguage?: Language }).uiLanguage!);
           }
-          // License
-          if ((settings as { licenseKey?: string }).licenseKey) {
-            setLicenseKey((settings as { licenseKey?: string }).licenseKey!);
-            setLicenseStatus((settings as { licenseStatus?: LicenseStatus }).licenseStatus || 'valid');
-          }
         } else {
           console.log('[Settings] No saved settings found');
           // First run: greet people in their own language when we speak it.
@@ -308,7 +299,7 @@ export function useSettings() {
         t = setTimeout(() => { t = null; void load(); }, 250);
       });
     }
-  }, [setApiKey, setProvider, setModel, setShortcut, setPopupShortcut, setSourceLang, setTargetLang, setAutoStart, setEnhanceShortcut, setVoiceEnabled, setVoiceAutoStop, setVoiceHoldToTalk, setVoicePopupPosition, setVoiceSoundEnabled, setMicAutoGain, setVoiceMaxMinutes, setVoiceSilenceSec, setVoiceCorrections, setUiFont, setUiScale, setVoiceShortcut, setVoiceOriginalShortcut, setSoundEnabled, setLoadingEnabled, setAutoUpdateCheck, setSkippedUpdateVersion, setAppEnabled, setUiLanguage, setLicenseKey, setLicenseStatus, setCustomBaseURL, setCustomModel, setSettingsLoaded]);
+  }, [setApiKey, setProvider, setModel, setShortcut, setPopupShortcut, setSourceLang, setTargetLang, setAutoStart, setEnhanceShortcut, setVoiceEnabled, setVoiceAutoStop, setVoiceHoldToTalk, setVoicePopupPosition, setVoiceSoundEnabled, setMicAutoGain, setVoiceMaxMinutes, setVoiceSilenceSec, setVoiceCorrections, setUiFont, setUiScale, setVoiceShortcut, setVoiceOriginalShortcut, setSoundEnabled, setLoadingEnabled, setAutoUpdateCheck, setSkippedUpdateVersion, setAppEnabled, setUiLanguage, setCustomBaseURL, setCustomModel, setSettingsLoaded]);
 
   const save = useCallback(async () => {
     // Written to the OS credential store, deliberately NOT into the settings file below.
@@ -320,8 +311,6 @@ export function useSettings() {
       console.error('[Settings] API keys not saved:', e);
     }
     const settings = {
-      licenseKey,
-      licenseStatus,
       appEnabled,
       uiLanguage,
       provider,
@@ -357,11 +346,11 @@ export function useSettings() {
       skippedUpdateVersion,
       prefs,
     };
-    console.log('[Settings] Saving settings:', { ...settings, apiKeys: '***', licenseKey: licenseKey ? '***' : null });
+    console.log('[Settings] Saving settings:', { ...settings, apiKeys: '***' });
     await saveSettings(settings as unknown as Settings);
     void emit('settings-changed').catch(() => {});
     console.log('[Settings] Saved successfully');
-  }, [licenseKey, licenseStatus, appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
+  }, [appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);
 
   return { save };
 }

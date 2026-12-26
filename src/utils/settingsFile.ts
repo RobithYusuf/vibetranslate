@@ -13,7 +13,7 @@ const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
 const word = (v: unknown) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
 
 /**
- * What goes into the file, and what is taken out of one. Never a key, a license, or where texts are
+ * What goes into the file, and what is taken out of one. Never a key, or where texts are
  * sent (the engine and its address): a file from somebody else could send them to a stranger. What
  * belongs to one computer stays there too: its microphone, its downloaded models, start at login.
  */

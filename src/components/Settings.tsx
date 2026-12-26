@@ -11,7 +11,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useSettings } from '@/hooks/useSettings';
-import { useAppStatus } from '@/hooks/useAppStatus';
+import { useServerNotice } from '@/hooks/useServerNotice';
 import { useServerModels } from '@/hooks/useServerModels';
 import toast, { Toaster } from 'react-hot-toast';
 import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, FONT_OPTIONS, UI_SCALE_OPTIONS } from '@/utils/constants';
@@ -159,7 +159,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   const apiKey = apiKeys[provider];
 
   const { save } = useSettings();
-  const { warningMessage } = useAppStatus();
+  const notice = useServerNotice();
   const { serverModels, defaultModel: serverDefaultModel, serverAvailable } = useServerModels();
 
   // Models fetched live from the provider's /models endpoint (no hardcoding).
@@ -2533,19 +2533,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         </div>
         <div ref={panelScrollRef} className="flex-1 min-h-0 overflow-y-auto px-7 pb-7 pt-1">
           <div className="mx-auto w-full max-w-[820px] space-y-6">
-          {warningMessage && (
-            <Banner
-              tone="warn"
-              icon={AlertTriangle}
-              action={
-                <a href={APP_CONFIG.PRICING_URL} target="_blank" rel="noopener noreferrer" className={btnSecondary}>
-                  {t('getLicense')}
-                </a>
-              }
-            >
-              {warningMessage}
-            </Banner>
-          )}
+          {notice && <Banner tone="warn" icon={AlertTriangle}>{notice}</Banner>}
 
           {problems.wayland && (activeTab === 'home' || activeTab === 'general' || activeTab === 'shortcuts') && (
             <Banner tone="warn" icon={AlertTriangle}>{t('waylandNote')}</Banner>

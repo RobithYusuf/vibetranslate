@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Translation, TranslationMode, TranslationStatus, VoiceStatus, AIProvider, LicenseStatus } from '@/types';
+import { Translation, TranslationMode, TranslationStatus, VoiceStatus, AIProvider } from '@/types';
 import { VoiceCorrection } from '@/utils/voiceCorrections';
 import { sanitizeQuickTexts, type QuickText } from '@/utils/quickTexts';
 import { sanitizeQuietApps, type QuietApp } from '@/utils/quietApps';
@@ -138,9 +138,6 @@ export const voiceLanguages = (s: { sourceLang: string; targetLang: string; pref
 });
 
 interface AppState {
-  // License
-  licenseKey: string | null;
-  licenseStatus: LicenseStatus;
   
   // App enabled state (global on/off)
   appEnabled: boolean;
@@ -220,9 +217,6 @@ interface AppState {
   // Abort controller for cancelling
   abortController: AbortController | null;
 
-  // License setters
-  setLicenseKey: (key: string | null) => void;
-  setLicenseStatus: (status: LicenseStatus) => void;
   
   // App enabled setter
   setAppEnabled: (enabled: boolean) => void;
@@ -293,9 +287,6 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
-  // License
-  licenseKey: null,
-  licenseStatus: 'none',
   
   // App enabled (global on/off)
   appEnabled: true,
@@ -367,9 +358,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   error: null,
   abortController: null,
 
-  // License setters
-  setLicenseKey: (key) => set({ licenseKey: key }),
-  setLicenseStatus: (status) => set({ licenseStatus: status }),
   
   // App enabled setter
   setAppEnabled: (enabled) => set({ appEnabled: enabled }),

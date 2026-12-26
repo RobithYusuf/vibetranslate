@@ -11,7 +11,7 @@
 // trade for a free-tier counter — abuse resistance worth having, no tracking value.
 //
 // All Tauri windows share one origin, so localStorage gives every window (settings, overlay,
-// popup) the same value. Also used by license activation in Paywall.tsx.
+// popup) the same value.
 export function getDeviceId(): string {
   let id = localStorage.getItem('machineId');
   if (!id) {

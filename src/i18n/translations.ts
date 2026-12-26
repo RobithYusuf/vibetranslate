@@ -557,21 +557,10 @@ export const translations = {
     masterSwitch: "Shortcuts",
     masterOn: "Shortcuts on",
     masterOff: "Shortcuts off",
-    getLicense: "Get license",
     // UI redesign
     tutHelpMicTitle: "Voice can't hear you?",
     // UI redesign
     updateHide: "Hide",
-    paywallTitle: "License required",
-    paywallDesc: "The free period has ended. Enter your license key to keep using VibeTranslate.",
-    paywallKeyLabel: "License key",
-    paywallEnterKey: "Enter a license key.",
-    paywallInvalid: "Invalid license key. Check it and try again.",
-    paywallOffline: "Couldn't reach the server. Check your connection and try again.",
-    paywallActivate: "Activate license",
-    paywallActivating: "Activating…",
-    paywallBuy: "Buy license",
-    paywallHelp: "Need help? Contact",
     // UI redesign
     vsStarting: "Getting ready…",
     vsListening: "Listening",
@@ -1426,21 +1415,10 @@ export const translations = {
     masterSwitch: "Shortcut",
     masterOn: "Shortcut aktif",
     masterOff: "Shortcut mati",
-    getLicense: "Dapatkan lisensi",
     // UI redesign
     tutHelpMicTitle: "Suara tidak terdengar?",
     // UI redesign
     updateHide: "Sembunyikan",
-    paywallTitle: "Lisensi diperlukan",
-    paywallDesc: "Masa gratis sudah berakhir. Masukkan kunci lisensi untuk terus memakai VibeTranslate.",
-    paywallKeyLabel: "Kunci lisensi",
-    paywallEnterKey: "Masukkan kunci lisensi.",
-    paywallInvalid: "Kunci lisensi tidak valid. Periksa lagi lalu coba ulang.",
-    paywallOffline: "Tidak bisa terhubung ke server. Periksa koneksi lalu coba lagi.",
-    paywallActivate: "Aktifkan lisensi",
-    paywallActivating: "Mengaktifkan…",
-    paywallBuy: "Beli lisensi",
-    paywallHelp: "Butuh bantuan? Hubungi",
     // UI redesign
     vsStarting: "Bersiap…",
     vsListening: "Mendengarkan",

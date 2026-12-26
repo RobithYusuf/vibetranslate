@@ -109,6 +109,18 @@ Speech-to-text therefore works with no internet at all. (Offline *text* translat
 NLLB-200 exists in the code but has no installer yet — the option only appears once the
 model is present, so you will not see it in a normal install.)
 
+## 💚 What it costs
+
+Nothing. There is no account, no trial period, no licence key and no feature that is locked.
+
+| | Price | Limit |
+|---|---|---|
+| The app with every feature, the offline models | free | none |
+| Your own API key | free on our side — you pay your provider, if it charges at all | your provider's |
+| The built-in server | free | 150 translations and 150 dictations a day, because each one costs us money |
+
+Should there ever be a paid plan, it will be for more of that server, never for opening the app.
+
 ## ⌨️ Shortcuts
 
 Defaults (all customizable in **Settings → Shortcuts**):
@@ -212,11 +224,11 @@ Plus a status check on launch and on focus (at most once per 5 minutes), and the
 version check. Nothing is stored on our side, the free server is rate-limited by IP which is
 not retained, and your API keys never leave your machine.
 
-Two caveats worth knowing. "Offline" covers speech-to-text only: **Voice → Translate** and the
+Two things worth knowing. "Offline" covers speech-to-text only: **Voice → Translate** and the
 optional AI cleanup still send the transcript out, so for a hard guarantee use **Voice →
-Dictation** with cleanup off. And the status endpoint carries a `freeMode` flag — `true`
-today; were it ever `false`, this build would ask for a licence key. Said here rather than
-left to be found in `src/hooks/useAppStatus.ts`, and being AGPL you can fork it out.
+Dictation** with cleanup off. And the status check only asks whether there is something to tell
+everybody, such as the free server being down. It locks nothing: see
+`src/hooks/useServerNotice.ts`.
 
 ## 🤝 Contributing
 

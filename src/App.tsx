@@ -13,7 +13,6 @@ import { useSubtitlesWork } from './services/subtitleSupport';
 import { readsAloud, readsPictures } from './utils/helpers';
 import { useTranslation } from './hooks/useTranslation';
 import { useVoiceInput } from './hooks/useVoiceInput';
-import { useAppStatus } from './hooks/useAppStatus';
 import { useUpdater } from './hooks/useUpdater';
 import { fontStackFor, scaleValueFor } from './utils/constants';
 import { isSingleModifierTap } from './utils/mouseShortcut';
@@ -26,7 +25,6 @@ const settingsCode = () => import('./components/Settings');
 // Settings is loaded only by its own window: the brain and the overlays never parse it. (The
 // overlays stay in the main bundle: they are sent their first event on a fixed delay.)
 const Settings = lazy(() => settingsCode());
-const Paywall = lazy(() => import('./components/Paywall').then((m) => ({ default: m.Paywall })));
 const UpdateModal = lazy(() => import('./components/UpdateModal'));
 const SubtitleOverlay = lazy(() => import('./components/SubtitleOverlay'));
 import { useApplyTheme } from './components/settings/theme';
@@ -41,8 +39,6 @@ function App() {
   const { translate, translatePopup, enhance } = useTranslation();
   const subtitles = useSubtitlesWork();
   const { voiceTranslate, voiceOriginal, voiceEdit, startVoice, stopVoice } = useVoiceInput();
-  const { loading: statusLoading, shouldShowPaywall, checkStatus } = useAppStatus();
-  const [paywallDismissed, setPaywallDismissed] = useState(false);
   // The start screen lies over the page until that is drawn. The page is built while the logo
   // stands still, so that the work never shows as a stutter.
   const [intro] = useState(firstOpen);
@@ -304,20 +300,10 @@ function App() {
     return <Suspense fallback={null}><SubtitleOverlay /></Suspense>;
   }
 
-  const paywall = shouldShowPaywall && !paywallDismissed;
-  const page = statusLoading || !mayBuild ? null : (
+  const page = !mayBuild ? null : (
     <Suspense fallback={null}>
       <Drawn onDrawn={setDrawn} />
-      {paywall ? (
-        <Paywall
-          onActivated={() => {
-            setPaywallDismissed(true);
-            checkStatus(); // Re-check status
-          }}
-        />
-      ) : (
-        <Settings onCheckForUpdates={updater.checkNow} update={{ waiting: updater.waiting, checkedAt: updater.checkedAt, failed: updater.error !== null, show: updater.show }} />
-      )}
+      <Settings onCheckForUpdates={updater.checkNow} update={{ waiting: updater.waiting, checkedAt: updater.checkedAt, failed: updater.error !== null, show: updater.show }} />
       <UpdateModal
         phase={updater.phase}
         info={updater.info}

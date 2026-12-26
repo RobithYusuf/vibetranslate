@@ -41,8 +41,6 @@ export type TranslationStatus =
   | 'done'
   | 'error';
 
-export type LicenseStatus = 'none' | 'validating' | 'valid' | 'invalid';
-
 export type SupportedLanguage =
   | 'auto'
   | 'id'
