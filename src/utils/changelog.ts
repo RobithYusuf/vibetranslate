@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.121',
+    date: '2026-12-26',
+    changes: [
+      { en: 'A translation keeps the form of your text: no added asterisks, quotation marks or empty lines, also when it is pasted', id: 'Terjemahan mengikuti bentuk teksmu: tidak ada lagi bintang, tanda kutip, atau baris kosong tambahan, juga saat ditempel' },
+      { en: 'Text from an AI chat is easy to read in the popup: bold, headings, lists and code look as they are meant', id: 'Teks dari chat AI enak dibaca di popup: huruf tebal, judul, daftar, dan kode tampil sebagaimana mestinya' },
+      { en: 'A word or line selected with the space or line end behind it no longer sticks to the next one', id: 'Kata atau baris yang terblok bersama spasi atau baris baru di belakangnya tidak lagi menempel ke yang berikutnya' },
+    ],
+  },
+  {
     version: '1.0.120',
     date: '2026-12-26',
     changes: [

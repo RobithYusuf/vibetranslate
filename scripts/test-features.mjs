@@ -29,21 +29,70 @@ const load = (p) => import(pathToFileURL(join(src, p)).href);
 let n = 0;
 const is = (got, want, what) => { assert.deepEqual(got, want, what); n += 1; };
 
-// ---- marks of Markdown that the translator put in by itself
+// ---- what a model adds by itself is taken out, what the text has is kept
 {
-  const { withoutAddedMarks, inBold } = await load('utils/marks.ts');
-  const plain = '1. Buka Tentang → Cek update.\n2. Buka Shortcut, lalu pilih Pilih area.';
-  is(withoutAddedMarks(plain, '1. Open **About** → **Check for updates**.\n2. Open **Shortcuts**, then choose **Select Area**.'), '1. Open About → Check for updates.\n2. Open Shortcuts, then choose Select Area.', 'bold the source does not have');
-  is(withoutAddedMarks('Tekan tombol simpan.', 'Press the *Save* button, or `Enter`.'), 'Press the Save button, or Enter.', 'nor italics or code');
-  is(withoutAddedMarks('Catatan\nbeli roti', '## Notes\nbuy bread'), 'Notes\nbuy bread', 'nor a heading');
-  is(withoutAddedMarks('Buka **Tentang** dulu.', 'Open **About** first.'), 'Open **About** first.', 'a text in Markdown keeps its marks');
-  is(withoutAddedMarks('luas = p * l * 2', 'area = p * l * 2'), 'area = p * l * 2', 'a multiplication is none');
-  is(withoutAddedMarks('belanja: roti, susu', 'shopping:\n* bread\n* milk'), 'shopping:\n* bread\n* milk', 'a list stays a list');
-  is(withoutAddedMarks('panggil __init__ dulu', 'call __init__ first'), 'call __init__ first', 'a name in a program stays');
-  is(withoutAddedMarks('nilai snake_case_name', 'the value snake_case_name'), 'the value snake_case_name', 'also one with single ones');
-  is(withoutAddedMarks('harga 5 dan 6', 'price 5** and 6'), 'price 5** and 6', 'one alone is not a pair');
-  is(inBold('Open **About** → **Updates**.'), [{ text: 'Open ', bold: false }, { text: 'About', bold: true }, { text: ' → ', bold: false }, { text: 'Updates', bold: true }, { text: '.', bold: false }], 'read, it is bold');
-  is(inBold('2 ** 3 ** 4'), [{ text: '2 ** 3 ** 4', bold: false }], 'a power is not');
+  const { asWritten } = await load('utils/asWritten.ts');
+  const steps = '1. Buka Tentang → Cek update.\n2. Buka Shortcut, lalu pilih Pilih area.';
+  for (const [source, result, want, what] of [
+    [steps, '1. Open **About** → **Check for updates**.\n\n2. Open **Shortcuts**, then choose **Select Area**.', '1. Open About → Check for updates.\n2. Open Shortcuts, then choose Select Area.', 'bold, and an empty line between two lines'],
+    ['Tekan tombol simpan.', 'Press the *Save* button, or `Enter`.', 'Press the Save button, or Enter.', 'italics and code'],
+    ['Catatan\nbeli roti', '## Notes\nbuy bread', 'Notes\nbuy bread', 'a heading'],
+    ['harga lama', '~~old price~~', 'old price', 'struck out'],
+    ['Halo, apa kabar?', '"Hello, how are you?"', 'Hello, how are you?', 'quotation marks around the whole'],
+    ['Halo, apa kabar?', '“Hello, how are you?”', 'Hello, how are you?', 'curly ones too'],
+    ['Halo semuanya', 'Here is the translation:\n\nHello everyone', 'Hello everyone', 'a line before it'],
+    ['Halo semuanya', 'Translation: Hello everyone', 'Hello everyone', 'on the same line'],
+    ['Hello everyone', 'Berikut terjemahannya:\nHalo semuanya', 'Halo semuanya', 'in Indonesian'],
+    ['Halo semuanya', 'Hello everyone\n\n(Note: "semuanya" can also mean "all of you".)', 'Hello everyone', 'a note after it'],
+    ['Halo', '<text>\nHello\n</text>', 'Hello', 'the tags it was wrapped in'],
+    ['Halo', '<think>The user says halo.</think>\n\nHello', 'Hello', 'its thoughts'],
+    ['Halo', '```\nHello\n```', 'Hello', 'a frame for programs'],
+    ['Tom dan Jerry', 'Tom &amp; Jerry &quot;live&quot;', 'Tom & Jerry "live"', 'signs of a web page'],
+    ['baris satu\nbaris dua', 'line one<br>line two', 'line one\nline two', 'its line breaks'],
+    ['harga 5 bintang', 'price 5 \\* stars', 'price 5 * stars', 'a backslash before a sign'],
+    ['teman-teman jam 9 pagi', 'e\u2011mail at 9\u202fam', 'e-mail at 9 am', 'hyphens and spaces no keyboard has'],
+    ['Pilih "Pilih area". Kamu perlu ubah.\nSelesai', 'Choose “Select area”. You’ll need to change it.  \nDone', 'Choose "Select area". You\'ll need to change it.\nDone', 'curly quotation marks, and spaces at the end of a line'],
+    ['halo dunia', 'hel\u200blo world\ufeff', 'hello world', 'characters nobody sees'],
+    ['Nama | Harga\nRoti | 5000', '| Name | Price |\n|---|---|\n| Bread | 5000 |', 'Name | Price\nBread | 5000', 'a frame around a table'],
+    ['• roti\n• susu', '- bread\n- milk', '• bread\n• milk', 'other bullets'],
+    ['1) roti\n2) susu', '1. bread\n2. milk', '1) bread\n2) milk', 'other numbers'],
+    ['Halo.\n\nApa kabar?', 'Hello.\nHow are you?', 'Hello.\n\nHow are you?', 'an empty line that got lost'],
+    ['satu\n  dua\n  tiga', 'one\ntwo\nthree', 'one\n  two\n  three', 'the indent'],
+    ['halo ', 'hello', 'hello ', 'the space that was selected with the word'],
+    ['baris pertama\n', 'first line', 'first line\n', 'the end of a line that was selected with it'],
+  ]) is(asWritten(source, result, 'en'), want, what);
+  // Nothing to take out: not a letter is changed.
+  for (const [source, result, what] of [
+    ['Buka **Tentang** dulu.', 'Open **About** first.', 'Markdown keeps its marks'],
+    ['# Judul\n\n- [ ] satu\n- [x] dua', '# Title\n\n- [ ] one\n- [x] two', 'headings and boxes too'],
+    ['luas = p * l * 2', 'area = p * l * 2', 'a multiplication'],
+    ['panggil __init__ dan snake_case_name', 'call __init__ and snake_case_name', 'names in a program'],
+    ['"Halo," katanya', '"Hello," they said', 'a quotation'],
+    ['Katanya halo', 'They said "hello" and "bye"', 'quotation marks that belong inside'],
+    ['Masalahnya, aku telat', 'Here\'s the thing: I\'m late', 'a colon that was meant'],
+    ['Terjemahannya: halo', 'The translation: hello', 'a text about a translation'],
+    ['Hasil terjemahan ini bagus', 'This translation: good', 'also without a colon before'],
+    ['NB bawa payung', 'Note: bring an umbrella', 'a note that was meant'],
+    ['pakai &amp; di HTML', 'use &amp; in HTML', 'signs that were there'],
+    ['jalankan `npm i` dulu', 'run `npm i` first', 'code that was there'],
+    ['keluarga 👨‍👩‍👧', 'family 👨‍👩‍👧', 'emoji made of several'],
+    ['daftar: roti, susu', 'list:\n* bread\n* milk', 'a list stays a list'],
+    ['Satu paragraf panjang yang dibagi.', 'One long paragraph\n\nthat was divided.', 'more lines than before: left alone'],
+  ]) is(asWritten(source, result, 'en'), result, what);
+  is(asWritten('Dia bilang "halo"', 'Er sagte „hallo“', 'de'), 'Er sagte „hallo“', 'German has its own quotation marks');
+  is(asWritten('Dia bilang "halo"', '他说“你好”', 'zh'), '他说“你好”', 'so has Chinese');
+  is(asWritten('他说"你好"吧', '他说：“你好！”'), '他说：“你好！”', 'also when it is only improved');
+  is(asWritten('Katanya “halo” ’kan', 'They said “hello” didn’t they', 'en'), 'They said “hello” didn’t they', 'curly ones that were there stay');
+  is(asWritten('Is it true?', 'Est-ce vrai\u202f?', 'fr'), 'Est-ce vrai\u202f?', 'French has such spaces');
+  is(asWritten('halo', '', 'en'), '', 'nothing stays nothing');
+  for (const [source, result] of [[steps, '1. A **b**.\n\n2. C'], ['halo ', '"hello"']]) is(asWritten(source, asWritten(source, result)), asWritten(source, result), 'done twice, the same');
+
+  // Read in the popup, Markdown looks as it is meant.
+  const { inline } = await load('utils/inline.ts'), { readable } = await load('utils/readable.ts');
+  is(inline('Open **About**, run `npm i`, see [the guide](https://contoh.id/a) *now*.'), [{ text: 'Open ' }, { text: 'About', as: 'bold' }, { text: ', run ' }, { text: 'npm i', as: 'code' }, { text: ', see ' }, { text: 'the guide' }, { text: ' ' }, { text: 'now', as: 'italic' }, { text: '.' }], 'bold, code, a link and italics');
+  is(inline('2 ** 3 ** 4 and 2 * 3 * 4'), [{ text: '2 ** 3 ** 4 and 2 * 3 * 4' }], 'sums are none of it');
+  is(readable('# Judul\n\nIsi.\n\n> kutipan\n> lagi\n\n---\n\n- [ ] satu\n- [x] dua\n\n```js\nconst a = 1;\n# b\n```').map((b) => [b.kind, b.text ?? b.items?.map((i) => i.mark).join('')]), [['heading', 'Judul'], ['text', 'Isi.'], ['quote', 'kutipan\nlagi'], ['rule', undefined], ['list', '☐☑'], ['code', 'const a = 1;\n# b']], 'headings, quotes, rules, boxes and programs');
+  is(readable('npm i\n# install first').map((b) => b.text), ['npm i\n# install first'], 'a remark in a program is no heading');
 
   // The whole way, with made-up answers: our server, the user's own key, and "Improve text".
   const { translateText, enhanceText } = await load('services/openai.ts');

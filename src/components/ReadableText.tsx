@@ -1,9 +1,15 @@
 import { useMemo } from 'react';
-import { inBold } from '@/utils/marks';
+import { inline } from '@/utils/inline';
 import { readable } from '@/utils/readable';
 
-/** What a text in Markdown marks as bold is bold here. Copied and pasted, it keeps its marks. */
-const words = (text: string) => inBold(text).map((p, i) => (p.bold ? <strong key={i} className="font-semibold">{p.text}</strong> : p.text));
+/** What Markdown marks as bold is bold here, and so on. Copied and pasted, the text keeps its signs. */
+const words = (text: string) => inline(text).map((p, i) => {
+  if (p.as === 'bold') return <strong key={i} className="font-semibold">{p.text}</strong>;
+  if (p.as === 'italic') return <em key={i}>{p.text}</em>;
+  if (p.as === 'gone') return <s key={i} className="opacity-60">{p.text}</s>;
+  if (p.as === 'code') return <code key={i} className="rounded-[4px] bg-ink/[0.07] px-[0.3em] py-[0.05em] font-mono text-[0.9em]">{p.text}</code>;
+  return p.text;
+});
 
 /** A translation laid out for reading: paragraphs, lists and tables (see readable). */
 export default function ReadableText({ text, className = '' }: { text: string; className?: string }) {
@@ -13,6 +19,10 @@ export default function ReadableText({ text, className = '' }: { text: string; c
     <div className={`space-y-[0.8em] break-words select-text ${className}`}>
       {blocks.map((b, i) => {
         if (b.kind === 'text') return <p key={i} dir="auto" className="whitespace-pre-line">{words(b.text)}</p>;
+        if (b.kind === 'heading') return <p key={i} dir="auto" className="font-semibold">{words(b.text)}</p>;
+        if (b.kind === 'quote') return <p key={i} dir="auto" className="whitespace-pre-line border-s-2 border-line-strong ps-3 text-ink-2">{words(b.text)}</p>;
+        if (b.kind === 'code') return <pre key={i} dir="ltr" className="whitespace-pre-wrap break-words rounded-[6px] bg-ink/[0.06] px-3 py-2 font-mono text-[0.85em] leading-[1.5]">{b.text}</pre>;
+        if (b.kind === 'rule') return <hr key={i} className="border-line" />;
         if (b.kind === 'list') {
           return (
             <ul key={i} dir="auto" className="space-y-[0.35em]">

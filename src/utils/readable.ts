@@ -7,6 +7,10 @@
  */
 export type Block =
   | { kind: 'text'; text: string }
+  | { kind: 'heading'; text: string }
+  | { kind: 'quote'; text: string }
+  | { kind: 'code'; text: string }
+  | { kind: 'rule' }
   | { kind: 'list'; items: { mark: string; text: string }[] }
   | { kind: 'table'; rows: string[][] };
 
@@ -22,12 +26,37 @@ const ENDS_SENTENCE = /[.!?:;…。！？：；]["'”’)\]]*$/;
 const NO_SPACES = /[\u3040-\u30ff\u3400-\u9fff]/; // Japanese and Chinese
 
 export function readable(text: string): Block[] {
-  return text.split(/\n\s*\n/).flatMap((part) => {
-    const lines = part.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (!lines.length) return [];
-    const rows = asTable(lines);
-    return rows ? [{ kind: 'table', rows } as Block] : withLists(lines);
+  // Between ``` and ``` a program stands as it is, line by line.
+  return text.split(/^[ \t]*```[^\n]*\n([\s\S]*?)\n?[ \t]*```[ \t]*$/m).flatMap((piece, i): Block[] => {
+    if (i % 2) return [{ kind: 'code', text: piece }];
+    const titled = /^\s{0,3}#{2,6}\s/m.test(piece) || /^\s*#\s+\S/.test(piece);
+    return piece.split(/\n\s*\n/).flatMap((part) => {
+      const lines = part.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) return [];
+      const rows = asTable(lines);
+      return rows ? [{ kind: 'table', rows } as Block] : withMarks(lines, titled);
+    });
   });
+}
+
+/** Headings, quotes and rules of Markdown, a line each. One "#" alone is more often a remark in a program. */
+function withMarks(lines: string[], titled: boolean): Block[] {
+  const out: Block[] = [];
+  let plain: string[] = [];
+  const flush = () => { if (plain.length) out.push(...withLists(plain)); plain = []; };
+  for (const line of lines) {
+    const title = titled ? /^#{1,6}\s+(\S.*?)\s*#*$/.exec(line) : null;
+    const quote = /^>\s?(.*)$/.exec(line);
+    if (!title && !quote && !/^([-*_])(?:\s*\1){2,}$/.test(line)) { plain.push(line); continue; }
+    flush();
+    const last = out[out.length - 1];
+    if (title) out.push({ kind: 'heading', text: title[1] });
+    else if (!quote) out.push({ kind: 'rule' });
+    else if (last?.kind === 'quote') last.text += `\n${quote[1]}`;
+    else out.push({ kind: 'quote', text: quote[1] });
+  }
+  flush();
+  return out;
 }
 
 /**
@@ -60,7 +89,8 @@ function withLists(lines: string[]): Block[] {
     }
     flush();
     const last = out[out.length - 1];
-    const item = { mark: /\d/.test(m[1]) ? m[1] : '•', text: m[2] };
+    const box = /^\[([ xX])\]\s+(\S.*)$/.exec(m[2]); // something to do, or done
+    const item = { mark: box ? (box[1] === ' ' ? '☐' : '☑') : /\d/.test(m[1]) ? m[1] : '•', text: box ? box[2] : m[2] };
     if (last?.kind === 'list') last.items.push(item);
     else out.push({ kind: 'list', items: [item] });
   }
