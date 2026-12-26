@@ -151,13 +151,18 @@ for (const from of SPOKEN) {
 const { failureNote } = await load('utils/failure.ts');
 is(['Invalid API key', 'Own key limit reached', 'Custom provider needs a base URL. Set it in Settings.', 'Too many requests — wait a moment and try again.', 'Daily free quota used up', 'Connection error.'].map(failureNote),
   ['leBadKey', 'leKeyLimit', 'leNoEngine', 'leBusy', 'leQuota', 'leUnreachable'], 'each failure by its reason');
-const { bestVoice, spokenParts } = await load('utils/speaking.ts');
+const { bestVoice, spokenParts, listenLanguages, heardAs } = await load('utils/speaking.ts');
 const voices = [{ lang: 'en-US', name: 'Samantha', localService: true }, { lang: 'id_ID', name: 'Damayanti', localService: true }, { lang: 'pt-BR', name: 'Luciana', localService: true }];
 is(bestVoice(voices, 'id')?.name, 'Damayanti', 'also written with an underscore');
 is(bestVoice(voices, 'ja') ?? null, null, 'no voice for it');
 const long = `${'Ini kalimat yang cukup panjang untuk dibacakan. '.repeat(30)}`;
 is(spokenParts(long).join(' ').replace(/\s+/g, ' ').trim(), long.trim(), 'nothing is lost when it is divided');
 assert.ok(spokenParts(long).every((p) => p.length <= 400), "parts stay short");
+// Listening to an entry of the history: a translation in its two languages, a dictation in the app's and in English.
+const both = { kind: 'popup', source: 'besok', result: 'tomorrow', sourceLang: 'id', targetLang: 'en' };
+const said = { kind: 'voice-original', source: 'stealth', result: 'stealth', sourceLang: 'auto', targetLang: 'en' };
+is([listenLanguages(both, 'id'), listenLanguages(said, 'id'), listenLanguages(said, 'en')], [['en', 'id'], ['id', 'en'], ['en']], 'the languages it can be heard in');
+is([heardAs(both, 'id'), heardAs(both, 'en'), heardAs(said, 'id')], ['besok', 'tomorrow', 'stealth'], 'each in the text that is written in it');
 
 const { guessLanguage } = await load('utils/language.ts');
 const SAY = {

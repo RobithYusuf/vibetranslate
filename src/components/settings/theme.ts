@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { readSkin, SKIN_KEY } from '@/skins/skins';
 
 /**
  * Light / dark / follow-macOS theme. Stored in localStorage, which every window of the app
@@ -26,6 +27,7 @@ function resolve(pref: ThemePref): 'light' | 'dark' {
 function apply(pref: ThemePref) {
   const mode = resolve(pref);
   document.documentElement.dataset.theme = mode;
+  document.documentElement.dataset.skin = readSkin();
 }
 
 /** Applies the theme to this window and keeps it in sync. Call once per window (App). */
@@ -34,7 +36,7 @@ export function useApplyTheme() {
     apply(readThemePref());
     const mq = window.matchMedia?.(DARK_QUERY);
     const onScheme = () => apply(readThemePref());
-    const onStorage = (e: StorageEvent) => { if (e.key === KEY) apply(readThemePref()); };
+    const onStorage = (e: StorageEvent) => { if (e.key === KEY || e.key === SKIN_KEY) apply(readThemePref()); };
     const onLocal = () => apply(readThemePref());
     mq?.addEventListener?.('change', onScheme);
     window.addEventListener('storage', onStorage);

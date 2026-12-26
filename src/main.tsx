@@ -8,6 +8,7 @@ import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/onest';
 import App from './App';
 import './styles.css';
+import './skins/skins.css';
 
 // Production only: disable the right-click context menu (which is the only path to any
 // inspect-like action) EVERYWHERE except editable fields, so copy/paste/select still work

@@ -22,6 +22,17 @@ export function bestVoice<V extends VoiceLike>(voices: V[], lang: string): V | u
     .sort((a, b) => rank(b) - rank(a))[0];
 }
 
+interface Heard { kind: string; source: string; result: string; sourceLang: string; targetLang: string }
+
+/** The languages an entry of the history can be listened to in: its own two, that of the app, and English. */
+export function listenLanguages(e: Heard, ui: string): string[] {
+  const own = e.source && e.source !== e.result ? [e.targetLang, e.sourceLang] : [];
+  return [...new Set([...own, ui, 'en'])].filter((l) => l && l !== 'auto').slice(0, 3);
+}
+
+/** Which of its texts is the one in `lang`: the original when that is its language, else what came of it. */
+export const heardAs = (e: Heard, lang: string): string => (e.source && lang === e.sourceLang && lang !== e.targetLang ? e.source : e.result);
+
 /** Text in pieces of a few sentences: a long one at once cannot be stopped at once everywhere. */
 export function spokenParts(text: string, most = 400): string[] {
   const parts: string[] = [];

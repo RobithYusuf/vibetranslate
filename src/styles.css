@@ -34,6 +34,13 @@ html, body, #root { height: 100%; }
     --c-accent-ink: 4 108 78;
     --c-on-accent: 255 255 255;
     --c-selected: 211 211 216;
+    /* The same by day and by night: what stands on black, and the pictures of the first page. */
+    --c-hot: 16 185 129;
+    --c-on-hot: 4 38 27;
+    --c-stage: 20 82 63;
+    --c-pressed: 110 231 183;
+    --c-desk-a: 47 94 80;
+    --c-desk-b: 143 191 170;
     --c-warn: 180 83 9;
     --c-warn-soft: 254 243 226;
     --c-warn-line: 245 215 166;
@@ -399,7 +406,7 @@ html:has(.vt-subtitles), body:has(.vt-subtitles) { background: transparent; }
 
 /* Home: a feature shown on a small screen (FeatureDemo). Its wallpaper is the same in both themes,
    its window follows them. */
-.vt-demo { background: #14523F; }
+.vt-demo { background: rgb(var(--c-stage)); }
 .vt-demo-window { box-shadow: 0 8px 22px rgb(0 0 0 / 0.28); }
 .vt-demo-caret { display: inline-block; width: 1.5px; height: 1.15em; margin-left: 1px; vertical-align: -0.22em; background: rgb(var(--c-accent)); animation: vt-demo-blink 1.1s steps(1) infinite; }
 @keyframes vt-demo-blink { 50% { opacity: 0; } }
@@ -450,7 +457,7 @@ html:has(.vt-subtitles), body:has(.vt-subtitles) { background: transparent; }
 .vt-demo-result { position: absolute; left: 50%; top: 112px; width: 70%; padding: 9px 12px; border-radius: 9px; background: rgb(var(--c-hud-solid)); color: rgb(var(--c-hud-text)); font-size: 13.5px; font-weight: 500; line-height: 1.45; box-shadow: 0 8px 22px rgb(0 0 0 / 0.34), 0 0 0 1px var(--hud-line); opacity: 0; transform: translate(-50%, 6px) scale(0.97); transition: opacity 160ms var(--vt-ease), transform 220ms var(--vt-ease); }
 .vt-demo-result.is-on { opacity: 1; transform: translate(-50%, 0); }
 .vt-demo-key { display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 7px; background: #fff; color: #1D1D1F; font: inherit; font-size: 13px; font-weight: 600; box-shadow: 0 3px 0 #A9B8B1; transition: transform 90ms var(--vt-ease), box-shadow 90ms var(--vt-ease), background-color 120ms var(--vt-ease); }
-.vt-demo-key.is-down { transform: translateY(3px); box-shadow: 0 0 0 #A9B8B1; background: #6EE7B7; }
+.vt-demo-key.is-down { transform: translateY(3px); box-shadow: 0 0 0 #A9B8B1; background: rgb(var(--c-pressed)); }
 
 /* Start screen (BootScreen): the page comes forward as it is uncovered; the wait, when it lasts,
    is said in one language after another. */

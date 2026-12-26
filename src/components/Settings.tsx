@@ -40,6 +40,8 @@ import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
 import LookPicker from './settings/LookPicker';
+import SkinPicker from '@/skins/SkinPicker';
+import { SkinCorner, SkinHat } from '@/skins/SkinParts';
 import MicBoost from './settings/MicBoost';
 import MicCheck from './settings/MicCheck';
 import SoundPicker from './settings/SoundPicker';
@@ -2127,6 +2129,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             />
           }
         />
+        <SkinPicker />
         <Row
           title={t('font')}
           aside={
@@ -2209,7 +2212,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                   }`}
                 >
                   {/* A tiny screen showing where the pill appears. */}
-                  <div className="relative aspect-[2] rounded-[5px] overflow-hidden bg-gradient-to-b from-[#2f5e50] to-[#8fbfaa]">
+                  <div className="relative aspect-[2] rounded-[5px] overflow-hidden bg-gradient-to-b from-[rgb(var(--c-desk-a))] to-[rgb(var(--c-desk-b))]">
                     {(notch || isMac) && (
                       <div className={`absolute left-1/2 top-0 -translate-x-1/2 bg-black rounded-b-[4px] ${notch ? notchPart : 'w-[25%] h-[6%]'}`}>
                         {notch && (big ? tinyWave('inset-x-[8%] bottom-[14%] h-[50%]') : <span className="absolute left-[12%] top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-rec" />)}
@@ -2470,7 +2473,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       <aside className={`${railMode ? (isMac ? 'w-[72px]' : 'w-[60px]') : 'w-[220px]'} shrink-0 flex flex-col my-2 ml-2 rounded-[14px] bg-sidebar border border-line shadow-[0_1px_3px_rgba(0,0,0,0.06)] select-none transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]`}>
         {isMac && <div data-tauri-drag-region className="h-[34px] shrink-0" />}
         <div data-tauri-drag-region className={`flex items-center gap-2.5 ${isMac ? 'pt-1' : 'pt-4'} pb-4 ${railMode ? 'px-0 justify-center' : 'px-4'}`}>
-          <span className="w-[30px] h-[30px] rounded-[7px] bg-group-2 border border-line grid place-items-center shrink-0">
+          <span className="relative w-[30px] h-[30px] rounded-[7px] bg-group-2 border border-line grid place-items-center shrink-0">
+            <SkinHat />
             <img src={logoMark} alt="" data-vt-home className="w-[20px] h-[20px] object-contain" draggable={false} />
           </span>
           {!railMode && <div className="min-w-0 flex-1">
@@ -2597,6 +2601,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             for it, it wraps into a second column, which is out of sight: the list of tabs goes first. */}
         <div className="flex-1 min-h-0 flex flex-col flex-wrap content-start justify-end overflow-clip">
           <div className="w-full h-0" />
+          {!railMode && <SkinCorner />}
           <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} />
         </div>
 

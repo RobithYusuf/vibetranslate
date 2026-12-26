@@ -13,6 +13,7 @@ import type { VoiceStatus } from '@/types';
 import type { BrainActionName } from '@/utils/bindings';
 import { sampleOf, type Ending, type Feature } from './FeatureDemo';
 import { btnPrimary, shortcutKeys } from './ui';
+import { SkinBackdrop } from '@/skins/SkinParts';
 
 type Phase = 'ready' | 'starting' | 'hearing' | 'working' | 'reading' | 'done' | 'failed';
 
@@ -214,7 +215,8 @@ export function useTryIt(feature: Feature, shortcut: string, ending: Ending): { 
     // Before it is said, an empty field speaks for itself.
     : waiting[phase] ? t(waiting[phase]) : sample ? t('tryYours') : '';
   const view = (
-    <div className="vt-demo relative flex h-full flex-col items-center px-5 pb-4 pt-6">
+    <div className="vt-demo relative isolate flex h-full flex-col items-center px-5 pb-4 pt-6">
+      <SkinBackdrop />
       <div className="vt-demo-window vt-swap flex min-h-0 w-full max-w-[420px] flex-1 flex-col overflow-hidden rounded-[9px] bg-field">
         <div aria-hidden="true" className="vt-demo-title flex h-[19px] shrink-0 items-center gap-[4px] border-b border-line bg-group-2 px-2">
           {[0, 1, 2].map((n) => <span key={n} className="h-[6px] w-[6px] rounded-full bg-line-strong" />)}

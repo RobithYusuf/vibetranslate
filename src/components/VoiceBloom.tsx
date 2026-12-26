@@ -121,7 +121,7 @@ export function VoiceBloom({ done = false, size = 20, checkClassName = '' }: { d
         {/* A bright bead riding the ring. */}
         <circle cx="12" cy="1.2" r="1.25" fill="#ECFDF5" />
       </g>
-      <circle className="vt-bloom-ring-done" cx="12" cy="12" r="10.8" fill="none" stroke="#10B981" strokeWidth="1.9" />
+      <circle className="vt-bloom-ring-done" cx="12" cy="12" r="10.8" fill="none" stroke="rgb(var(--c-hot))" strokeWidth="1.9" />
 
       {/* The blob: turns as it changes shape, so its gradient swirls. */}
       <g className="vt-bloom-blob">

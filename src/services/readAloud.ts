@@ -35,9 +35,10 @@ export const stopReading = () => invoke<boolean>('stop_reading_aloud').catch(() 
 
 /**
  * Reads `text` with one of the computer's own voices; nothing leaves the computer. `lang` is taken
- * when the text itself does not tell. Only one thing is read at a time, whichever window began it.
+ * when the text itself does not tell, `as` whatever it tells; `among`: it is one of these. Only one thing is read at a time,
+ * whichever window began it.
  */
-export async function readAloud(text: string, lang: string, onStart?: () => void): Promise<Read> {
+export async function readAloud(text: string, lang: string, onStart?: () => void, { as = '', rate = 1, among }: { as?: string; rate?: number; among?: string[] } = {}): Promise<Read> {
   if (!listening) {
     listening = true;
     await listen('read-aloud-stop', () => stop?.());
@@ -45,7 +46,7 @@ export async function readAloud(text: string, lang: string, onStart?: () => void
   await stopReading();
   stop?.();
   const words = withoutActingChars(text);
-  const found = (await invoke<string>('text_language', { text: words.slice(0, 2000) }).catch(() => '')) || lang;
+  const found = as || (await invoke<string>('text_language', { text: words.slice(0, 2000), among }).catch(() => '')) || lang;
   const voice = bestVoice(await voices(), found);
   if (!voice) {
     diag('read', `no voice for ${found || '?'}`);
@@ -65,6 +66,7 @@ export async function readAloud(text: string, lang: string, onStart?: () => void
         const u = new SpeechSynthesisUtterance(part);
         u.voice = voice;
         u.lang = voice.lang;
+        u.rate = rate;
         u.onstart = () => { if (i === 0) onStart?.(); };
         u.onend = () => done(true);
         u.onerror = (e) => {

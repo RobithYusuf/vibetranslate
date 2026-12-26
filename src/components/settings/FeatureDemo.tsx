@@ -4,6 +4,7 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { isMac } from '@/utils/helpers';
 import { shortcutKeys } from './ui';
+import { SkinBackdrop } from '@/skins/SkinParts';
 
 export type Feature = 'dictate' | 'speak' | 'translate' | 'popup' | 'improve' | 'edit' | 'screenshot' | 'again' | 'subtitles' | 'screenText' | 'readAloud' | 'files';
 
@@ -176,7 +177,8 @@ export default function FeatureDemo({ feature, shortcut, position, big, ending, 
   const asked = feature === 'speak' ? ASKED[to] : feature === 'dictate' || feature === 'again' ? ASKED[language] : '';
   const keys = shortcutKeys(shortcut);
   return (
-    <div className="vt-demo relative h-full overflow-hidden select-none" aria-hidden="true">
+    <div className="vt-demo relative isolate h-full overflow-hidden select-none" aria-hidden="true">
+      <SkinBackdrop />
       {isMac() && <div className="absolute inset-x-0 top-0 h-[13px] bg-black/15" />}
       {position === 'notch' && <div className="absolute left-1/2 top-0 h-[13px] w-[74px] -translate-x-1/2 rounded-b-[6px] bg-black" />}
 

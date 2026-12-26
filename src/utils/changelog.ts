@@ -21,9 +21,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: '1.0.124',
     date: '2026-12-26',
     changes: [
-      { en: 'Settings are arranged by what they are for: Translation (texts, screenshots, files) and Voice to text, each with its languages from left to right', id: 'Pengaturan disusun menurut fungsinya: Terjemahan (teks, screenshot, file) dan Suara ke teks, dengan bahasa dari kiri ke kanan' },
-      { en: 'Free or your own API key stands on top of the first page, and a key that is refused or used up says so clearly', id: 'Pilihan Gratis atau API key sendiri ada di atas Beranda, dan key yang ditolak atau habis langsung diberi tahu dengan jelas' },
-      { en: 'Dictated words bring up the Orca session they go to more reliably, and the medium popup shows its words in full', id: 'Hasil dikte lebih pasti membuka sesi Orca tujuannya, dan tulisan di popup Sedang tidak terpotong lagi' },
+      { en: 'Themes for the whole app: ocean, sunset, blossom, black and gold, Christmas, New Year and Ramadan, with moving pictures and a bird in costume (Settings › Appearance)', id: 'Tema untuk seluruh aplikasi: Samudra, Senja, Sakura, Hitam Emas, Natal, Tahun Baru, dan Ramadan, dengan gambar bergerak dan burung berkostum (Pengaturan › Tampilan)' },
+      { en: 'Settings arranged by what they are for: Translation and Voice to text, with free or your own API key on top of the first page and clear words when a key is refused', id: 'Pengaturan disusun menurut fungsinya: Terjemahan dan Suara ke teks, dengan pilihan Gratis atau API key sendiri di atas Beranda dan pesan yang jelas kalau key ditolak' },
+      { en: 'Hear how a word is said: a loudspeaker in the History, in your language or in English, slowly too', id: 'Dengar cara mengucapkannya: ikon speaker di Riwayat, dalam bahasa Indonesia atau Inggris, bisa pelan juga' },
     ],
   },
   {

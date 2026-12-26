@@ -25,7 +25,7 @@ function paper() {
     get: (s, k) => {
       if (k === 'drawn') return drawn;
       if (k in s) return s[k];
-      if (k === 'createLinearGradient') return (...a) => { number(...a); return { addColorStop: (at) => number(at) }; };
+      if (k === 'createLinearGradient' || k === 'createRadialGradient') return (...a) => { number(...a); return { addColorStop: (at) => number(at) }; };
       return (...a) => {
         number(...a.filter((v) => typeof v !== 'object'));
         if (k === 'clearRect') drawn = [];

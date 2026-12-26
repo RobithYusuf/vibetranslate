@@ -1300,7 +1300,7 @@ export default function RecordingOverlay() {
     : status === 'error' ? <AlertCircle size={16} className={onBlack ? 'text-[#F0565B]' : 'text-danger'} />
     // Opening the mic: a breathing record dot says "about to listen" better than a spinner.
     : status === 'starting' ? <span className="grid h-4 w-4 place-items-center"><span className="vt-breathe h-2 w-2 rounded-full bg-rec" /></span>
-    : <Loader2 size={16} className={(onBlack ? 'text-[#10B981]' : 'text-accent') + ' animate-spin'} />;
+    : <Loader2 size={16} className={(onBlack ? 'text-[rgb(var(--c-hot))]' : 'text-accent') + ' animate-spin'} />;
 
   // The words, timer and buttons, as last drawn before the popup started to leave.
   const heldRef = useRef<React.ReactNode>(null);
@@ -1348,7 +1348,7 @@ export default function RecordingOverlay() {
           onClick={() => processHandlerRef.current()}
           title={t('voiceDoneTitle')}
           aria-label={t('vsDone')}
-          className="grid h-6 w-6 cursor-pointer place-items-center rounded-full bg-[#10B981] text-[#04261B] transition-all duration-150 hover:brightness-110 active:scale-90"
+          className="grid h-6 w-6 cursor-pointer place-items-center rounded-full bg-[rgb(var(--c-hot))] text-[rgb(var(--c-on-hot))] transition-all duration-150 hover:brightness-110 active:scale-90"
         >
           <Check size={13} strokeWidth={2.8} />
         </button>

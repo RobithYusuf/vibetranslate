@@ -10,6 +10,7 @@ import Toggle from '../Toggle';
 import Select from '../Select';
 import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass } from './ui';
 import FixWords from './FixWords';
+import { Listen, ListenIcon } from './Listen';
 import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -112,20 +113,19 @@ function CopyButton({ text, t }: { text: string; t: T }) {
 function ListRow({ e, time, t, onOpen }: { e: HistoryEntry; time: string; t: T; onOpen: () => void }) {
   const where = whereOf(e);
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors first:rounded-t-group last:rounded-b-group hover:bg-group-2/70"
-    >
-      <KindChip kind={e.kind} size={26} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] leading-[1.35] text-ink">{e.result}</span>
-        <span className="mt-0.5 block truncate text-[11.5px] leading-[1.35] text-ink-3">{where || e.source}</span>
-      </span>
-      {e.image && <ScanText size={12} className="shrink-0 text-ink-3" aria-label={t('histKindScreenshot')} />}
-      {e.pinned && <Pin size={12} className="shrink-0 fill-current text-accent" aria-label={t('histFilterPinned')} />}
-      <span className="shrink-0 text-[11.5px] tabular-nums text-ink-3">{time}</span>
-    </button>
+    <div className="flex items-center pr-2 transition-colors first:rounded-t-group last:rounded-b-group hover:bg-group-2/70">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2.5 pl-3 pr-2 text-left">
+        <KindChip kind={e.kind} size={26} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] leading-[1.35] text-ink">{e.result}</span>
+          <span className="mt-0.5 block truncate text-[11.5px] leading-[1.35] text-ink-3">{where || e.source}</span>
+        </span>
+        {e.image && <ScanText size={12} className="shrink-0 text-ink-3" aria-label={t('histKindScreenshot')} />}
+        {e.pinned && <Pin size={12} className="shrink-0 fill-current text-accent" aria-label={t('histFilterPinned')} />}
+        <span className="shrink-0 text-[11.5px] tabular-nums text-ink-3">{time}</span>
+      </button>
+      <ListenIcon entry={e} />
+    </div>
   );
 }
 
@@ -259,6 +259,7 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
                 : <ReadableText text={e.source} className="text-[13px] leading-[1.6] text-ink-2" />}
             </div>
           )}
+          <Listen entry={e} />
           {where && (
             <div className="flex items-start gap-1.5 text-[12px] text-ink-2">
               <AppWindow size={13} className="mt-[2px] shrink-0 text-ink-3" />

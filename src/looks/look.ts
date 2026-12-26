@@ -25,6 +25,7 @@ interface Drop { x: number; y: number; vx: number; vy: number; r: number; color:
 interface Paint { pass: number; at: number; was: Rgb; is: Rgb }
 
 const BLUE: Rgb = [90, 169, 255];
+const GOLD: Rgb = [255, 206, 104];
 const DARK = { red: [255, 81, 71] as Rgb, green: [31, 199, 146] as Rgb, soft: '#8E8E95' };
 const LIGHT = { red: [255, 59, 48] as Rgb, green: [4, 140, 100] as Rgb, soft: '#77777D' };
 
@@ -91,6 +92,8 @@ export class LookRun {
   private trail = 0;
   private drops: Drop[] = [];
   private paint = new Map<number, Paint>();
+  private lights: { x: number; y: number; vx: number; vy: number; life: number; r: number }[] = [];
+  private fly = 12;
   private at: [number, number] | null = null; // where the bird with the light was last
 
   constructor(look: Added, small: boolean) {
@@ -122,7 +125,7 @@ export class LookRun {
   }
 
   private begin(): void {
-    Object.assign(this, { past: [], drops: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, at: null });
+    Object.assign(this, { past: [], drops: [], lights: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, at: null });
     this.paint.clear();
     this.pushed = this.time;
   }
@@ -175,7 +178,12 @@ export class LookRun {
     const wings = 0.2 * (Math.sin(this.beat) * 0.72 - 0.28);
     if (this.small) {
       if (this.busy || done) return bird(g, w / 2, h / 2 - 1, h * 0.92, done ? -Math.PI * 2 * turned(t / 620) : 0, done ? 0.12 * Math.sin(t / 95) * Math.exp(-t / 200) : wings, css(green));
-      for (const b of bars) bar(g, b.x, h / 2, Math.max(LEAST, b.v) * h * 0.8, 1, css(red), 2.4);
+      for (const b of bars) {
+        const lit = Math.exp(-(((w - 6 - b.x) / (w * 0.3)) ** 2)) * clamp(this.sound * 2);
+        bar(g, b.x, h / 2, Math.max(LEAST, b.v) * h * 0.8, 1, css(mix(red, GOLD, lit)), 2.4);
+      }
+      this.shine(g, w - 6, h / 2, h * 0.5, 0.25 + 0.5 * this.sound);
+      this.motes(g, w, h, w - 6, h / 2 - this.sound * h * 0.36, dt, 0.7);
       return;
     }
     const q = (t % 1500) / 1500;
@@ -184,12 +192,34 @@ export class LookRun {
     const land = t - 640;
     const give = done && land > 0 ? Math.sin(land / 75) * Math.exp(-land / 170) * 5 : 0;
     const down = done ? Math.max(0, 1 - t / 260) : 1;
+    // While somebody speaks it flies at the head of the wave, over its last bars, as high as the voice is
+    // loud: what it passes shines, and light falls off its wings.
+    const speaks = this.act === 'hears' || this.act === 'waits';
+    const flyX = w - h * 0.62;
+    if (speaks) {
+      const top = h * 0.56 - Math.max(...bars.filter((b) => Math.abs(b.x - flyX) < h * 0.4).map((b) => b.v), 0) * h * 0.39;
+      this.fly += (clamp(top - h * 0.2, h * 0.2, h * 0.42) - this.fly) * Math.min(1, 0.11 * (dt / TICK));
+      // Wide and low, so that it ends before the edges of the popup do.
+      g.save();
+      g.translate(flyX, h * 0.5);
+      g.scale(1.22, 1);
+      this.shine(g, 0, 0, h * 0.5, 0.22 + 0.42 * this.sound);
+      g.restore();
+    }
     for (const b of bars) {
       const near = this.busy ? Math.exp(-(((b.x / w - light) / 0.12) ** 2)) : 0;
-      const v = b.v * down;
-      const y = h / 2 + flat * (h * 0.36 + give * Math.exp(-(((b.x - w / 2) / 46) ** 2)));
-      bar(g, b.x, y, Math.max(LEAST, v) * h, b.edge * (this.busy ? 0.3 + 0.7 * near : 1) * (v < 0.04 ? 0.45 : 1), css(mix(ink, green, done ? flat : near * 0.85)));
+      const v = b.v * down * 0.78;
+      const lit = speaks ? Math.exp(-(((b.x - flyX) / (h * 1.5)) ** 2)) * (0.35 + 0.65 * clamp(this.sound * 1.6)) : 0;
+      const y = h * 0.56 + flat * (h * 0.36 + give * Math.exp(-(((b.x - w / 2) / 46) ** 2)));
+      bar(g, b.x, y, Math.max(LEAST, v) * h, b.edge * (this.busy ? 0.3 + 0.7 * near : 1) * (v < 0.04 ? 0.45 : 1), css(speaks ? mix(ink, GOLD, lit) : mix(ink, green, done ? flat : near * 0.85)));
     }
+    if (speaks) {
+      this.motes(g, w, h, flyX - h * 0.1, this.fly + h * 0.12, dt, 1);
+      this.at = [flyX, this.fly];
+      bird(g, flyX, this.fly, h * 0.5, -0.1 - 0.12 * this.sound, wings * (0.7 + 0.6 * this.sound), css(green));
+      return;
+    }
+    if (this.busy) this.motes(g, w, h, (this.at?.[0] ?? light * w), h * 0.5, dt, 1);
     if (this.busy) {
       this.at = [light * w, h * 0.42 + Math.sin(this.time / 170) * 2];
       // Every other time a loop on the way.
@@ -203,6 +233,44 @@ this.loop(
         lerp(h * 0.5, h * 0.72, k), lerp(-0.16, 0, k), land > 0 ? -0.05 * Math.exp(-land / 200) * Math.cos(land / 70) : wings, green,
       );
     }
+  }
+
+  private shine(g: G, x: number, y: number, r: number, alpha: number): void {
+    const s = g.createRadialGradient(x, y, 0, x, y, Math.max(1, r));
+    s.addColorStop(0, `rgba(${GOLD.join(',')},${clamp(alpha)})`);
+    s.addColorStop(0.45, `rgba(${GOLD.join(',')},${clamp(alpha * 0.32)})`);
+    s.addColorStop(1, `rgba(${GOLD.join(',')},0)`);
+    g.globalAlpha = 1;
+    g.fillStyle = s;
+    g.beginPath();
+    g.arc(x, y, Math.max(1, r), 0, Math.PI * 2);
+    g.fill();
+  }
+
+  /** Sparks of light: a few all the time, a handful at a loud word. They float off with the wave and go out. */
+  private motes(g: G, w: number, h: number, x: number, y: number, dt: number, size: number): void {
+    const n = dt / TICK;
+    this.trail += dt * (this.act === 'hears' ? 0.35 + 1.5 * this.sound : 1);
+    const now = Math.min(3, Math.floor(this.trail / 46)) + (this.peak > 0.5 ? Math.round(3 + this.peak * 7) : 0);
+    this.trail %= 46;
+    for (let i = 0; i < now && this.lights.length < 70; i++) {
+      const burst = i > 1 ? 1.7 : 1;
+      this.lights.push({ x: x + (Math.random() - 0.5) * h * 0.24, y: y + (Math.random() - 0.5) * h * 0.14, vx: -0.35 - Math.random() * 0.9 * burst, vy: (Math.random() - 0.62) * 0.9 * burst, life: 1, r: (0.7 + Math.random() * 1.2) * size });
+    }
+    this.lights = this.lights.filter((p) => {
+      p.life -= 0.0125 * n;
+      p.vy += 0.008 * n;
+      p.x += p.vx * n;
+      p.y += (p.vy + Math.sin((this.time + p.r * 900) / 260) * 0.12) * n;
+      if (p.life <= 0 || p.x < -4 || p.x > w + 4 || p.y > h + 4) return false;
+      const on = clamp(p.life * 1.5) * (0.7 + 0.3 * Math.sin(this.time / 85 + p.r * 40));
+      this.shine(g, p.x, p.y, p.r * 3.6, on * 0.42);
+      g.globalAlpha = clamp(on);
+      g.fillStyle = 'rgb(255,244,208)';
+      dot(g, p.x, p.y, p.r * 0.62);
+      return true;
+    });
+    g.globalAlpha = 1;
   }
 
   /** The bird somewhere on a loop (`u`, 0 to 1) that begins and ends where it flies. */

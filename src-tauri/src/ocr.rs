@@ -299,7 +299,7 @@ fn from_words(words: &[Word], width: f64, height: f64) -> Vec<Line> {
 pub fn detect_language(text: &str) -> String {
     #[cfg(target_os = "macos")]
     {
-        mac::dominant_language(text)
+        mac::dominant_language(text, &[])
     }
     #[cfg(target_os = "windows")]
     {
@@ -314,8 +314,14 @@ pub fn detect_language(text: &str) -> String {
 
 /// The same, for the page: which way to translate a text that is only read (the popup).
 #[tauri::command]
-pub async fn text_language(text: String) -> String {
-    detect_language(&text)
+pub async fn text_language(text: String, among: Option<Vec<String>>) -> String {
+    let among = among.unwrap_or_default();
+    // One word alone is a guess among all languages ("schedule" is Norwegian then), but not among two.
+    #[cfg(target_os = "macos")]
+    let found = mac::dominant_language(&text, &among);
+    #[cfg(not(target_os = "macos"))]
+    let found = detect_language(&text);
+    if among.is_empty() || among.contains(&found) { found } else { String::new() }
 }
 
 /// The capture kept for the translation popup: one file, the latest only, removed when the
@@ -691,8 +697,9 @@ mod mac {
         (!c.is_null()).then(|| std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned())
     }
 
-    /// NLLanguageRecognizer's best guess, kept only above 80 %, mapped to the app's codes.
-    pub fn dominant_language(text: &str) -> String {
+    /// NLLanguageRecognizer's best guess, kept only above 80 %, mapped to the app's codes. `among`: only
+    /// these are possible; then 60 % is enough.
+    pub fn dominant_language(text: &str, among: &[String]) -> String {
         if text.trim().chars().count() < 3 {
             return String::new();
         }
@@ -701,6 +708,17 @@ mod mac {
             let rec: id = msg_send![rec, init];
             if rec == nil {
                 return String::new();
+            }
+            if !among.is_empty() {
+                let codes: Vec<id> = among
+                    .iter()
+                    .map(|c| NSString::alloc(nil).init_str(if c == "zh" { "zh-Hans" } else { c.as_str() }))
+                    .collect();
+                let all: id = msg_send![class!(NSArray), arrayWithObjects: codes.as_ptr() count: codes.len()];
+                let _: () = msg_send![rec, setLanguageConstraints: all];
+                for c in codes {
+                    let _: () = msg_send![c, release];
+                }
             }
             let ns = NSString::alloc(nil).init_str(text);
             let _: () = msg_send![rec, processString: ns];
@@ -714,7 +732,7 @@ mod mac {
                     let key: id = msg_send![keys, objectAtIndex: 0usize];
                     let p: id = msg_send![hyp, objectForKey: key];
                     let prob: f64 = if p != nil { msg_send![p, doubleValue] } else { 0.0 };
-                    if prob >= 0.8 {
+                    if prob >= if among.is_empty() { 0.8 } else { 0.6 } {
                         if let Some(code) = ns_to_string(key) {
                             // BCP-47: "zh-Hans" -> "zh", "pt-BR" -> "pt"; "und" = unknown.
                             let base = code.split('-').next().unwrap_or("").to_string();
@@ -728,6 +746,15 @@ mod mac {
             let _: () = msg_send![rec, release];
             out
         })
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn one_word_is_told_among_the_languages_in_use() {
+        let two = ["id".to_string(), "en".to_string()];
+        for (word, lang) in [("schedule", "en"), ("Stealth.", "en"), ("queue", "en"), ("besok", "id"), ("rapat", "id")] {
+            assert_eq!(dominant_language(word, &two), lang, "{word}");
+        }
     }
 
     extern "C" {
