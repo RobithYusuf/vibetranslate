@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.120',
+    date: '2026-12-26',
+    changes: [
+      { en: 'Translate a screenshot: choose whether it takes an area or the whole window, and pick an area afterwards when the window was too much', id: 'Terjemahkan screenshot: pilih mau mengambil area atau seluruh jendela, dan area masih bisa dipilih sesudahnya kalau jendelanya kebanyakan' },
+      { en: 'The first page is calmer: the features most people use first, the others behind an arrow, each with an icon of its own', id: 'Beranda lebih ringkas: fitur yang paling sering dipakai lebih dulu, sisanya di balik panah, dan tiap fitur punya ikon sendiri' },
+    ],
+  },
+  {
     version: '1.0.119',
     date: '2026-12-26',
     changes: [
