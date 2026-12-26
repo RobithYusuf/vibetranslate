@@ -6,7 +6,7 @@ import {
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power,
+  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -24,6 +24,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
 import { translateText, fetchModels } from '@/services/openai';
 import { engineInUse } from '@/services/engine';
+import { failureNote } from '@/utils/failure';
 import APP_CONFIG from '@/config';
 import { knownBoost } from '@/services/micMemory';
 import { readPlace, savePlace } from '@/services/popupPlace';
@@ -33,7 +34,7 @@ import Toggle from './Toggle';
 import FilesTab from './settings/FilesTab';
 import HomeTab from './settings/HomeTab';
 import QuickTexts from './settings/QuickTexts';
-import { VoiceLanguageRows } from './settings/Languages';
+import { LanguagePair } from './settings/Languages';
 import PageGuard from './PageGuard';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
@@ -67,7 +68,7 @@ type PrefShortcut = (typeof PREF_SHORTCUTS)[number];
 const isPrefShortcut = (k: string): k is PrefShortcut => (PREF_SHORTCUTS as readonly string[]).includes(k);
 type RecKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | PrefShortcut;
 
-type TabType = 'home' | 'files' | 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
+type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -484,6 +485,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     return () => window.removeEventListener('keydown', onKey);
   }, [showChangelog]);
   const [apiKeyStatus, setApiKeyStatus] = useState<'idle' | 'testing' | 'valid' | 'invalid'>('idle');
+  const [keyProblem, setKeyProblem] = useState<TranslationKey>('leBadKey'); // while it is 'invalid'
   const [appVersion, setAppVersion] = useState('1.0.0');
   const logsEndRef = useRef<HTMLDivElement>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -558,6 +560,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         setApiKeyStatus('valid');
         console.log('[API Test] Valid!');
       } catch (err) {
+        // Without a connection a good key fails as well: say which of the two it is.
+        setKeyProblem(failureNote(err instanceof Error ? err.message : String(err)));
         setApiKeyStatus('invalid');
         console.error('[API Test] Invalid:', err);
       }
@@ -1204,7 +1208,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // never leaves the user without live text while it downloads.
   const [liveWanted, setLiveWanted] = useState<LiveModel | null>(null);
   const liveChosen = liveModelOf(prefs.voiceLiveModel);
-  const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(prefs.voiceFrom || sourceLang) : liveChosen;
+  const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(prefs.voiceFrom || (uiLanguage === 'id' ? 'id' : sourceLang)) : liveChosen;
   const liveShown = liveWanted ?? liveUsed;
   const switchLive = useCallback((model: LiveModel) => {
     setLiveWanted(null);
@@ -1226,9 +1230,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     )
   );
   const liveOptions = [
-    { value: 'live-id', label: languageName('id', uiLanguage), description: t('voiceLiveOneDesc'), icon: <Languages size={14} />, aside: localStatus('live-id') },
-    { value: 'live-en', label: languageName('en', uiLanguage), description: t('voiceLiveOneDesc'), icon: <Languages size={14} />, aside: localStatus('live-en') },
-    { value: 'streaming-multi', label: t('voiceLiveMulti'), description: t('voiceLiveMultiDesc'), icon: <Languages size={14} />, aside: localStatus('streaming-multi') },
+    { value: 'live-id', label: languageName('id', uiLanguage), description: t('voiceLiveOneShort'), icon: <Languages size={14} />, aside: localStatus('live-id') },
+    { value: 'live-en', label: languageName('en', uiLanguage), description: t('voiceLiveOneShort'), icon: <Languages size={14} />, aside: localStatus('live-en') },
+    { value: 'streaming-multi', label: t('voiceLiveMulti'), description: t('voiceLiveMultiShort'), icon: <Languages size={14} />, aside: localStatus('streaming-multi') },
   ];
 
   const dimmed = appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none';
@@ -1238,19 +1242,21 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   const NAV: { id: TabType; label: string; icon: typeof Mic; tint: Tint }[] = [
     { id: 'home', label: t('tabHome'), icon: House, tint: 'green' },
-    { id: 'files', label: t('tabFiles'), icon: FileText, tint: 'purple' },
     { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
+    { id: 'translate', label: t('tabTranslate'), icon: Languages, tint: 'green' },
+    { id: 'voice', label: t('navVoice'), icon: Mic, tint: 'pink' },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
-    { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'pink' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
     { id: 'tutorial', label: t('tabTutorial'), icon: BookOpen, tint: 'indigo' },
     { id: 'about', label: t('tabAbout'), icon: Info, tint: 'green' },
   ];
-  const activeLabel = NAV.find((n) => n.id === activeTab)?.label ?? '';
+  /** Files are a part of translating: the same page, its other half. */
+  const pageOf = (tab: TabType): TabType => (tab === 'files' ? 'translate' : tab);
+  const activeLabel = NAV.find((n) => n.id === pageOf(activeTab))?.label ?? '';
 
   const headerStatus = (() => {
-    if (activeTab === 'general') {
+    if (activeTab === 'translate') {
       if (!appEnabled) return <Badge tone="neutral" dot size="md">{t('off')}</Badge>;
       return (
         <Badge tone="accent" dot size="md">
@@ -1272,139 +1278,241 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   // ---------------------------------------------------------------- tabs
 
+  /** One key for both; the others only translate. */
+  const speaksToo = provider === 'groq' || provider === 'openai';
+  // How the app is allowed to use the AI: seen and changed on the first page, in one line; a key of one's own
+  // is put in under General, and only there.
+  const accessLine = (
+    <Group className={`transition-opacity ${dimmed}`}>
+      <Row
+        title={t('accessTitle')}
+        desc={!isServer && apiKeyStatus === 'invalid' ? <span className="font-medium text-danger">{t(keyProblem)}</span> : onFreeServer ? t(isServer ? 'accessFreeSays' : 'accessNoKey') : t('accessOwnSays').replace('{provider}', AI_PROVIDERS[provider].name.split(' ')[0])}
+        aside={
+          <>
+            {!isServer && <button type="button" onClick={() => setActiveTab('general')} className={btnLink}>{t(onFreeServer ? 'accessPutKey' : 'accessDetails')}</button>}
+            <Segmented
+              className="w-[300px]"
+              value={isServer ? 'server' : 'own'}
+              onChange={(v) => {
+                if (v === 'server') { if (serverAvailable) setProvider('server'); return; }
+                if (isServer) setProvider('groq');
+                // Without a key there is something to do, and it is done there.
+                if (!apiKeys.groq) setActiveTab('general');
+              }}
+              options={[
+                { value: 'server', label: t('providerFreeTitle'), icon: <Cloud size={13} /> },
+                { value: 'own', label: t('providerOwnTitle'), icon: <KeyRound size={13} /> },
+              ]}
+            />
+          </>
+        }
+      />
+    </Group>
+  );
+  /** Who writes down what is said, with the engine chosen on its own page. */
+  const voiceBy = voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] !== false ? 'here'
+    : (voiceSttEngine === 'openai' ? apiKeys.openai : voiceSttEngine === 'groq' ? apiKeys.groq : apiKeys.groq || apiKeys.openai)?.trim()
+      ? (speaksToo && apiKeyStatus === 'invalid' ? 'broken' : 'own')
+      : 'free';
+  const accessSection = (
+    <Section title={t('accessTitle')} footnote={isServer ? undefined : t('accessNote')} className={`transition-opacity ${dimmed}`}>
+      <Group>
+        <div className="p-2.5 grid grid-cols-2 gap-2">
+          {([
+            { id: 'server', icon: Cloud, title: t('providerFreeTitle'), desc: t('providerFreeLong'), on: isServer, disabled: !serverAvailable, pick: () => { if (serverAvailable) setProvider('server'); } },
+            { id: 'own', icon: KeyRound, title: t('providerOwnTitle'), desc: t('providerOwnLong'), on: !isServer, disabled: false, pick: () => { if (isServer) setProvider('groq'); } },
+          ] as const).map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="radio"
+              aria-checked={c.on}
+              onClick={c.pick}
+              disabled={c.disabled}
+              className={`vt-press text-left rounded-[8px] border px-3 py-2 ${
+                c.on
+                  ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]'
+                  : 'border-line-strong bg-field hover:border-ink-3/60'
+              } ${c.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+            >
+              <div className="flex items-center gap-2">
+                <c.icon size={15} className={c.on ? 'text-accent' : 'text-ink-2'} />
+                <span className="flex-1 text-[13px] font-semibold text-ink">{c.title}</span>
+                {c.on
+                  ? <CheckCircle2 size={16} className="text-accent shrink-0" />
+                  : <Circle size={16} className="text-line-strong shrink-0" />}
+              </div>
+              <p className="text-[11.5px] leading-[1.4] text-ink-2 mt-0.5 truncate" title={c.desc}>{c.desc}</p>
+            </button>
+          ))}
+        </div>
+        {!isServer && (
+          <Row
+            title={t('providerLabel')}
+            desc={t('providerRowDesc')}
+            aside={
+              <Select
+                value={provider}
+                onChange={(value) => { console.log('[Settings] Provider:', value); setProvider(value as AIProvider); }}
+                options={availableProviders.filter((p) => p !== 'server').map((p) => ({ value: p, label: AI_PROVIDERS[p].name }))}
+                maxHeight={220}
+                className="w-[240px]"
+              />
+            }
+          />
+        )}
+
+        {!isServer && (
+          <Row
+            title={t('apiKeyLabel')}
+            desc={
+              <>
+                {onFreeServer && <span className="mb-1 block font-medium text-ink">{t('apiKeyEmpty')}</span>}
+                {apiKeyStatus === 'valid' && <span className="mb-1 block font-medium text-accent-ink">{t('keyWorks')}</span>}
+                {apiKeyStatus === 'invalid' && <span className="mb-1 block font-medium text-danger">{t(keyProblem === 'leBadKey' ? 'keyRefused' : keyProblem)}</span>}
+                {isMac ? t('apiKeyDescMac') : t('apiKeyDescOther')}
+                {provider !== 'custom' && (
+                  <>
+                    {' '}
+                    <button
+                      onClick={async () => {
+                        const urls: Record<string, string> = {
+                          openai: 'https://platform.openai.com/api-keys',
+                          openrouter: 'https://openrouter.ai/keys',
+                          groq: 'https://console.groq.com/keys',
+                          gemini: 'https://aistudio.google.com/apikey',
+                        };
+                        // A custom endpoint has no canonical key page: no link for it.
+                        const url = urls[provider];
+                        if (!url) return;
+                        await openShell(url);
+                      }}
+                      className="text-accent-ink font-medium hover:underline"
+                    >
+                      {t('getApiKey')} →
+                    </button>
+                  </>
+                )}
+              </>
+            }
+            aside={
+              <div className="relative w-[240px]">
+                <KeyRound size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" />
+                <input
+                  type={showApiKey ? 'text' : 'password'}
+                  value={apiKey || ''}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={AI_PROVIDERS[provider].keyPlaceholder}
+                  className={`${fieldClass} pl-7 pr-12 font-mono text-[12px] ${
+                    apiKeyStatus === 'valid' ? '!border-accent' : apiKeyStatus === 'invalid' ? '!border-danger' : ''
+                  }`}
+                />
+                <span className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  {apiKeyStatus === 'testing' && <Loader2 size={13} className="text-ink-3 animate-spin" />}
+                  {apiKeyStatus === 'valid' && <CheckCircle2 size={13} className="text-accent" />}
+                  {apiKeyStatus === 'invalid' && <XCircle size={13} className="text-danger" />}
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey(!showApiKey)}
+                    title={showApiKey ? t('hide') : t('show')}
+                    aria-label={showApiKey ? t('hide') : t('show')}
+                    className="w-6 h-6 grid place-items-center rounded-[5px] text-ink-3 hover:text-ink"
+                  >
+                    {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                  </button>
+                </span>
+              </div>
+            }
+          />
+        )}
+
+        {provider === 'custom' && (
+          <Row
+            title="Base URL"
+            aside={
+              <input
+                type="text"
+                value={customBaseURL}
+                onChange={(e) => setCustomBaseURL(e.target.value)}
+                placeholder={t('baseUrlPlaceholder')}
+                className={`${fieldClass} w-[240px]`}
+              />
+            }
+          />
+        )}
+      </Group>
+      {/* What goes on with this key, what does not, and what never needs one. */}
+      {!isServer && (
+        <Group className="mt-3">
+          {([
+            [t('doesText'), onFreeServer ? 'free' : apiKeyStatus === 'invalid' ? 'broken' : 'own'],
+            ...(voiceEnabled ? [[t('doesVoice'), voiceBy]] : []),
+            [t('doesLocal'), 'here'],
+          ] as [string, 'free' | 'own' | 'broken' | 'here'][]).map(([what, by]) => (
+            <Row
+              key={what}
+              title={what}
+              aside={<Badge tone={by === 'broken' ? 'danger' : by === 'own' ? 'accent' : 'neutral'} size="md">
+                {t(by === 'own' ? 'byOwn' : by === 'free' ? 'byFree' : by === 'here' ? 'byHere' : 'byNobody')}
+              </Badge>}
+            />
+          ))}
+        </Group>
+      )}
+    </Section>
+  );
+
   const generalTab = (
     <>
       {permsNeedAttention && permissionsSection}
 
-      {/* Translation engine: free built-in vs own key, then what that choice needs. */}
-      <div className={`space-y-6 transition-opacity ${dimmed}`}>
-        <Section title={t('sectionEngine')} footnote={t('maxCharsInfo').replace('{max}', MAX_TRANSLATE_CHARS.toLocaleString(uiLanguage))}>
-          <Group>
-            <div className="p-2.5 grid grid-cols-2 gap-2">
-              {([
-                { id: 'server', icon: Cloud, title: t('providerFreeTitle'), desc: t('providerFreeLong'), on: isServer, disabled: !serverAvailable, pick: () => { if (serverAvailable) setProvider('server'); } },
-                { id: 'own', icon: KeyRound, title: t('providerOwnTitle'), desc: t('providerOwnLong'), on: !isServer, disabled: false, pick: () => { if (isServer) setProvider('groq'); } },
-              ] as const).map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={c.on}
-                  onClick={c.pick}
-                  disabled={c.disabled}
-                  className={`vt-press text-left rounded-[8px] border px-3 py-2 ${
-                    c.on
-                      ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]'
-                      : 'border-line-strong bg-field hover:border-ink-3/60'
-                  } ${c.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
-                >
-                  <div className="flex items-center gap-2">
-                    <c.icon size={15} className={c.on ? 'text-accent' : 'text-ink-2'} />
-                    <span className="flex-1 text-[13px] font-semibold text-ink">{c.title}</span>
-                    {c.on
-                      ? <CheckCircle2 size={16} className="text-accent shrink-0" />
-                      : <Circle size={16} className="text-line-strong shrink-0" />}
-                  </div>
-                  <p className="text-[11.5px] leading-[1.4] text-ink-2 mt-0.5 truncate" title={c.desc}>{c.desc}</p>
-                </button>
-              ))}
-            </div>
+      {accessSection}
 
-            {!isServer && (
-              <Row
-                title={t('providerLabel')}
-                desc={t('providerRowDesc')}
-                aside={
-                  <Select
-                    value={provider}
-                    onChange={(value) => { console.log('[Settings] Provider:', value); setProvider(value as AIProvider); }}
-                    options={availableProviders.filter((p) => p !== 'server').map((p) => ({ value: p, label: AI_PROVIDERS[p].name }))}
-                    maxHeight={220}
-                    className="w-[240px]"
-                  />
-                }
+      <Section title={t('sectionApp')}>
+        <Group>
+          <Row
+            title={t('language')}
+            desc={t('uiLanguageDesc')}
+            aside={
+              <Select
+                value={uiLanguage}
+                onChange={(value) => setUiLanguage(value as Language)}
+                options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
+                className="w-[220px]"
+                maxHeight={150}
               />
-            )}
+            }
+          />
+          <Row
+            title={t('startAtLogin')}
+            desc={t('startAtLoginDesc')}
+            aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} label={t('startAtLogin')} />}
+          />
+          {!isLinux() && <QuietApps />}
+          <SettingsFile />
+        </Group>
+      </Section>
 
-            {!isServer && (
-              <Row
-                title={t('apiKeyLabel')}
-                desc={
-                  <>
-                    {onFreeServer && <span className="mb-1 block font-medium text-ink">{t('apiKeyEmpty')}</span>}
-                    {isMac ? t('apiKeyDescMac') : t('apiKeyDescOther')}
-                    {provider !== 'custom' && (
-                      <>
-                        {' '}
-                        <button
-                          onClick={async () => {
-                            const urls: Record<string, string> = {
-                              openai: 'https://platform.openai.com/api-keys',
-                              openrouter: 'https://openrouter.ai/keys',
-                              groq: 'https://console.groq.com/keys',
-                              gemini: 'https://aistudio.google.com/apikey',
-                            };
-                            // A custom endpoint has no canonical key page: no link for it.
-                            const url = urls[provider];
-                            if (!url) return;
-                            await openShell(url);
-                          }}
-                          className="text-accent-ink font-medium hover:underline"
-                        >
-                          {t('getApiKey')} →
-                        </button>
-                      </>
-                    )}
-                  </>
-                }
-                aside={
-                  <div className="relative w-[240px]">
-                    <KeyRound size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" />
-                    <input
-                      type={showApiKey ? 'text' : 'password'}
-                      value={apiKey || ''}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder={AI_PROVIDERS[provider].keyPlaceholder}
-                      className={`${fieldClass} pl-7 pr-12 font-mono text-[12px] ${
-                        apiKeyStatus === 'valid' ? '!border-accent' : apiKeyStatus === 'invalid' ? '!border-danger' : ''
-                      }`}
-                    />
-                    <span className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-                      {apiKeyStatus === 'testing' && <Loader2 size={13} className="text-ink-3 animate-spin" />}
-                      {apiKeyStatus === 'valid' && <CheckCircle2 size={13} className="text-accent" />}
-                      {apiKeyStatus === 'invalid' && <XCircle size={13} className="text-danger" />}
-                      <button
-                        type="button"
-                        onClick={() => setShowApiKey(!showApiKey)}
-                        title={showApiKey ? t('hide') : t('show')}
-                        aria-label={showApiKey ? t('hide') : t('show')}
-                        className="w-6 h-6 grid place-items-center rounded-[5px] text-ink-3 hover:text-ink"
-                      >
-                        {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
-                      </button>
-                    </span>
-                  </div>
-                }
-              />
-            )}
+      {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
+      {!permsNeedAttention && permissionsSection}
+    </>
+  );
 
-            {provider === 'custom' && (
-              <Row
-                title="Base URL"
-                aside={
-                  <input
-                    type="text"
-                    value={customBaseURL}
-                    onChange={(e) => setCustomBaseURL(e.target.value)}
-                    placeholder={t('baseUrlPlaceholder')}
-                    className={`${fieldClass} w-[240px]`}
-                  />
-                }
-              />
-            )}
-
+  // Everything about texts and screenshots, whichever shortcut they come by.
+  const translateTab = (
+    <>
+      <Section title={t('langTitle')}>
+        <Group><LanguagePair of="text" /></Group>
+      </Section>
+      <Section title={t('sectionTextTranslate')} footnote={t('maxCharsInfo').replace('{max}', MAX_TRANSLATE_CHARS.toLocaleString(uiLanguage))}>
+        <Group>
+          <Row
+            title={t('doneBy')}
+            desc={onFreeServer ? t('accessFree') : t('statusOwnKey').replace('{provider}', AI_PROVIDERS[provider].name.split(' ')[0])}
+            aside={<button type="button" onClick={() => setActiveTab('general')} className={btnSecondary}>{t('changeIt')}</button>}
+          />
             <Row
-              title={t('modelLabel')}
+              title={t('modelTranslates')}
               desc={
                 isServer ? t('modelAutoDesc')
                   : modelsLoading ? <span className="inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {t('modelsFetching')}</span>
@@ -1437,38 +1545,70 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 )
               }
             />
-          </Group>
-        </Section>
-
-      </div>
-
-      <Section title={t('sectionApp')}>
-        <Group>
-          <Row
-            title={t('language')}
-            desc={t('uiLanguageDesc')}
-            aside={
-              <Select
-                value={uiLanguage}
-                onChange={(value) => setUiLanguage(value as Language)}
-                options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
-                className="w-[220px]"
-                maxHeight={150}
-              />
-            }
-          />
-          <Row
-            title={t('startAtLogin')}
-            desc={t('startAtLoginDesc')}
-            aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} label={t('startAtLogin')} />}
-          />
-          {!isLinux() && <QuietApps />}
-          <SettingsFile />
         </Group>
       </Section>
-
-      {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
-      {!permsNeedAttention && permissionsSection}
+      {readsPictures() && prefs.screenshotEnabled && (
+        <Section title={t('histKindScreenshot')}>
+          <Group>
+                          <Row
+                title={t('screenshotTakes')}
+                desc={
+                  <>
+                    {t(prefs.screenshotOnePress ? 'screenshotWindowDesc' : isMac ? 'screenshotAreaDescMac' : 'screenshotAreaDesc')}
+                    {prefs.screenshotOnePress && (
+                      <span className="mt-1.5 flex items-center gap-1.5">
+                        {withShift(prefs.screenshotShortcut) ? (
+                          <>
+                            {t('screenshotOnePressRegion')}
+                            <Keys shortcut={withShift(prefs.screenshotShortcut) ?? ''} />
+                          </>
+                        ) : (
+                          t('screenshotOnePressNoRegion')
+                        )}
+                      </span>
+                    )}
+                  </>
+                }
+                aside={
+                  <Segmented
+                    className="w-[260px]"
+                    value={prefs.screenshotOnePress ? 'window' : 'area'}
+                    onChange={(v) => setPref('screenshotOnePress', v === 'window')}
+                    options={[
+                      { value: 'area', label: t('screenshotArea'), icon: <Crop size={13} /> },
+                      { value: 'window', label: t('screenshotWindow'), icon: <AppWindow size={13} /> },
+                    ]}
+                  />
+                }
+              />
+          </Group>
+        </Section>
+      )}
+      <Section title={t('sectionWhileTranslating')} footnote={loadingEnabled ? t('loadingWarning') : undefined}>
+        <Group>
+          <Row title={t('loadingIndicator')} desc={t('loadingIndicatorDesc')} aside={<Toggle enabled={loadingEnabled} onChange={setLoadingEnabled} label={t('loadingIndicator')} />} />
+          {loadingEnabled && (
+            <Row
+              title={t('loadingPositionRow')}
+              aside={
+                <Segmented
+                  className="w-[340px]"
+                  value={prefs.loadingPosition}
+                  onChange={(v) => setPref('loadingPosition', v)}
+                  options={[
+                    { value: 'center', label: t('loadingPosCenter') },
+                    { value: 'voice', label: t('loadingPosVoice') },
+                  ]}
+                />
+              }
+            />
+          )}
+          {!isLinux() && <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />}
+          {!isLinux() && soundEnabled && (
+            <Row title={t('soundVolume')} desc={t('soundVolumeDesc')} aside={<SoundVolume value={prefs.soundVolume} onChange={(v) => setPref('soundVolume', v)} sound="Glass" />} />
+          )}
+        </Group>
+      </Section>
     </>
   );
 
@@ -1481,9 +1621,14 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             desc={t('voiceInputDesc')}
             aside={<Toggle enabled={voiceEnabled} onChange={setVoiceEnabled} label={t('voiceInput')} />}
           />
-          {voiceEnabled && <VoiceLanguageRows />}
         </Group>
       </Section>
+
+      {voiceEnabled && (
+        <Section title={t('langTitle')} footnote={t('langSpokenToDesc')}>
+          <Group><LanguagePair of="voice" /></Group>
+        </Section>
+      )}
 
       {voiceEnabled && (
       <Section title={t('sectionSpeech')}>
@@ -1552,7 +1697,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               />
               {(voiceLiveMode || !sttReady[liveUsed]) && <Row
                 title={t('voiceLiveLang')}
-                desc={liveOptions.find((o) => o.value === liveShown)?.description}
+                desc={t(liveShown === 'streaming-multi' ? 'voiceLiveMultiDesc' : 'voiceLiveOneDesc')}
                 aside={
                   <Select
                     value={liveShown}
@@ -1917,39 +2062,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             >
               {shortcutStage('screenshot')}
             </Row>
-            {prefs.screenshotEnabled && (
-              <Row
-                title={t('screenshotTakes')}
-                desc={
-                  <>
-                    {t(prefs.screenshotOnePress ? 'screenshotWindowDesc' : isMac ? 'screenshotAreaDescMac' : 'screenshotAreaDesc')}
-                    {prefs.screenshotOnePress && (
-                      <span className="mt-1.5 flex items-center gap-1.5">
-                        {withShift(prefs.screenshotShortcut) ? (
-                          <>
-                            {t('screenshotOnePressRegion')}
-                            <Keys shortcut={withShift(prefs.screenshotShortcut) ?? ''} />
-                          </>
-                        ) : (
-                          t('screenshotOnePressNoRegion')
-                        )}
-                      </span>
-                    )}
-                  </>
-                }
-                aside={
-                  <Segmented
-                    className="w-[260px]"
-                    value={prefs.screenshotOnePress ? 'window' : 'area'}
-                    onChange={(v) => setPref('screenshotOnePress', v === 'window')}
-                    options={[
-                      { value: 'area', label: t('screenshotArea'), icon: <Crop size={13} /> },
-                      { value: 'window', label: t('screenshotWindow'), icon: <AppWindow size={13} /> },
-                    ]}
-                  />
-                }
-              />
-            )}
             {prefs.screenshotEnabled && screenOk === false && (
               <Row
                 title={t('screenshotPermission')}
@@ -2124,31 +2236,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         </Group>
       </Section>
 
-      <Section title={t('sectionWhileTranslating')} footnote={loadingEnabled ? t('loadingWarning') : undefined}>
-        <Group>
-          <Row title={t('loadingIndicator')} desc={t('loadingIndicatorDesc')} aside={<Toggle enabled={loadingEnabled} onChange={setLoadingEnabled} label={t('loadingIndicator')} />} />
-          {loadingEnabled && (
-            <Row
-              title={t('loadingPositionRow')}
-              aside={
-                <Segmented
-                  className="w-[340px]"
-                  value={prefs.loadingPosition}
-                  onChange={(v) => setPref('loadingPosition', v)}
-                  options={[
-                    { value: 'center', label: t('loadingPosCenter') },
-                    { value: 'voice', label: t('loadingPosVoice') },
-                  ]}
-                />
-              }
-            />
-          )}
-          {!isLinux() && <Row title={t('soundFeedback')} desc={t('soundFeedbackDesc')} aside={<Toggle enabled={soundEnabled} onChange={setSoundEnabled} label={t('soundFeedback')} />} />}
-          {!isLinux() && soundEnabled && (
-            <Row title={t('soundVolume')} desc={t('soundVolumeDesc')} aside={<SoundVolume value={prefs.soundVolume} onChange={(v) => setPref('soundVolume', v)} sound="Glass" />} />
-          )}
-        </Group>
-      </Section>
     </div>
   );
 
@@ -2306,8 +2393,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   };
   // What is used, how it is set, and help.
   const NAV_GROUPS = ([
-    ['main', t('navGroupMain'), ['home', 'files', 'history']],
-    ['settings', t('navGroupSettings'), ['general', 'voice', 'shortcuts', 'appearance']],
+    ['main', t('navGroupMain'), ['home', 'history']],
+    ['features', t('navGroupFeatures'), ['translate', 'voice']],
+    ['settings', t('navGroupSettings'), ['general', 'shortcuts', 'appearance']],
     ['help', t('navGroupHelp'), ['tutorial', 'about']],
   ] as [string, string, TabType[]][]).map(([id, label, tabs]) => ({ id, label, items: NAV.filter((n) => tabs.includes(n.id)) }));
   // A narrow window keeps the content readable: the sidebar folds to an icon rail.
@@ -2456,7 +2544,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 : <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink-3">{g.label}</div>}
               <div className="space-y-0.5">
                 {g.items.map((n) => {
-                  const on = activeTab === n.id;
+                  const on = pageOf(activeTab) === n.id;
                   const num = NAV.findIndex((x) => x.id === n.id) + 1;
                   const flagged = (n.id === 'home' && permsNeedAttention) || (n.id === 'voice' && voiceEnabled && isMac && !!perms && !micOk);
                   const Icon = n.icon;
@@ -2466,7 +2554,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                       onClick={() => setActiveTab(n.id)}
                       aria-current={on ? 'page' : undefined}
                       aria-label={railMode ? n.label : undefined}
-                      title={railMode ? `${n.label}  ${menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}${num}` : undefined}
+                      title={railMode ? `${n.label}${num < 10 ? `  ${menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}${num}` : ''}` : undefined}
                       className={`group relative z-[1] w-full h-8 flex items-center rounded-[7px] text-[13px] text-left transition-colors duration-150 ${
                         railMode ? 'justify-center' : 'gap-2.5 px-2'
                       } ${on ? 'text-ink font-medium' : 'text-ink-2 hover:text-ink hover:bg-selected/50'}`}
@@ -2486,7 +2574,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                           aria-label={t('permBadge')}
                           title={t('permBadge')}
                         >!</span>
-                      ) : !railMode && (
+                      ) : !railMode && num < 10 && ( // there are nine keys
                         <span className="text-[10.5px] text-ink-3 opacity-0 group-hover:opacity-100 transition-opacity duration-150" aria-hidden="true">
                           {menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}{num}
                         </span>
@@ -2602,13 +2690,25 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           )}
 
           {/* Stays once it was opened: a long file goes on while another page is looked at. */}
+          {pageOf(activeTab) === 'translate' && (
+            <Segmented
+              className="w-full max-w-[420px]"
+              value={activeTab === 'files' ? 'files' : 'translate'}
+              onChange={(v) => setActiveTab(v)}
+              options={[
+                { value: 'translate', label: t('partText'), icon: <TextCursorInput size={13} /> },
+                { value: 'files', label: t('partFiles'), icon: <FileText size={13} /> },
+              ]}
+            />
+          )}
           {(activeTab === 'files' || filesOpened) && <div className={activeTab === 'files' ? 'vt-tab' : 'hidden'}><PageGuard page="files"><FilesTab /></PageGuard></div>}
           {/* Keyed on the tab so each switch replays the entrance (see .vt-tab). */}
-          <div key={activeTab} className="vt-tab space-y-6">
+          <div key={activeTab} className={`vt-tab ${activeTab === 'home' ? 'space-y-4' : 'space-y-6'}`}>
           <PageGuard page={activeTab}>
           {activeTab === 'home' && (
             <>
               {permsNeedAttention && permissionsSection}
+              {accessLine}
               <HomeTab
                 onShortcuts={() => setActiveTab('shortcuts')}
                 onScreenshots={setScreenshotEnabled}
@@ -2617,6 +2717,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             </>
           )}
           {activeTab === 'general' && generalTab}
+          {activeTab === 'translate' && translateTab}
           {activeTab === 'voice' && voiceTab}
           {activeTab === 'shortcuts' && shortcutsTab}
           {activeTab === 'history' && <HistoryTab />}

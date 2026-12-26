@@ -21,7 +21,8 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: '1.0.124',
     date: '2026-12-26',
     changes: [
-      { en: 'Settings are arranged as before: the API key is back under General, the voice engine under Voice', id: 'Susunan pengaturan kembali seperti sebelumnya: API key di Umum, mesin suara di Suara' },
+      { en: 'Settings are arranged by what they are for: Translation (texts, screenshots, files) and Voice to text, each with its languages from left to right', id: 'Pengaturan disusun menurut fungsinya: Terjemahan (teks, screenshot, file) dan Suara ke teks, dengan bahasa dari kiri ke kanan' },
+      { en: 'Free or your own API key stands on top of the first page, and a key that is refused or used up says so clearly', id: 'Pilihan Gratis atau API key sendiri ada di atas Beranda, dan key yang ditolak atau habis langsung diberi tahu dengan jelas' },
       { en: 'Dictated words bring up the Orca session they go to more reliably, and the medium popup shows its words in full', id: 'Hasil dikte lebih pasti membuka sesi Orca tujuannya, dan tulisan di popup Sedang tidak terpotong lagi' },
     ],
   },

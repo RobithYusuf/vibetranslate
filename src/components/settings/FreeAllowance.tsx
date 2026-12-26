@@ -16,8 +16,8 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
   dictate: boolean;
   /** The narrow sidebar: icons only. */
   rail: boolean;
-  /** Opens the tab where an own key can be put. */
-  onOpen: (tab: 'general' | 'voice') => void;
+  /** Opens the page of what it counts. */
+  onOpen: (tab: 'translate' | 'voice') => void;
 }) {
   const { t, language } = useI18n();
   const [left, setLeft] = useState<Allowances | null>(null);
@@ -45,9 +45,9 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
   }, [wanted]);
 
   const rows = ([
-    translate && left?.translate && { id: 'translate', tab: 'general', name: t('freeTranslations'), Icon: Languages, a: left.translate },
+    translate && left?.translate && { id: 'translate', tab: 'translate', name: t('freeTranslations'), Icon: Languages, a: left.translate },
     dictate && left?.transcribe && { id: 'dictate', tab: 'voice', name: t('freeDictations'), Icon: Mic, a: left.transcribe },
-  ] as (false | null | undefined | { id: string; tab: 'general' | 'voice'; name: string; Icon: typeof Mic; a: Allowance })[])
+  ] as (false | null | undefined | { id: string; tab: 'translate' | 'voice'; name: string; Icon: typeof Mic; a: Allowance })[])
     .filter((r) => !!r)
     .map((r) => {
       const n = Math.max(0, r.a.limit - r.a.used);
@@ -87,8 +87,8 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
         <button key={id} type="button" onClick={() => onOpen(tab)} title={tip} aria-label={`${name}: ${tip}`}
           className="flex h-6 w-full items-center gap-2 rounded-[6px] px-2 text-[11.5px] text-ink-2 transition-colors duration-150 hover:bg-selected/50 hover:text-ink">
           <Icon size={13} className="shrink-0" aria-hidden="true" />
-          <span className="w-[70px] shrink-0 truncate text-left">{name}</span>
-          <span className="h-1 flex-1 overflow-hidden rounded-full bg-group-2" aria-hidden="true">
+          <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+          <span className="h-[3px] w-[44px] shrink-0 overflow-hidden rounded-full bg-group-2" aria-hidden="true">
             <span className={`block h-full rounded-full ${low ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${share * 100}%` }} />
           </span>
           <span className={`min-w-[22px] text-right tabular-nums ${low ? 'font-semibold text-warn' : 'text-ink'}`}>{n}</span>

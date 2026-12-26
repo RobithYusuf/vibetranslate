@@ -474,7 +474,9 @@ try {
     const offered = press('^Notch$'); await sleep(1200);
     check('Windows offers the notch', offered === 'pressed', offered);
     shot('9-notch-in-settings');
+    press('^(Translation|Terjemahan)$'); await sleep(1200);
     const beside = press('^(With the recording popup|Ikut popup rekaman)$'); await sleep(1200);
+    press('^(Appearance|Tampilan)$'); await sleep(1200); // the large one is chosen there later
     console.log(`     indicator in the notch too: ${beside}`);
     // The words must go to the editor all the same (own_windows.rs).
     console.log(`     in front now: ${run(tool, ['inner'], { timeout: 20_000 }).stdout}`);

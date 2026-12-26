@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { translations } from '@/i18n';
 import { diag, errorKind } from '@/services/diag';
+import { failureNote } from '@/utils/failure';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import { useAppStore } from '@/stores/appStore';
 import { useClipboard } from './useClipboard';
@@ -67,8 +69,11 @@ async function reportFailure(context: 'Translation' | 'Enhance', msg: string, sa
     title = 'Server Unreachable';
     body = "The translation server can't be reached. Check your connection, or set your own API key in Settings.";
     hint = 'leUnreachable';
-  } else if (/invalid api key/i.test(msg)) {
-    hint = 'leBadKey';
+  } else if (/invalid api key|own key limit|needs a base url|custom endpoint|api key is required/i.test(msg)) {
+    hint = failureNote(msg);
+    const words = translations[st.uiLanguage];
+    title = words[hint];
+    body = words.keyWhatNow;
   } else if (/text too long/i.test(msg)) {
     title = 'Text Too Long';
     hint = 'leTooLong';

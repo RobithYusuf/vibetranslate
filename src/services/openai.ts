@@ -408,9 +408,11 @@ export async function translateText(
     if (error instanceof OpenAI.APIError) {
       switch (error.status) {
         case 401:
+        case 403:
           throw new Error('Invalid API key');
         case 429:
-          throw new Error('Rate limit exceeded. Please try again later.');
+          // The limit of their own key, not ours: "server busy" sent people looking in the wrong place.
+          throw new Error('Own key limit reached');
         case 500:
           throw new Error(`${config.name} server error. Please try again.`);
         default:
@@ -569,9 +571,11 @@ export async function enhanceText(
     if (error instanceof OpenAI.APIError) {
       switch (error.status) {
         case 401:
+        case 403:
           throw new Error('Invalid API key');
         case 429:
-          throw new Error('Rate limit exceeded. Please try again later.');
+          // The limit of their own key, not ours: "server busy" sent people looking in the wrong place.
+          throw new Error('Own key limit reached');
         case 500:
           throw new Error(`${config.name} server error. Please try again.`);
         default:

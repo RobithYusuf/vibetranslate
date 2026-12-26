@@ -41,7 +41,10 @@ import { withoutActingChars } from '@/utils/targetApp';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
 // it is translated only for display, by exact string.
+const KEY_REFUSED = 'API key refused', KEY_LIMIT = 'API key limit reached';
 const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
+  [KEY_REFUSED]: 'veBadKey',
+  [KEY_LIMIT]: 'veKeyLimit',
   'Getting ready…': 'vsStarting',
   'Listening': 'vsListening',
   'Transcribing…': 'vsTranscribing',
@@ -99,6 +102,8 @@ function shortVoiceError(msg: string): string {
   if (/^text too long/i.test(msg)) return 'Too much text selected'; // voice edit
   if (/too large|too long/i.test(msg)) return 'Recording too long';
   if (/daily free quota|used up for today/i.test(msg)) return 'Daily limit reached';
+  if (/invalid api key/i.test(msg)) return KEY_REFUSED;
+  if (/own key limit/i.test(msg)) return KEY_LIMIT;
   if (/busy|too many|429|rate/i.test(msg)) return 'Server busy — try again';
   if (/unreachable|fetch|network|load failed/i.test(msg)) return 'Server unreachable';
   if (/accessibility/i.test(msg)) return 'Copied — press ⌘V to paste';
@@ -113,6 +118,11 @@ function shortVoiceError(msg: string): string {
 // best-effort system notification so nothing readable is lost.
 function reportVoiceError(msg: string): string {
   const short = shortVoiceError(msg);
+  if (short === KEY_REFUSED || short === KEY_LIMIT) {
+    const words = translations[useAppStore.getState().uiLanguage];
+    void notify(words[short === KEY_REFUSED ? 'leBadKey' : 'leKeyLimit'], words.keyWhatNow);
+    return short;
+  }
   if (msg.length > short.length + 4) {
     void notify('Voice input failed', msg);
   }

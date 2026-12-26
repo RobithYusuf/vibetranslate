@@ -340,8 +340,8 @@ async function transcribeDirect(
     } catch {
       detail = await response.text().catch(() => '');
     }
-    if (response.status === 401) throw new Error(`Invalid ${cfg.provider} API key.`);
-    if (response.status === 429) throw new Error(`${cfg.provider} rate limit — try again shortly.`);
+    if (response.status === 401 || response.status === 403) throw new Error('Invalid API key');
+    if (response.status === 429) throw new Error('Own key limit reached');
     if (response.status === 413) throw new Error('Recording too long — try a shorter clip.');
     throw new Error(`Transcription failed: ${detail || `${cfg.provider} error ${response.status}`}`);
   }

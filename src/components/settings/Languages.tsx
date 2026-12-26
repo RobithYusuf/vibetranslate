@@ -5,7 +5,6 @@ import { useAppStore, voiceLanguages } from '@/stores/appStore';
 import { LANGUAGES } from '@/utils/constants';
 import { languageName, readsPictures } from '@/utils/helpers';
 import Select from '@/components/Select';
-import { Row } from './ui';
 
 const iconOf = (code: string) => (code === 'auto' ? <ScanSearch size={14} /> : <LanguagesIcon size={14} />);
 
@@ -74,16 +73,36 @@ export function LanguageLines() {
   );
 }
 
-/** Voice tab: the same two choices as rows, each saying which feature it is for. */
-export function VoiceLanguageRows() {
+/** The page of a feature: the same choice, from the left to the right, each side with its name. */
+export function LanguagePair({ of }: { of: 'text' | 'voice' }) {
   const { t } = useI18n();
   const s = useAppStore();
-  const voice = useVoiceSelects('w-[220px]');
+  const { list } = useLanguages();
+  const voice = useVoiceSelects('w-full');
   const spoken = voiceLanguages(s);
+  const text = of === 'text';
+  const same = text ? isSame(s.sourceLang, s.targetLang) : isSame(spoken.from, spoken.to);
+  const swaps = text && s.sourceLang !== 'auto';
+  const side = (name: string, select: ReactNode) => (
+    <div className="min-w-0">
+      <p className="mb-1.5 text-[12px] font-medium text-ink-2">{name}</p>
+      {select}
+    </div>
+  );
   return (
-    <>
-      <Row title={t('langSpoken')} desc={t('langSpokenDesc')} aside={voice.from} />
-      <Row title={t('langSpokenTo')} desc={isSame(spoken.from, spoken.to) ? <span className="text-warn">{t('langSame')}</span> : t('langSpokenToDesc')} aside={voice.to} />
-    </>
+    <div className="px-3.5 py-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_32px_minmax(0,1fr)] items-end gap-2">
+        {side(t(text ? 'langFrom' : 'langSpoken'), text
+          ? <Select ariaLabel={t('fromLang')} value={s.sourceLang} onChange={s.setSourceLang} options={list(true)} className="w-full" maxHeight={260} minWidth={140} searchable />
+          : voice.from)}
+        {swaps
+          ? <button type="button" onClick={s.swapLanguages} title={t('swapLanguages')} aria-label={t('swapLanguages')} className="mb-px grid h-7 w-8 place-items-center rounded-control bg-group-2 text-ink-2 transition-colors hover:text-ink"><ArrowRight size={14} aria-hidden="true" /></button>
+          : <span className="grid h-7 place-items-center text-ink-3"><ArrowRight size={15} aria-hidden="true" /></span>}
+        {side(t('langInto'), text
+          ? <Select ariaLabel={t('toLang')} value={s.targetLang} onChange={s.setTargetLang} options={list(false)} className="w-full" maxHeight={260} minWidth={140} searchable />
+          : voice.to)}
+      </div>
+      {same && <p className="mt-2 text-[12px] leading-[1.4] text-warn">{t('langSame')}</p>}
+    </div>
   );
 }

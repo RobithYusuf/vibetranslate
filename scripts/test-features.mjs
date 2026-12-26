@@ -147,6 +147,10 @@ for (const from of SPOKEN) {
   }
 }
 
+// What is said when the user's own key is the reason: never "server busy".
+const { failureNote } = await load('utils/failure.ts');
+is(['Invalid API key', 'Own key limit reached', 'Custom provider needs a base URL. Set it in Settings.', 'Too many requests — wait a moment and try again.', 'Daily free quota used up', 'Connection error.'].map(failureNote),
+  ['leBadKey', 'leKeyLimit', 'leNoEngine', 'leBusy', 'leQuota', 'leUnreachable'], 'each failure by its reason');
 const { bestVoice, spokenParts } = await load('utils/speaking.ts');
 const voices = [{ lang: 'en-US', name: 'Samantha', localService: true }, { lang: 'id_ID', name: 'Damayanti', localService: true }, { lang: 'pt-BR', name: 'Luciana', localService: true }];
 is(bestVoice(voices, 'id')?.name, 'Damayanti', 'also written with an underscore');

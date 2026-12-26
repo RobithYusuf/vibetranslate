@@ -105,7 +105,7 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
   return (
     <>
       <Section>
-        <div className="grid min-h-[262px] grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] overflow-hidden rounded-group border border-line bg-group">
+        <div className="grid min-h-[236px] grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] overflow-hidden rounded-group border border-line bg-group">
           {trial.view ?? <FeatureDemo key={`${item.id}${again}`} feature={item.id} shortcut={item.keys} ending={endingOf(item.keys)} onStep={setStep} big={s.prefs.popupSize !== 'compact'} position={isLinux() && s.voicePopupPosition === 'notch' ? 'top' : s.voicePopupPosition} />}
           <div key={item.id} className="vt-swap flex flex-col px-5 py-[18px]">
             <h2 className="text-[17px] font-semibold leading-[1.25] tracking-[-0.01em] text-ink text-balance">{t(item.title)}</h2>
@@ -157,7 +157,7 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
                         role="radio"
                         aria-checked={on}
                         onClick={() => { trial.close(); setPicked(i.id); setAgain((n) => n + 1); }}
-                        className={`flex min-h-[64px] items-center gap-2.5 px-3 py-2.5 text-left outline-offset-[-2px] transition-colors duration-150 ${on ? 'bg-accent-soft' : 'bg-group hover:bg-group-2'}`}
+                        className={`flex min-h-[59px] items-center gap-2.5 px-3 py-2 text-left outline-offset-[-2px] transition-colors duration-150 ${on ? 'bg-accent-soft' : 'bg-group hover:bg-group-2'}`}
                       >
                         <span className={`grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] ${i.chip} ${on ? '!bg-group' : ''}`}><i.icon size={16} strokeWidth={2} /></span>
                         <span className="flex min-w-0 flex-1 flex-col gap-1">

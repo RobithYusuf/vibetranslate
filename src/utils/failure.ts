@@ -4,6 +4,8 @@ import type { TranslationKey } from '@/i18n';
 export function failureNote(message: string): TranslationKey {
   if (/accessibility permission|not allowed assistive/i.test(message)) return 'leAccess';
   if (/quota/i.test(message)) return 'leQuota';
+  if (/own key limit/i.test(message)) return 'leKeyLimit';
+  if (/needs a base url|custom endpoint|api key is required/i.test(message)) return 'leNoEngine';
   if (/server busy|too many requests|rate limit/i.test(message)) return 'leBusy';
   if (/server unavailable|unreachable|failed to fetch|load failed|network error|connection error|timed? ?out/i.test(message)) return 'leUnreachable';
   if (/invalid api key/i.test(message)) return 'leBadKey';
