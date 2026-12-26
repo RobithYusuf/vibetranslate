@@ -73,8 +73,15 @@ const text = path.join(out, 'full.txt');
 try {
   await sleep(9000);
   for (const state of ['open', 'closed']) {
-    if (state === 'closed') { run('keys', 'cmd+w'); await sleep(1500); }
-    const seen = screen().some((w) => ours(w) && w.level === 0 && w.w > 600);
+    const settings = () => screen().find((w) => ours(w) && w.level === 0 && w.w > 600);
+    // Its red button: ⌘W went to whoever was in front by then.
+    for (let i = 0; state === 'closed' && settings() && i < 3; i++) {
+      const { x, y } = settings();
+      run('click', x + 300, y + 14); await sleep(800);
+      const now = settings() ?? { x, y };
+      run('click', now.x + 27, now.y + 27); await sleep(1500);
+    }
+    const seen = Boolean(settings());
     check(`Settings is ${state}`, seen === (state === 'open'));
     const other = spawn(tool, ['edit', text, 'halo'], { env: { ...process.env, SMOKE_FULL: '1' } });
     const full = () => screen().some((w) => w.who === 'tool.exe' && w.level === 0 && w.w >= wide && w.x === 0);

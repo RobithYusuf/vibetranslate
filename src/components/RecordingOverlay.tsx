@@ -1477,8 +1477,9 @@ export default function RecordingOverlay() {
           {busy && <span className={`shrink-0 tabular-nums text-hud-2 ${layout.medium ? 'text-[11.5px]' : 'text-[12.5px]'}`}>{recording ? elapsedLabel : procLabel}</span>}
           <span className="flex-1" />
           {busy && (
-            <button type="button" onClick={() => cancelHandlerRef.current()} className={button + 'text-hud-2 hover:bg-hud-ink/[0.06] hover:text-hud-ink'}>
-              {t('bigCancel')}<Cap>esc</Cap>
+            <button type="button" onClick={() => cancelHandlerRef.current()} title={t('bigCancel') + ' (Esc)'} className={button + 'text-hud-2 hover:bg-hud-ink/[0.06] hover:text-hud-ink' + (layout.medium ? ' !px-2' : '')}>
+              {/* The medium one has no room for it beside a shortcut of four keys. */}
+              {t('bigCancel')}{!layout.medium && <Cap>esc</Cap>}
             </button>
           )}
           {recording && (

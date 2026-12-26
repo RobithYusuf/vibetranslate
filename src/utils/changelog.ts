@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.124',
+    date: '2026-12-26',
+    changes: [
+      { en: 'Settings are arranged as before: the API key is back under General, the voice engine under Voice', id: 'Susunan pengaturan kembali seperti sebelumnya: API key di Umum, mesin suara di Suara' },
+      { en: 'Dictated words bring up the Orca session they go to more reliably, and the medium popup shows its words in full', id: 'Hasil dikte lebih pasti membuka sesi Orca tujuannya, dan tulisan di popup Sedang tidak terpotong lagi' },
+    ],
+  },
+  {
     version: '1.0.123',
     date: '2026-12-26',
     changes: [

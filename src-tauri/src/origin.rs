@@ -165,9 +165,16 @@ fn back_in_orca(orca_app: &Orca, text: &str, left: bool, show: &dyn Fn() -> bool
             Reply::Json(v) if v["ok"] == true && v["result"]["send"]["accepted"] != false => {
                 // The text first: it must not depend on the page. The page before the window, so
                 // that Orca does not come up with another page and then change it.
-                let page = orca(cli, &["terminal", "switch", "--terminal", handle, "--json"]);
-                let page = matches!(page, Reply::Json(v) if v["result"]["focus"]["navigated"] == true);
-                if show() && page { Outcome::Shown } else { Outcome::Sent }
+                let turn = || matches!(orca(cli, &["terminal", "switch", "--terminal", handle, "--json"]), Reply::Json(v) if v["result"]["focus"]["navigated"] == true);
+                let mut page = turn();
+                let front = show();
+                if front && !page {
+                    // No window of Orca said yes. It is in front by now: once more.
+                    std::thread::sleep(Duration::from_millis(250));
+                    page = turn();
+                    crate::diag::log("voice", if page { "Orca showed the page when asked again" } else { "Orca does not show the page it started in" });
+                }
+                if front && page { Outcome::Shown } else { Outcome::Sent }
             }
             // No answer: it may have arrived, and pasting as well could type it twice. Not taken:
             // the terminal was closed, and the one in front is another.

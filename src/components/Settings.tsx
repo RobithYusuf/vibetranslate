@@ -4,7 +4,7 @@ import ShortcutStage from './ShortcutStage';
 import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
 import {
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
-  Palette, ChevronRight, Cpu, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
+  Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
   History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power,
 } from 'lucide-react';
@@ -38,7 +38,6 @@ import PageGuard from './PageGuard';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
-import Further from './settings/Further';
 import LookPicker from './settings/LookPicker';
 import MicBoost from './settings/MicBoost';
 import MicCheck from './settings/MicCheck';
@@ -68,7 +67,7 @@ type PrefShortcut = (typeof PREF_SHORTCUTS)[number];
 const isPrefShortcut = (k: string): k is PrefShortcut => (PREF_SHORTCUTS as readonly string[]).includes(k);
 type RecKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | PrefShortcut;
 
-type TabType = 'home' | 'files' | 'general' | 'engine' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
+type TabType = 'home' | 'files' | 'general' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -1234,8 +1233,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   const dimmed = appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none';
   const isServer = provider === 'server';
-  // Only these two write down speech as well.
-  const speaksToo = provider === 'groq' || provider === 'openai';
   // Also with "My own API key" chosen, for as long as the field is empty.
   const onFreeServer = engineInUse(provider, apiKey) === 'server';
 
@@ -1244,7 +1241,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     { id: 'files', label: t('tabFiles'), icon: FileText, tint: 'purple' },
     { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
-    { id: 'engine', label: t('tabEngine'), icon: Cpu, tint: 'indigo' },
     { id: 'voice', label: t('tabVoice'), icon: Mic, tint: 'pink' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
@@ -1254,12 +1250,18 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   const activeLabel = NAV.find((n) => n.id === activeTab)?.label ?? '';
 
   const headerStatus = (() => {
-    if (activeTab === 'general' && !appEnabled) return <Badge tone="neutral" dot size="md">{t('off')}</Badge>;
+    if (activeTab === 'general') {
+      if (!appEnabled) return <Badge tone="neutral" dot size="md">{t('off')}</Badge>;
+      return (
+        <Badge tone="accent" dot size="md">
+          {onFreeServer ? t('statusFreeBuiltin') : t('statusOwnKey').replace('{provider}', AI_PROVIDERS[provider].name.split(' ')[0])}
+        </Badge>
+      );
+    }
     if (activeTab === 'home' && update?.waiting) {
       return <button type="button" onClick={update.show} className={btnPrimary}><Download size={13} />{t('updateTo').replace('{v}', update.waiting)}</button>;
     }
-    // Only when something is missing: otherwise it is nothing to know.
-    if ((activeTab === 'voice' || activeTab === 'engine') && voiceEnabled && sttStatus.tone === 'warn') return <Badge tone="warn" dot size="md">{sttStatus.text}</Badge>;
+    if (activeTab === 'voice' && voiceEnabled) return <Badge tone={sttStatus.tone} dot size="md">{sttStatus.text}</Badge>;
     return undefined;
   })();
 
@@ -1270,168 +1272,222 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   // ---------------------------------------------------------------- tabs
 
-  const autoUpdateRow = (
-    <Row
-        title={t('autoUpdateLabel')}
-        desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('autoUpdateDesc')}
-        aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />}
-      />
-  );
+  const generalTab = (
+    <>
+      {permsNeedAttention && permissionsSection}
 
-  // Free, or with a key of one's own; the rest is folded away. A service is called by its name only.
-  const SERVICE: Partial<Record<AIProvider, [name: string, keys: string]>> = {
-    groq: ['Groq', 'https://console.groq.com/keys'],
-    openai: ['OpenAI', 'https://platform.openai.com/api-keys'],
-    gemini: ['Gemini', 'https://aistudio.google.com/apikey'],
-    openrouter: ['OpenRouter', 'https://openrouter.ai/keys'],
-  };
-  const [service, keysAt] = SERVICE[provider] ?? [t('otherService'), ''];
-  const ownVoice = !!(apiKeys.groq || apiKeys.openai) || speaksToo;
-  const engineTab = (
-    <div className={`space-y-4 transition-opacity ${dimmed}`}>
-      <Section title={t('engineIntro')} footnote={isServer || !voiceEnabled ? undefined : t(ownVoice ? 'keyForBoth' : 'keyForText')}>
-        <Group>
-          <div role="radiogroup" aria-label={t('engineIntro')} className="grid grid-cols-2 gap-2 p-2.5">
-            {([
-              { id: 'server', icon: Cloud, title: t('providerFreeTitle'), desc: t('engineFreeSays'), on: isServer, disabled: !serverAvailable, pick: () => { if (serverAvailable) setProvider('server'); } },
-              { id: 'own', icon: KeyRound, title: t('providerOwnTitle'), desc: t('engineOwnSays'), on: !isServer, disabled: false, pick: () => { if (isServer) setProvider('groq'); } },
-            ] as const).map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                role="radio"
-                aria-checked={c.on}
-                onClick={c.pick}
-                disabled={c.disabled}
-                className={`vt-press text-left rounded-[8px] border px-3 py-2 ${
-                  c.on
-                    ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]'
-                    : 'border-line-strong bg-field hover:border-ink-3/60'
-                } ${c.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
-              >
-                <div className="flex items-center gap-2">
-                  <c.icon size={15} className={c.on ? 'text-accent' : 'text-ink-2'} />
-                  <span className="flex-1 text-[13px] font-semibold text-ink">{c.title}</span>
-                  {c.on
-                    ? <CheckCircle2 size={16} className="text-accent shrink-0" />
-                    : <Circle size={16} className="text-line-strong shrink-0" />}
-                </div>
-                <p className="text-pretty text-[11.5px] leading-[1.4] text-ink-2 mt-0.5">{c.desc}</p>
-              </button>
-            ))}
-          </div>
-
-          {!isServer && (
-            <Row
-              title={t('keyStepGet')}
-              desc={keysAt ? (
-                <button type="button" onClick={() => { void openShell(keysAt); }} className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline">
-                  {t('keyStepOpen').replace('{service}', service)}<ExternalLink size={11} />
+      {/* Translation engine: free built-in vs own key, then what that choice needs. */}
+      <div className={`space-y-6 transition-opacity ${dimmed}`}>
+        <Section title={t('sectionEngine')} footnote={t('maxCharsInfo').replace('{max}', MAX_TRANSLATE_CHARS.toLocaleString(uiLanguage))}>
+          <Group>
+            <div className="p-2.5 grid grid-cols-2 gap-2">
+              {([
+                { id: 'server', icon: Cloud, title: t('providerFreeTitle'), desc: t('providerFreeLong'), on: isServer, disabled: !serverAvailable, pick: () => { if (serverAvailable) setProvider('server'); } },
+                { id: 'own', icon: KeyRound, title: t('providerOwnTitle'), desc: t('providerOwnLong'), on: !isServer, disabled: false, pick: () => { if (isServer) setProvider('groq'); } },
+              ] as const).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={c.on}
+                  onClick={c.pick}
+                  disabled={c.disabled}
+                  className={`vt-press text-left rounded-[8px] border px-3 py-2 ${
+                    c.on
+                      ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]'
+                      : 'border-line-strong bg-field hover:border-ink-3/60'
+                  } ${c.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+                >
+                  <div className="flex items-center gap-2">
+                    <c.icon size={15} className={c.on ? 'text-accent' : 'text-ink-2'} />
+                    <span className="flex-1 text-[13px] font-semibold text-ink">{c.title}</span>
+                    {c.on
+                      ? <CheckCircle2 size={16} className="text-accent shrink-0" />
+                      : <Circle size={16} className="text-line-strong shrink-0" />}
+                  </div>
+                  <p className="text-[11.5px] leading-[1.4] text-ink-2 mt-0.5 truncate" title={c.desc}>{c.desc}</p>
                 </button>
-              ) : t('keyStepAddress')}
-              aside={
-                <Select
-                  value={provider}
-                  onChange={(value) => { console.log('[Settings] Provider:', value); setProvider(value as AIProvider); }}
-                  options={availableProviders.filter((p) => p !== 'server').map((p) => ({ value: p, label: SERVICE[p]?.[0] ?? t('otherService') }))}
-                  maxHeight={220}
-                  className="w-[240px]"
-                />
-              }
-            />
-          )}
-          {provider === 'custom' && (
-            <Row
-              title="Base URL"
-              aside={
-                <input
-                  type="text"
-                  value={customBaseURL}
-                  onChange={(e) => setCustomBaseURL(e.target.value)}
-                  placeholder={t('baseUrlPlaceholder')}
-                  className={`${fieldClass} w-[240px]`}
-                />
-              }
-            />
-          )}
-          {!isServer && (
-            <Row
-              title={t('keyStepPaste')}
-              desc={
-                apiKeyStatus === 'valid' ? <span className="font-medium text-accent-ink">{t('keyWorks')}</span>
-                  : apiKeyStatus === 'invalid' ? <span className="font-medium text-danger">{t('keyRefused')}</span>
-                  : apiKeyStatus === 'testing' ? t('keyTesting')
-                  : onFreeServer ? t('apiKeyEmpty') : isMac ? t('apiKeyDescMac') : t('apiKeyDescOther')
-              }
-              aside={
-                <div className="relative w-[240px]">
-                  <KeyRound size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" />
-                  <input
-                    type={showApiKey ? 'text' : 'password'}
-                    value={apiKey || ''}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder={AI_PROVIDERS[provider].keyPlaceholder}
-                    className={`${fieldClass} pl-7 pr-12 font-mono text-[12px] ${
-                      apiKeyStatus === 'valid' ? '!border-accent' : apiKeyStatus === 'invalid' ? '!border-danger' : ''
-                    }`}
+              ))}
+            </div>
+
+            {!isServer && (
+              <Row
+                title={t('providerLabel')}
+                desc={t('providerRowDesc')}
+                aside={
+                  <Select
+                    value={provider}
+                    onChange={(value) => { console.log('[Settings] Provider:', value); setProvider(value as AIProvider); }}
+                    options={availableProviders.filter((p) => p !== 'server').map((p) => ({ value: p, label: AI_PROVIDERS[p].name }))}
+                    maxHeight={220}
+                    className="w-[240px]"
                   />
-                  <span className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-                    {apiKeyStatus === 'testing' && <Loader2 size={13} className="text-ink-3 animate-spin" />}
-                    {apiKeyStatus === 'valid' && <CheckCircle2 size={13} className="text-accent" />}
-                    {apiKeyStatus === 'invalid' && <XCircle size={13} className="text-danger" />}
-                    <button
-                      type="button"
-                      onClick={() => setShowApiKey(!showApiKey)}
-                      title={showApiKey ? t('hide') : t('show')}
-                      aria-label={showApiKey ? t('hide') : t('show')}
-                      className="w-6 h-6 grid place-items-center rounded-[5px] text-ink-3 hover:text-ink"
-                    >
-                      {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
-                    </button>
-                  </span>
-                </div>
+                }
+              />
+            )}
+
+            {!isServer && (
+              <Row
+                title={t('apiKeyLabel')}
+                desc={
+                  <>
+                    {onFreeServer && <span className="mb-1 block font-medium text-ink">{t('apiKeyEmpty')}</span>}
+                    {isMac ? t('apiKeyDescMac') : t('apiKeyDescOther')}
+                    {provider !== 'custom' && (
+                      <>
+                        {' '}
+                        <button
+                          onClick={async () => {
+                            const urls: Record<string, string> = {
+                              openai: 'https://platform.openai.com/api-keys',
+                              openrouter: 'https://openrouter.ai/keys',
+                              groq: 'https://console.groq.com/keys',
+                              gemini: 'https://aistudio.google.com/apikey',
+                            };
+                            // A custom endpoint has no canonical key page: no link for it.
+                            const url = urls[provider];
+                            if (!url) return;
+                            await openShell(url);
+                          }}
+                          className="text-accent-ink font-medium hover:underline"
+                        >
+                          {t('getApiKey')} →
+                        </button>
+                      </>
+                    )}
+                  </>
+                }
+                aside={
+                  <div className="relative w-[240px]">
+                    <KeyRound size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none" />
+                    <input
+                      type={showApiKey ? 'text' : 'password'}
+                      value={apiKey || ''}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder={AI_PROVIDERS[provider].keyPlaceholder}
+                      className={`${fieldClass} pl-7 pr-12 font-mono text-[12px] ${
+                        apiKeyStatus === 'valid' ? '!border-accent' : apiKeyStatus === 'invalid' ? '!border-danger' : ''
+                      }`}
+                    />
+                    <span className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                      {apiKeyStatus === 'testing' && <Loader2 size={13} className="text-ink-3 animate-spin" />}
+                      {apiKeyStatus === 'valid' && <CheckCircle2 size={13} className="text-accent" />}
+                      {apiKeyStatus === 'invalid' && <XCircle size={13} className="text-danger" />}
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey(!showApiKey)}
+                        title={showApiKey ? t('hide') : t('show')}
+                        aria-label={showApiKey ? t('hide') : t('show')}
+                        className="w-6 h-6 grid place-items-center rounded-[5px] text-ink-3 hover:text-ink"
+                      >
+                        {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                      </button>
+                    </span>
+                  </div>
+                }
+              />
+            )}
+
+            {provider === 'custom' && (
+              <Row
+                title="Base URL"
+                aside={
+                  <input
+                    type="text"
+                    value={customBaseURL}
+                    onChange={(e) => setCustomBaseURL(e.target.value)}
+                    placeholder={t('baseUrlPlaceholder')}
+                    className={`${fieldClass} w-[240px]`}
+                  />
+                }
+              />
+            )}
+
+            <Row
+              title={t('modelLabel')}
+              desc={
+                isServer ? t('modelAutoDesc')
+                  : modelsLoading ? <span className="inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {t('modelsFetching')}</span>
+                  : fetchedModels.length > 0 ? <span className="inline-flex items-center gap-1.5 text-accent-ink font-medium"><CheckCircle2 size={12} /> {fetchedModels.length} {t('modelsLoadedLive')}</span>
+                  : (provider === 'custom' ? t('enterKeyBaseUrlToLoadModels') : t('enterKeyToLoadModels'))
+              }
+              aside={
+                provider === 'custom' && availableModels.length === 0 ? (
+                  <input
+                    type="text"
+                    value={customModel}
+                    onChange={(e) => setCustomModel(e.target.value)}
+                    placeholder={t('modelPlaceholder')}
+                    className={`${fieldClass} w-[240px]`}
+                  />
+                ) : (
+                  <Select
+                    value={provider === 'custom' ? customModel : model}
+                    onChange={(value) => { console.log('[Settings] Model:', value); (provider === 'custom' ? setCustomModel : setModel)(value); }}
+                    options={availableModels.map((m) => ({
+                      value: m.id,
+                      label: m.id === 'auto' ? t('modelAuto') : m.name,
+                      description: m.id === 'offline-nllb' ? t('mtOfflineDesc') : undefined,
+                      icon: m.id === 'offline-nllb' ? <HardDrive size={13} /> : undefined,
+                    }))}
+                    className={isServer ? 'w-[200px]' : 'w-[240px]'}
+                    maxHeight={240}
+                    searchable
+                  />
+                )
               }
             />
-          )}
+          </Group>
+        </Section>
+
+      </div>
+
+      <Section title={t('sectionApp')}>
+        <Group>
+          <Row
+            title={t('language')}
+            desc={t('uiLanguageDesc')}
+            aside={
+              <Select
+                value={uiLanguage}
+                onChange={(value) => setUiLanguage(value as Language)}
+                options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
+                className="w-[220px]"
+                maxHeight={150}
+              />
+            }
+          />
+          <Row
+            title={t('startAtLogin')}
+            desc={t('startAtLoginDesc')}
+            aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} label={t('startAtLogin')} />}
+          />
+          {!isLinux() && <QuietApps />}
+          <SettingsFile />
         </Group>
       </Section>
 
-      {/* The rest works without it. Open where something has to be chosen, or was. */}
-      <Further title={t('engineFurther')} says={t('engineFurtherSays')} open={provider === 'custom' || voiceSttEngine !== 'auto'}>
+      {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
+      {!permsNeedAttention && permissionsSection}
+    </>
+  );
+
+  const voiceTab = (
+    <div className={`space-y-6 transition-opacity ${dimmed}`}>
+      <Section>
+        <Group>
           <Row
-            title={t('modelLabel')}
-            desc={
-              isServer ? t('modelAutoDesc')
-                : modelsLoading ? <span className="inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {t('modelsFetching')}</span>
-                : fetchedModels.length > 0 ? <span className="inline-flex items-center gap-1.5 text-accent-ink font-medium"><CheckCircle2 size={12} /> {fetchedModels.length} {t('modelsLoadedLive')}</span>
-                : (provider === 'custom' ? t('enterKeyBaseUrlToLoadModels') : t('enterKeyToLoadModels'))
-            }
-            aside={
-              provider === 'custom' && availableModels.length === 0 ? (
-                <input
-                  type="text"
-                  value={customModel}
-                  onChange={(e) => setCustomModel(e.target.value)}
-                  placeholder={t('modelPlaceholder')}
-                  className={`${fieldClass} w-[240px]`}
-                />
-              ) : (
-                <Select
-                  value={provider === 'custom' ? customModel : model}
-                  onChange={(value) => { console.log('[Settings] Model:', value); (provider === 'custom' ? setCustomModel : setModel)(value); }}
-                  options={availableModels.map((m) => ({
-                    value: m.id,
-                    label: m.id === 'auto' ? t('modelAuto') : m.name,
-                    description: m.id === 'offline-nllb' ? t('mtOfflineDesc') : undefined,
-                    icon: m.id === 'offline-nllb' ? <HardDrive size={13} /> : undefined,
-                  }))}
-                  className={isServer ? 'w-[200px]' : 'w-[240px]'}
-                  maxHeight={240}
-                  searchable
-                />
-              )
-            }
+            title={t('voiceInput')}
+            desc={t('voiceInputDesc')}
+            aside={<Toggle enabled={voiceEnabled} onChange={setVoiceEnabled} label={t('voiceInput')} />}
           />
+          {voiceEnabled && <VoiceLanguageRows />}
+        </Group>
+      </Section>
+
+      {voiceEnabled && (
+      <Section title={t('sectionSpeech')}>
+        <Group>
             <Row
               title={t('sttEngine')}
               desc={sttOptions.find((o) => o.value === voiceSttEngine)?.description}
@@ -1468,63 +1524,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 />
               )}
             </Row>
-        <p className="px-3.5 py-2.5 text-[11.5px] text-ink-2">{t('maxCharsInfo').replace('{max}', MAX_TRANSLATE_CHARS.toLocaleString(uiLanguage))}</p>
-      </Further>
-    </div>
-  );
-
-  const generalTab = (
-    <>
-      {permsNeedAttention && permissionsSection}
-
-      <Section title={t('sectionApp')}>
-        <Group>
-          <Row
-            title={t('language')}
-            desc={t('uiLanguageDesc')}
-            aside={
-              <Select
-                value={uiLanguage}
-                onChange={(value) => setUiLanguage(value as Language)}
-                options={UI_LANGUAGES.map((lang) => ({ value: lang.code, label: lang.nativeName }))}
-                className="w-[220px]"
-                maxHeight={150}
-              />
-            }
-          />
-          <Row
-            title={t('startAtLogin')}
-            desc={t('startAtLoginDesc')}
-            aside={<Toggle enabled={autoStart} onChange={handleAutoStartChange} label={t('startAtLogin')} />}
-          />
-          {autoUpdateRow}
-          {!isLinux() && <QuietApps />}
-          <SettingsFile />
-        </Group>
-      </Section>
-
-      {/* Permissions: at the TOP of this tab while something is missing, down here once granted. */}
-      {!permsNeedAttention && permissionsSection}
-    </>
-  );
-
-  const voiceTab = (
-    <div className={`space-y-6 transition-opacity ${dimmed}`}>
-      <Section>
-        <Group>
-          <Row
-            title={t('voiceInput')}
-            desc={t('voiceInputDesc')}
-            aside={<Toggle enabled={voiceEnabled} onChange={setVoiceEnabled} label={t('voiceInput')} />}
-          />
-          {voiceEnabled && <VoiceLanguageRows />}
-        </Group>
-      </Section>
-
-      {voiceEnabled && (
-        <>
-          <Section title={t('sectionRecording')}>
-            <Group>
+            <>
               {/* Live dictation (Beta). The toggle only arms once a model for it is on disk. */}
               <Row
                 title={<span title={t('voiceLiveHint')}>{t('voiceLiveShort')}</span>}
@@ -1571,6 +1571,15 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 {/* Another language chosen, its model not here yet. */}
                 {sttReady[liveUsed] && sttReady[liveShown] === false && <div className="mt-2.5">{liveDownload}</div>}
               </Row>}
+            </>
+        </Group>
+      </Section>
+      )}
+
+      {voiceEnabled && (
+        <>
+          <Section title={t('sectionRecording')}>
+            <Group>
               <Row
                 title={t('voiceShortcutMode')}
                 desc={t(voiceHoldToTalk ? 'voiceHoldHint' : 'voiceTapHint')}
@@ -2170,6 +2179,11 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             </div>
           </div>
           <p className="px-3.5 py-3 text-[13px] leading-[1.55] text-ink-2 text-pretty">{t('aboutApp')}</p>
+          <Row
+            title={t('autoUpdateLabel')}
+            desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('autoUpdateDesc')}
+            aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />}
+          />
           <div className="flex flex-wrap gap-2 px-3.5 py-2.5">
             {([
               ['aboutSite', 'aboutSiteDesc', 'https://vibetranslate.web.id'],
@@ -2293,7 +2307,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // What is used, how it is set, and help.
   const NAV_GROUPS = ([
     ['main', t('navGroupMain'), ['home', 'files', 'history']],
-    ['settings', t('navGroupSettings'), ['general', 'engine', 'voice', 'shortcuts', 'appearance']],
+    ['settings', t('navGroupSettings'), ['general', 'voice', 'shortcuts', 'appearance']],
     ['help', t('navGroupHelp'), ['tutorial', 'about']],
   ] as [string, string, TabType[]][]).map(([id, label, tabs]) => ({ id, label, items: NAV.filter((n) => tabs.includes(n.id)) }));
   // A narrow window keeps the content readable: the sidebar folds to an icon rail.
@@ -2452,7 +2466,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                       onClick={() => setActiveTab(n.id)}
                       aria-current={on ? 'page' : undefined}
                       aria-label={railMode ? n.label : undefined}
-                      title={railMode ? `${n.label}${num < 10 ? `  ${menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}${num}` : ''}` : undefined}
+                      title={railMode ? `${n.label}  ${menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}${num}` : undefined}
                       className={`group relative z-[1] w-full h-8 flex items-center rounded-[7px] text-[13px] text-left transition-colors duration-150 ${
                         railMode ? 'justify-center' : 'gap-2.5 px-2'
                       } ${on ? 'text-ink font-medium' : 'text-ink-2 hover:text-ink hover:bg-selected/50'}`}
@@ -2472,7 +2486,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                           aria-label={t('permBadge')}
                           title={t('permBadge')}
                         >!</span>
-                      ) : !railMode && num < 10 && ( // there are nine keys
+                      ) : !railMode && (
                         <span className="text-[10.5px] text-ink-3 opacity-0 group-hover:opacity-100 transition-opacity duration-150" aria-hidden="true">
                           {menuKey === 'Cmd' ? '⌘' : 'Ctrl+'}{num}
                         </span>
@@ -2603,7 +2617,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             </>
           )}
           {activeTab === 'general' && generalTab}
-          {activeTab === 'engine' && engineTab}
           {activeTab === 'voice' && voiceTab}
           {activeTab === 'shortcuts' && shortcutsTab}
           {activeTab === 'history' && <HistoryTab />}
