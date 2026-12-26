@@ -1494,7 +1494,7 @@ mod win_notch {
         let _ = window.set_position(at);
         let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize { width: w as u32, height: ((HEIGHT + panel) * scale).round() as u32 }));
         let _ = window.set_position(at);
-        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, medium: recording_size() == PopupSize::Medium, movable, panel })
+        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, medium: super::recording_size() == super::PopupSize::Medium, movable, panel })
     }
 }
 
