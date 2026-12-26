@@ -80,7 +80,7 @@ jobs:
         run: |
           if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
             rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
+            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
           fi
       # The frontend must exist before Rust checks: tauri.conf.json points at dist/.
       - run: pnpm install --no-frozen-lockfile
