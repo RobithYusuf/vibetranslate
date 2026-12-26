@@ -943,8 +943,7 @@ try {
         run('open', ['-a', 'Finder']); await sleep(1500);
         keys(DICTATE);
         check('with "Stay here" the words arrive all the same', await until(20_000, () => read(text).split('this was spoken').length > was), read(text));
-        await sleep(1500);
-        check('and the Finder is in front again', /Finder/.test(inFront()), inFront());
+        check('and the Finder is in front again', await until(6000, () => /Finder/.test(inFront())), inFront());
       }
       ed9.kill(); await sleep(500);
     }

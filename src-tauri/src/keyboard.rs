@@ -1003,6 +1003,7 @@ pub(crate) mod pid_focus {
             if let Some(page) = &self.alone {
                 return matches!(self.first(page), Ok(Some(tab)) if tab.select());
             }
+            let t = std::time::Instant::now();
             unsafe {
                 AXUIElementPerformAction(self.el, CFString::from_static_string("AXPress").as_concrete_TypeRef());
             }
@@ -1011,8 +1012,9 @@ pub(crate) mod pid_focus {
                 self.selected() == Some(true)
             });
             if there {
-                // The page takes the keyboard a moment after its tab.
-                std::thread::sleep(std::time::Duration::from_millis(120));
+                // The page takes the keyboard a moment after its tab, and later on a busy computer: a paste
+                // before that went nowhere. The tab itself shows how busy it is.
+                std::thread::sleep((t.elapsed() * 3).clamp(std::time::Duration::from_millis(120), std::time::Duration::from_millis(900)));
             }
             there
         }
@@ -1134,17 +1136,16 @@ pub(crate) mod pid_focus {
     /// Bring process `pid` to the front and, when `pos` is known, raise its window at that
     /// position. False when the process is gone: the caller falls back to the name.
     pub fn focus(pid: i32, pos: Option<(i32, i32)>) -> bool {
-        let activated = autoreleasepool(|| unsafe {
+        let asked = autoreleasepool(|| unsafe {
             let app: id = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
             if app == nil {
-                return false;
+                return None;
             }
             let ok: BOOL = msg_send![app, activateWithOptions: ACTIVATE_IGNORING_OTHER_APPS];
-            ok == YES
+            Some(ok == YES)
         });
-        if !activated {
-            return false;
-        }
+        // Turned down (NO) is not the end: there is a second way below.
+        let Some(activated) = asked else { return false };
         if let Some((x, y)) = pos {
             let mut matched = false;
             unsafe {
@@ -1188,6 +1189,7 @@ pub(crate) mod pid_focus {
                 frontmost_pid() == Some(pid)
             });
             crate::diag::log("keys", if there { "the app came to the front at the second try" } else { "the app did not come to the front" });
+            return activated || there;
         }
         true
     }
