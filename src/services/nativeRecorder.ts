@@ -52,9 +52,10 @@ export function isRecording(): boolean {
   return active;
 }
 
-export function micLevelSummary(): { loudMs: number; heardMs: number; peak: number; boostMin: number } {
+/** `overDb`: how far the voice stood out of the room, once the recording is over. */
+export function micLevelSummary(): { loudMs: number; heardMs: number; peak: number; boostMin: number; overDb?: number } {
   return last
-    ? { loudMs: last.loudMs, heardMs: last.heardMs, peak: last.peak, boostMin: last.boostMin }
+    ? { loudMs: last.loudMs, heardMs: last.heardMs, peak: last.peak, boostMin: last.boostMin, overDb: last.voiceDb !== null && last.noiseDb !== null ? last.voiceDb - last.noiseDb : undefined }
     : { loudMs: Math.round(running.loudMs), heardMs: Math.round(running.heardMs), peak: running.peak, boostMin: 1 };
 }
 

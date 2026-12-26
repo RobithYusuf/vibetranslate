@@ -1,3 +1,4 @@
+import { isLook, type Look } from '@/looks/look';
 import { create } from 'zustand';
 import { Translation, TranslationMode, TranslationStatus, VoiceStatus, AIProvider } from '@/types';
 import { VoiceCorrection } from '@/utils/voiceCorrections';
@@ -63,13 +64,15 @@ export interface Prefs {
   welcomeDone: boolean;
   /** Name of the microphone chosen in Settings (the native audio engine selects by name). */
   micDeviceName: string;
-  /** The language spoken to the voice features and the one 'Speak and translate' writes;
+  /** The language spoken to the voice features and the one 'Voice to text (translated)' writes;
    *  '' = the same as for text (sourceLang, targetLang). */
   voiceFrom: string;
   voiceTo: string;
   /** The recording popup: 'big' with the sound of the voice across it, or 'compact'. (It was called
    *  voicePopupSize while 'compact' was the default: what that says was hardly ever chosen.) */
   popupSize: 'compact' | 'big';
+  /** What moves in that popup: 'wave' as it always was, or with something added to it (looks/look.ts). */
+  popupLook: Look;
   /** The big one can be dragged, and comes back where it was left. */
   voicePopupMovable: boolean;
   /** How much louder the microphone is made, in dB; -1 = as much as it needs (services/micMemory.ts). */
@@ -104,6 +107,7 @@ export const DEFAULT_PREFS: Prefs = {
   voiceFrom: '',
   voiceTo: '',
   popupSize: 'big',
+  popupLook: 'wave',
   voicePopupMovable: false,
   micBoostDb: -1,
   voiceLiveModel: '',
@@ -124,6 +128,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
   if (out.historyLook !== 'cards' && out.historyLook !== 'list') out.historyLook = 'list';
   if (out.popupSize !== 'compact' && out.popupSize !== 'big') out.popupSize = 'big';
+  if (!isLook(out.popupLook)) out.popupLook = 'wave';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
   if (!(out.micBoostDb >= 0 && out.micBoostDb <= 24)) out.micBoostDb = -1;
   if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;

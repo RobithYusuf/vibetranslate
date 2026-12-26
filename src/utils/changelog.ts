@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.122',
+    date: '2026-12-26',
+    changes: [
+      { en: 'Choose what moves while you speak: a skateboard, a dirt bike, a surfer or wings on the wave of your voice (Settings › Appearance)', id: 'Pilih animasi saat bicara: skateboard, motor trail, peselancar, atau sayap di atas gelombang suaramu (Pengaturan › Tampilan)' },
+      { en: 'The microphone check goes by the words it understood, and shows where your voice is just right', id: 'Cek mic menilai dari kata yang terbaca, dan menunjukkan batas suara yang pas' },
+      { en: 'Clearer names: “Voice to text” and “Voice to text (translated)”', id: 'Nama yang lebih jelas: “Suara ke teks” dan “Suara ke teks (terjemah)”' },
+    ],
+  },
+  {
     version: '1.0.121',
     date: '2026-12-26',
     changes: [

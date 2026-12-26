@@ -131,11 +131,17 @@ export function piecesOf(pcm: Int16Array, most = 60 * RATE, look = 15 * RATE): [
 /** A sentence, and where it starts and ends (seconds). */
 export type Said = [text: string, from: number, to: number];
 
+/** One at a time: a second would take the model away from the first. */
+let hearing = 0;
+export const isHearing = () => hearing > 0;
+
 /** With the small model on this computer (spokenLanguages.ts), which has to be installed. */
 export async function hearRecording(pcm: Int16Array, lang: Spoken, onHeard: (said: Said[], part: number) => void, signal: AbortSignal): Promise<Said[]> {
   const all: Said[] = [];
-  const number = await invoke<number>('recording_begin', { model: HEARD[lang][0], lang });
+  let number = 0;
+  hearing++;
   try {
+    number = await invoke<number>('recording_begin', { model: HEARD[lang][0], lang });
     for (const [from, to] of piecesOf(pcm)) {
       if (signal.aborted) throw new DOMException('', 'AbortError');
       const piece = pcm.slice(from, to);
@@ -145,7 +151,8 @@ export async function hearRecording(pcm: Int16Array, lang: Spoken, onHeard: (sai
       onHeard([...all], to / pcm.length);
     }
   } finally {
-    void invoke('recording_end', { number }).catch(() => {});
+    hearing--;
+    if (number) void invoke('recording_end', { number }).catch(() => {});
   }
   if (!all.length) throw new Error('rec-silent' satisfies RecordingError);
   return all;

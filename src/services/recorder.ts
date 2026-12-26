@@ -77,7 +77,7 @@ export function cancelRecording(): void {
   (nativeOn ? native : web)?.cancelRecording();
 }
 
-export function micLevelSummary(): { loudMs: number; heardMs: number; peak: number; boostMin: number } {
+export function micLevelSummary(): { loudMs: number; heardMs: number; peak: number; boostMin: number; overDb?: number } {
   return (nativeOn ? native : web)?.micLevelSummary() ?? { loudMs: 0, heardMs: 0, peak: 0, boostMin: 1 };
 }
 

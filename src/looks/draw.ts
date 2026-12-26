@@ -1,0 +1,226 @@
+import { WINGS } from '@/boot/wings';
+
+/** What the looks of the voice popup are drawn with. Sizes are in pixels of a popup 460 wide. */
+export type G = CanvasRenderingContext2D;
+export type Rgb = [number, number, number];
+
+export const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+export const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
+export const ease = (v: number) => { const k = clamp(v); return k * k * (3 - 2 * k); };
+export const mix = (a: Rgb, b: Rgb, k: number): Rgb => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
+export const css = (c: Rgb) => `rgb(${c.map(Math.round).join(',')})`;
+
+export function dot(g: G, x: number, y: number, r: number): void {
+  g.beginPath();
+  g.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
+  g.fill();
+}
+
+/** A bar of the wave: a line with round ends (roundRect is missing in the Safari of macOS 10.15 to 12). */
+export function bar(g: G, x: number, y: number, tall: number, alpha: number, color: string, wide = 3): void {
+  if (alpha <= 0.01) return;
+  g.globalAlpha = clamp(alpha);
+  g.strokeStyle = color;
+  g.lineWidth = wide;
+  g.lineCap = 'round';
+  const reach = Math.max(0.01, (tall - wide) / 2);
+  g.beginPath();
+  g.moveTo(x + 1.5, y - reach);
+  g.lineTo(x + 1.5, y + reach);
+  g.stroke();
+}
+
+function line(g: G, ...points: [number, number][]): void {
+  g.beginPath();
+  points.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p)));
+  g.stroke();
+}
+
+/** An arm or a leg from a to b, bent at the joint; `side` says which way. */
+function limb(g: G, a: [number, number], b: [number, number], upper: number, lower: number, side: 1 | -1): void {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const far = Math.max(0.01, Math.hypot(dx, dy));
+  const d = Math.min(upper + lower - 0.01, far);
+  const along = (upper * upper - lower * lower + d * d) / (2 * d);
+  const out = Math.sqrt(Math.max(0, upper * upper - along * along)) * side;
+  const [ux, uy] = [dx / far, dy / far];
+  line(g, a, [a[0] + ux * along - uy * out, a[1] + uy * along + ux * out], [a[0] + ux * d, a[1] + uy * d]);
+}
+
+let feathers: Path2D[] | null = null;
+/** What each wing turns about when it beats, on the 512 x 512 logo. */
+const PIVOT: [number, number][] = [[218, 292], [240, 350]];
+
+/** The logo as a bird, `size` wide, with its wings turned by `beat`. */
+export function bird(g: G, x: number, y: number, size: number, tilt: number, beat: number, color: string): void {
+  feathers ??= WINGS.map((path) => new Path2D(path));
+  g.save();
+  g.fillStyle = color;
+  g.translate(x, y);
+  g.rotate(tilt);
+  g.scale(size / 430, size / 430);
+  g.translate(-256, -256);
+  feathers.forEach((wing, i) => {
+    g.save();
+    g.translate(...PIVOT[i]);
+    g.rotate(i ? -beat : beat);
+    g.translate(-PIVOT[i][0], -PIVOT[i][1]);
+    g.globalAlpha = i ? 1 : 0.82;
+    g.fill(wing);
+    g.restore();
+  });
+  g.restore();
+}
+
+/** How a rider stands at this moment. Everything from 0 to 1, angles in radians. */
+export interface Pose {
+  crouch: number;
+  /** In the air. */
+  air: number;
+  /** Arms up: it is done. */
+  cheer: number;
+  /** The wheels. */
+  roll: number;
+  /** The board turning over under the feet; 0 when it does not. */
+  flip: number;
+  sway: number;
+  beat: number;
+  ink: string;
+  soft: string;
+  color: string;
+}
+
+/** Somebody on a skateboard or a surfboard, seen from the side, on their way to the right. */
+export function onBoard(g: G, p: Pose, surf: boolean): void {
+  const { crouch: c, air: a, cheer, ink, color } = p;
+  const deck = surf ? -1.6 : -3.6;
+  const tuck = a * 2.2;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+
+  g.save();
+  g.translate(0, -tuck);
+  if (p.flip) {
+    g.translate(0, deck);
+    g.rotate(Math.sin(p.flip) * 0.25);
+    g.scale(1, Math.cos(p.flip));
+    g.translate(0, -deck);
+  }
+  g.strokeStyle = g.fillStyle = color;
+  g.beginPath();
+  if (surf) {
+    g.moveTo(-12, -1.2);
+    g.quadraticCurveTo(-3, 1.4, 13, -3.4);
+    g.quadraticCurveTo(-1, -3.2, -12, -1.2);
+    g.fill();
+  } else {
+    g.lineWidth = 1.7;
+    g.moveTo(-10, -5.4);
+    g.quadraticCurveTo(-8.2, -3.6, -6, -3.6);
+    g.lineTo(6, -3.6);
+    g.quadraticCurveTo(8.2, -3.6, 10, -5.4);
+    g.stroke();
+    for (const x of [-5.4, 5.4]) {
+      g.fillStyle = ink;
+      dot(g, x, -1.35, 1.45);
+      g.fillStyle = color;
+      dot(g, x + Math.cos(p.roll) * 0.5, -1.35 + Math.sin(p.roll) * 0.5, 0.5);
+    }
+  }
+  g.restore();
+
+  const foot = deck - 1.2 - tuck;
+  const hip: [number, number] = [-0.8 - c * 1.6, foot - 9.6 * (1 - 0.42 * c)];
+  const chest: [number, number] = [hip[0] + 2.2 + c * 2.6, hip[1] - 7.4 * (1 - 0.12 * c)];
+  const head: [number, number] = [chest[0] + 1.5 + c * 0.5, chest[1] - 3.7];
+  const s = Math.sin(p.sway) * 0.8;
+  g.strokeStyle = ink;
+  g.lineWidth = 2.3;
+  limb(g, hip, [-4.6, foot], 5.4, 5.4, 1);
+  limb(g, hip, [4.8, foot], 5.4, 5.4, -1);
+  g.lineWidth = 2.1;
+  limb(g, chest, [chest[0] + lerp(-6.6, -5.2, cheer), chest[1] + lerp(1.4 - 4.2 * a - s, -5.6, cheer)], 4, 3.8, cheer > 0.5 ? -1 : 1);
+  limb(g, chest, [chest[0] + lerp(6.9, 6.3, cheer), chest[1] + lerp(1.8 - 3.4 * a + s, -2.4, cheer)], 4, 3.8, 1);
+  g.strokeStyle = color;
+  g.lineWidth = 3.5;
+  line(g, [hip[0] + 0.3, hip[1] - 0.6], chest);
+  // A head, and a cap on it.
+  g.fillStyle = ink;
+  dot(g, head[0], head[1], 2.55);
+  g.fillStyle = color;
+  g.beginPath();
+  g.arc(head[0], head[1] - 0.35, 2.6, Math.PI, 0);
+  g.fill();
+  g.fillRect(head[0], head[1] - 1, 3.9, 0.95);
+}
+
+/** A small dirt bike and who rides it. */
+export function onBike(g: G, p: Pose): void {
+  const { crouch: c, air: a, cheer, ink, soft, color } = p;
+  const alpha = g.globalAlpha;
+  const hub = -3.7 + a * 0.6;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.strokeStyle = ink;
+  for (const x of [-8, 8]) {
+    g.lineWidth = 1.7;
+    g.beginPath();
+    g.arc(x, hub, 2.9, 0, Math.PI * 2);
+    g.stroke();
+    g.lineWidth = 0.7;
+    g.globalAlpha = alpha * 0.75;
+    for (let k = 0; k < 3; k++) {
+      const [cx, cy] = [Math.cos(p.roll + (k * Math.PI) / 3) * 2.6, Math.sin(p.roll + (k * Math.PI) / 3) * 2.6];
+      line(g, [x - cx, hub - cy], [x + cx, hub + cy]);
+    }
+    g.globalAlpha = alpha;
+  }
+  // The springs: it sinks when it lands and comes up when it flies.
+  const d = c * 1.3 - a * 0.8;
+  g.lineWidth = 1.3;
+  line(g, [-8, -3.7], [-1.5, -5.2 + d]);
+  line(g, [8, -3.7], [4.9, -11.4 + d]);
+  g.strokeStyle = g.fillStyle = soft;
+  g.lineWidth = 1.5;
+  line(g, [-1, -4.3 + d], [-9.8, -6.2 + d]);
+  g.beginPath();
+  g.moveTo(-2.4, -4 + d);
+  g.lineTo(2.6, -4 + d);
+  g.lineTo(3.4, -7 + d);
+  g.lineTo(-2.6, -7 + d);
+  g.fill();
+  g.strokeStyle = g.fillStyle = color;
+  g.beginPath();
+  g.moveTo(-9.6, -10 + d);
+  g.quadraticCurveTo(-4, -8.8 + d, -1, -9.2 + d);
+  g.quadraticCurveTo(1.4, -11.6 + d, 5, -10.6 + d);
+  g.lineTo(3.4, -6.8 + d);
+  g.lineTo(-2.4, -6.8 + d);
+  g.closePath();
+  g.fill();
+  g.lineWidth = 1.3;
+  line(g, [6, -8.6 + d], [10.6, -8.4 + d]);
+
+  const hand: [number, number] = [4.4, -12.8 + d];
+  const hip: [number, number] = [-3.4 - cheer * 1.4, -12.2 + d - 1.6 * a + c * 1.6 - cheer * 1.6];
+  const chest: [number, number] = [1 - cheer * 3, -17.6 + d - 1.6 * a + c * 2.2 - cheer * 2];
+  const head: [number, number] = [3 - cheer * 3.4, -21 + d - 1.4 * a + c * 2.4 - cheer * 2];
+  g.strokeStyle = ink;
+  line(g, [4.9, -11.4 + d], hand);
+  g.lineWidth = 2.2;
+  limb(g, hip, [-0.6, -5 + d], 4.6, 4.6, -1);
+  g.strokeStyle = color;
+  g.lineWidth = 3.4;
+  line(g, hip, chest);
+  g.strokeStyle = ink;
+  g.lineWidth = 1.9;
+  limb(g, chest, [lerp(hand[0], chest[0] + 6, cheer), lerp(hand[1], chest[1] - 1.4, cheer)], 3.6, 3.4, 1);
+  // The helmet, its visor and its peak.
+  g.fillStyle = color;
+  dot(g, head[0], head[1], 2.9);
+  g.fillStyle = ink;
+  g.fillRect(head[0] + 0.6, head[1] - 1, 2.6, 1.7);
+  g.strokeStyle = color;
+  g.lineWidth = 1;
+  line(g, [head[0] + 0.4, head[1] - 2.4], [head[0] + 4, head[1] - 2.9]);
+}

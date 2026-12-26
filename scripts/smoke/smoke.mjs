@@ -853,6 +853,40 @@ try {
     }
   }
 
+  // Somebody who rides over the wave (Settings › Appearance): the words arrive as ever, and the popup
+  // shows its end and goes.
+  if (process.env.SMOKE_MICROPHONE) {
+    const DICTATE = `${ctrl}+alt+shift+v`;
+    const stop = async () => { if (win) run('taskkill', ['/f', '/t', '/pid', String(child.pid)]); else child.kill(); await sleep(1500); };
+    for (const look of mac ? ['motor', 'light'] : ['motor']) {
+      await stop();
+      const file = path.join(data, 'settings.json');
+      const saved = JSON.parse(read(file) || '{}');
+      saved.settings = { ...saved.settings, voicePopupPosition: 'center', prefs: { ...saved.settings?.prefs, popupSize: 'big', popupLook: look, voicePopupMovable: false, welcomeDone: true } };
+      writeFileSync(file, JSON.stringify(saved));
+      start(); await sleep(8000);
+      const ed9 = editor('halo');
+      await until(10_000, () => read(text) === 'halo'); await sleep(1200);
+      const n = asked.length;
+      await listen(DICTATE);
+      shot(`13-look-${look}-hears`);
+      check(`the popup has the look that was chosen (${look})`, read(logs).includes(`look=${look}`));
+      keys(DICTATE); await sleep(500);
+      shot(`13-look-${look}-works`);
+      await until(10_000, () => asked.length > n && read(text).toLowerCase().includes('this was spoken'));
+      shot(`13-look-${look}-done`);
+      await sleep(3500);
+      check(`dictation works with it (${look})`, read(text).toLowerCase().includes('this was spoken'), `text "${read(text)}"`);
+      if (mac) { const left = run(tool, ['window', '460']).stdout.trim(); check(`and the popup is gone again (${look})`, !/\d/.test(left), left); }
+      ed9.kill(); await sleep(500);
+    }
+    await stop();
+    const file = path.join(data, 'settings.json');
+    const saved = JSON.parse(read(file) || '{}');
+    writeFileSync(file, JSON.stringify({ ...saved, settings: { ...saved.settings, prefs: { ...saved.settings?.prefs, popupLook: 'wave' } } }));
+    start(); await sleep(8000);
+  }
+
   // The sound of the computer is off while it records and comes back whatever happens.
   if (mac && process.env.SMOKE_MICROPHONE) {
     const DICTATE = `${ctrl}+alt+shift+v`;

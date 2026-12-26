@@ -3,6 +3,8 @@ import { listen, emit, emitTo } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
+import PopupLook from '@/components/PopupLook';
+import { LOOK_ENDS_MS, type Act, type Look } from '@/looks/look';
 import VoiceWave, { type WaveMode } from '@/components/VoiceWave';
 import { Cap, finishCaps } from '@/components/KeyCaps';
 import { NotchShape, NO_NOTCH, NOTCH_FOLD_LIMIT_MS, smallNotchWidth, type NotchLayout } from '@/components/NotchShape';
@@ -126,7 +128,8 @@ function reportVoiceError(msg: string): string {
 // chime, and Whisper returned a few garbage characters.
 function micHearsNothing(): boolean {
   const m = micLevelSummary();
-  return m.heardMs >= 3000 && m.loudMs < 250;
+  // Soft, but well over the room: those words are understood (measured down to 45 dB softer).
+  return m.heardMs >= 3000 && m.loudMs < 250 && !(m.overDb !== undefined && m.overDb >= 5);
 }
 
 /**
@@ -236,6 +239,9 @@ export default function RecordingOverlay() {
   const [bars, setBars] = useState<number[]>(EMPTY_BARS);
   const idleRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const levelRef = useRef(0); // the sound as one number, for the big popup's wave
+  // What moves in it. Whoever wants less movement gets the wave, whatever was chosen.
+  const [look, setLook] = useState<Look>('wave');
+  const lookRef = useRef<Look>('wave');
 
   // Current run's context (set on 'voice-start'). Refs so the event listeners
   // (registered once) always see the latest values.
@@ -794,7 +800,9 @@ export default function RecordingOverlay() {
         const word = landed === 'terminal' ? 'Sent to the terminal you started in'
           : landed === 'unsure' ? UNSURE : undefined;
         announce('done', word);
-        finishSession('done', word ? 1900 : 0);
+        // A look has an end of its own to show, where there is room for it. The text is in its field
+        // already, nobody waits for it.
+        finishSession('done', word ? 1900 : lookRef.current !== 'wave' && layoutRef.current.big ? LOOK_ENDS_MS : 0);
         if (config.voiceSoundEnabled) void invoke('play_sound', { soundType: 'success', name: config.voiceDoneSound ?? null }).catch(() => { /* */ });
       } catch (err) {
         // A newer session owns the recorder and the overlay now: touching either would end it.
@@ -880,6 +888,8 @@ export default function RecordingOverlay() {
       setLeaving(false);
       finishedRef.current = false;
       configRef.current = payload.config;
+      lookRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'wave' : payload.config.popupLook ?? 'wave';
+      setLook(lookRef.current);
       {
         const cfg = payload.config;
         const eng = cfg.voiceSttEngine;
@@ -957,7 +967,7 @@ export default function RecordingOverlay() {
       // header comment there before changing the ordering here.
       const wantLive = !!payload.config.voiceLiveMode;
       const tBegin = Date.now();
-      diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} audio=${nativeAudio ? 'native' : 'web'} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}${wantLive ? ` livemodel=${payload.config.voiceLiveModel}` : ''}`);
+      diag('voice', `start mode=${payload.mode} engine=${payload.config.voiceSttEngine} audio=${nativeAudio ? 'native' : 'web'} live=${wantLive} hold=${!!payload.config.holdToTalk} autostop=${payload.config.voiceAutoStop}${lookRef.current === 'wave' ? '' : ` look=${lookRef.current}`}${wantLive ? ` livemodel=${payload.config.voiceLiveModel}` : ''}`);
       // Pasting needs Accessibility. Say so NOW, not after the user has dictated for a minute:
       // the recording still works and the text ends up on the clipboard (see the paste catch).
       if (!payload.practice) void invoke<{ accessibility: boolean }>('permission_status').then((p) => {
@@ -1050,7 +1060,7 @@ export default function RecordingOverlay() {
               void process(true); // VAD-decided stop -> apply the no-speech guard
             }
           },
-          onLevel: (b) => { if (layoutRef.current.big) levelRef.current = b.reduce((sum, v) => sum + v, 0) / b.length; else setBars(b); }, // local only — this window renders the bars
+          onLevel: (b) => { if (layoutRef.current.big || lookRef.current !== 'wave') levelRef.current = b.reduce((sum, v) => sum + v, 0) / b.length; else setBars(b); }, // local only — this window renders the bars
           onPcmChunk: wantLive ? (pcm) => liveRef.current?.feed(pcm) : undefined,
         });
         // Cancel may have landed while startRecording() was opening the mic (cancelRecording()
@@ -1396,7 +1406,14 @@ export default function RecordingOverlay() {
   // The big popup: the sound of the voice runs across all of it.
   const drag = useDraggedPlace(layout, setLayout);
   const waveMode: WaveMode = recording ? 'hears' : processing || status === 'cleaning' ? 'works' : status === 'done' ? 'done' : 'waits';
-  const wave = <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />;
+  // Set down as the text goes into its field, it goes on with what it was at.
+  const turnsRef = useRef(false);
+  if (status !== 'pasting') turnsRef.current = status === 'translating';
+  const act: Act = waveMode === 'works' && turnsRef.current ? 'turns' : waveMode;
+  // Somebody who rides needs a little more height than the wave: up to the edge of the popup.
+  const wave = look === 'wave' ? <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />
+    : <PopupLook look={look} level={levelRef} act={act} className={look === 'light' ? 'h-full w-full' : layout.notch ? '-mt-1.5 h-[calc(100%+6px)] w-full' : '-mt-3 h-[calc(100%+12px)] w-full'} />;
+  const smallLook = look === 'wave' || layout.big ? null : <PopupLook look={look} level={levelRef} act={act} small className="h-[26px] w-[50px] shrink-0" />;
 
   if (layout.notch) {
     if (!leaving) {
@@ -1419,7 +1436,7 @@ export default function RecordingOverlay() {
         layout={layout}
         open={notchOpen}
         small={smallRef.current}
-        smallLeft={recording ? levelBars : working ? mark(18, 'text-white') : null}
+        smallLeft={(recording || working) && smallLook ? smallLook : recording ? levelBars : working ? mark(18, 'text-white') : null}
         smallRight={<span className="text-[11px] tabular-nums text-[#D4D4D8]">{smallTimeRef.current}</span>}
         onFolded={folded}
         onPointerDown={layout.movable ? drag : undefined}
@@ -1430,7 +1447,7 @@ export default function RecordingOverlay() {
         // No logo tile here: on hardware black it read as a sticker. The red dot says
         // "recording", the bloom says "working".
         left={<>
-          {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{!layout.big && levelBars}</span>
+          {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{!layout.big && (smallLook ?? levelBars)}</span>
             : working ? mark(22, 'text-white')
             : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(true)}</span>}
           {heldWordsRef.current}
@@ -1525,7 +1542,7 @@ export default function RecordingOverlay() {
   return (
     <div className={`relative flex h-screen w-screen items-center gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none ${frame}`}>
       {logo}
-      {recording ? <div className="vt-swap ml-0.5">{levelBars}</div>
+      {recording ? <div className="vt-swap ml-0.5">{smallLook ?? levelBars}</div>
         : working ? mark(20, 'text-hud-ink')
         : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}
       {heldRef.current}

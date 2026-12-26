@@ -23,7 +23,7 @@ export default function MicBoost({ on, db, known, mic, onChange }: {
     <Row
       title={t('micBoost')}
       desc={how === 'off' ? t('micBoostOffDesc')
-        : how === 'hand' ? t('micBoostHandDesc')
+        : how === 'hand' ? (known ? t('micBoostHandKnown').replace('{db}', String(known)) : t('micBoostHandDesc'))
         : known === null ? t('micBoostAutoNew')
         : known === 0 ? t('micBoostAutoNone').replace('{mic}', mic)
         : t('micBoostAutoKnown').replace('{db}', String(known)).replace('{mic}', mic)}

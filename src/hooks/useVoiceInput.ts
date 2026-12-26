@@ -1,3 +1,4 @@
+import type { Look } from '@/looks/look';
 import { useCallback, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen } from '@tauri-apps/api/event';
@@ -103,6 +104,7 @@ export interface VoiceStartPayload {
     voiceCleanup: boolean;      // Original mode: AI transcript proofreading
     customBaseURL: string; // for provider === 'custom' (voice→translate step)
     customModel: string;
+    popupLook?: Look;           // what moves in the popup (Settings › Appearance)
     // How to finish, for the overlay's hint once it loses the keyboard (another app in front):
     // the shortcut that started this run, and whether it is hold-to-talk (finish = release).
     finishKey?: string;
@@ -238,7 +240,7 @@ export function useVoiceInput() {
       targetPid,
       edit,
       practice: tried,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' && !tried },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode, voiceLiveModel, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, popupLook: useAppStore.getState().prefs.popupLook, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' && !tried },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't

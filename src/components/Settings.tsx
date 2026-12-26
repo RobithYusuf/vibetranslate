@@ -37,6 +37,7 @@ import { VoiceLanguageRows } from './settings/Languages';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
+import LookPicker from './settings/LookPicker';
 import MicBoost from './settings/MicBoost';
 import MicCheck from './settings/MicCheck';
 import SoundPicker from './settings/SoundPicker';
@@ -1695,6 +1696,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 device={prefs.micDeviceName}
                 boost={!micAutoGain ? 0 : prefs.micBoostDb < 0 ? 'auto' : prefs.micBoostDb}
                 onChecked={lookAgain}
+                onAuto={() => { setMicAutoGain(true); setPref('micBoostDb', -1); }}
               />
               <MicBoost
                 on={micAutoGain}
@@ -2115,6 +2117,12 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               );
             })}
           </div>
+        </Group>
+      </Section>
+
+      <Section title={t('lookTitle')} footnote={t('lookNote')}>
+        <Group>
+          <LookPicker value={prefs.popupLook} onChange={(v) => setPref('popupLook', v)} />
         </Group>
       </Section>
 
