@@ -29,6 +29,38 @@ const load = (p) => import(pathToFileURL(join(src, p)).href);
 let n = 0;
 const is = (got, want, what) => { assert.deepEqual(got, want, what); n += 1; };
 
+// ---- marks of Markdown that the translator put in by itself
+{
+  const { withoutAddedMarks, inBold } = await load('utils/marks.ts');
+  const plain = '1. Buka Tentang → Cek update.\n2. Buka Shortcut, lalu pilih Pilih area.';
+  is(withoutAddedMarks(plain, '1. Open **About** → **Check for updates**.\n2. Open **Shortcuts**, then choose **Select Area**.'), '1. Open About → Check for updates.\n2. Open Shortcuts, then choose Select Area.', 'bold the source does not have');
+  is(withoutAddedMarks('Tekan tombol simpan.', 'Press the *Save* button, or `Enter`.'), 'Press the Save button, or Enter.', 'nor italics or code');
+  is(withoutAddedMarks('Catatan\nbeli roti', '## Notes\nbuy bread'), 'Notes\nbuy bread', 'nor a heading');
+  is(withoutAddedMarks('Buka **Tentang** dulu.', 'Open **About** first.'), 'Open **About** first.', 'a text in Markdown keeps its marks');
+  is(withoutAddedMarks('luas = p * l * 2', 'area = p * l * 2'), 'area = p * l * 2', 'a multiplication is none');
+  is(withoutAddedMarks('belanja: roti, susu', 'shopping:\n* bread\n* milk'), 'shopping:\n* bread\n* milk', 'a list stays a list');
+  is(withoutAddedMarks('panggil __init__ dulu', 'call __init__ first'), 'call __init__ first', 'a name in a program stays');
+  is(withoutAddedMarks('nilai snake_case_name', 'the value snake_case_name'), 'the value snake_case_name', 'also one with single ones');
+  is(withoutAddedMarks('harga 5 dan 6', 'price 5** and 6'), 'price 5** and 6', 'one alone is not a pair');
+  is(inBold('Open **About** → **Updates**.'), [{ text: 'Open ', bold: false }, { text: 'About', bold: true }, { text: ' → ', bold: false }, { text: 'Updates', bold: true }, { text: '.', bold: false }], 'read, it is bold');
+  is(inBold('2 ** 3 ** 4'), [{ text: '2 ** 3 ** 4', bold: false }], 'a power is not');
+
+  // The whole way, with made-up answers: our server, the user's own key, and "Improve text".
+  const { translateText, enhanceText } = await load('services/openai.ts');
+  const offline = globalThis.fetch, store = globalThis.localStorage;
+  globalThis.localStorage ??= { getItem: () => 'test', setItem() {} };
+  globalThis.fetch = async () => new Response(JSON.stringify({ translatedText: 'Open **About**.', provider: 'x' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  globalThis.answer = async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'Open **About**.' } }] });
+  const ask = { sourceLang: 'id', targetLang: 'en', apiKey: 'k' };
+  for (const [provider, name] of [['server', 'our server'], ['openai', 'an own key']]) {
+    is((await translateText({ ...ask, provider, text: 'Buka Tentang.' })).translatedText, 'Open About.', `${name}: no asterisks that were not there`);
+    is((await translateText({ ...ask, provider, text: 'Buka **Tentang**.' })).translatedText, 'Open **About**.', `${name}: those that were stay`);
+    is((await enhanceText({ provider, apiKey: 'k', text: 'buka tentang' })).translatedText, 'Open About.', `${name}: improved, none are added`);
+  }
+  globalThis.fetch = offline;
+  if (!store) delete globalThis.localStorage;
+}
+
 const { quickTextFor, sanitizeQuickTexts } = await load('utils/quickTexts.ts');
 const list = [{ phrase: 'email saya', text: 'nama@contoh.id' }, { phrase: 'Alamat rumah', text: 'Jl. Contoh 1\nBandung' }];
 is(quickTextFor('Email saya.', list), 'nama@contoh.id', 'case and the end mark do not matter');

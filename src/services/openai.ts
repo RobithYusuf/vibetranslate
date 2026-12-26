@@ -10,6 +10,7 @@ import APP_CONFIG from '@/config';
 import { getDeviceId } from '@/utils/deviceId';
 import { hedgedFetch } from '@/services/hedge';
 import { engineInUse } from '@/services/engine';
+import { withoutAddedMarks } from '@/utils/marks';
 import { diag } from '@/services/diag';
 
 interface TranslateOptions {
@@ -283,7 +284,7 @@ async function tryServerTranslate(
     const data = await response.json();
     console.log('[Server] Translation successful via', data.provider);
     return {
-      translatedText: data.translatedText,
+      translatedText: withoutAddedMarks(text, data.translatedText),
       detectedLang: sourceLang === 'auto' ? undefined : sourceLang,
     };
   } catch (err) {
@@ -384,7 +385,7 @@ export async function translateText(
       { signal }
     );
 
-    const translatedText = wholeAnswer(response).trim();
+    const translatedText = withoutAddedMarks(text, wholeAnswer(response).trim());
 
     if (!translatedText) {
       throw new Error('No translation received');
@@ -546,7 +547,7 @@ export async function enhanceText(
       { signal }
     );
 
-    const enhancedText = wholeAnswer(response).trim();
+    const enhancedText = withoutAddedMarks(text, wholeAnswer(response).trim());
 
     if (!enhancedText) {
       throw new Error('No enhanced text received');
