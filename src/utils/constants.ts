@@ -177,8 +177,8 @@ export const FONT_OPTIONS: { id: string; name: string; stack: string }[] = [
   { id: 'system', name: 'System (default)', stack: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" },
 ];
 
-// Geist by default: the same face as Orca, crisp at the small sizes a settings window uses.
-export const DEFAULT_UI_FONT = 'geist';
+// The user's choice (2026-12-27). Whoever has the app already keeps the font that is in their settings.
+export const DEFAULT_UI_FONT = 'onest';
 
 export function fontStackFor(id: string): string {
   return (FONT_OPTIONS.find((f) => f.id === id) || FONT_OPTIONS[0]).stack;

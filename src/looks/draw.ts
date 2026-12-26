@@ -30,7 +30,7 @@ export function bar(g: G, x: number, y: number, tall: number, alpha: number, col
   g.stroke();
 }
 
-function line(g: G, ...points: [number, number][]): void {
+export function line(g: G, ...points: [number, number][]): void {
   g.beginPath();
   points.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p)));
   g.stroke();
@@ -39,7 +39,7 @@ function line(g: G, ...points: [number, number][]): void {
 const to = (a: [number, number], b: [number, number], k: number): [number, number] => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
 
 /** An arm or a leg from a to b, bent at the joint; `side` says which way. */
-function limb(g: G, a: [number, number], b: [number, number], upper: number, lower: number, side: 1 | -1): void {
+export function limb(g: G, a: [number, number], b: [number, number], upper: number, lower: number, side: 1 | -1): void {
   const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
   const far = Math.max(0.01, Math.hypot(dx, dy));
   const d = Math.min(upper + lower - 0.01, far);
@@ -107,18 +107,21 @@ export interface Pose {
 export type Costume = 'santa' | 'party' | 'lantern' | 'snorkel' | 'flower' | 'tophat' | 'shades';
 
 type At = [number, number];
-/** On the head and in the hand, over everything else. `free` is a hand that holds nothing. */
-function dress(g: G, p: Pose, head: At, chest: At, free: At): void {
+/** On the head and in the hand, over everything else. `free` is a hand that holds nothing. Without a `chest`
+ *  there is nobody to carry a sack. */
+export function dress(g: G, p: Pick<Pose, 'costume' | 'arms' | 'sway'>, head: At, chest: At | null, free: At): void {
   const [x, y] = head, late = clamp(p.arms / 5, -1, 1); // what hangs comes after the body
   g.lineCap = g.lineJoin = 'round';
   switch (p.costume) {
     case 'santa': {
       // The sack over the shoulder, then the hat and its bobble.
-      g.fillStyle = '#A9743F';
-      dot(g, chest[0] - 5.6, chest[1] + 0.6 + late, 3.7);
-      g.strokeStyle = '#7C5127';
-      g.lineWidth = 1.1;
-      line(g, [chest[0] - 3.6, chest[1] - 2.2 + late], [chest[0] - 0.4, chest[1] - 0.6]);
+      if (chest) {
+        g.fillStyle = '#A9743F';
+        dot(g, chest[0] - 5.6, chest[1] + 0.6 + late, 3.7);
+        g.strokeStyle = '#7C5127';
+        g.lineWidth = 1.1;
+        line(g, [chest[0] - 3.6, chest[1] - 2.2 + late], [chest[0] - 0.4, chest[1] - 0.6]);
+      }
       const tip: At = [x - 5.4, y - 3.6 + late * 1.8];
       g.fillStyle = '#E5383B';
       g.beginPath();

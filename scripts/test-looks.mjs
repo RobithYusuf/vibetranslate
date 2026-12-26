@@ -60,7 +60,8 @@ function run(look, { small = false, every = 16, loud = 1, tint = null, acts = [[
   return { ...out, highest, far, w, h };
 }
 
-assert.deepEqual([...LOOKS], ['wave', 'light', 'glide', 'surf', 'skate', 'motor']);
+assert.deepEqual([...LOOKS], ['wave', 'light', 'glide', 'surf', 'skate', 'motor', 'dragon', 'rocket', 'coaster']);
+const WORLDS = ['dragon', 'rocket', 'coaster'];
 assert.ok(isLook('skate') && !isLook('') && !isLook('toString') && !isLook(undefined));
 for (const look of LOOKS.slice(1)) for (const small of [false, true]) for (const every of [16, 45]) for (const loud of [1, 0]) {
   const what = `${look}${small ? ' small' : ''} every ${every} ms${loud ? '' : ', nobody speaks'}`;
@@ -71,7 +72,7 @@ for (const look of LOOKS.slice(1)) for (const small of [false, true]) for (const
   if (rider) {
     assert.ok(Math.abs(rider.x - r.w / 2) < 3, `${what}: it ends in the middle, not at ${rider.x}`);
     assert.ok(rider.y > r.h * 0.3 && rider.y < r.h, `${what}: standing on the line, not at ${rider.y}`);
-    assert.ok(r.highest > (look === 'light' ? 0 : small ? 4 : 14), `${what}: it does not fly out of the popup (${r.highest})`);
+    assert.ok(r.highest > (look === 'light' || WORLDS.includes(look) ? 0 : small ? 4 : 14), `${what}: it does not fly out of the popup (${r.highest})`);
   } else assert.fail(`${what}: nobody there at the end`);
 }
 // The wave itself is the one people know: in its ink, as many bars, running at the same pace.
@@ -104,6 +105,34 @@ for (const [w, h] of [[428, 66], [348, 44], [50, 26]]) for (const look of ['glid
   if (!small) assert.ok(done.works >= 1 && done.turns >= 1, `${what}: on the way there and back`);
   assert.ok(!r.stunt, `${what}: down again before the popup goes`);
   assert.ok(top > -5, `${what}: the head stays in the popup (${top.toFixed(1)})`);
+}
+// Those with a world of their own: in the popup all the time, carried by the voice, and without a jump.
+for (const look of WORLDS) for (const [w, h, small] of [[428, 63, false], [348, 43, false], [84, 26, true], [50, 26, true]]) for (const every of [16, 45]) {
+  const what = `${look} on ${w} x ${h}, every ${every} ms`;
+  const go = (loud, acts) => {
+    const r = new LookRun(look, small), g = paper(), at = [];
+    let t = 0;
+    for (const [act, ms] of acts) for (let k = 0; k < ms; k += every, t += every) {
+      const word = Math.max(0, Math.sin(t / 95)) * (Math.sin(t / 700) > -0.4 ? 1 : 0);
+      r.draw(g, w, h, act, act === 'hears' ? 0.15 + 0.75 * loud * word : 0, every, INK);
+      const m = r.world, p = m.flight ?? { x: m.x, y: h / 2 };
+      at.push({ act, x: m.head?.x ?? p.x, y: m.head?.y ?? p.y, loops: !!m.loop || (m.flight && m.flight.arc?.total > 4), breath: m.breath > 0 });
+    }
+    return at;
+  };
+  const way = go(1.15, [['waits', 200], ['hears', 14000], ['works', 3000], ['turns', 3000], ['done', LOOK_ENDS_MS]]);
+  if (look !== 'coaster') {
+    for (const p of way) assert.ok(p.x > (p.act === 'waits' || p.act === 'hears' ? -40 : 0) && p.x < w && p.y > 1 && p.y < h - 1, `${what}: ${p.act} at ${p.x.toFixed(1)}, ${p.y.toFixed(1)}`);
+    const steps = way.filter((p) => p.act !== 'done').map((p, i, all) => (i ? Math.hypot(p.x - all[i - 1].x, p.y - all[i - 1].y) : 0));
+    assert.ok(Math.max(...steps) < 9 * (every / 16), `${what}: no jump (${Math.max(...steps).toFixed(1)})`);
+    const far = (at) => at.reduce((sum, p, i) => sum + (i ? Math.hypot(p.x - at[i - 1].x, p.y - at[i - 1].y) : 0), 0);
+    assert.ok(far(go(1, [['hears', 6000]])) > far(go(0, [['hears', 6000]])) * 1.6, `${what}: the voice carries it`);
+  } else for (const p of way) assert.ok(p.x > -20 && p.x < w + 60, `${what}: the train is at ${p.x.toFixed(1)} while it ${p.act}`);
+  if (!small) {
+    assert.ok(way.some((p) => p.act === 'hears' && p.loops), `${what}: a loud word is a loop`);
+    assert.ok(!go(0.35, [['hears', 9000]]).some((p) => p.loops), `${what}: a quiet one is not`);
+    if (look === 'dragon') assert.ok(way.some((p) => p.breath), `${what}: it breathes fire`);
+  }
 }
 // The bird with the light goes up and down the whole wave, never stands, and every syllable carries it.
 for (const [w, h, small] of [[428, 54, false], [348, 36, false], [84, 26, true], [50, 26, true]]) for (const every of [16, 45]) {
@@ -156,4 +185,4 @@ const g = paper(), all = LOOKS.slice(1).map((l) => new LookRun(l, false)), began
 for (let i = 0; i < 300; i++) for (const r of all) r.draw(g, 428, 66, 'hears', 0.5 + 0.4 * Math.sin(i / 5), 16, INK);
 const ms = (performance.now() - began) / 300;
 assert.ok(ms < 8, `${ms.toFixed(2)} ms for all of them`);
-console.log(`looks: ok (${ms.toFixed(2)} ms for a picture of all five)`);
+console.log(`looks: ok (${ms.toFixed(2)} ms for a picture of all of them)`);

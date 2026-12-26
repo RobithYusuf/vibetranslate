@@ -14,7 +14,7 @@ html, body, #root { height: 100%; }
   :root {
     /* The active UI font. Settings → Tampilan updates this variable, and everything
        (body + Tailwind font-sans) reads from it, so a font change applies app-wide. */
-    --app-font: 'Inter Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --app-font: 'Onest Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
     color-scheme: light;
     --c-window: 236 236 238;

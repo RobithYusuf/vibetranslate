@@ -917,7 +917,7 @@ try {
   if (process.env.SMOKE_MICROPHONE) {
     const DICTATE = `${ctrl}+alt+shift+v`;
     const stop = async () => { if (win) run('taskkill', ['/f', '/t', '/pid', String(child.pid)]); else child.kill(); await sleep(1500); };
-    for (const look of mac ? ['motor', 'light'] : ['motor']) {
+    for (const look of mac ? ['motor', 'light', 'dragon'] : win ? ['coaster'] : ['rocket']) {
       await stop();
       const file = path.join(data, 'settings.json');
       const saved = JSON.parse(read(file) || '{}');

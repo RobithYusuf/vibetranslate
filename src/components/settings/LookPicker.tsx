@@ -12,6 +12,7 @@ import { Row, btnGhost, btnPrimary, btnSecondary } from './ui';
 
 const NAMES: Record<Look, TranslationKey> = {
   wave: 'lookWave', light: 'lookLight', glide: 'lookGlide', surf: 'lookSurf', skate: 'lookSkate', motor: 'lookMotor',
+  dragon: 'lookDragon', rocket: 'lookRocket', coaster: 'lookCoaster',
 };
 /** What a dictation goes through, over and over, with somebody speaking who is not there. */
 const ACTS: [act: Act, ms: number][] = [['hears', 5200], ['works', 1700], ['turns', 2300], ['done', 1700], ['waits', 350]];

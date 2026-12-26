@@ -30,10 +30,12 @@ export default function PopupLook({ look, level, act, small = false, className =
     if (!el || !g) return;
     const ink = rgbOf(getComputedStyle(el).color);
     const run = new LookRun(look, small, tintOf(el, ink[0] > 128));
-    let last = performance.now();
+    let last = performance.now(), drawn = 0;
     let frame = requestAnimationFrame(function draw(t) {
       frame = requestAnimationFrame(draw);
-      if (t - last < FRAME_MS || document.documentElement.classList.contains('vt-away')) return;
+      if (t - last < FRAME_MS) return;
+      // With another app in front it stands still, but never empty: a few seconds of it are drawn in any case.
+      if (drawn > 120 && document.documentElement.classList.contains('vt-away')) return;
       const [w, h, dpr] = [el.clientWidth, el.clientHeight, window.devicePixelRatio || 1];
       if (!w || !h) return;
       if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
@@ -43,6 +45,7 @@ export default function PopupLook({ look, level, act, small = false, className =
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       run.draw(g, w, h, now.current, level.current ?? 0, t - last, ink);
       last = t;
+      drawn++;
     });
     return () => cancelAnimationFrame(frame);
   }, [look, small, level, skin]);

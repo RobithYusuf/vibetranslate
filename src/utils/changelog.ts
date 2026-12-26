@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.131',
+    date: '2026-12-27',
+    changes: [
+      { en: 'Three new animations while you speak: a dragon that breathes fire at a loud word, a rocket that lands on its tail, and a roller coaster on the hills of your voice', id: 'Tiga animasi baru saat berbicara: naga yang menyembur api saat suaramu keras, roket yang mendarat tegak, dan roller coaster di atas bukit suaramu' },
+      { en: 'New installations start with the Onest font; you can change it under Appearance', id: 'Pemasangan baru memakai font Onest; bisa diganti di Tampilan' },
+    ],
+  },
+  {
     version: '1.0.130',
     date: '2026-12-27',
     changes: [

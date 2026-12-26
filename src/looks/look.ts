@@ -1,16 +1,20 @@
 import { bar, bird, clamp, css, dot, ease, lerp, mix, onBike, onBoard, onSurf, type G, type Pose, type Rgb } from './draw';
+import { Coaster } from './coaster';
+import { Dragon } from './dragon';
+import { newest, type Act, type Bar, type World } from './frame';
+import { Rocket } from './rocket';
 import type { Tint } from './tint';
 import { asksFor, held, stunt, STYLE_MS, turned, type Stunt, type Style, type Trick } from './tricks';
 
 /** The looks of the voice popup (Settings › Appearance). 'wave' is the one it always had and is not in here
  *  (VoiceWave.tsx): the others draw the same bars and add something to them. */
-export const LOOKS = ['wave', 'light', 'glide', 'surf', 'skate', 'motor'] as const;
+export const LOOKS = ['wave', 'light', 'glide', 'surf', 'skate', 'motor', 'dragon', 'rocket', 'coaster'] as const;
+export { newest };
+export type { Act };
 export type Look = (typeof LOOKS)[number];
 export type Added = Exclude<Look, 'wave'>;
 export const isLook = (v: unknown): v is Look => (LOOKS as readonly unknown[]).includes(v);
 
-/** What the popup is at: nothing yet, listening, writing the words down, translating them, or done. */
-export type Act = 'waits' | 'hears' | 'works' | 'turns' | 'done';
 /** So long the popup stays for the end of a look. The text stands in its field by then. */
 export const LOOK_ENDS_MS = 1250;
 
@@ -21,10 +25,6 @@ const PACE = (PITCH / STEP_MS) * 16.7;
 const TICK = 16.7;
 const LEAST = 0.07;
 
-/** How much of the theme's colour a bar has: the newest nearly all of it, half a popup later none. */
-export const newest = (at: number): number => 0.85 * clamp((at - 0.45) / 0.55) ** 1.4;
-
-interface Bar { x: number; id: number; v: number; edge: number }
 interface Drop { x: number; y: number; vx: number; vy: number; r: number; color: string }
 interface Paint { pass: number; at: number; was: Rgb; is: Rgb }
 
@@ -33,11 +33,15 @@ const GOLD: Rgb = [255, 206, 104];
 const DARK = { red: [255, 81, 71] as Rgb, green: [31, 199, 146] as Rgb, soft: '#8E8E95' };
 const LIGHT = { red: [255, 59, 48] as Rgb, green: [4, 140, 100] as Rgb, soft: '#77777D' };
 
+/** These bring a world of their own, and move in it by their own rules. */
+const WORLDS = { dragon: Dragon, rocket: Rocket, coaster: Coaster };
+
 /** How each of them rides: the distance between its wheels, what it does to the ground, how high above its
  *  feet it turns, and what it can do: on the wave, a little above it, and as high as it goes (the first of
  *  these is the end as well). */
 interface Rider { base: number; floats?: true; trail?: 'spray' | 'dust'; middle: number; styles: Style[]; small: Trick[]; big: Trick[] }
-const RIDER: Record<Exclude<Added, 'light'>, Rider> = {
+type Rides = Exclude<Added, 'light' | keyof typeof WORLDS>;
+const RIDER: Record<Rides, Rider> = {
   glide: { base: 9, floats: true, middle: 18, styles: ['lean', 'low'], small: ['roll'], big: ['flip'] },
   surf: { base: 17, floats: true, trail: 'spray', middle: 11, styles: ['low', 'wave', 'lean'], small: ['grab', 'spin'], big: ['flip', 'spin'] },
   skate: { base: 11, middle: 12.5, styles: ['lean', 'wave', 'low'], small: ['kick', 'grab', 'spin'], big: ['flip', 'spin'] },
@@ -52,6 +56,7 @@ export class LookRun {
   private readonly look: Added;
   private readonly small: boolean;
   private readonly tint: Tint | null;
+  private readonly world: World | null;
   private readonly glow: Rgb;
   private readonly second: Rgb;
   private past: number[] = [];
@@ -116,6 +121,7 @@ export class LookRun {
     this.look = look;
     this.small = small;
     this.tint = tint;
+    this.world = look in WORLDS ? new WORLDS[look as keyof typeof WORLDS]() : null;
     this.glow = tint?.glow ?? GOLD;
     this.second = tint?.second ?? BLUE;
   }
@@ -142,14 +148,17 @@ export class LookRun {
     const color = this.tint ? { ...usual, red: this.small ? usual.red : this.tint.own, green: this.tint.own } : usual;
     g.clearRect(0, 0, w, h);
     if (this.look === 'light') this.withLight(g, w, h, bars, dt, ink, color);
-    else this.ride(g, w, h, bars, dt, ink, color, this.look);
+    else if (this.world) {
+      const { red, green, soft } = color, { act, busy, small, age, time, sound, peak, usual: mostly, second, glow, tint } = this;
+      this.world.draw({ g, w, h, bars, dt, n: dt / TICK, act, busy, done: act === 'done', small, age, time, sound, peak, usual: mostly, ink, red, green, soft, glow, second, own: tint?.own ?? null, costume: tint?.costume });
+    } else this.ride(g, w, h, bars, dt, ink, color, this.look as Rides);
     g.globalAlpha = 1;
   }
 
   private begin(): void {
     Object.assign(this, { past: [], drops: [], gifts: [], lights: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, tail: [], rings: [], figure: null });
     // Waiting for the microphone it is on its way already: it does not begin again.
-    if (this.act !== 'waits') this.at = null;
+    if (this.act !== 'waits') { this.at = null; this.world?.begin(); }
     this.lit.clear();
     this.paint.clear();
     this.pushed = this.time;
@@ -403,7 +412,7 @@ export class LookRun {
   }
 
   /** The bars are the ground, a hill around each of them: up and over it, off its top, and down again. */
-  private ride(g: G, w: number, h: number, bars: Bar[], dt: number, ink: Rgb, { red, green, soft }: typeof DARK, look: Exclude<Added, 'light'>): void {
+  private ride(g: G, w: number, h: number, bars: Bar[], dt: number, ink: Rgb, { red, green, soft }: typeof DARK, look: Rides): void {
     const { small, busy, age: t } = this;
     const { base, floats, trail, styles, small: light, big } = RIDER[look];
     const n = dt / TICK;
