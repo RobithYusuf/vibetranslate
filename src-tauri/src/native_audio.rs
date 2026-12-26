@@ -11,7 +11,7 @@
 //! - the adaptive "Boost quiet mic" gain (loudest recent peak -> 0.7, 0.25x..2.5x, every 50ms,
 //!   down fast / up slowly) and the limiter after it (-6dBFS, ratio 20, 3ms / 250ms);
 //! - the level bars (1024-point spectrum, Blackman window, smoothing 0.3, -100..-30dB, 5 bands
-//!   over the first 96 bins, scaled with the boost), on the 200Hz high-passed signal;
+//!   over the first 96 bins, with the boost added in dB), on the 200Hz high-passed signal;
 //! - Silero thresholds 0.35, minimum speech 0.4s, pause length from Settings, 8s no-speech;
 //! - the silence trim (pause > 0.7s shortened to 0.25s, 0.25s padding, an energy veto that
 //!   keeps anything clearly louder than the room, only when it removes at least 1s).
@@ -239,7 +239,9 @@ impl Meter {
         self.ring[self.pos] = x;
         self.pos = (self.pos + 1) % FFT_N;
     }
-    fn bars(&mut self, scale: f32) -> [f32; BAR_COUNT] {
+    /// `boost_db`: what the recording is made louder by. It is added in dB, as loudness is: multiplied with
+    /// the height, as it was, a boost of 16 dB drew a whisper as tall as a shout.
+    fn bars(&mut self, boost_db: f32) -> [f32; BAR_COUNT] {
         let mut re: Vec<f32> = (0..FFT_N).map(|i| self.ring[(self.pos + i) % FFT_N] * self.window[i]).collect();
         let mut im = vec![0.0; FFT_N];
         fft(&mut re, &mut im);
@@ -249,14 +251,14 @@ impl Meter {
             self.smooth[k] = 0.3 * self.smooth[k] + 0.7 * mag;
             if k < 96 {
                 let db = 20.0 * self.smooth[k].max(1e-12).log10();
-                bytes[k] = (255.0 / 70.0 * (db + 100.0)).clamp(0.0, 255.0) as u8;
+                bytes[k] = (255.0 / 70.0 * (db + boost_db + 100.0)).clamp(0.0, 255.0) as u8;
             }
         }
         let per = 96 / BAR_COUNT;
         let mut out = [0.0; BAR_COUNT];
         for (b, o) in out.iter_mut().enumerate() {
             let sum: f32 = bytes[b * per..(b + 1) * per].iter().map(|&v| v as f32).sum();
-            *o = (sum / per as f32 / 255.0 * 1.7 * scale).min(1.0);
+            *o = (sum / per as f32 / 255.0 * 1.7).min(1.0);
         }
         out
     }
@@ -359,6 +361,8 @@ struct Recorded {
 struct Level {
     /// This moment: how loud, in dBFS, and whether it was too loud for the microphone.
     db: f32,
+    /// The same with the boost: how tall the wave stands.
+    loud: f32,
     cut: bool,
     bars: [f32; BAR_COUNT],
     // The running microphone summary, so a no-speech verdict can tell a dead mic from a
@@ -461,10 +465,16 @@ impl Proc {
                 }
                 self.blk = 0;
                 self.blk_sum = 0.0;
-                let scale = if self.opts.auto_gain { self.boost.as_ref().map_or(1.0, |b| b.target) } else { 1.0 };
-                let bars = self.meter.bars(scale);
+                // The boost this microphone is known to need, whole: held back for a loud voice, as it is in
+                // the recording, it would draw a loud voice no taller than a soft one.
+                let gain = match self.boost.as_ref() {
+                    Some(b) if self.opts.auto_gain => self.opts.known_boost().unwrap_or(b.target.max(1.0)),
+                    _ => 1.0,
+                };
+                let boost_db = 20.0 * gain.log10();
+                let bars = self.meter.bars(boost_db);
                 let cut = std::mem::take(&mut self.blk_cut) >= 3;
-                let lvl = Level { db: db(rms * rms), cut, bars, peak: self.peak, heard_ms: self.frames as f64 * fm, loud_ms: self.loud_ms };
+                let lvl = Level { db: db(rms * rms), loud: db(rms * rms) + boost_db, cut, bars, peak: self.peak, heard_ms: self.frames as f64 * fm, loud_ms: self.loud_ms };
                 (self.sink)(Event::Level(lvl));
             }
             // Recorded path: boosted + limited when "Boost quiet mic" is on, raw otherwise.
@@ -1179,6 +1189,22 @@ mod tests {
                 println!("{down:>4} dB, room {room} dB: as it is {} auto {} at most 12/18/24 dB {} | {:?}", show(&plain), show(&auto), known.join(" "), auto.info.heard);
             }
         }
+    }
+
+    /// Louder is taller, with a boost as well: 16 dB more draw what a voice 16 dB louder draws.
+    #[test]
+    fn the_bars_follow_the_loudness() {
+        let tall = |level: f32, boost_db: f32| {
+            let (mut m, mut seed) = (Meter::new(), 7u32);
+            let a = 10f32.powf(level / 20.0) * 1.732;
+            (0..FFT_N * 4).for_each(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                m.push((seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * a);
+            });
+            m.bars(boost_db).iter().sum::<f32>() / BAR_COUNT as f32
+        };
+        assert!((tall(-66.0, 16.0) - tall(-50.0, 0.0)).abs() < 0.03);
+        assert!(tall(-66.0, 16.0) + 0.2 < tall(-46.0, 16.0), "{} {}", tall(-66.0, 16.0), tall(-46.0, 16.0));
     }
 
     /// Lists the inputs and what each would be recorded as. Opens no stream.

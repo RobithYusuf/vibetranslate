@@ -4,7 +4,7 @@
  * from one dictation to the next. And who is greeted in Indonesian. Run: node scripts/test-mic.mjs
  */
 import assert from 'node:assert/strict';
-import { MOST_BOOST, boostFor, learned, loudness, micScore, shareOf, softer, wordsRead } from '../src/utils/micScore.ts';
+import { MOST_BOOST, boostFor, learned, loudness, micScore, shareOf, softer, waveHeight, wordsRead } from '../src/utils/micScore.ts';
 import { inIndonesia } from '../src/utils/inIndonesia.ts';
 
 const mic = (voiceDb, noiseDb, clipped = 0, spokenMs = 4000) => ({ voiceDb, noiseDb, clipped, spokenMs });
@@ -43,6 +43,12 @@ const lost = (h) => micScore(h, shareOf(h, wordsRead(sentence, 'satu dua tiga'),
 assert.equal(lost(mic(-28, -60)).grade, 'great');
 assert.equal(lost(mic(-48, -54)).grade, 'poor');
 assert.equal(shareOf(seen, null, null), null); // no model on this computer: the sound alone
+
+// Louder is taller, step by step, all the way: a whisper low, the usual voice about half way, a shout at the top.
+const tall = [-58, -50, -40, -30, -20, -14].map(waveHeight);
+tall.slice(1).forEach((v, i) => assert.ok(v - tall[i] > 0.1, `${tall}`));
+assert.ok(tall[0] === 0 && tall[5] === 1 && waveHeight(-28) > 0.55 && waveHeight(-28) < 0.75);
+assert.ok(waveHeight(-120) === 0 && waveHeight(6) === 1);
 
 // Between the two lines, and softer than usual.
 assert.deepEqual([-50, -45, -30, -12, -8].map(loudness), ['faint', 'fits', 'fits', 'fits', 'loud']);

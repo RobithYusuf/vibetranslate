@@ -86,9 +86,9 @@ export async function startRecording(opts: NativeStartOptions = {}): Promise<voi
   running = { peak: 0, heardMs: 0, loudMs: 0 };
   // Listeners first, so not one level or chunk from the first moment is missed.
   const subs = await Promise.all([
-    listen<{ bars: number[]; peak: number; heardMs: number; loudMs: number }>('native-audio-level', (e) => {
+    listen<{ bars: number[]; loud: number; peak: number; heardMs: number; loudMs: number }>('native-audio-level', (e) => {
       running = { peak: e.payload.peak, heardMs: e.payload.heardMs, loudMs: e.payload.loudMs };
-      opts.onLevel?.(e.payload.bars);
+      opts.onLevel?.(e.payload.bars, e.payload.loud);
     }),
     listen<string>('native-audio-pcm', (e) => { if (opts.onPcmChunk) opts.onPcmChunk(b64ToInt16(e.payload)); }),
     listen<AutoStopReason>('native-audio-stop', (e) => opts.onAutoStop?.(e.payload)),

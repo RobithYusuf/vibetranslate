@@ -5,6 +5,7 @@ import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import PopupLook from '@/components/PopupLook';
 import { LOOK_ENDS_MS, type Act, type Look } from '@/looks/look';
+import { waveHeight } from '@/utils/micScore';
 import VoiceWave, { type WaveMode } from '@/components/VoiceWave';
 import { Cap, finishCaps } from '@/components/KeyCaps';
 import { NotchShape, NO_NOTCH, NOTCH_FOLD_LIMIT_MS, smallNotchWidth, type NotchLayout } from '@/components/NotchShape';
@@ -1060,7 +1061,10 @@ export default function RecordingOverlay() {
               void process(true); // VAD-decided stop -> apply the no-speech guard
             }
           },
-          onLevel: (b) => { if (layoutRef.current.big || lookRef.current !== 'wave') levelRef.current = b.reduce((sum, v) => sum + v, 0) / b.length; else setBars(b); }, // local only — this window renders the bars
+          onLevel: (b, loudDb) => {
+            if (layoutRef.current.big || lookRef.current !== 'wave') levelRef.current = loudDb === undefined ? b.reduce((sum, v) => sum + v, 0) / b.length : waveHeight(loudDb);
+            else setBars(b);
+          }, // local only — this window renders the bars
           onPcmChunk: wantLive ? (pcm) => liveRef.current?.feed(pcm) : undefined,
         });
         // Cancel may have landed while startRecording() was opening the mic (cancelRecording()

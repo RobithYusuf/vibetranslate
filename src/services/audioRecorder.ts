@@ -66,7 +66,8 @@ export interface StartOptions {
   // not exist yet, which used to leave a live microphone in a hidden overlay.
   beforeStart?: () => Promise<void>;
   onAutoStop?: (reason: AutoStopReason) => void;
-  onLevel?: (bars: number[]) => void;
+  /** `loudDb`: how loud it is with the boost, from the app's own engine only. */
+  onLevel?: (bars: number[], loudDb?: number) => void;
   // false = manual mode: VAD never auto-stops (user stops by re-pressing the
   // shortcut). The bars/level meter still run. The maxMs cap (below) still applies
   // so a forgotten recording can't run forever.

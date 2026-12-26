@@ -22,8 +22,8 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-26',
     changes: [
       { en: 'Choose what moves while you speak: a skateboard, a dirt bike, a surfer or wings on the wave of your voice (Settings › Appearance)', id: 'Pilih animasi saat bicara: skateboard, motor trail, peselancar, atau sayap di atas gelombang suaramu (Pengaturan › Tampilan)' },
-      { en: 'The microphone check goes by the words it understood, and shows where your voice is just right', id: 'Cek mic menilai dari kata yang terbaca, dan menunjukkan batas suara yang pas' },
-      { en: 'Clearer names: “Voice to text” and “Voice to text (translated)”', id: 'Nama yang lebih jelas: “Suara ke teks” dan “Suara ke teks (terjemah)”' },
+      { en: 'The wave follows how loud you really are, and the microphone check goes by the words it understood', id: 'Gelombang mengikuti kerasnya suaramu yang sebenarnya, dan cek mic menilai dari kata yang terbaca' },
+      { en: 'A short guide that explains one thing at a time, and clearer names such as “Voice to text”', id: 'Panduan yang ringkas, satu hal dalam satu waktu, dan nama yang lebih jelas seperti “Suara ke teks”' },
     ],
   },
   {

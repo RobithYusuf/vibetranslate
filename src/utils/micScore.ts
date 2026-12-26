@@ -53,6 +53,10 @@ export function micScore(h: Heard, share: number | null = null): MicScore {
 export const FITS: [from: number, to: number] = [-45, -12];
 export const loudness = (db: number): 'faint' | 'fits' | 'loud' => (db < FITS[0] ? 'faint' : db > FITS[1] ? 'loud' : 'fits');
 
+/** How tall the wave stands for a sound of so many dB, boost included: 0 to 1, even steps for even steps of
+ *  loudness. Spoken as usual it reaches about half way up, and a loud voice the top. */
+export const waveHeight = (db: number): number => Math.min(1, Math.max(0, (db + 58) / 44));
+
 /** This much softer than usual and something has changed: the distance, a knob, the side one speaks to. */
 export const softer = (h: Heard, usualDb: number | undefined): number | null =>
   h.voiceDb !== null && usualDb !== undefined && usualDb - h.voiceDb >= 10 ? Math.round(usualDb - h.voiceDb) : null;
