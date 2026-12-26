@@ -3124,7 +3124,13 @@ pub async fn simulate_terminal_copy() -> Result<(), String> {
 // when the field it started in is no longer there, and nothing was pressed.
 #[tauri::command]
 pub async fn simulate_paste_to_app(handle: tauri::AppHandle, app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>) -> Result<Option<String>, String> {
-    let landed = paste_to_app(app, win_x, win_y, pid, text, left).await;
+    // The popup gives its keys back before anything is pasted. Who still has the keyboard where the
+    // dictation started did not leave.
+    #[cfg(target_os = "macos")]
+    let stayed = crate::popup_keys::end(&handle);
+    #[cfg(not(target_os = "macos"))]
+    let stayed = false;
+    let landed = paste_to_app(app, win_x, win_y, pid, text, left, stayed).await;
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         match landed.as_ref().map(|to| to.as_deref()) {
@@ -3138,7 +3144,7 @@ pub async fn simulate_paste_to_app(handle: tauri::AppHandle, app: String, win_x:
     landed
 }
 
-async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>) -> Result<Option<String>, String> {
+async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: Option<i32>, text: Option<String>, left: Option<bool>, stayed: bool) -> Result<Option<String>, String> {
     resume_tracker(); // uses the explicit target, so the pin (from capture) can lift now
     #[cfg(target_os = "macos")]
     {
@@ -3158,7 +3164,7 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
             };
             let pid = pid.or_else(last_target_pid);
             if let (Some(pid), Some(text)) = (pid, text.as_deref()) {
-                let left = left.unwrap_or(false) || !crate::mac_keys::we_have_keyboard();
+                let left = !stayed && (left.unwrap_or(false) || !crate::mac_keys::we_have_keyboard());
                 let show = || {
                     if frontmost_pid_fast() != Some(pid) || crate::mac_keys::we_have_keyboard() {
                         pid_focus::focus(pid, pos);
@@ -3215,7 +3221,7 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, win_x, win_y, pid, text, left); // Windows uses HWND-based restore in simulate_paste
+        let _ = (app, win_x, win_y, pid, text, left, stayed); // Windows uses HWND-based restore in simulate_paste
         paste_here().await.map(|_| None)
     }
 }
@@ -3225,10 +3231,16 @@ async fn paste_to_app(app: String, win_x: Option<i32>, win_y: Option<i32>, pid: 
 // background app), and on those paths nothing pastes, so VibeTranslate would otherwise stay in
 // front. If the target app is unknown, hide ourselves so focus returns to whatever was behind us.
 #[tauri::command]
-pub async fn restore_focus_to_app(app: String, pid: Option<i32>) -> Result<(), String> {
+pub async fn restore_focus_to_app(handle: tauri::AppHandle, app: String, pid: Option<i32>) -> Result<(), String> {
     resume_tracker(); // voice cancel/error: lift the pin the capture set
+    #[cfg(not(target_os = "macos"))]
+    let _ = &handle;
     #[cfg(target_os = "macos")]
     {
+        // Nobody took the keyboard away: bringing the app to the front could close the very field.
+        if crate::popup_keys::end(&handle) {
+            return Ok(());
+        }
         let trimmed = app.trim();
         // Empty target = voice was triggered while VibeTranslate itself was frontmost (there's
         // nowhere else to return to), so do NOTHING. Do NOT hide the app — `NSApp hide:` wedges it

@@ -427,6 +427,8 @@ fn apply(app: &AppHandle, b: &Bindings) {
             failed.push(kb.action.clone());
         }
     }
+    #[cfg(target_os = "macos")]
+    crate::popup_keys::after_reset(app);
     if std::mem::replace(&mut *lock(&FAILED), failed.clone()) != failed {
         let _ = app.emit("shortcut-problems", ());
     }

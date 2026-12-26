@@ -363,6 +363,38 @@ try {
     const count = () => read(text).split('this was spoken').length - 1;
     const go = (place) => run(tool, ['go', place]);
 
+    // The name of a tab closes as soon as it loses the keyboard. The popup leaves it there, and Enter
+    // ends the dictation without reaching the field; so does Backspace, and Esc puts everything away.
+    rmSync(`${text}.name`, { force: true });
+    go('name'); await sleep(800);
+    const ends = () => read(logs).split(/voice +pasted chars/).length;
+    let n = ends();
+    await listen('cmd+alt+shift+v');
+    shot('6-name-of-a-tab');
+    check('the name of a tab stays open while somebody dictates', !existsSync(`${text}.name`), read(`${text}.name`));
+    keys('back'); await sleep(300);
+    keys('enter');
+    check('Enter ends the dictation', await until(30_000, () => ends() > n));
+    await sleep(2500);
+    go('named'); await sleep(500);
+    check('the words become the name', read(`${text}.name`).trim().startsWith('this was spoken'), read(`${text}.name`));
+    n = ends();
+    await listen('cmd+alt+shift+v');
+    keys('esc'); await sleep(3000);
+    const typedNow = read(text);
+    keys('back'); await sleep(700);
+    check('after Esc nothing is pasted, and the keys belong to the app again', ends() === n && read(text).length === typedNow.length - 1, `${typedNow.length} -> ${read(text).length}`);
+    // Another app is in front: its keys are its own, and the dictation goes on.
+    await listen('cmd+alt+shift+v');
+    run('open', ['-a', 'Finder']); await sleep(1500);
+    n = ends();
+    keys('enter'); await sleep(1500); keys('esc'); await sleep(1500);
+    check('in another app Enter does not end it', ends() === n);
+    go('text'); await sleep(500);
+    keys('cmd+alt+shift+v');
+    check('and it ends as it began', await until(30_000, () => ends() > n));
+    await sleep(2500);
+
     let had = count();
     await speak(async () => { go('search'); });
     shot('6-back-to-the-field');
@@ -379,7 +411,7 @@ try {
     await speak(async () => { go('page'); });
     shot('6-field-gone');
     check('with the field gone, the words are on the clipboard', getClip().trim().startsWith('this was spoken'), getClip().slice(0, 60));
-    check('and the app says so', read(logs).includes('left on the clipboard (gone)'));
+    check('and the app says so', /left on the clipboard \((gone|untaken)\)/.test(read(logs)));
     await sleep(9000);
 
     // No text field from the start: ⌘V goes nowhere, and the app has to notice and say so.

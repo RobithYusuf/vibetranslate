@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.125',
+    date: '2026-12-27',
+    changes: [
+      { en: 'Mac: dictate into fields that close at a touch, such as the name of a tab or a file; the voice popup no longer takes the keyboard away from your app', id: 'Mac: bisa mendikte ke kolom yang gampang tertutup, misalnya nama tab atau nama file; popup suara tidak lagi merebut keyboard dari aplikasi Anda' },
+    ],
+  },
+  {
     version: '1.0.124',
     date: '2026-12-26',
     changes: [

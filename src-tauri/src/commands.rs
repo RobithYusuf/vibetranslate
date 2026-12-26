@@ -973,6 +973,17 @@ fn cursor_in_space(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     }
 }
 
+/// The mouse is on the voice popup or on the live text that belongs to it.
+#[cfg(target_os = "macos")]
+pub(crate) fn pointer_on_popup(app: &AppHandle) -> bool {
+    ["recording", "transcript"].iter().filter_map(|l| app.get_webview_window(l)).filter(|w| w.is_visible().unwrap_or(false)).any(|w| {
+        let (Some((cx, cy)), Ok(at)) = (cursor_in_space(&w), w.outer_position()) else { return false };
+        let (scale, (width, height)) = (w.scale_factor().unwrap_or(1.0).max(0.5), window_size_in_space(&w));
+        let (x, y) = (at.x as f64 / scale, at.y as f64 / scale);
+        cx >= x && cx < x + width && cy >= y && cy < y + height
+    })
+}
+
 // Move a window so its top-left is at (x, y) in our math space.
 fn set_window_pos(window: &tauri::WebviewWindow, x: f64, y: f64) {
     #[cfg(target_os = "macos")]
@@ -2190,7 +2201,7 @@ fn hide_later(window: &tauri::WebviewWindow, n: u64, ms: u64) {
 }
 
 #[cfg(target_os = "macos")]
-fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str, beside: bool) {
+fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str, beside: bool, keyboard: bool) {
     // Collect the raw NSWindow pointers here: tauri getters called from inside the main-thread
     // closure would block waiting on the main thread itself.
     let mut overlay: Option<usize> = None;
@@ -2199,6 +2210,8 @@ fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str, beside: 
         if let Ok(ptr) = w.ns_window() {
             if label == keep {
                 overlay = Some(ptr as usize);
+            } else if !keyboard {
+                // Our app stays behind, and its windows with it.
             } else if label != "transcript" && !(beside && label == "settings") {
                 // The live transcript panel belongs to the overlay; it is shown after this.
                 others.push((label, ptr as usize));
@@ -2249,12 +2262,18 @@ fn present_overlay_on_active_space(app: &AppHandle, keep: &'static str, beside: 
                     resting = Some(frame);
                 }
                 let _: () = msg_send![ns, orderFrontRegardless];
-                let _: () = msg_send![ns, makeKeyWindow];
+                if keyboard {
+                    let _: () = msg_send![ns, makeKeyWindow];
+                }
             }
-            let _: () = msg_send![ns_app, activateIgnoringOtherApps: YES];
+            if keyboard {
+                let _: () = msg_send![ns_app, activateIgnoringOtherApps: YES];
+            }
             // Activation may hand key status back to the app's previous main window.
             if let Some(ptr) = overlay {
-                let _: () = msg_send![ptr as id, makeKeyAndOrderFront: nil];
+                if keyboard {
+                    let _: () = msg_send![ptr as id, makeKeyAndOrderFront: nil];
+                }
                 if let Some(to) = resting {
                     overlay_motion::animate(ptr as id, to, 1.0, overlay_motion::IN_SECS, overlay_motion::IN_CURVE);
                 }
@@ -2805,16 +2824,22 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, size: Opti
         }
         #[cfg(not(target_os = "macos"))]
         window.show().map_err(|e| e.to_string())?;
-        // Bring the app to the foreground FIRST so WebKit un-mutes the mic (getUserMedia is
-        // silent for a background app), then focus the overlay so ✓/✗ + Esc work.
+        // macOS: the app underneath keeps the keyboard, and the popup borrows the few keys it needs
+        // (popup_keys.rs). Where that cannot be, our app comes to the front with the popup.
+        #[cfg(target_os = "macos")]
+        let keyboard = beside || !crate::popup_keys::borrow(&app);
+        #[cfg(not(target_os = "macos"))]
+        let keyboard = true;
         #[cfg(target_os = "macos")]
         {
             // Activate only after the overlay is on screen on THIS desktop. Otherwise macOS
             // switches to the desktop that holds the Settings window. See the function above.
-            present_overlay_on_active_space(&app, "recording", beside);
+            present_overlay_on_active_space(&app, "recording", beside, keyboard);
             overlay_motion::LEAVING.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        let _ = window.set_focus();
+        if keyboard {
+            let _ = window.set_focus();
+        }
         #[cfg(target_os = "macos")]
         set_overlay_level(&window); // keep it floating above everything
         #[cfg(target_os = "macos")]
@@ -2827,10 +2852,14 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, size: Opti
         let app2 = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
-            let _ = w.set_focus();
+            if keyboard {
+                let _ = w.set_focus();
+            }
             #[cfg(target_os = "macos")]
             {
-                order_back_other_windows(&app2, "recording", beside);
+                if keyboard {
+                    order_back_other_windows(&app2, "recording", beside);
+                }
                 hold_in_notch(&app2, &w);
             }
         });
@@ -2840,6 +2869,8 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, size: Opti
 
 #[tauri::command]
 pub async fn hide_recording(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    crate::popup_keys::end(&app);
     if let Some(window) = app.get_webview_window("recording") {
         // Leave the way it came (see overlay_motion), then hide. A show that arrives during the
         // exit wins: this hide then does nothing.

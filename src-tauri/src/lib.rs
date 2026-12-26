@@ -14,6 +14,8 @@ pub mod mac_panel;
 #[cfg(target_os = "macos")]
 pub mod mac_pointer;
 #[cfg(target_os = "macos")]
+pub mod popup_keys;
+#[cfg(target_os = "macos")]
 pub mod origin;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod handover;

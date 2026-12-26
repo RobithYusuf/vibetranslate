@@ -20,6 +20,8 @@ mod mac_panel;
 #[cfg(target_os = "macos")]
 mod mac_pointer;
 #[cfg(target_os = "macos")]
+mod popup_keys;
+#[cfg(target_os = "macos")]
 mod origin;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod handover;

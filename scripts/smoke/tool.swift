@@ -12,10 +12,11 @@ final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindo
   // Another place in the same window, and another page that takes the text off the screen.
   let search = NSTextField(frame: NSRect(x: 0, y: 0, width: 640, height: 32))
   let button = NSButton(title: "Page", target: nil, action: nil)
+  var page: NSView?
   func save() { try? view.string.write(toFile: file, atomically: true, encoding: .utf8) }
   func applicationDidFinishLaunching(_ n: Notification) {
     let page = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
-    page.addSubview(view); page.addSubview(search)
+    page.addSubview(view); page.addSubview(search); self.page = page
     win.title = "Smoke editor"; win.contentView = page; win.delegate = self
     DistributedNotificationCenter.default().addObserver(forName: .init("smoke.go"), object: nil, queue: .main) { [self] n in
       switch n.object as? String {
@@ -26,6 +27,8 @@ final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindo
       case "text":
         button.removeFromSuperview(); page.addSubview(view); page.addSubview(search)
         NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil); win.makeFirstResponder(view)
+      case "name": editName()
+      case "named": closeName()
       default: break
       }
       try? "\(n.object as? String ?? "") \(search.stringValue)".write(toFile: file + ".place", atomically: true, encoding: .utf8)
@@ -40,7 +43,20 @@ final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindo
     }
   }
   func textDidChange(_ n: Notification) { save() }
+  /// The name of a tab: a field that is there only while it has the keyboard, and closes without it.
+  var name: NSTextField?
+  func editName() {
+    let field = NSTextField(frame: NSRect(x: 20, y: 120, width: 400, height: 32))
+    field.stringValue = "old name"; name = field; page?.addSubview(field)
+    NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil); win.makeFirstResponder(field); field.selectText(nil)
+  }
+  func closeName() {
+    guard let field = name else { return }
+    try? field.stringValue.write(toFile: file + ".name", atomically: true, encoding: .utf8)
+    name = nil; field.removeFromSuperview(); win.makeFirstResponder(view)
+  }
   func windowDidResignKey(_ n: Notification) {
+    closeName()
     // Who took it, a moment later, when the system has settled on somebody.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [file] in
       let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "nobody"
@@ -160,7 +176,7 @@ func menu() -> NSMenu {
   return bar
 }
 
-let codes: [String: CGKeyCode] = ["a": 0, "u": 32, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "w": 13, "l": 37, "end": 119, "esc": 53, "enter": 36]
+let codes: [String: CGKeyCode] = ["a": 0, "u": 32, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "w": 13, "l": 37, "end": 119, "esc": 53, "enter": 36, "back": 51]
 let mods: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "alt": (58, .maskAlternate), "shift": (56, .maskShift), "ctrl": (59, .maskControl)]
 
 switch a[1] {

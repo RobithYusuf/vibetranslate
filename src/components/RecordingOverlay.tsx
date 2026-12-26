@@ -267,6 +267,7 @@ export default function RecordingOverlay() {
   const targetPosRef = useRef<[number, number] | null>(null);
   const targetPidRef = useRef<number | null>(null);
   const leftRef = useRef(false);                  // the user has been in another place since the start
+  const keysRef = useRef(false);                  // a Mac: Enter, Esc and Backspace come here although another app has the keyboard
   const processingRef = useRef(false);            // re-entrancy guard for process()
   const cancelledRef = useRef(false);             // set by cancel() during the pipeline
   const abortRef = useRef<AbortController | null>(null); // aborts in-flight transcribe/translate
@@ -1128,10 +1129,16 @@ export default function RecordingOverlay() {
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void edit('undo'); }
     };
     window.addEventListener('keydown', onKey);
+    // On a Mac the app underneath keeps the keyboard and these keys are only borrowed (popup_keys.rs).
+    const unKey = listen<'finish' | 'cancel' | 'word' | 'all' | 'undo'>('voice-key', ({ payload: key }) => {
+      if (key === 'cancel') cancel();
+      else if (key !== 'finish') void edit(key);
+      else if (!processingRef.current) void process();
+    });
     // The same keys pressed while the transcript window holds focus.
     const unEdit = listen<'word' | 'all' | 'undo'>('voice-edit', (e) => { void edit(e.payload); });
 
-    listenersReadyRef.current = Promise.all([unStart, unStop, unCancel, unEdit]).then(() => {});
+    listenersReadyRef.current = Promise.all([unStart, unStop, unCancel, unEdit, unKey]).then(() => {});
 
     // Expose the handlers to the buttons (rendered below) via refs.
     processHandlerRef.current = () => { if (!processingRef.current) void process(); };
@@ -1142,6 +1149,7 @@ export default function RecordingOverlay() {
       unStop.then((f) => f());
       unCancel.then((f) => f());
       unEdit.then((f) => f());
+      unKey.then((f) => f());
       window.removeEventListener('keydown', onKey);
     };
   }, []);
@@ -1205,7 +1213,7 @@ export default function RecordingOverlay() {
     void emitTo('transcript', 'transcript-view', {
       committed: shown(v.committed),
       live: shown(v.live),
-      keys: document.hasFocus(),
+      keys: document.hasFocus() || keysRef.current,
       finishKey: configRef.current?.finishKey || '',
       holdToTalk: !!configRef.current?.holdToTalk,
     }).catch(() => { /* cosmetic */ });
@@ -1223,8 +1231,12 @@ export default function RecordingOverlay() {
     };
     window.addEventListener('focus', refresh);
     window.addEventListener('blur', blurred);
+    const borrowed = listen<boolean>('voice-keys', (e) => { keysRef.current = e.payload; refresh(); });
+    const left = listen('voice-left', () => { if (startedRef.current) leftRef.current = true; });
     return () => {
       clearTimeout(away);
+      void borrowed.then((f) => f());
+      void left.then((f) => f());
       window.removeEventListener('focus', refresh);
       window.removeEventListener('blur', blurred);
     };
