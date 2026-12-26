@@ -1,4 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { css, mix, type Rgb } from '@/looks/draw';
+import { newest } from '@/looks/look';
+import { tintOf } from '@/looks/tint';
+import { useSkin } from '@/skins/useSkin';
 
 const BAR = 3;
 const PITCH = 6;       // a bar and the gap after it
@@ -24,6 +28,7 @@ export default function VoiceWave({ level, mode, className = '' }: {
   const past = useRef<number[]>([]);
   const height = useRef(1); // of the whole wave, on its way down once it is done
   const room = useRef(0.2); // what is heard when nobody speaks
+  const [skin] = useSkin();
 
   useEffect(() => {
     const el = canvas.current;
@@ -32,6 +37,8 @@ export default function VoiceWave({ level, mode, className = '' }: {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (mode === 'waits') { past.current = []; height.current = 1; room.current = 0.2; }
     const color = getComputedStyle(el).color;
+    const ink = (color.match(/[\d.]+/g) ?? ['245', '245', '247']).slice(0, 3).map(Number) as Rgb;
+    const tint = tintOf(el, ink[0] > 128);
     const began = performance.now();
     let [pushed, drawn, smooth, frame] = [began, 0, 0, 0];
 
@@ -70,6 +77,7 @@ export default function VoiceWave({ level, mode, className = '' }: {
         const edge = Math.min(1, Math.max(0, x / 56));
         const lit = mode === 'works' ? 0.3 + (still ? 0.3 : 0.7 * Math.exp(-(((x / w - light) / 0.12) ** 2))) : 1;
         g.globalAlpha = edge * lit * (v < 0.04 ? 0.45 : 1);
+        if (tint) g.strokeStyle = css(mix(ink, tint.own, mode === 'works' ? Math.min(1, lit) * 0.9 : newest(x / w)));
         // A line with round ends: roundRect is missing in the older Safari of macOS 10.15 to 12.
         g.beginPath();
         const reach = Math.max(0.01, (tall - BAR) / 2);
@@ -81,7 +89,7 @@ export default function VoiceWave({ level, mode, className = '' }: {
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [mode, level]);
+  }, [mode, level, skin]);
 
   return <canvas ref={canvas} aria-hidden="true" className={`block ${className}`} />;
 }

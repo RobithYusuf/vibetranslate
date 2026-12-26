@@ -27,6 +27,7 @@ export default {
           ink: v('accent-ink'),
           on: v('on-accent'),
         },
+        ok: { DEFAULT: v('ok'), soft: v('ok-soft'), ink: v('ok-ink') },
         selected: v('selected'),
         warn: { DEFAULT: v('warn'), soft: v('warn-soft'), line: v('warn-line') },
         danger: { DEFAULT: v('danger'), soft: v('danger-soft') },

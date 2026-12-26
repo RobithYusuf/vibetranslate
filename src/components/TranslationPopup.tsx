@@ -17,6 +17,9 @@ import type { Landed } from '@/services/keyboard';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { failureNote } from '@/utils/failure';
 import { isMac, languageName, readsAloud } from '@/utils/helpers';
+import Bird from '@/skins/Bird';
+import PopupScene, { night } from '@/skins/PopupScene';
+import { useSkin } from '@/skins/useSkin';
 
 /** Large for a phrase, calmer for a page of text, so neither feels wrong in the same window. */
 function translationSize(text: string): string {
@@ -47,6 +50,9 @@ function cacheTranslation(key: string, value: string) {
 const BARS = 46 + 57;
 
 export default function TranslationPopup() {
+  const [skin] = useSkin();
+  // Words on the picture of a theme stand on a dark ground of their own.
+  const onPicture = skin === 'emerald' ? '' : 'rounded-[6px] bg-black/45 px-2 py-1 text-ink';
   const { t, language } = useI18n();
   const [data, setData] = useState<PopupData | null>(null); // null: nothing yet, or closed
   const [selectedTargetLang, setSelectedTargetLang] = useState<string>('en');
@@ -331,10 +337,12 @@ export default function TranslationPopup() {
   return (
     <div className="h-screen w-screen bg-group text-ink flex flex-col overflow-hidden">
       {/* Language bar: source (static) → target (menu) */}
-      <div data-tauri-drag-region className={`relative h-[46px] shrink-0 bg-window border-b border-line flex items-center justify-center gap-2.5 ${isMac() ? 'px-[76px]' : 'px-4'}`}>
+      <div data-tauri-drag-region {...night(skin)} className={`relative isolate z-10 h-[46px] shrink-0 bg-window text-ink border-b border-line flex items-center justify-center gap-2.5 ${isMac() ? 'px-[76px]' : 'px-4'}`}>
+        <PopupScene fade="bar" sky className="-z-10 opacity-75" />
+        {skin !== 'emerald' && <Bird skin={skin} className="absolute right-[46px] top-[1px] w-[58px] max-[430px]:hidden" />}
         {data?.improved ? (
           <>
-            <span data-tauri-drag-region className="min-w-0 truncate text-[13px] text-ink-2">{t('popupImproved')}</span>
+            <span data-tauri-drag-region className={`min-w-0 truncate text-[13px] ${onPicture || 'text-ink-2'}`}>{t('popupImproved')}</span>
             {data.translated && (
               <button
                 onClick={() => pickLanguage(data.targetLang)}
@@ -348,8 +356,8 @@ export default function TranslationPopup() {
           </>
         ) : data && (
           <>
-            <span data-tauri-drag-region className="text-[13px] text-ink-2">{data.sourceLang === 'auto' ? t('autoDetect') : languageName(data.sourceLang, language)}</span>
-            <ArrowRight size={14} className="text-ink-3" />
+            <span data-tauri-drag-region className={`text-[13px] ${onPicture || 'text-ink-2'}`}>{data.sourceLang === 'auto' ? t('autoDetect') : languageName(data.sourceLang, language)}</span>
+            <ArrowRight size={14} className={onPicture ? 'text-ink' : 'text-ink-3'} />
             <div className="relative" ref={dropdownRef}>
               <button
                 onClick={() => setShowLangDropdown(!showLangDropdown)}
@@ -396,7 +404,7 @@ export default function TranslationPopup() {
             aria-pressed={reading}
             title={t(reading ? 'popupStopReading' : 'readAloudLabel')}
             aria-label={t(reading ? 'popupStopReading' : 'readAloudLabel')}
-            className={`vt-press vt-fade absolute right-3 top-[9px] grid h-7 w-7 place-items-center rounded-control transition-colors disabled:opacity-50 ${reading ? 'bg-accent-soft text-accent-ink' : 'text-ink-2 hover:bg-ink/[0.06] hover:text-ink'}`}
+            className={`vt-press vt-fade absolute right-3 top-[9px] grid h-7 w-7 place-items-center rounded-control transition-colors disabled:opacity-50 ${reading ? 'bg-accent-soft text-accent-ink' : onPicture ? 'bg-black/45 text-ink hover:bg-black/60' : 'text-ink-2 hover:bg-ink/[0.06] hover:text-ink'}`}
           >
             {reading ? <Square size={12} fill="currentColor" /> : <Volume2 size={16} />}
           </button>

@@ -4,6 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { TextCursor, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { useHandCursor } from '@/hooks/useHandCursor';
+import PopupScene, { night } from '@/skins/PopupScene';
+import { useSkin } from '@/skins/useSkin';
 import { useAppStore } from '@/stores/appStore';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import { NotchShape, NO_NOTCH, type NotchLayout } from '@/components/NotchShape';
@@ -21,6 +23,7 @@ const AT_WORK: LoadingState = { status: 'loading' };
  */
 export default function LoadingOverlay() {
   useHandCursor();
+  const [skin] = useSkin();
   const { t, language } = useI18n();
   const targetLang = useAppStore((st) => st.targetLang);
   const [state, setState] = useState<LoadingState>(AT_WORK);
@@ -181,8 +184,9 @@ export default function LoadingOverlay() {
   }
 
   return (
-    <div className={`h-screen w-screen select-none overflow-hidden bg-hud-solid text-hud-ink ${isMac() ? 'rounded-[20px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
-      <div key={showKey} className="vt-hud-in flex h-full w-full items-center gap-3.5 pl-4 pr-3">
+    <div {...night(skin)} className={`relative h-screen w-screen select-none overflow-hidden bg-hud-solid text-hud-ink ${isMac() ? 'rounded-[20px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
+      <PopupScene fade="side" sky className="opacity-60" />
+      <div key={showKey} className="vt-hud-in relative flex h-full w-full items-center gap-3.5 pl-4 pr-3">
         <span className="relative grid h-10 w-10 shrink-0 place-items-center">
           {isError ? (
             <span className={`vt-badge grid h-9 w-9 place-items-center rounded-full ${nothing ? 'bg-hud-ink/[0.08] text-hud-ink' : 'bg-danger text-white'}`}>

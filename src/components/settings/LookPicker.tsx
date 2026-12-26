@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import { CheckCircle2, ChevronRight, Circle, X } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import PopupLook from '@/components/PopupLook';
+import PopupWeather from '@/components/PopupWeather';
+import PopupScene from '@/skins/PopupScene';
+import { usePopupSkin, Worn } from '@/skins/useSkin';
 import VoiceWave from '@/components/VoiceWave';
 import { LOOKS, type Act, type Look } from '@/looks/look';
 import { Row, btnGhost, btnPrimary, btnSecondary } from './ui';
@@ -66,14 +69,19 @@ export default function LookPicker({ value, onChange }: { value: Look; onChange:
  *  smaller as a picture: in so little room it would leave its riders out. */
 function Sample({ look }: { look: Look }) {
   const { act, level } = usePretended();
+  const skin = usePopupSkin();
   return (
-    <span aria-hidden="true" className="relative block h-[30px] w-[92px] shrink-0 overflow-hidden rounded-[5px] bg-[#1c1c1e] text-[#F5F5F7]">
+    <Worn.Provider value={skin}>
+    <span aria-hidden="true" className="relative block h-[30px] w-[92px] shrink-0 overflow-hidden rounded-[5px] bg-[#1c1c1e] text-[#F5F5F7]" data-theme="dark" data-skin={skin}>
+      <PopupScene fade="bar" sky className="opacity-60" />
+      <PopupWeather level={level} />
       <span className="absolute left-[4px] top-0 block h-[50px] w-[140px] origin-top-left scale-[0.6]">
         {look === 'wave'
           ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="h-full w-full" />
           : <PopupLook look={look} level={level} act={act} className="h-full w-full" />}
       </span>
     </span>
+    </Worn.Provider>
   );
 }
 
@@ -82,6 +90,7 @@ function Looks({ value, onChange, onClose }: { value: Look; onChange: (look: Loo
   const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const { act, level } = usePretended();
+  const skin = usePopupSkin();
 
   useEffect(() => {
     box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
@@ -123,11 +132,13 @@ function Looks({ value, onChange, onClose }: { value: Look; onChange: (look: Loo
                 onClick={() => onChange(look)}
                 className={`vt-press min-w-0 rounded-[9px] border p-1.5 ${on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-field hover:border-ink-3/60'}`}
               >
-                <div className="h-[64px] overflow-hidden rounded-[6px] bg-[#1c1c1e] px-2 text-[#F5F5F7]">
+                <Worn.Provider value={skin}><div data-theme="dark" data-skin={skin} className="relative h-[64px] overflow-hidden rounded-[6px] bg-[#1c1c1e] px-2 text-[#F5F5F7]">
+                  <PopupScene fade="bar" className="opacity-60" />
+                  <PopupWeather level={level} />
                   {look === 'wave'
-                    ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="mt-[7px] h-[50px] w-full" />
-                    : <PopupLook look={look} level={level} act={act} className="h-full w-full" />}
-                </div>
+                    ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="relative mt-[7px] h-[50px] w-full" />
+                    : <PopupLook look={look} level={level} act={act} className="relative h-full w-full" />}
+                </div></Worn.Provider>
                 <div className="flex items-center justify-center gap-1.5 pb-0.5 pt-2 text-[12.5px] text-ink">
                   {on ? <CheckCircle2 size={14} className="text-accent" /> : <Circle size={14} className="text-line-strong" />}
                   <span className={on ? 'font-medium' : ''}>{t(NAMES[look])}</span>

@@ -1,6 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { LookRun, type Act, type Added } from '@/looks/look';
 import type { Rgb } from '@/looks/draw';
+import { tintOf } from '@/looks/tint';
+import { useSkin } from '@/skins/useSkin';
 
 /** Sixty pictures a second at most: somebody who rides moves too fast for thirty. */
 const FRAME_MS = 15;
@@ -20,13 +22,14 @@ export default function PopupLook({ look, level, act, small = false, className =
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const now = useRef(act);
   now.current = act;
+  const [skin] = useSkin();
 
   useEffect(() => {
     const el = canvas.current;
     const g = el?.getContext('2d');
     if (!el || !g) return;
-    const run = new LookRun(look, small);
     const ink = rgbOf(getComputedStyle(el).color);
+    const run = new LookRun(look, small, tintOf(el, ink[0] > 128));
     let last = performance.now();
     let frame = requestAnimationFrame(function draw(t) {
       frame = requestAnimationFrame(draw);
@@ -42,7 +45,7 @@ export default function PopupLook({ look, level, act, small = false, className =
       last = t;
     });
     return () => cancelAnimationFrame(frame);
-  }, [look, small, level]);
+  }, [look, small, level, skin]);
 
   return <canvas ref={canvas} aria-hidden="true" className={`block ${className}`} />;
 }

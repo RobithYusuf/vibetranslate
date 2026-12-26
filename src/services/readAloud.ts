@@ -10,6 +10,7 @@ import { notify } from '@/services/notify';
 import { selectedText } from '@/services/terminal';
 import { withoutActingChars } from '@/utils/targetApp';
 import { bestVoice, spokenParts } from '@/utils/speaking';
+import { ownVoiceReady, ownVoiceSays, sayWithOwnVoice } from '@/services/ownVoice';
 
 /** How it ended: read to the end, stopped, no voice for the language, or the voice gave up. */
 export type Read = 'done' | 'stopped' | 'novoice' | 'failed';
@@ -34,11 +35,12 @@ async function voices(): Promise<SpeechSynthesisVoice[]> {
 export const stopReading = () => invoke<boolean>('stop_reading_aloud').catch(() => false);
 
 /**
- * Reads `text` with one of the computer's own voices; nothing leaves the computer. `lang` is taken
+ * Reads `text` aloud; nothing leaves the computer. With `own` it is the voice of the app, which is fetched
+ * first when it is not there (`own` hears how far that is), else one of the computer's own. `lang` is taken
  * when the text itself does not tell, `as` whatever it tells; `among`: it is one of these. Only one thing is read at a time,
  * whichever window began it.
  */
-export async function readAloud(text: string, lang: string, onStart?: () => void, { as = '', rate = 1, among }: { as?: string; rate?: number; among?: string[] } = {}): Promise<Read> {
+export async function readAloud(text: string, lang: string, onStart?: () => void, { as = '', rate = 1, among, own }: { as?: string; rate?: number; among?: string[]; own?: (part: number) => void } = {}): Promise<Read> {
   if (!listening) {
     listening = true;
     await listen('read-aloud-stop', () => stop?.());
@@ -47,6 +49,11 @@ export async function readAloud(text: string, lang: string, onStart?: () => void
   stop?.();
   const words = withoutActingChars(text);
   const found = as || (await invoke<string>('text_language', { text: words.slice(0, 2000), among }).catch(() => '')) || lang;
+  if (own && ownVoiceSays(found)) {
+    const how = await readWithOwn(words, found, rate < 1, onStart, own);
+    if (how !== 'failed') return how;
+    // The computer's own, rather than silence.
+  }
   const voice = bestVoice(await voices(), found);
   if (!voice) {
     diag('read', `no voice for ${found || '?'}`);
@@ -89,6 +96,32 @@ export async function readAloud(text: string, lang: string, onStart?: () => void
   if (over) end = 'stopped';
   diag('read', `${end} ${voice.lang} chars=${words.length} after ${Math.round((performance.now() - t0) / 1000)}s`);
   return end;
+}
+
+async function readWithOwn(words: string, lang: string, slow: boolean, onStart: (() => void) | undefined, onPart: (part: number) => void): Promise<Read> {
+  let over = false;
+  let speech: ReturnType<typeof sayWithOwnVoice> | undefined;
+  let leave = () => {};
+  // Stopped while the voice is still being fetched: that goes on, but nobody waits for it.
+  const left = new Promise<void>((ok) => { leave = ok; });
+  const mine = () => { over = true; speech?.stop(); leave(); };
+  stop = mine;
+  await invoke('set_reading_aloud', { on: true }).catch(() => {});
+  try {
+    await Promise.race([ownVoiceReady((part) => { if (!over) onPart(part); }), left]);
+    if (over) return 'stopped';
+    speech = sayWithOwnVoice(words, lang, slow, () => onStart?.());
+    return (await speech.done) ? 'done' : 'stopped';
+  } catch (e) {
+    if (over) return 'stopped';
+    diag('read', `own voice not used: ${errorKind(String(e))}`);
+    return 'failed';
+  } finally {
+    if (stop === mine) {
+      stop = null;
+      await invoke('set_reading_aloud', { on: false }).catch(() => {});
+    }
+  }
 }
 
 let busy = false;

@@ -41,7 +41,7 @@ import Select from './Select';
 import { Welcome } from './Welcome';
 import LookPicker from './settings/LookPicker';
 import TextSize from './settings/TextSize';
-import SkinPicker from '@/skins/SkinPicker';
+import SkinPicker, { PopupSkinRow } from '@/skins/SkinPicker';
 import { SkinCorner, SkinHat } from '@/skins/SkinParts';
 import MicBoost from './settings/MicBoost';
 import MicCheck from './settings/MicCheck';
@@ -1800,10 +1800,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
           <Section title={t('macMicrophone')}>
             <Group>
-              <Row
-                title={t('micDeviceLabel')}
-                desc={lastMicUsed ? `${t('micDeviceHint')} · ${t('micLastUsed')}: ${lastMicUsed}` : t('micDeviceHint')}
-                aside={
+              <MicCheck
+                desc={lastMicUsed ? `${t('micLastUsed')}: ${lastMicUsed}` : t('micDeviceHint')}
+                picker={
                   <div title={t('micDeviceDesc')}>
                     {nativeMics.length > 0 ? (
                       <Select
@@ -1840,8 +1839,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                     )}
                   </div>
                 }
-              />
-              <MicCheck
                 device={prefs.micDeviceName}
                 boost={!micAutoGain ? 0 : prefs.micBoostDb < 0 ? 'auto' : prefs.micBoostDb}
                 onChecked={lookAgain}
@@ -2173,6 +2170,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               </>}
             />
           )}
+          <PopupSkinRow />
           <LookPicker value={prefs.popupLook} onChange={(v) => setPref('popupLook', v)} />
           <div className="p-2.5 grid gap-2" role="radiogroup" aria-label={t('voicePopupPosition')} style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
             {positions.map((p) => {

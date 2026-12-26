@@ -47,8 +47,8 @@ static RUN: AtomicU64 = AtomicU64::new(0);
 /// The run in which the user went to the settings of macOS to allow it.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 /// Voices of the model (stt.rs, ModelKind::Voice).
-const WOMAN: i32 = 0;
-const MAN: i32 = 5;
+pub(crate) const WOMAN: i32 = 0;
+pub(crate) const MAN: i32 = 5;
 
 #[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase", tag = "state")]

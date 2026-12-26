@@ -100,6 +100,110 @@ export interface Pose {
   ink: string;
   soft: string;
   color: string;
+  /** What the theme of the app gives them to wear and to carry. */
+  costume?: Costume;
+}
+
+export type Costume = 'santa' | 'party' | 'lantern' | 'snorkel' | 'flower' | 'tophat' | 'shades';
+
+type At = [number, number];
+/** On the head and in the hand, over everything else. `free` is a hand that holds nothing. */
+function dress(g: G, p: Pose, head: At, chest: At, free: At): void {
+  const [x, y] = head, late = clamp(p.arms / 5, -1, 1); // what hangs comes after the body
+  g.lineCap = g.lineJoin = 'round';
+  switch (p.costume) {
+    case 'santa': {
+      // The sack over the shoulder, then the hat and its bobble.
+      g.fillStyle = '#A9743F';
+      dot(g, chest[0] - 5.6, chest[1] + 0.6 + late, 3.7);
+      g.strokeStyle = '#7C5127';
+      g.lineWidth = 1.1;
+      line(g, [chest[0] - 3.6, chest[1] - 2.2 + late], [chest[0] - 0.4, chest[1] - 0.6]);
+      const tip: At = [x - 5.4, y - 3.6 + late * 1.8];
+      g.fillStyle = '#E5383B';
+      g.beginPath();
+      g.moveTo(x - 2.8, y - 1.5);
+      g.quadraticCurveTo(x - 1.6, y - 7.4, tip[0], tip[1]);
+      g.quadraticCurveTo(x + 1.6, y - 6.6, x + 2.8, y - 1.5);
+      g.fill();
+      g.strokeStyle = '#FFFFFF';
+      g.lineWidth = 1.7;
+      line(g, [x - 2.7, y - 1.4], [x + 2.8, y - 1.4]);
+      g.fillStyle = '#FFFFFF';
+      dot(g, tip[0], tip[1], 1.25);
+      return;
+    }
+    case 'party': {
+      g.fillStyle = '#7C5CFF';
+      g.beginPath();
+      g.moveTo(x - 2.6, y - 1.7);
+      g.lineTo(x - 0.6, y - 8.2);
+      g.lineTo(x + 2.4, y - 1.9);
+      g.fill();
+      g.strokeStyle = '#FFD166';
+      g.lineWidth = 0.9;
+      line(g, [x - 1.8, y - 4.1], [x + 1.4, y - 3.5]);
+      g.fillStyle = '#FFD166';
+      dot(g, x - 0.6, y - 8.4, 1.05);
+      // A sparkler, never twice the same.
+      g.lineWidth = 0.7;
+      line(g, free, [free[0] + 1.6, free[1] - 3.4]);
+      for (let i = 0; i < 6; i++) {
+        const a = p.sway * 9 + i * 1.05, far = 1.5 + 1.5 * Math.abs(Math.sin(p.sway * 23 + i * 2.4));
+        line(g, [free[0] + 1.6, free[1] - 3.4], [free[0] + 1.6 + Math.cos(a) * far, free[1] - 3.4 + Math.sin(a) * far]);
+      }
+      return;
+    }
+    case 'lantern': {
+      const hang: At = [free[0] + late * 1.2 + Math.sin(p.sway) * 0.7, free[1] + 2.4];
+      g.strokeStyle = '#E8BE6A';
+      g.lineWidth = 0.6;
+      line(g, free, hang);
+      const alpha = g.globalAlpha;
+      g.globalAlpha = alpha * 0.26;
+      g.fillStyle = '#FFCE78';
+      dot(g, hang[0], hang[1] + 1.8, 5);
+      g.globalAlpha = alpha;
+      g.fillRect(hang[0] - 1.35, hang[1], 2.7, 3.7);
+      g.fillStyle = '#B98A3A';
+      g.fillRect(hang[0] - 1.7, hang[1] - 0.6, 3.4, 0.9);
+      g.fillRect(hang[0] - 1.7, hang[1] + 3.3, 3.4, 0.9);
+      return;
+    }
+    case 'snorkel':
+      g.strokeStyle = '#FFD23F';
+      g.lineWidth = 1.1;
+      g.beginPath();
+      g.moveTo(x + 1.4, y + 1.7);
+      g.quadraticCurveTo(x - 3.6, y + 2.4, x - 3.3, y - 5.2);
+      g.stroke();
+      g.fillStyle = '#0B2B4F';
+      g.fillRect(x + 0.1, y - 1.3, 3, 1.9);
+      return;
+    case 'flower':
+      for (let i = 0; i < 5; i++) {
+        g.fillStyle = '#FFC2D8';
+        dot(g, x - 1.7 + Math.cos(i * 1.257) * 1.25, y - 2.4 + Math.sin(i * 1.257) * 1.25, 0.95);
+      }
+      g.fillStyle = '#FFE08A';
+      dot(g, x - 1.7, y - 2.4, 0.7);
+      return;
+    case 'tophat':
+      g.fillStyle = '#0E0D0C';
+      g.strokeStyle = '#D6B068';
+      g.lineWidth = 0.6;
+      g.fillRect(x - 2.1, y - 7, 4.2, 4.9);
+      g.strokeRect(x - 2.1, y - 7, 4.2, 4.9);
+      g.fillRect(x - 3.6, y - 2.5, 7.2, 1);
+      g.strokeRect(x - 3.6, y - 2.5, 7.2, 1);
+      return;
+    case 'shades':
+      g.fillStyle = '#1B1014';
+      g.fillRect(x + 0.2, y - 1, 2.8, 1.5);
+      g.fillRect(x - 2.2, y - 0.8, 2.6, 0.6);
+      return;
+    default:
+  }
 }
 
 /** Somebody on a skateboard, seen from the side, on their way to the right. */
@@ -162,6 +266,7 @@ export function onBoard(g: G, p: Pose): void {
   g.arc(head[0], head[1] - 0.35, 2.6, Math.PI, 0);
   g.fill();
   g.fillRect(head[0], head[1] - 1, 3.9, 0.95);
+  dress(g, p, head, chest, front);
 }
 
 /** Somebody on a long surfboard: low, the arms wide, in shorts. When it is done they stand beside the
@@ -206,7 +311,8 @@ export function onSurf(g: G, p: Pose): void {
   const shin: [number, number] = [2.4, foot - 3.2];
   const hi: [number, number] = [chest[0] - 5 + Math.sin(p.sway * 3.4) * 1.2, chest[1] - 6];
   limb(g, chest, to(to([lerp(chest[0] - 7.7, -7.6, cheer), lerp(chest[1] - 1.8 - 2.6 * a - s - p.arms - p.grab * 2, chest[1] + 2.6, cheer)], shin, p.tuck), hi, p.wave), 4, 3.9, -1);
-  limb(g, chest, to(to([chest[0] + lerp(7.7, 5.6, cheer), chest[1] + lerp(-0.4 - 2.4 * a + s, -4.4, cheer) - p.arms], shin, p.tuck), [7.4, foot + 0.4], p.grab), 4, 3.9, 1);
+  const front = to(to([chest[0] + lerp(7.7, 5.6, cheer), chest[1] + lerp(-0.4 - 2.4 * a + s, -4.4, cheer) - p.arms], shin, p.tuck), [7.4, foot + 0.4], p.grab);
+  limb(g, chest, front, 4, 3.9, 1);
   g.strokeStyle = color;
   g.lineWidth = 4.1;
   line(g, [hip[0], hip[1] - 0.5], [hip[0] + 0.5, hip[1] + 1.7]);
@@ -220,6 +326,7 @@ export function onSurf(g: G, p: Pose): void {
   g.arc(head[0], head[1], 2.3, Math.PI * 0.95, Math.PI * 1.7);
   g.stroke();
   line(g, [head[0] - 2.2, head[1] + 0.2], [head[0] - 3.9, head[1] + 0.9 - s * 0.4]);
+  dress(g, p, head, chest, front);
 }
 
 /** A small dirt bike and who rides it. */
@@ -295,4 +402,6 @@ export function onBike(g: G, p: Pose): void {
   g.strokeStyle = color;
   g.lineWidth = 1;
   line(g, [head[0] + 0.4, head[1] - 2.4], [head[0] + 4, head[1] - 2.9]);
+  // Both hands are needed here: what is carried hangs behind the seat.
+  dress(g, p, head, chest, p.costume === 'party' || p.costume === 'lantern' ? [-10.4, -11.4 + d] : hand);
 }

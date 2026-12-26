@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.126',
+    date: '2026-12-27',
+    changes: [
+      { en: 'The popups wear the theme too: Santa flies past, lanterns swing, fireworks go off at a loud word, and whoever rides on your voice is dressed for it', id: 'Popup ikut bertema: Santa lewat di langit, lentera bergoyang, kembang api meledak saat suaramu keras, dan yang meluncur di atas suaramu memakai kostumnya' },
+      { en: 'The loudspeaker in the History has a much better voice, the same as for live subtitles; it is downloaded once (145 MB)', id: 'Ikon speaker di Riwayat memakai suara yang jauh lebih jelas, sama seperti di subtitle langsung; diunduh sekali saja (145 MB)' },
+      { en: 'Good news is green in every theme, and the microphone check stands beside the microphone', id: 'Status yang baik selalu hijau di semua tema, dan Cek mic kini ada di samping pilihan mikrofon' },
+    ],
+  },
+  {
     version: '1.0.125',
     date: '2026-12-27',
     changes: [

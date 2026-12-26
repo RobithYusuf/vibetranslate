@@ -1,4 +1,5 @@
 import { bar, bird, clamp, css, dot, ease, lerp, mix, onBike, onBoard, onSurf, type G, type Pose, type Rgb } from './draw';
+import type { Tint } from './tint';
 import { asksFor, held, stunt, STYLE_MS, turned, type Stunt, type Style, type Trick } from './tricks';
 
 /** The looks of the voice popup (Settings › Appearance). 'wave' is the one it always had and is not in here
@@ -19,6 +20,9 @@ const STEP_MS = 55; // a new bar this often, as in VoiceWave
 const PACE = (PITCH / STEP_MS) * 16.7;
 const TICK = 16.7;
 const LEAST = 0.07;
+
+/** How much of the theme's colour a bar has: the newest nearly all of it, half a popup later none. */
+export const newest = (at: number): number => 0.85 * clamp((at - 0.45) / 0.55) ** 1.4;
 
 interface Bar { x: number; id: number; v: number; edge: number }
 interface Drop { x: number; y: number; vx: number; vy: number; r: number; color: string }
@@ -47,6 +51,9 @@ const STYLE_REST_MS = 1500;
 export class LookRun {
   private readonly look: Added;
   private readonly small: boolean;
+  private readonly tint: Tint | null;
+  private readonly glow: Rgb;
+  private readonly second: Rgb;
   private past: number[] = [];
   private count = 0; // of all bars there ever were: a bar keeps its number while it runs
   private time = 0;
@@ -91,14 +98,18 @@ export class LookRun {
   private landed = 0;
   private trail = 0;
   private drops: Drop[] = [];
+  private gifts: { x: number; y: number; vx: number; vy: number; turn: number; life: number; paper: string; ribbon: string }[] = [];
   private paint = new Map<number, Paint>();
   private lights: { x: number; y: number; vx: number; vy: number; life: number; r: number }[] = [];
   private fly = 12;
   private at: [number, number] | null = null; // where the bird with the light was last
 
-  constructor(look: Added, small: boolean) {
+  constructor(look: Added, small: boolean, tint: Tint | null = null) {
     this.look = look;
     this.small = small;
+    this.tint = tint;
+    this.glow = tint?.glow ?? GOLD;
+    this.second = tint?.second ?? BLUE;
   }
 
   /** `sound`: 0 to 1 with the noise of the room; `ms`: since the last picture. */
@@ -117,7 +128,9 @@ export class LookRun {
     }
     this.hear(sound, dt, Math.ceil(w / PITCH) + 3);
     const bars = this.bars(w);
-    const color = ink[0] > 128 ? DARK : LIGHT;
+    const usual = ink[0] > 128 ? DARK : LIGHT;
+    // Small, the bars alone say that the microphone is on: those stay red.
+    const color = this.tint ? { ...usual, red: this.small ? usual.red : this.tint.own, green: this.tint.own } : usual;
     g.clearRect(0, 0, w, h);
     if (this.look === 'light') this.withLight(g, w, h, bars, dt, ink, color);
     else this.ride(g, w, h, bars, dt, ink, color, this.look);
@@ -125,7 +138,7 @@ export class LookRun {
   }
 
   private begin(): void {
-    Object.assign(this, { past: [], drops: [], lights: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, at: null });
+    Object.assign(this, { past: [], drops: [], gifts: [], lights: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, at: null });
     this.paint.clear();
     this.pushed = this.time;
   }
@@ -180,7 +193,7 @@ export class LookRun {
       if (this.busy || done) return bird(g, w / 2, h / 2 - 1, h * 0.92, done ? -Math.PI * 2 * turned(t / 620) : 0, done ? 0.12 * Math.sin(t / 95) * Math.exp(-t / 200) : wings, css(green));
       for (const b of bars) {
         const lit = Math.exp(-(((w - 6 - b.x) / (w * 0.3)) ** 2)) * clamp(this.sound * 2);
-        bar(g, b.x, h / 2, Math.max(LEAST, b.v) * h * 0.8, 1, css(mix(red, GOLD, lit)), 2.4);
+        bar(g, b.x, h / 2, Math.max(LEAST, b.v) * h * 0.8, 1, css(mix(red, this.glow, lit)), 2.4);
       }
       this.shine(g, w - 6, h / 2, h * 0.5, 0.25 + 0.5 * this.sound);
       this.motes(g, w, h, w - 6, h / 2 - this.sound * h * 0.36, dt, 0.7);
@@ -211,7 +224,7 @@ export class LookRun {
       const v = b.v * down * 0.78;
       const lit = speaks ? Math.exp(-(((b.x - flyX) / (h * 1.5)) ** 2)) * (0.35 + 0.65 * clamp(this.sound * 1.6)) : 0;
       const y = h * 0.56 + flat * (h * 0.36 + give * Math.exp(-(((b.x - w / 2) / 46) ** 2)));
-      bar(g, b.x, y, Math.max(LEAST, v) * h, b.edge * (this.busy ? 0.3 + 0.7 * near : 1) * (v < 0.04 ? 0.45 : 1), css(speaks ? mix(ink, GOLD, lit) : mix(ink, green, done ? flat : near * 0.85)));
+      bar(g, b.x, y, Math.max(LEAST, v) * h, b.edge * (this.busy ? 0.3 + 0.7 * near : 1) * (v < 0.04 ? 0.45 : 1), css(speaks ? mix(ink, this.glow, lit) : mix(ink, green, done ? flat : near * 0.85)));
     }
     if (speaks) {
       this.motes(g, w, h, flyX - h * 0.1, this.fly + h * 0.12, dt, 1);
@@ -237,9 +250,9 @@ this.loop(
 
   private shine(g: G, x: number, y: number, r: number, alpha: number): void {
     const s = g.createRadialGradient(x, y, 0, x, y, Math.max(1, r));
-    s.addColorStop(0, `rgba(${GOLD.join(',')},${clamp(alpha)})`);
-    s.addColorStop(0.45, `rgba(${GOLD.join(',')},${clamp(alpha * 0.32)})`);
-    s.addColorStop(1, `rgba(${GOLD.join(',')},0)`);
+    s.addColorStop(0, `rgba(${this.glow.join(',')},${clamp(alpha)})`);
+    s.addColorStop(0.45, `rgba(${this.glow.join(',')},${clamp(alpha * 0.32)})`);
+    s.addColorStop(1, `rgba(${this.glow.join(',')},0)`);
     g.globalAlpha = 1;
     g.fillStyle = s;
     g.beginPath();
@@ -404,7 +417,7 @@ this.loop(
     this.beat += (dt / 1000) * (flies ? 20 : 9);
 
     // What flies up where it lands, and behind it.
-    const spray = css(trail === 'spray' ? mix(BLUE, ink, 0.25) : ink);
+    const spray = css(trail === 'spray' ? mix(this.second, ink, 0.25) : ink);
     if (impact > 1.5 * size) this.throwUp(small ? 3 : Math.min(9, 3 + Math.round(impact * 1.6)), this.x, middle - here, small ? 0.5 : 0.55 + impact * 0.17, small && !trail ? css(color) : spray, size);
     if (trail && !flies && !done && !small && (this.trail += dt) > (trail === 'spray' ? 26 : 60)) {
       this.trail = 0;
@@ -415,6 +428,7 @@ this.loop(
     if (look === 'surf') this.water(g, w, middle, ground);
     for (const b of bars) this.oneBar(g, b, w, middle, tall(b), ink, red, green);
     this.fall(g, w, middle, ground, n);
+    this.presents(g, middle, ground, n);
 
     const cheer = done ? ease((t - 880) / 230) : 0;
     const now = s && s.at >= 0 ? clamp(s.at / s.long) : 0;
@@ -425,8 +439,10 @@ this.loop(
       tuck: kind === 'flip' ? close : kind === 'spin' ? close * 0.55 : 0, grab: kind === 'grab' ? close : this.lows, wave: this.waves, stretch: kind === 'fly' ? close : 0,
       arms: this.arms * (1 - cheer), sway: this.time / 260,
       // On its back at the top of a loop the bird holds its wings still.
-      beat: (Math.sin(this.beat) * 0.72 - 0.28) * 0.36 * (0.45 + 0.75 * this.air) * (1 - 0.8 * close), ink: css(ink), soft, color: css(color),
+      beat: (Math.sin(this.beat) * 0.72 - 0.28) * 0.36 * (0.45 + 0.75 * this.air) * (1 - 0.8 * close), ink: css(ink), soft, color: css(color), costume: this.tint?.costume,
     };
+    // At the top of a trick something falls out of the sack, or goes off.
+    if (s && s.at >= 0 && s.at - dt < s.long * 0.42 && s.at >= s.long * 0.42) this.surprise(middle - this.y - 12 * size, size);
     g.save();
     g.globalAlpha = 1;
     g.translate(this.x, middle - this.y);
@@ -475,7 +491,7 @@ this.loop(
     for (const b of bars) {
       const p = this.paint.get(b.id);
       if (Math.abs(b.x - this.x) < PACE * 2.2 * Math.max(1, n) && p?.pass !== this.pass) {
-        this.paint.set(b.id, { pass: this.pass, at: this.time, was: p?.is ?? ink, is: p?.is === green ? BLUE : green });
+        this.paint.set(b.id, { pass: this.pass, at: this.time, was: p?.is ?? ink, is: p?.is === green ? this.second : green });
       }
     }
   }
@@ -498,7 +514,7 @@ this.loop(
       const ring = this.landed ? Math.exp(-(((Math.abs(b.x - this.x) - ago * 0.22) / 12) ** 2)) * Math.max(0, 1 - ago / 500) * 5 : 0;
       return bar(g, b.x, y - ring * 0.6, tall + ring, ends * 0.75, css(mix(p?.is ?? ink, green, ease(t / 300))));
     }
-    bar(g, b.x, y, tall, quiet, css(ink));
+    bar(g, b.x, y, tall, quiet, css(this.tint ? mix(ink, this.tint.own, newest(b.x / w)) : ink));
   }
 
   /** The surfer's ground is water: it stands as high as the voice, with the bars in it. */
@@ -509,7 +525,7 @@ this.loop(
     const smooth = top.map((v, i) => ((top[i - 1] ?? v) + 2 * v + (top[i + 1] ?? v)) / 4);
     const fade = (alpha: number) => {
       const c = g.createLinearGradient(0, 0, w, 0);
-      const at = (a: number) => `rgba(${BLUE.join(',')},${a})`;
+      const at = (a: number) => `rgba(${this.second.join(',')},${a})`;
       c.addColorStop(0, at(0));
       c.addColorStop(0.16, at(alpha));
       c.addColorStop(this.act === 'hears' ? 1 : 0.86, at(alpha));
@@ -539,6 +555,56 @@ this.loop(
         r: (0.7 + Math.random() * 0.8) * (this.small ? 0.7 : 1),
       });
     }
+  }
+
+  /** Presents at Christmas, fireworks at New Year, a little of the theme's colour otherwise. */
+  private surprise(y: number, size: number): void {
+    const what = this.tint?.costume;
+    if (!what) return;
+    if (what === 'santa') {
+      const [paper, ribbon] = this.did % 2 ? ['#2FA46A', '#FFD166'] : ['#E5383B', '#FFFFFF'];
+      this.gifts.push({ x: this.x - this.dir * 6 * size, y, vx: -this.dir * 0.35, vy: -1.1, turn: 0, life: 1, paper, ribbon });
+      return;
+    }
+    const colors = what === 'party' ? ['#FFD166', '#C4A0FF', '#FF96BE', '#8CCEFF'] : [css(this.glow), css(this.second)];
+    const count = what === 'party' ? 18 : 7;
+    for (let i = 0; i < count && this.drops.length < 60; i++) {
+      const way = (i / count) * Math.PI * 2, force = (what === 'party' ? 1.5 : 0.9) * (0.7 + Math.random() * 0.5);
+      this.drops.push({ x: this.x, y, vx: Math.cos(way) * force, vy: -Math.sin(way) * force, r: 0.7 + Math.random() * 0.6, color: colors[i % colors.length] });
+    }
+  }
+
+  private presents(g: G, middle: number, ground: (x: number) => number, n: number): void {
+    this.gifts = this.gifts.filter((p) => {
+      p.vy += 0.075 * n;
+      p.x += p.vx * n - (this.act === 'hears' && p.life < 1 ? PACE * n : 0);
+      p.y += p.vy * n;
+      p.turn += p.vx * 0.12 * n;
+      const floor = middle - ground(p.x) - 2.6;
+      if (p.y > floor) {
+        // It lands, hops once, and goes away with the wave.
+        p.y = floor;
+        p.vy = p.life === 1 ? -0.8 : 0;
+        p.vx = 0;
+        p.turn = 0;
+        p.life -= 0.012 * n;
+      }
+      if (p.life <= 0 || p.x < -8) return false;
+      g.save();
+      g.globalAlpha = clamp(p.life * 2);
+      g.translate(p.x, p.y);
+      g.rotate(p.turn);
+      g.fillStyle = p.paper;
+      g.fillRect(-2.7, -2.4, 5.4, 5);
+      g.fillStyle = p.ribbon;
+      g.fillRect(-0.55, -2.4, 1.1, 5);
+      g.fillRect(-2.7, -0.6, 5.4, 1);
+      dot(g, -1.1, -3, 0.9);
+      dot(g, 1.1, -3, 0.9);
+      g.restore();
+      return true;
+    });
+    g.globalAlpha = 1;
   }
 
   private fall(g: G, w: number, middle: number, ground: (x: number) => number, n: number): void {

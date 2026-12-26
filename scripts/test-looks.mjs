@@ -44,8 +44,8 @@ function paper() {
 }
 const INK = [245, 245, 247];
 /** `every`: ms between two pictures; `loud`: the voice. Gives back what stood there at the end of each act. */
-function run(look, { small = false, every = 16, loud = 1, acts = [['hears', 4000], ['works', 1600], ['turns', 2600], ['done', LOOK_ENDS_MS]] } = {}) {
-  const r = new LookRun(look, small), g = paper(), [w, h] = small ? [50, 26] : [428, 66], out = {};
+function run(look, { small = false, every = 16, loud = 1, tint = null, acts = [['hears', 4000], ['works', 1600], ['turns', 2600], ['done', LOOK_ENDS_MS]] } = {}) {
+  const r = new LookRun(look, small, tint), g = paper(), [w, h] = small ? [50, 26] : [428, 66], out = {};
   let t = 0, highest = Infinity, far = [Infinity, -Infinity];
   for (const [act, ms] of acts) {
     for (let k = 0; k < ms; k += every, t += every) {
@@ -112,6 +112,16 @@ assert.deepEqual([asksFor(0.5, 0.5), asksFor(0.7, 0.6), asksFor(0.9, 0.6), asksF
 const twice = run('motor', { acts: [['hears', 1500], ['works', 900], ['done', 900], ['waits', 60], ['hears', 200]] });
 assert.ok(twice.hears.length > 5);
 // A picture is cheap: all of them together far below what one frame may take.
+// With a theme they wear its colours, a hat of its own, and at Christmas presents fall out of the sack.
+for (const costume of ['santa', 'party', 'lantern', 'snorkel', 'flower', 'tophat', 'shades', undefined]) for (const look of LOOKS.slice(1)) for (const small of [false, true]) {
+  run(look, { small, tint: { own: [240, 196, 102], glow: [240, 196, 102], second: [252, 220, 154], costume } });
+}
+{
+  const r = new LookRun('skate', false, { own: [240, 196, 102], glow: [240, 196, 102], second: [252, 220, 154], costume: 'santa' }), pad = paper();
+  let presents = 0;
+  for (let t = 0; t < 30_000; t += 16) { r.draw(pad, 428, 66, 'hears', 0.15 + 0.75 * Math.max(0, Math.sin(t / 95)) * (Math.sin(t / 700) > -0.4 ? 1 : 0), 16, INK); presents = Math.max(presents, r.gifts.length); }
+  assert.ok(presents >= 1 && presents < 8, `presents on the ground at once: ${presents}`);
+}
 const g = paper(), all = LOOKS.slice(1).map((l) => new LookRun(l, false)), began = performance.now();
 for (let i = 0; i < 300; i++) for (const r of all) r.draw(g, 428, 66, 'hears', 0.5 + 0.4 * Math.sin(i / 5), 16, INK);
 const ms = (performance.now() - began) / 300;

@@ -4,6 +4,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { Loader2, Check, X, AlertCircle } from 'lucide-react';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import PopupLook from '@/components/PopupLook';
+import PopupWeather from '@/components/PopupWeather';
+import PopupScene, { night } from '@/skins/PopupScene';
+import { useSkin } from '@/skins/useSkin';
 import { LOOK_ENDS_MS, type Act, type Look } from '@/looks/look';
 import { waveHeight } from '@/utils/micScore';
 import VoiceWave, { type WaveMode } from '@/components/VoiceWave';
@@ -234,6 +237,7 @@ const UNSURE = 'Pasted, unless this is no text field';
 
 export default function RecordingOverlay() {
   useHandCursor();
+  const [skin] = useSkin();
   const { t } = useI18n();
   const [status, setStatus] = useState<VoiceStatus>('starting');
   // In the notch the window is clear and this shape opens out of the camera housing: open
@@ -1439,7 +1443,7 @@ export default function RecordingOverlay() {
   const act: Act = waveMode === 'works' && turnsRef.current ? 'turns' : waveMode;
   // Somebody who rides needs a little more height than the wave: up to the edge of the popup.
   const wave = look === 'wave' ? <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />
-    : <PopupLook look={look} level={levelRef} act={act} className={look === 'light' ? 'h-full w-full' : layout.notch ? '-mt-1.5 h-[calc(100%+6px)] w-full' : layout.medium ? '-mt-2 h-[calc(100%+8px)] w-full' : '-mt-3 h-[calc(100%+12px)] w-full'} />;
+    : <PopupLook look={look} level={levelRef} act={act} className={look === 'light' ? 'h-full w-full' : layout.notch ? '-mt-1.5 h-[calc(100%+6px)] w-full' : layout.medium ? '-mt-[7px] h-[calc(100%+7px)] w-full' : '-mt-[9px] h-[calc(100%+9px)] w-full'} />;
   const wordSize = !layout.big ? 'text-[11.5px]' : layout.medium ? 'text-[12px]' : 'text-[13px]';
   const smallLook = look === 'wave' || layout.big ? null : <PopupLook look={look} level={levelRef} act={act} small className={`h-[26px] shrink-0 ${layout.notch ? 'w-[84px]' : 'w-[50px]'}`} />;
 
@@ -1471,7 +1475,7 @@ export default function RecordingOverlay() {
         onPointerDown={layout.movable ? drag : undefined}
         title={layout.movable && recording ? t('voiceDragHint') : undefined}
         message={notchMessageRow ? shownMessage : null}
-        panel={layout.big ? wave : undefined}
+        panel={layout.big ? <><PopupScene fade="notch" className="opacity-60" /><PopupWeather level={levelRef} /><div className="relative h-full w-full">{wave}</div></> : undefined}
         failed={status === 'error'}
         // No logo tile here: on hardware black it read as a sticker. The red dot says
         // "recording", the bloom says "working".
@@ -1517,7 +1521,7 @@ export default function RecordingOverlay() {
       );
     }
     return (
-      <div onPointerDown={drag} title={layout.movable && recording ? t('voiceDragHint') : undefined} className={`relative flex h-screen w-screen flex-col overflow-hidden bg-hud-solid text-hud-ink select-none ${layout.medium ? 'px-3.5 pb-2 pt-2.5' : 'px-4 pb-3 pt-3'} ${layout.movable ? 'cursor-grab' : ''} ${frame}`}>
+      <div {...night(skin)} onPointerDown={drag} title={layout.movable && recording ? t('voiceDragHint') : undefined} className={`relative flex h-screen w-screen flex-col overflow-hidden bg-hud-solid text-hud-ink select-none ${layout.medium ? 'px-3.5 pb-2 pt-[7px]' : 'px-4 pb-3 pt-[9px]'} ${layout.movable ? 'cursor-grab' : ''} ${frame}`}>
         {layout.movable && <span aria-hidden="true" className="absolute left-1/2 top-[5px] h-[3px] w-8 -translate-x-1/2 rounded-full bg-hud-ink/20" />}
         {said ? (
           <div role="alert" className={`vt-swap grid h-full content-center justify-items-center px-6 text-center ${layout.medium ? 'gap-0.5' : 'gap-1.5'}`}>
@@ -1534,8 +1538,10 @@ export default function RecordingOverlay() {
           </div>
         ) : (
           <>
-            <div className="min-h-0 flex-1">{wave}</div>
-            <div className={`flex shrink-0 items-center gap-2 ${layout.medium ? 'mt-1.5 h-[25px]' : 'mt-2 h-[28px]'}`}>
+            <PopupScene fade="words" className="opacity-60" />
+            <PopupWeather level={levelRef} />
+            <div className="relative min-h-0 flex-1">{wave}</div>
+            <div className={`relative flex shrink-0 items-center gap-2 ${layout.medium ? 'mt-[9px] h-[25px]' : 'mt-[11px] h-[28px]'}`}>
               {recording ? <span className="vt-swap mx-0.5 h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />
                 : working ? mark(18, 'text-hud-ink')
                 : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}

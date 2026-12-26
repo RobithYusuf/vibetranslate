@@ -1,15 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
-import { readSkin, saveSkin, SKIN_KEY, type Skin } from './skins';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { isSkinKey, readPopupChoice, readPopupSkin, savePopupChoice, saveSkin, windowSkin, type PopupSkin, type Skin } from './skins';
 
-/** The skin the app wears now, in every window that asks. */
-export function useSkin(): [Skin, (skin: Skin) => void] {
-  const [skin, setSkin] = useState<Skin>(readSkin);
+/** Follows a choice that this window or another one may change. */
+function useStored<T>(read: () => T): [T, (v: T) => void] {
+  const [now, setNow] = useState<T>(read);
   useEffect(() => {
-    const read = () => setSkin(readSkin());
-    const other = (e: StorageEvent) => { if (e.key === SKIN_KEY) read(); };
-    window.addEventListener('vt-theme', read);
+    const again = () => setNow(read());
+    const other = (e: StorageEvent) => { if (isSkinKey(e.key)) again(); };
+    window.addEventListener('vt-theme', again);
     window.addEventListener('storage', other);
-    return () => { window.removeEventListener('vt-theme', read); window.removeEventListener('storage', other); };
-  }, []);
-  return [skin, useCallback((next: Skin) => { setSkin(next); saveSkin(next); }, [])];
+    return () => { window.removeEventListener('vt-theme', again); window.removeEventListener('storage', other); };
+  }, [read]);
+  return [now, setNow];
 }
+
+/** A part of a page that wears something else: the samples of the popups in Settings. */
+export const Worn = createContext<Skin | null>(null);
+
+/** The skin this window (or this part of it) wears now. */
+export function useSkin(): [Skin, (skin: Skin) => void] {
+  const worn = useContext(Worn);
+  const [skin, setSkin] = useStored(windowSkin);
+  return [worn ?? skin, useCallback((next: Skin) => { setSkin(next); saveSkin(next); }, [setSkin])];
+}
+
+export function usePopupChoice(): [PopupSkin, (own: PopupSkin) => void] {
+  const [own, setOwn] = useStored(readPopupChoice);
+  return [own, useCallback((next: PopupSkin) => { setOwn(next); savePopupChoice(next); }, [setOwn])];
+}
+
+export const usePopupSkin = (): Skin => useStored(readPopupSkin)[0];

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { createPortal } from 'react-dom';
 import { CheckCircle2, ChevronRight, Circle, X } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
+import Select from '@/components/Select';
+import Toggle from '@/components/Toggle';
 import { Row, btnGhost, btnPrimary, btnSecondary } from '@/components/settings/ui';
 import Bird from './Bird';
 import SkinScene from './SkinScene';
-import type { Skin } from './skins';
-import { useSkin } from './useSkin';
+import { SKINS, type PopupSkin, type Skin } from './skins';
+import { usePopupChoice, useSkin } from './useSkin';
 
 export const SKIN_NAMES: Record<Skin, TranslationKey> = {
   emerald: 'skinEmerald', ocean: 'skinOcean', sunset: 'skinSunset', rose: 'skinRose', gold: 'skinGold', christmas: 'skinChristmas', newyear: 'skinNewYear', ramadan: 'skinRamadan',
@@ -42,10 +44,34 @@ export default function SkinPicker() {
   );
 }
 
+/** What the popups wear: with the app, plain, or something of their own. */
+export function PopupSkinRow() {
+  const { t } = useI18n();
+  const [own, setOwn] = usePopupChoice();
+  return (
+    <Row
+      title={t('popupSkin')}
+      desc={t('popupSkinDesc')}
+      aside={
+        <Select
+          value={own}
+          onChange={(v) => setOwn(v as PopupSkin)}
+          options={[
+            { value: 'same', label: t('popupSkinSame') },
+            ...SKINS.map((id) => ({ value: id, label: id === 'emerald' ? t('popupSkinPlain') : t(SKIN_NAMES[id]) })),
+          ]}
+          className="w-[220px]"
+        />
+      }
+    />
+  );
+}
+
 /** Each is shown as it is: its picture, and a little window in its colours. Choosing dresses the app at once. */
 function Shop({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const [skin, setSkin] = useSkin();
+  const [popup, setPopup] = usePopupChoice();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
@@ -78,7 +104,10 @@ function Shop({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <div className="flex items-center gap-4 border-t border-line px-4 py-3">
-          <p className="min-w-0 flex-1 text-pretty text-[11.5px] leading-[1.4] text-ink-2">{t('skinNote')}</p>
+          <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[12.5px] text-ink">
+            <Toggle size="sm" enabled={popup === 'same'} onChange={(on) => setPopup(on ? 'same' : 'emerald')} label={t('skinPopupToo')} />
+            {t('skinPopupToo')}
+          </span>
           <button type="button" onClick={onClose} className={btnPrimary}>{t('lookDone')}</button>
         </div>
       </div>

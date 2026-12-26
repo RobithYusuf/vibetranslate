@@ -164,7 +164,7 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
                   <span className={`min-w-0 flex-1 ${on ? 'font-medium' : ''}`}>{t(q.ask)}</span>
                   <ChevronDown size={15} className={`shrink-0 text-ink-3 transition-transform duration-200 ${on ? 'rotate-180' : ''}`} />
                 </button>
-                {on && <div className="vt-swap max-w-[60ch] text-pretty px-3.5 pb-3.5 text-[12.5px] leading-[1.5] text-ink-2">{q.answer}</div>}
+                {on && <div className="vt-swap max-w-[60ch] text-pretty px-3.5 pb-5 pt-0.5 text-[12.5px] leading-[1.5] text-ink-2">{q.answer}</div>}
               </div>
             );
           })}

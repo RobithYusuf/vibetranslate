@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { Mic, Play, RotateCcw, Square } from 'lucide-react';
@@ -8,7 +8,7 @@ import { knownBoost, rememberMic, usualVoice } from '@/services/micMemory';
 import { hearRecording, isHearing } from '@/services/recordings';
 import { FITS, boostFor, loudness, micScore, shareOf, softer, wordsRead, type Heard, type MicGrade, type MicVerdict, type ReadWord } from '@/utils/micScore';
 import { isVirtualInput } from '@/utils/micNames';
-import { Badge, Row, btnGhost, btnPrimary, btnSecondary, type Tone } from './ui';
+import { Badge, Row, btnGhost, btnSecondary, type Tone } from './ui';
 
 type Step =
   | { at: 'idle' }
@@ -61,7 +61,10 @@ function Meter({ db, cut, live }: { db: number; cut?: boolean; live?: boolean })
 }
 
 /** Settings › Voice: say one sentence, and see how well this microphone hears it. */
-export default function MicCheck({ device, boost, onChecked, onAuto }: {
+export default function MicCheck({ device, boost, desc, picker, onChecked, onAuto }: {
+  /** Where the microphone is chosen: the check stands beside it, and what comes of it below. */
+  picker: ReactNode;
+  desc: string;
   /** The chosen microphone; '' = the system's. */
   device: string;
   /** 'auto', or as set by hand in dB (0 = off). */
@@ -181,13 +184,13 @@ export default function MicCheck({ device, boost, onChecked, onAuto }: {
 
   return (
     <Row
-      title={t('micCheck')}
-      desc={t('micCheckDesc')}
-      aside={listening
+      title={t('micDeviceLabel')}
+      desc={desc}
+      aside={<>{picker}{listening
         ? <button type="button" onClick={() => void finish('by hand')} disabled={step.at === 'opening'} className={btnSecondary}><Square size={11} fill="currentColor" />{t('micCheckStop')}</button>
         : step.at === 'done' || step.at === 'reading'
           ? <button type="button" onClick={() => void start()} disabled={step.at === 'reading'} className={btnSecondary}><RotateCcw size={13} />{t('micCheckAgain')}</button>
-          : <button type="button" onClick={() => void start()} className={btnPrimary}><Mic size={13} />{t('micCheckStart')}</button>}
+          : <button type="button" onClick={() => void start()} title={t('micCheckDesc')} className={btnSecondary}><Mic size={13} />{t('micCheck')}</button>}</>}
     >
       {(listening || step.at === 'reading') && (
         <div className="vt-swap mt-3 rounded-[10px] border border-line bg-group-2 px-4 py-3.5">

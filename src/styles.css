@@ -28,6 +28,10 @@ html, body, #root { height: 100%; }
     --c-text: 29 29 31;
     --c-text-2: 110 110 115;
     --c-text-3: 107 107 112;
+    /* Good news, the same in every theme. */
+    --c-ok: 4 120 87;
+    --c-ok-soft: 231 246 239;
+    --c-ok-ink: 4 108 78;
     --c-accent: 4 120 87;
     --c-accent-hover: 6 95 70;
     --c-accent-soft: 231 246 239;
@@ -72,6 +76,9 @@ html, body, #root { height: 100%; }
     --c-text: 245 245 247;
     --c-text-2: 161 161 166;
     --c-text-3: 140 140 146;
+    --c-ok: 16 185 129;
+    --c-ok-soft: 18 58 46;
+    --c-ok-ink: 110 231 183;
     --c-accent: 16 185 129;
     --c-accent-hover: 52 211 153;
     --c-accent-soft: 18 58 46;

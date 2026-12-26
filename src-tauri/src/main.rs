@@ -39,6 +39,7 @@ mod film_lines;
 mod internet;
 mod files;
 mod dub;
+mod say;
 mod mt;
 mod diag;
 mod flac;
@@ -252,6 +253,7 @@ fn main() {
             commands::recording_moved,
             commands::recording_leave_notch,
             commands::hide_recording,
+            say::say_aloud,
             tray::set_tray_attention,
             tray::set_tray_update,
             keyboard::foreground_context,

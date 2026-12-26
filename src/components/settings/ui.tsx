@@ -107,13 +107,14 @@ export type Tone = 'neutral' | 'accent' | 'warn' | 'danger';
 
 const BADGE: Record<Tone, string> = {
   neutral: 'bg-group-2 text-ink-2',
-  accent: 'bg-accent-soft text-accent-ink',
+  // Good news is green in every theme: in the colour of some of them "allowed" read as "refused".
+  accent: 'bg-ok-soft text-ok-ink',
   warn: 'bg-warn-soft text-warn',
   danger: 'bg-danger-soft text-danger',
 };
 const DOT: Record<Tone, string> = {
   neutral: 'bg-ink-3',
-  accent: 'bg-accent',
+  accent: 'bg-ok',
   warn: 'bg-warn',
   danger: 'bg-danger',
 };
@@ -149,9 +150,9 @@ export function Banner({ tone = 'warn', icon: Icon, children, action }: {
   const c = {
     warn: 'bg-warn-soft border-warn-line text-ink',
     danger: 'bg-danger-soft border-danger/25 text-ink',
-    accent: 'bg-accent-soft border-transparent text-ink',
+    accent: 'bg-ok-soft border-transparent text-ink',
   }[tone];
-  const ic = { warn: 'text-warn', danger: 'text-danger', accent: 'text-accent' }[tone];
+  const ic = { warn: 'text-warn', danger: 'text-danger', accent: 'text-ok' }[tone];
   return (
     <div role={tone === 'accent' ? undefined : 'alert'} className={`vt-drop flex items-center gap-3 rounded-group border px-3.5 py-2.5 ${c}`}>
       {Icon && <Icon size={17} className={`shrink-0 ${ic}`} />}

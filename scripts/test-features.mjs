@@ -11,7 +11,7 @@ const { transformSync } = createRequire(createRequire(import.meta.url).resolve('
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 registerHooks({
   resolve(name, context, next) {
-    if (name.startsWith('@tauri-apps/')) return { url: 'data:text/javascript,export const invoke=async()=>{};export const listen=async()=>()=>{};export const fetch=globalThis.fetch;', shortCircuit: true };
+    if (name.startsWith('@tauri-apps/')) return { url: 'data:text/javascript,export const invoke=async(...a)=>globalThis.tauri?.(...a);export const listen=async()=>()=>{};export const fetch=globalThis.fetch;', shortCircuit: true };
     // Nothing goes out from here: the package sends with a client of its own in Node.
     if (name === 'openai') return { url: 'data:text/javascript,export default class OpenAI { static APIError = class extends Error {}; constructor(o) { this.o = o; } chat = { completions: { create: async (body) => globalThis.answer(this.o, body) } }; }', shortCircuit: true };
     const path = name.startsWith('@/') ? join(src, name.slice(2)) : name.startsWith('.') && context.parentURL?.startsWith('file:') && context.parentURL.includes('/src/') ? fileURLToPath(new URL(name, context.parentURL)) : null;
@@ -158,6 +158,31 @@ is(bestVoice(voices, 'ja') ?? null, null, 'no voice for it');
 const long = `${'Ini kalimat yang cukup panjang untuk dibacakan. '.repeat(30)}`;
 is(spokenParts(long).join(' ').replace(/\s+/g, ' ').trim(), long.trim(), 'nothing is lost when it is divided');
 assert.ok(spokenParts(long).every((p) => p.length <= 400), "parts stay short");
+// The loudspeaker in the History speaks with the voice of the app: the next part is made while the one
+// before is heard, stopped means silence at once, and what cannot be made is said to have failed.
+{
+  const { sayWithOwnVoice, ownVoiceSays } = await load('services/ownVoice.ts');
+  is(['id', 'en', 'zh', 'th', ''].map(ownVoiceSays), [true, true, false, false, false], 'the languages it knows');
+  const story = [];
+  let broken = false;
+  globalThis.tauri = async (cmd, a) => { story.push(`make ${a.text.slice(0, 5)} ${a.speed}${a.low ? ' low' : ''}`); if (broken) throw new Error('worker gone'); return new ArrayBuffer(8); };
+  globalThis.Audio = class { async play() { story.push('hear'); setTimeout(() => { this.onplaying?.(); setTimeout(() => this.onended?.(), 12); }, 1); } pause() {} };
+  const url = globalThis.URL.createObjectURL;
+  URL.createObjectURL = () => 'blob:x';
+  const text = `${'Satu dua tiga empat lima enam. '.repeat(5)}${'Tujuh delapan sembilan sepuluh. '.repeat(5)}`;
+  let began = 0;
+  is(await sayWithOwnVoice(text, 'id', true, () => { began += 1; }).done, true, 'said to the end');
+  assert.ok(began === 1 && story[0] === 'make Satu  0.7' && story[1].startsWith('make') && story[2] === 'hear', `the second part is made before the first is heard: ${story}`);
+  is(story.filter((x) => x === 'hear').length, story.filter((x) => x.startsWith('make')).length, 'every part is heard');
+  story.length = 0;
+  const cut = sayWithOwnVoice(text, 'id', false, () => cut.stop());
+  is([await cut.done, story.filter((x) => x === 'hear').length], [false, 1], 'stopped, nothing more is heard');
+  broken = true;
+  await assert.rejects(sayWithOwnVoice('Halo.', 'id', false, () => {}).done, /worker gone/);
+  URL.createObjectURL = url;
+  delete globalThis.Audio;
+  delete globalThis.tauri;
+}
 // A text size of one's own, in pixels, within what the pages can bear. Anything else is the usual size.
 const { scaleValueFor, customScaleId, TEXT_PX } = await load('utils/constants.ts');
 is(['sm', 'md', 'xl', customScaleId(13), 'nonsense', '', '0px'].map(scaleValueFor), [0.9, 1, 1.3, 1, 1, 1, 1], 'text sizes');
