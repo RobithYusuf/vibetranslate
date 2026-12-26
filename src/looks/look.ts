@@ -1,4 +1,5 @@
 import { bar, bird, clamp, css, dot, ease, lerp, mix, onBike, onBoard, onSurf, type G, type Pose, type Rgb } from './draw';
+import { asksFor, held, stunt, STYLE_MS, turned, type Stunt, type Style, type Trick } from './tricks';
 
 /** The looks of the voice popup (Settings › Appearance). 'wave' is the one it always had and is not in here
  *  (VoiceWave.tsx): the others draw the same bars and add something to them. */
@@ -10,7 +11,7 @@ export const isLook = (v: unknown): v is Look => (LOOKS as readonly unknown[]).i
 /** What the popup is at: nothing yet, listening, writing the words down, translating them, or done. */
 export type Act = 'waits' | 'hears' | 'works' | 'turns' | 'done';
 /** So long the popup stays for the end of a look. The text stands in its field by then. */
-export const LOOK_ENDS_MS = 1050;
+export const LOOK_ENDS_MS = 1250;
 
 const PITCH = 6; // a bar and the gap after it
 const STEP_MS = 55; // a new bar this often, as in VoiceWave
@@ -27,13 +28,19 @@ const BLUE: Rgb = [90, 169, 255];
 const DARK = { red: [255, 81, 71] as Rgb, green: [31, 199, 146] as Rgb, soft: '#8E8E95' };
 const LIGHT = { red: [255, 59, 48] as Rgb, green: [4, 140, 100] as Rgb, soft: '#77777D' };
 
-/** How each of them rides: the distance between its wheels, and what it does to the ground. */
-const RIDER: Record<Exclude<Added, 'light'>, { base: number; floats?: true; trail?: 'spray' | 'dust' }> = {
-  glide: { base: 9, floats: true },
-  surf: { base: 17, floats: true, trail: 'spray' },
-  skate: { base: 11 },
-  motor: { base: 16, trail: 'dust' },
+/** How each of them rides: the distance between its wheels, what it does to the ground, how high above its
+ *  feet it turns, and what it can do: on the wave, a little above it, and as high as it goes (the first of
+ *  these is the end as well). */
+interface Rider { base: number; floats?: true; trail?: 'spray' | 'dust'; middle: number; styles: Style[]; small: Trick[]; big: Trick[] }
+const RIDER: Record<Exclude<Added, 'light'>, Rider> = {
+  glide: { base: 9, floats: true, middle: 18, styles: ['lean', 'low'], small: ['roll'], big: ['flip'] },
+  surf: { base: 17, floats: true, trail: 'spray', middle: 11, styles: ['low', 'wave', 'lean'], small: ['grab', 'spin'], big: ['flip', 'spin'] },
+  skate: { base: 11, middle: 12.5, styles: ['lean', 'wave', 'low'], small: ['kick', 'grab', 'spin'], big: ['flip', 'spin'] },
+  motor: { base: 16, trail: 'dust', middle: 10.5, styles: ['lean', 'wave'], small: ['grab', 'fly'], big: ['flip', 'fly'] },
 };
+/** Not at every word: this long between two of them, and before a mere style. */
+const REST_MS = 2200;
+const STYLE_REST_MS = 1500;
 
 /** One popup with a look, from the first sound to the end. Told the sound and the act, it draws the next picture. */
 export class LookRun {
@@ -48,8 +55,10 @@ export class LookRun {
   private since = 0;
   private room = 0.2;
   private sound = 0;
-  private hitAt = -1000;
-  private hit = false;
+  private climbs = 0; // as loud as this syllable got so far
+  private peak = 0; // the syllable that has just been said, in one picture only
+  private usual = 0.55; // how loud they mostly are
+  private best = 0;
 
   // The rider.
   private x = -1;
@@ -58,10 +67,20 @@ export class LookRun {
   private ground = 0;
   private flew = 0;
   private crouch = 0.2;
+  private sinks = 0; // how fast the crouch changes: the knees are springs
+  private arms = 0;
   private air = 0;
   private angle = 0;
   private roll = 0;
-  private flip = 0;
+  private stunt: Stunt | null = null;
+  private low = 0; // the ground, without its every bump
+  private style: { kind: Style; at: number } | null = null;
+  private leans = 0;
+  private lows = 0;
+  private waves = 0;
+  private did = 0; // tricks so far
+  private didAt = 0;
+  private didPass = -1;
   private beat = 0;
   private dir: 1 | -1 = 1;
   private face = 1;
@@ -85,7 +104,11 @@ export class LookRun {
     this.time += dt;
     if (act !== this.act) {
       if (act === 'hears' && this.act !== 'hears') this.begin();
-      if (act === 'done') this.from = this.x;
+      if (act === 'done') {
+        this.from = this.x;
+        // One that has begun is the end: there is no time for a second.
+        this.hopped = !!this.stunt;
+      }
       this.act = act;
       this.since = this.time;
     }
@@ -99,22 +122,28 @@ export class LookRun {
   }
 
   private begin(): void {
-    Object.assign(this, { past: [], drops: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, air: 0, angle: 0, flip: 0, hopped: false, landed: 0, sound: 0, room: 0.2, at: null });
+    Object.assign(this, { past: [], drops: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, at: null });
     this.paint.clear();
     this.pushed = this.time;
   }
 
-  /** The voice without the room, as in VoiceWave, and whether a syllable has just begun. */
+  /** The voice without the room, as in VoiceWave, and how loud the syllable was that has just been said. */
   private hear(sound: number, dt: number, most: number): void {
-    this.hit = false;
+    this.peak = 0;
     if (this.act !== 'hears') return;
     const was = this.sound;
     if (sound) this.room = Math.min(0.4, sound < this.room ? sound : this.room + (sound - this.room) * 0.0016 * (dt / TICK));
     const heard = clamp((sound - this.room - 0.04) / (1 - this.room)) ** 1.3;
     this.sound += (heard - was) * (1 - (1 - (heard > was ? 0.42 : 0.17)) ** (dt / TICK));
-    if (this.sound > 0.2 && this.sound - was > 0.028 * (dt / TICK) && this.time - this.hitAt > 210) {
-      this.hit = true;
-      this.hitAt = this.time;
+    if (this.sound >= was) this.climbs = Math.max(this.climbs, this.sound);
+    else if (this.climbs) {
+      // Going down: that was its loudest.
+      if (this.climbs > 0.2) {
+        this.peak = this.climbs;
+        this.usual += (this.peak - this.usual) * 0.12;
+        this.best = Math.max(this.best, this.peak);
+      }
+      this.climbs = 0;
     }
     for (; this.time - this.pushed >= STEP_MS; this.pushed += STEP_MS) {
       this.past.push(this.sound);
@@ -145,14 +174,14 @@ export class LookRun {
     this.beat += (dt / 1000) * 17;
     const wings = 0.2 * (Math.sin(this.beat) * 0.72 - 0.28);
     if (this.small) {
-      if (this.busy || done) return bird(g, w / 2, h / 2 - 1, h * 0.92, 0, done ? 0.12 * Math.sin(t / 95) * Math.exp(-t / 200) : wings, css(green));
+      if (this.busy || done) return bird(g, w / 2, h / 2 - 1, h * 0.92, done ? -Math.PI * 2 * turned(t / 620) : 0, done ? 0.12 * Math.sin(t / 95) * Math.exp(-t / 200) : wings, css(green));
       for (const b of bars) bar(g, b.x, h / 2, Math.max(LEAST, b.v) * h * 0.8, 1, css(red), 2.4);
       return;
     }
     const q = (t % 1500) / 1500;
     const light = this.act === 'turns' ? 1.2 - q * 1.4 : q * 1.4 - 0.2;
     const flat = done ? ease((t - 120) / 260) : 0;
-    const land = t - 520;
+    const land = t - 640;
     const give = done && land > 0 ? Math.sin(land / 75) * Math.exp(-land / 170) * 5 : 0;
     const down = done ? Math.max(0, 1 - t / 260) : 1;
     for (const b of bars) {
@@ -163,21 +192,33 @@ export class LookRun {
     }
     if (this.busy) {
       this.at = [light * w, h * 0.42 + Math.sin(this.time / 170) * 2];
-      bird(g, ...this.at, h * 0.56, this.act === 'turns' ? -0.12 : 0.12, wings, css(green));
+      // Every other time a loop on the way.
+      const u = Math.floor(t / 1500) % 2 ? 0 : clamp((q - 0.34) / 0.36);
+      this.loop(g, ...this.at, h, u, this.act === 'turns' ? -1 : 1, h * 0.56, this.act === 'turns' ? -0.12 : 0.12, wings, green);
     } else if (done) {
-      const k = ease(t / 520);
+      const k = ease(t / 640);
       const [x, y] = this.at ?? [w + 16, h * 0.3];
-      bird(g, lerp(x, w / 2, k), lerp(y, h * 0.45, k) - Math.sin(k * Math.PI) * h * 0.16 + give, lerp(h * 0.5, h * 0.72, k), lerp(-0.16, 0, k), land > 0 ? -0.05 * Math.exp(-land / 200) * Math.cos(land / 70) : wings, css(green));
+this.loop(
+        g, lerp(x, w / 2, k), lerp(y, h * 0.45, k) - Math.sin(k * Math.PI) * h * 0.06 + give, h, clamp((t - 60) / 560), x > w / 2 ? -1 : 1,
+        lerp(h * 0.5, h * 0.72, k), lerp(-0.16, 0, k), land > 0 ? -0.05 * Math.exp(-land / 200) * Math.cos(land / 70) : wings, green,
+      );
     }
+  }
+
+  /** The bird somewhere on a loop (`u`, 0 to 1) that begins and ends where it flies. */
+  private loop(g: G, x: number, y: number, h: number, u: number, dir: 1 | -1, size: number, tilt: number, wings: number, color: Rgb): void {
+    const round = turned(u) * Math.PI * 2;
+    const [r, low] = [h * 0.13, h * 0.1 * held(u)];
+    bird(g, x + dir * Math.sin(round) * r, y + low - (1 - Math.cos(round)) * r, size * (1 - 0.12 * held(u)), tilt - dir * round, wings * (1 - 0.8 * held(u)), css(color));
   }
 
   /** The bars are the ground, a hill around each of them: up and over it, off its top, and down again. */
   private ride(g: G, w: number, h: number, bars: Bar[], dt: number, ink: Rgb, { red, green, soft }: typeof DARK, look: Exclude<Added, 'light'>): void {
     const { small, busy, age: t } = this;
-    const { base, floats, trail } = RIDER[look];
+    const { base, floats, trail, styles, small: light, big } = RIDER[look];
     const n = dt / TICK;
     const done = this.act === 'done';
-    const size = small ? 0.68 : 0.95;
+    const size = small ? 0.68 : 0.95 * clamp(h / 56, 0.66, 1);
     const highest = h * (small ? 0.32 : 0.5);
     const middle = h * (small ? 0.86 : 0.735);
     const down = done ? Math.max(0, 1 - t / 300) : 1;
@@ -191,7 +232,7 @@ export class LookRun {
       for (const b of bars) b.v = 0.12 + 0.62 * Math.max(0, Math.sin((b.x + this.dir * this.time * 0.075) / 8.5));
     } else if (busy) this.cross(w, bars, n, ink, green);
     else if (done) {
-      this.x = lerp(clamp(this.from, -20, w + 20), w / 2, ease(t / 620));
+      this.x = lerp(clamp(this.from, -20, w + 20), w / 2, ease(t / 760));
       this.dir = this.from > w / 2 + 4 ? -1 : 1;
     }
     this.face += clamp(this.dir - this.face, -0.16 * n, 0.16 * n);
@@ -204,38 +245,92 @@ export class LookRun {
     }, 1.6);
 
     const here = ground(this.x);
-    if (this.y < 0) this.y = this.ground = here;
+    if (this.y < 0) this.y = this.ground = this.low = here;
     const wheels = (small ? 8 : base) * size;
     const slope = clamp((ground(this.x + wheels * 0.6) - ground(this.x - wheels * 0.6)) / (wheels * 1.2), -0.75, 0.75);
     const rise = clamp((here - this.ground) / Math.max(0.4, n), -3 * size, 2.6 * size);
     this.ground = here;
+    this.low += (here - this.low) * Math.min(1, 0.16 * n);
+    const falls = (floats ? 0.13 : 0.21) * size;
     let impact = 0;
-    this.vy -= (floats ? 0.13 : 0.21) * size * n;
-    const next = this.y + this.vy * n;
-    if (next <= here) {
-      impact = Math.max(0, rise - this.vy);
-      this.y = here;
-      this.vy = rise > 0 ? rise * 0.92 : Math.max(rise, -1.2);
-      this.flew = 0;
+    const s = this.stunt;
+    const u = s ? clamp(s.at / s.long) : 0;
+    if (s && (s.at += dt) >= 0) {
+      // Up and down again along one curve, onto the ground as it is by then.
+      const now = clamp(s.at / s.long);
+      if (s.at - dt < 0) s.from = this.y;
+      this.y = Math.max(here, lerp(s.from, this.low, now) + 4 * s.high * now * (1 - now));
+      this.vy = 0;
+      this.flew = s.at;
+      if (now === 1) {
+        impact = Math.max(1.7 * size, (6.5 * s.high * TICK) / s.long);
+        this.y = here;
+        this.flew = 0;
+        this.stunt = null;
+        this.didAt = this.time;
+      }
     } else {
-      this.y = next;
-      this.flew += dt;
+      // No faster up than ends below the edge of the popup.
+      this.vy = Math.min(this.vy, Math.sqrt(2 * falls * Math.max(0, middle - 27 * size - this.y))) - falls * n;
+      const next = this.y + this.vy * n;
+      if (next <= here) {
+        impact = Math.max(0, rise - this.vy);
+        this.y = here;
+        this.vy = rise > 0 ? rise * 0.92 : Math.max(rise, -1.2);
+        this.flew = 0;
+      } else {
+        this.y = next;
+        this.flew += dt;
+      }
     }
 
-    // A jump of its own: at a loud syllable, and once when it is done.
-    const last = done && !this.hopped && t > 250;
-    if (this.y - here < 1.2 && ((this.hit && this.sound > 0.3) || last)) {
-      this.vy = (last ? 2.5 : 1.45 + 1.25 * this.sound) * size * (floats ? 0.86 : 1);
-      if (look === 'skate' && (last || this.sound > 0.62)) this.flip = 0.001;
-      this.crouch = 0.9;
-      if (last) this.hopped = true;
+    // As loud as the word, so high the jump: hardly any at an ordinary one. Now and then, once on the way
+    // over the standing wave, and at the end, something more: a style on the wave, a small trick, or a big one.
+    const { peak } = this;
+    if (!this.stunt && this.y - here < 1.2) {
+      const rested = this.time - this.didAt;
+      const last = done && !this.hopped && t > 80;
+      const passes = busy && !small && this.didPass !== this.pass && this.x > 50 && this.x < w - 50 && (this.x - w * 0.5) * this.dir > -w * 0.16;
+      const asked = last || passes ? (this.best > 0.63 ? 2 : 1) : peak ? asksFor(peak, this.usual) : 0;
+      if (last || passes || (peak && asked && rested > REST_MS)) {
+        const flat = (k: Trick) => !small || k === 'kick' || k === 'spin' || k === 'roll';
+        const kinds = (asked === 2 ? big : light).filter(flat);
+        const kind = (last ? kinds[0] : kinds[this.did++ % kinds.length]) ?? 'spin';
+        this.stunt = stunt(kind, clamp(middle - this.low - 27 * size - 1, small ? 3 : 5, 17 * size) * (look === 'glide' ? 0.45 : 1), last || passes ? 1 : clamp((peak - 0.45) / 0.45));
+        this.didPass = this.pass;
+        this.style = null;
+        if (last) this.hopped = true;
+      } else if (peak && !asked && !this.style && rested > STYLE_REST_MS) {
+        this.style = { kind: styles[this.did++ % styles.length], at: 0 };
+      } else if (peak > 0.42 && !this.style) {
+        this.vy = (0.8 + 2 * peak * peak) * size * (floats ? 0.86 : 1);
+        this.sinks += 0.14 * peak;
+      }
     }
+    if (this.style && ((this.style.at += dt) > STYLE_MS || done)) {
+      this.style = null;
+      this.didAt = this.time;
+    }
+    // Into it and out of it again, never at once.
+    const towards = (v: number, kind: Style) => v + ((this.style?.kind === kind && this.style.at < STYLE_MS * 0.72 ? 1 : 0) - v) * (1 - 0.86 ** n);
+    this.leans = towards(this.leans, 'lean');
+    this.lows = towards(this.lows, 'low');
+    this.waves = towards(this.waves, 'wave');
+    const ready = !!this.stunt && this.stunt.at < 0;
     const flies = this.flew > 70;
+    const tucked = s && s.at >= 0 ? held(u) : 0;
     this.air += ((flies ? 1 : 0) - this.air) * Math.min(1, 0.2 * n);
-    this.crouch += ((flies ? 0.28 : 0.24 + Math.min(0.5, Math.abs(slope) * 0.7)) - this.crouch) * Math.min(1, 0.13 * n);
-    if (impact > 1.1 * size) this.crouch = Math.min(1, this.crouch + (impact * 0.24) / size);
-    if (this.flip) this.flip = this.flip > Math.PI * 2 ? 0 : this.flip + (dt / 330) * Math.PI * 2;
-    const lean = flies ? clamp((this.vy * -0.07) / size, -0.22, 0.3) - (look === 'motor' ? 0.12 : 0) : -Math.atan(slope) * this.dir;
+    // Knees and arms: they go past where they are to be, and come back.
+    if (impact > 1.1 * size) this.sinks += Math.min(0.24, (impact * 0.075) / size);
+    const bent = ready ? 1 : tucked > 0.02 ? lerp(0.12, 0.95, tucked) : flies ? 0.18 : Math.max(this.lows, 0.24 + Math.min(0.5, Math.abs(slope) * 0.7)) - 0.14 * Math.max(this.waves, this.leans);
+    const lift = ready ? -3 : s && u > 0 && u < 0.22 ? 3 : clamp(this.sinks * 26, -2.6, 3.2);
+    for (let left = n; left > 0; left--) {
+      const part = Math.min(1, left);
+      this.sinks += ((bent - this.crouch) * 0.1 - this.sinks * 0.36) * part;
+      this.crouch = clamp(this.crouch + this.sinks * part, 0, 1.05);
+      this.arms += (lift - this.arms) * 0.24 * part;
+    }
+    const lean = s && s.at >= 0 ? 0 : flies ? clamp((this.vy * -0.07) / size, -0.22, 0.3) - (look === 'motor' ? 0.12 : 0) : -Math.atan(slope) * this.dir;
     this.angle += (lean - this.angle) * Math.min(1, (flies ? 0.09 : 0.34) * n);
     this.roll += (PACE / (look === 'motor' ? 3.6 : 1.6)) * n;
     this.beat += (dt / 1000) * (flies ? 20 : 9);
@@ -253,17 +348,42 @@ export class LookRun {
     for (const b of bars) this.oneBar(g, b, w, middle, tall(b), ink, red, green);
     this.fall(g, w, middle, ground, n);
 
-    const cheer = done ? ease((t - 820) / 230) : 0;
+    const cheer = done ? ease((t - 880) / 230) : 0;
+    const now = s && s.at >= 0 ? clamp(s.at / s.long) : 0;
+    const [round, close] = s && now < 1 ? [turned(now) * Math.PI * 2, held(now)] : [0, 0];
+    const kind = s?.kind;
     const pose: Pose = {
-      crouch: this.crouch * (1 - cheer * 0.75), air: this.air, cheer, roll: this.roll, flip: this.flip, sway: this.time / 260,
-      beat: (Math.sin(this.beat) * 0.72 - 0.28) * 0.36 * (0.45 + 0.75 * this.air), ink: css(ink), soft, color: css(color),
+      crouch: this.crouch * (1 - cheer * 0.75), air: this.air * (1 - close * 0.6), cheer, roll: this.roll, flip: kind === 'kick' ? round : 0,
+      tuck: kind === 'flip' ? close : kind === 'spin' ? close * 0.55 : 0, grab: kind === 'grab' ? close : this.lows, wave: this.waves, stretch: kind === 'fly' ? close : 0,
+      arms: this.arms * (1 - cheer), sway: this.time / 260,
+      // On its back at the top of a loop the bird holds its wings still.
+      beat: (Math.sin(this.beat) * 0.72 - 0.28) * 0.36 * (0.45 + 0.75 * this.air) * (1 - 0.8 * close), ink: css(ink), soft, color: css(color),
     };
     g.save();
     g.globalAlpha = 1;
     g.translate(this.x, middle - this.y);
-    // Turning round it is seen from the front for a moment, never as nothing.
-    g.scale(size * (Math.abs(this.face) < 0.12 ? 0.12 * this.dir : this.face), size);
-    g.rotate(this.angle - (look === 'motor' && done && !cheer ? 0.35 * Math.sin(clamp((t - 300) / 520) * Math.PI) : 0));
+    // Turning round it is seen from the front for a moment: narrow, but never as thin as paper.
+    const side = Math.sin((this.face * Math.PI) / 2) * (kind === 'spin' ? Math.cos(round) : 1);
+    g.scale(size * Math.sqrt(0.09 + 0.91 * side * side) * (side < 0 || (!side && this.dir < 0) ? -1 : 1), size);
+    if (kind === 'flip' || kind === 'grab' || kind === 'roll') {
+      const at = -RIDER[look].middle * (look === 'glide' ? (kind === 'flip' ? 1 : 0.62) : 1 - 0.22 * close);
+      g.translate(0, at);
+      if (kind === 'roll') g.scale(1, Math.abs(Math.cos(round)) < 0.14 ? 0.14 : Math.cos(round));
+      else g.rotate(kind === 'flip' ? -round : (look === 'motor' ? 0.62 : -0.5) * close);
+      g.translate(0, -at);
+    }
+    // The bike on its back wheel, once more.
+    const wheel = look === 'motor' && done ? 0.42 * Math.sin(clamp((t - 800) / 450) * Math.PI) : 0;
+    if (wheel) { g.translate(-8, 0); g.rotate(-wheel); g.translate(8, 0); }
+    g.rotate(this.angle);
+    if (this.leans > 0.01) {
+      // Up on what is behind: the back wheels, the tail of the board.
+      const [at, far] = look === 'motor' ? [-8, 0.42] : look === 'surf' ? [-11, 0.24] : look === 'glide' ? [0, 0.4] : [-5.4, 0.3];
+      g.translate(at, 0);
+      g.rotate(-this.leans * far * (1 + 0.12 * Math.sin(this.time / 90)));
+      g.translate(-at, 0);
+    }
+    if (look === 'glide' && this.lows > 0.01) g.rotate(this.lows * 0.38);
     if (look === 'motor') onBike(g, pose);
     else if (look === 'glide') bird(g, 0, -11 - this.air * 1.5, 25, 0, pose.beat, pose.color);
     else if (look === 'surf') onSurf(g, pose);
@@ -280,6 +400,7 @@ export class LookRun {
     if (this.x > w + 20 || this.x < -20) {
       this.x = this.x > 0 ? -20 : w + 20;
       this.y = -1;
+      this.stunt = null;
       this.pass++;
     }
     if (this.act !== 'turns') return;

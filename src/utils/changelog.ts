@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.123',
+    date: '2026-12-26',
+    changes: [
+      { en: 'On a Mac the voice popup and the translation now also show over apps in full screen', id: 'Di Mac, popup suara dan terjemahan sekarang juga muncul di atas aplikasi layar penuh' },
+      { en: 'The voice popup comes in Small, Medium and Large, and who rides on your voice does tricks: small ones when you speak, big ones when you get loud', id: 'Popup suara punya ukuran Kecil, Sedang, dan Besar, dan yang main di atas suaramu bisa beratraksi: kecil saat bicara biasa, besar saat suaramu keras' },
+      { en: 'A page of its own for the AI: free, or with your own key, in one place for translations and voice', id: 'Halaman Mesin AI: pilih gratis atau API key sendiri di satu tempat, untuk terjemahan dan suara' },
+    ],
+  },
+  {
     version: '1.0.122',
     date: '2026-12-26',
     changes: [

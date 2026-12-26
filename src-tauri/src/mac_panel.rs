@@ -20,7 +20,7 @@ extern "C" {
     fn ivar_getName(ivar: *const Ivar) -> *const c_char;
 }
 
-const NONACTIVATING: u64 = 1 << 7; // NSWindowStyleMaskNonactivatingPanel
+pub const NONACTIVATING: u64 = 1 << 7; // NSWindowStyleMaskNonactivatingPanel
 const NAME: &str = "VTPanel";
 
 /// The next window tao makes is to be a panel.

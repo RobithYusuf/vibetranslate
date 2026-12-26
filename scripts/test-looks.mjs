@@ -80,6 +80,34 @@ assert.ok(heard.filter((d) => d.color === 'rgb(245,245,247)').length >= 60);
 // Translated, what was passed has another colour; written down only, it has not.
 const colours = (list) => new Set(list.filter((d) => !d.rider && d.alpha > 0.3).map((d) => d.color)).size;
 assert.ok(colours(run('surf').turns) >= 2);
+// Tricks: at a loud word, on the way over the standing wave and at the end, and down on the wave again, in
+// the medium popup too. An ordinary voice gets styles on the wave and small ones, and silence nothing.
+const { stunt, turned, held, asksFor } = await import('../src/looks/tricks.ts');
+assert.ok(turned(0) === 0 && turned(1) === 1 && held(0) === 0 && held(1) === 0 && held(0.5) > 0.9);
+for (const [w, h] of [[428, 66], [348, 44], [50, 26]]) for (const look of ['glide', 'surf', 'skate', 'motor']) for (const every of [16, 45]) for (const loud of [1.15, 0.72, 0]) {
+  const what = `${look} on ${w} x ${h}, every ${every} ms, loud ${loud}`, small = h === 26;
+  const r = new LookRun(look, small), g = paper(), done = {}, kinds = new Set(), styles = new Set();
+  let t = 0, was = null, top = Infinity;
+  for (const [act, ms] of [['hears', 14000], ['works', 4000], ['turns', 4000], ['done', LOOK_ENDS_MS]]) for (let k = (act === 'done' && was && (done.done = 1), 0); k < ms; k += every, t += every) {
+    const word = Math.max(0, Math.sin(t / 95)) * (Math.sin(t / 700) > -0.4 ? 1 : 0);
+    r.draw(g, w, h, act, act === 'hears' ? 0.15 + 0.7 * loud * word : 0, every, INK);
+    if (r.stunt && r.stunt !== was) { done[act] = (done[act] ?? 0) + 1; kinds.add(r.stunt.kind); }
+    was = r.stunt;
+    if (r.style) styles.add(r.style.kind);
+    top = Math.min(top, g.drawn.findLast((d) => d.rider).y - 27 * (small ? 0.68 : 0.95 * Math.min(1, h / 56)));
+  }
+  if (loud > 1) assert.ok(done.hears >= 3 && done.hears <= 7, `${what}: ${done.hears} tricks while it listens`);
+  else assert.ok((done.hears ?? 0) <= (loud ? 2 : 0), `${what}: ${done.hears} tricks at an ordinary voice`);
+  assert.ok(loud === 0.72 ? styles.size >= 2 : loud || !styles.size, `${what}: styles ${[...styles]}`);
+  assert.equal(kinds.has('flip'), loud > 1 && !small, `${what}: over backwards only for a loud voice (${[...kinds]})`);
+  assert.equal(done.done, 1, `${what}: one at the end, or the one under way`);
+  if (!small) assert.ok(done.works >= 1 && done.turns >= 1, `${what}: on the way there and back`);
+  assert.ok(!r.stunt, `${what}: down again before the popup goes`);
+  assert.ok(top > -5, `${what}: the head stays in the popup (${top.toFixed(1)})`);
+}
+assert.equal(stunt('flip', 10).high, 10);
+assert.ok(stunt('spin', 10, 0).high < stunt('spin', 10, 1).high);
+assert.deepEqual([asksFor(0.5, 0.5), asksFor(0.7, 0.6), asksFor(0.9, 0.6), asksFor(0.55, 0.3), asksFor(0.3, 0.3)], [0, 1, 2, 2, 0]);
 // The next dictation begins anew.
 const twice = run('motor', { acts: [['hears', 1500], ['works', 900], ['done', 900], ['waits', 60], ['hears', 200]] });
 assert.ok(twice.hears.length > 5);

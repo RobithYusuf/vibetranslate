@@ -68,9 +68,9 @@ export interface Prefs {
    *  '' = the same as for text (sourceLang, targetLang). */
   voiceFrom: string;
   voiceTo: string;
-  /** The recording popup: 'big' with the sound of the voice across it, or 'compact'. (It was called
-   *  voicePopupSize while 'compact' was the default: what that says was hardly ever chosen.) */
-  popupSize: 'compact' | 'big';
+  /** The recording popup: 'big' and 'medium' with the sound of the voice across it, or 'compact'. (It was
+   *  called voicePopupSize while 'compact' was the default: what that says was hardly ever chosen.) */
+  popupSize: PopupSize;
   /** What moves in that popup: 'wave' as it always was, or with something added to it (looks/look.ts). */
   popupLook: Look;
   /** The big one can be dragged, and comes back where it was left. */
@@ -84,6 +84,9 @@ export interface Prefs {
   /** Apps in which the shortcuts stand aside (src-tauri/src/quiet_apps.rs). */
   quietApps: QuietApp[];
 }
+
+export const POPUP_SIZES = ['compact', 'medium', 'big'] as const;
+export type PopupSize = (typeof POPUP_SIZES)[number];
 
 export const DEFAULT_PREFS: Prefs = {
   voiceStartSound: 'Tink',
@@ -106,7 +109,7 @@ export const DEFAULT_PREFS: Prefs = {
   micDeviceName: '',
   voiceFrom: '',
   voiceTo: '',
-  popupSize: 'big',
+  popupSize: 'medium',
   popupLook: 'wave',
   voicePopupMovable: false,
   micBoostDb: -1,
@@ -127,7 +130,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
   out.quietApps = sanitizeQuietApps(out.quietApps);
   if (out.loadingPosition !== 'center' && out.loadingPosition !== 'voice') out.loadingPosition = 'center';
   if (out.historyLook !== 'cards' && out.historyLook !== 'list') out.historyLook = 'list';
-  if (out.popupSize !== 'compact' && out.popupSize !== 'big') out.popupSize = 'big';
+  if (!POPUP_SIZES.includes(out.popupSize)) out.popupSize = DEFAULT_PREFS.popupSize;
   if (!isLook(out.popupLook)) out.popupLook = 'wave';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
   if (!(out.micBoostDb >= 0 && out.micBoostDb <= 24)) out.micBoostDb = -1;

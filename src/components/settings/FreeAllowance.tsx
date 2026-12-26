@@ -17,7 +17,7 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
   /** The narrow sidebar: icons only. */
   rail: boolean;
   /** Opens the tab where an own key can be put. */
-  onOpen: (tab: 'general' | 'voice') => void;
+  onOpen: (tab: 'engine') => void;
 }) {
   const { t, language } = useI18n();
   const [left, setLeft] = useState<Allowances | null>(null);
@@ -45,9 +45,9 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
   }, [wanted]);
 
   const rows = ([
-    translate && left?.translate && { id: 'translate', tab: 'general', name: t('freeTranslations'), Icon: Languages, a: left.translate },
-    dictate && left?.transcribe && { id: 'dictate', tab: 'voice', name: t('freeDictations'), Icon: Mic, a: left.transcribe },
-  ] as (false | null | undefined | { id: string; tab: 'general' | 'voice'; name: string; Icon: typeof Mic; a: Allowance })[])
+    translate && left?.translate && { id: 'translate', tab: 'engine', name: t('freeTranslations'), Icon: Languages, a: left.translate },
+    dictate && left?.transcribe && { id: 'dictate', tab: 'engine', name: t('freeDictations'), Icon: Mic, a: left.transcribe },
+  ] as (false | null | undefined | { id: string; tab: 'engine'; name: string; Icon: typeof Mic; a: Allowance })[])
     .filter((r) => !!r)
     .map((r) => {
       const n = Math.max(0, r.a.limit - r.a.used);

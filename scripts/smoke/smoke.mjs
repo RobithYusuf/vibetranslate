@@ -469,7 +469,7 @@ try {
     press('^(Appearance|Tampilan)$'); await sleep(1200);
 
     // The small one first: the large one, which a new app starts with, comes further on.
-    const small = press('^(Compact|Ringkas)$'); await sleep(1200);
+    const small = press('^(Small|Kecil)$'); await sleep(1200);
     check('the popup can be made compact', small === 'pressed', small);
     const offered = press('^Notch$'); await sleep(1200);
     check('Windows offers the notch', offered === 'pressed', offered);
@@ -568,7 +568,7 @@ try {
     // Settings saves a moment after the choice, and the page behind the shortcuts reads it again after that.
     press('^(Can be moved|Bisa dipindah)$'); await sleep(3500);
     await pulledNotch(DICTATE);
-    press('^(Can be moved|Bisa dipindah)$'); press('^(Compact|Ringkas)$'); press('^(Top|Atas)$'); await sleep(2500);
+    press('^(Can be moved|Bisa dipindah)$'); press('^(Small|Kecil)$'); press('^(Top|Atas)$'); await sleep(2500);
     ed3.kill();
   }
 
@@ -862,7 +862,7 @@ try {
       await stop();
       const file = path.join(data, 'settings.json');
       const saved = JSON.parse(read(file) || '{}');
-      saved.settings = { ...saved.settings, voicePopupPosition: 'center', prefs: { ...saved.settings?.prefs, popupSize: 'big', popupLook: look, voicePopupMovable: false, welcomeDone: true } };
+      saved.settings = { ...saved.settings, voicePopupPosition: 'center', prefs: { ...saved.settings?.prefs, popupSize: 'medium', popupLook: look, voicePopupMovable: false, welcomeDone: true } };
       writeFileSync(file, JSON.stringify(saved));
       start(); await sleep(8000);
       const ed9 = editor('halo');
@@ -871,13 +871,15 @@ try {
       await listen(DICTATE);
       shot(`13-look-${look}-hears`);
       check(`the popup has the look that was chosen (${look})`, read(logs).includes(`look=${look}`));
+      if (mac) { const size = run(tool, ['window', '376']).stdout.trim(); check('the medium popup has its size', Number(size.split(' ')[3]) === 86, size); }
+      else if (!win) check('the medium popup is in the middle', ...middle(376));
       keys(DICTATE); await sleep(500);
       shot(`13-look-${look}-works`);
       await until(10_000, () => asked.length > n && read(text).toLowerCase().includes('this was spoken'));
       shot(`13-look-${look}-done`);
       await sleep(3500);
       check(`dictation works with it (${look})`, read(text).toLowerCase().includes('this was spoken'), `text "${read(text)}"`);
-      if (mac) { const left = run(tool, ['window', '460']).stdout.trim(); check(`and the popup is gone again (${look})`, !/\d/.test(left), left); }
+      if (mac) { const left = run(tool, ['window', '376']).stdout.trim(); check(`and the popup is gone again (${look})`, !/\d/.test(left), left); }
       ed9.kill(); await sleep(500);
     }
     await stop();

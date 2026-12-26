@@ -11,6 +11,8 @@ export interface NotchLayout {
   drawn: boolean;
   /** The big popup; in the notch it reaches `panel` below the bar. */
   big?: boolean;
+  /** The smaller one of those with the wave. */
+  medium?: boolean;
   /** The big one may be dragged. */
   movable?: boolean;
   panel?: number;
@@ -20,9 +22,9 @@ export const NO_NOTCH: NotchLayout = { notch: false, notchWidth: 0, notchHeight:
 
 /** The small notch: what it draws on each side of the housing, or its whole width where there is
  *  none, and how much lower than the whole one it is there. */
-const SMALL_WING = 58;
-const SMALL_DRAWN = 112;
-const SMALL_LOWER = 6;
+const SMALL_WING = 78;
+const SMALL_DRAWN = 172;
+const SMALL_LOWER = 2;
 export const smallNotchWidth = (l: NotchLayout) => (l.drawn ? SMALL_DRAWN : l.notchWidth + 2 * SMALL_WING);
 
 /** The longest the window waits for `onFolded` before it hides anyway (a shape closed before its
@@ -94,7 +96,7 @@ export function NotchShape({ layout, open, small = false, smallLeft, smallRight,
       {(message || panel) && (
         <div className="vt-notch-drop" style={{ width: layout.notchWidth + 2 * layout.wing }}>
           {panel ? (
-            <div className="vt-notch-row relative px-4 pb-3 pt-1.5 text-white">
+            <div className={`vt-notch-row relative px-4 text-white ${layout.medium ? 'pb-1.5 pt-0.5' : 'pb-3 pt-1.5'}`}>
               {message
                 ? <div role="alert" className={'vt-swap grid h-full place-items-center text-balance px-2 text-center text-[13px] font-medium leading-[1.4] ' + (failed ? 'text-[#F0565B]' : 'text-[#E4E4E7]')}>{message}</div>
                 : panel}

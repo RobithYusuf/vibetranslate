@@ -17,7 +17,7 @@ on:
         description: Windows, only time the popup while the machine is overloaded
         type: boolean
       drag:
-        description: macOS, only the subtitle window with the mouse
+        description: macOS, only the subtitle window with the mouse and the popup over full screen
         type: boolean
 
 permissions:
@@ -118,6 +118,9 @@ jobs:
           VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
       # The subtitle window, moved and resized with the mouse.
       - run: node scripts/smoke/drag.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: always()
+      # The voice popup over an app in full screen.
+      - run: node scripts/smoke/fullscreen.mjs src-tauri/target/debug/vibetranslate smoke-out
         if: always()
       # A film with a subtitle of its own, read from its window. Which app plays is known only where there
       # is a sound device, and these machines may have none: this puts a made-up one there.

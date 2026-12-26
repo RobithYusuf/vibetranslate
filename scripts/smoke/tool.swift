@@ -33,6 +33,11 @@ final class Editor: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindo
     view.font = .systemFont(ofSize: 22); view.delegate = self; view.string = text
     win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     win.makeFirstResponder(view); view.selectAll(nil); save()
+    // An app in full screen, for fullscreen.mjs.
+    if ProcessInfo.processInfo.environment["SMOKE_FULL"] != nil {
+      win.styleMask.insert(.resizable); win.collectionBehavior = .fullScreenPrimary
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in win.toggleFullScreen(nil) }
+    }
   }
   func textDidChange(_ n: Notification) { save() }
   func windowDidResignKey(_ n: Notification) {
@@ -155,7 +160,7 @@ func menu() -> NSMenu {
   return bar
 }
 
-let codes: [String: CGKeyCode] = ["a": 0, "u": 32, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "l": 37, "end": 119, "esc": 53, "enter": 36]
+let codes: [String: CGKeyCode] = ["a": 0, "u": 32, "t": 17, "v": 9, "r": 15, "p": 35, "o": 31, "w": 13, "l": 37, "end": 119, "esc": 53, "enter": 36]
 let mods: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "alt": (58, .maskAlternate), "shift": (56, .maskShift), "ctrl": (59, .maskControl)]
 
 switch a[1] {
@@ -234,6 +239,13 @@ case "window":
   for w in all where (w[kCGWindowOwnerName as String] as? String)?.lowercased() == "vibetranslate" {
     guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { continue }
     if abs(r.width - Double(a[2])!) < 4 { print("\(Int(r.minX)) \(Int(r.minY)) \(Int(r.width)) \(Int(r.height))"); break }
+  }
+// What is on the screen now, the front first: "program|level|x y width height" for each window.
+case "screen":
+  let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for w in all {
+    guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { continue }
+    print("\(w[kCGWindowOwnerName as String] as? String ?? "")|\(w[kCGWindowLayer as String] as? Int ?? 0)|\(Int(r.minX)) \(Int(r.minY)) \(Int(r.width)) \(Int(r.height))")
   }
 case "click":
   let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)

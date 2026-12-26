@@ -1,4 +1,4 @@
-import { useAppStore } from '@/stores/appStore';
+import { useAppStore, type PopupSize } from '@/stores/appStore';
 
 /** Where the large recording popup was dragged to, as a part of the screen (commands.rs, Place).
  *  The popup writes it, the shortcut reads it: every window shares this storage. */
@@ -25,13 +25,13 @@ export function savePlace(at: Place | null): void {
 const atNotch = ([x, y]: Place) => y <= 0.06 && Math.abs(x - 0.5) <= 0.08;
 
 /** What show_recording needs to know of how the user wants the popup. */
-export function popupShape(): { position: string; big: boolean; place: { at: Place | null } | null } {
+export function popupShape(): { position: string; size: PopupSize; place: { at: Place | null } | null } {
   const { prefs, voicePopupPosition } = useAppStore.getState();
-  const big = prefs.popupSize === 'big';
-  const movable = big && prefs.voicePopupMovable;
+  const size = prefs.popupSize;
+  const movable = size !== 'compact' && prefs.voicePopupMovable;
   const notch = voicePopupPosition === 'notch';
   let at = movable ? readPlace() : null;
   if (at && notch && atNotch(at)) at = null;
   // In the notch until it is pulled out of it; from then on a popup of its own, where it was left.
-  return { position: at && notch ? 'top' : voicePopupPosition, big, place: movable ? { at } : null };
+  return { position: at && notch ? 'top' : voicePopupPosition, size, place: movable ? { at } : null };
 }

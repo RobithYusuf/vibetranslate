@@ -36,6 +36,8 @@ function line(g: G, ...points: [number, number][]): void {
   g.stroke();
 }
 
+const to = (a: [number, number], b: [number, number], k: number): [number, number] => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
+
 /** An arm or a leg from a to b, bent at the joint; `side` says which way. */
 function limb(g: G, a: [number, number], b: [number, number], upper: number, lower: number, side: 1 | -1): void {
   const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
@@ -83,6 +85,16 @@ export interface Pose {
   roll: number;
   /** The board turning over under the feet; 0 when it does not. */
   flip: number;
+  /** Knees to the chest and the hands on them, to go round. */
+  tuck: number;
+  /** A hand on the board. */
+  grab: number;
+  /** A hand up, to whoever is looking. */
+  wave: number;
+  /** On the bike: only the hands still hold on to it. */
+  stretch: number;
+  /** The arms come after the body: up when it goes down, and the other way round. In pixels. */
+  arms: number;
   sway: number;
   beat: number;
   ink: string;
@@ -122,18 +134,23 @@ export function onBoard(g: G, p: Pose): void {
   }
   g.restore();
 
-  const foot = deck - 1.2 - tuck;
-  const hip: [number, number] = [-0.8 - c * 1.6, foot - 9.6 * (1 - 0.42 * c)];
-  const chest: [number, number] = [hip[0] + 2.2 + c * 2.6, hip[1] - 7.4 * (1 - 0.12 * c)];
-  const head: [number, number] = [chest[0] + 1.5 + c * 0.5, chest[1] - 3.7];
+  // The feet leave the board while it turns.
+  const foot = deck - 1.2 - tuck - (p.flip ? 3.2 * Math.sin(p.flip / 2) : 0);
+  const hip: [number, number] = [-0.8 - c * 1.6, foot - 9.6 * (1 - 0.46 * c)];
+  const chest: [number, number] = [hip[0] + 2.2 + c * 2.6 + p.grab * 1.2, hip[1] - 7.4 * (1 - 0.12 * c - 0.16 * p.grab)];
+  const head: [number, number] = [chest[0] + 1.5 + c * 0.5 + p.tuck * 0.7, chest[1] - 3.7 + p.tuck * 1.1];
   const s = Math.sin(p.sway) * 0.8;
   g.strokeStyle = ink;
   g.lineWidth = 2.3;
   limb(g, hip, [-4.6, foot], 5.4, 5.4, 1);
   limb(g, hip, [4.8, foot], 5.4, 5.4, -1);
   g.lineWidth = 2.1;
-  limb(g, chest, [chest[0] + lerp(-6.6, -5.2, cheer), chest[1] + lerp(1.4 - 4.2 * a - s, -5.6, cheer)], 4, 3.8, cheer > 0.5 ? -1 : 1);
-  limb(g, chest, [chest[0] + lerp(6.9, 6.3, cheer), chest[1] + lerp(1.8 - 3.4 * a + s, -2.4, cheer)], 4, 3.8, 1);
+  const shin: [number, number] = [2.6, foot - 3.4];
+  const back = to([chest[0] + lerp(-6.6, -5.2, cheer), chest[1] + lerp(1.4 - 4.2 * a - s, -5.6, cheer) - p.arms - p.grab * 2.4], shin, p.tuck);
+  const hi: [number, number] = [chest[0] - 4.6 + Math.sin(p.sway * 3.4) * 1.2, chest[1] - 6]; // behind the head, clear of the face
+  const front = to(to([chest[0] + lerp(6.9, 6.3, cheer), chest[1] + lerp(1.8 - 3.4 * a + s, -2.4, cheer) - p.arms], shin, p.tuck), [6.4, foot + 0.6], p.grab);
+  limb(g, chest, to(back, hi, p.wave), 4, 3.8, Math.max(cheer, p.wave) > 0.5 ? -1 : 1);
+  limb(g, chest, front, 4, 3.8, 1);
   g.strokeStyle = color;
   g.lineWidth = 3.5;
   line(g, [hip[0] + 0.3, hip[1] - 0.6], chest);
@@ -186,8 +203,10 @@ export function onSurf(g: G, p: Pose): void {
   g.lineWidth = 3.2;
   line(g, hip, chest);
   g.lineWidth = 2.1;
-  limb(g, chest, [lerp(chest[0] - 7.7, -7.6, cheer), lerp(chest[1] - 1.8 - 2.6 * a - s, chest[1] + 2.6, cheer)], 4, 3.9, -1);
-  limb(g, chest, [chest[0] + lerp(7.7, 5.6, cheer), chest[1] + lerp(-0.4 - 2.4 * a + s, -4.4, cheer)], 4, 3.9, 1);
+  const shin: [number, number] = [2.4, foot - 3.2];
+  const hi: [number, number] = [chest[0] - 5 + Math.sin(p.sway * 3.4) * 1.2, chest[1] - 6];
+  limb(g, chest, to(to([lerp(chest[0] - 7.7, -7.6, cheer), lerp(chest[1] - 1.8 - 2.6 * a - s - p.arms - p.grab * 2, chest[1] + 2.6, cheer)], shin, p.tuck), hi, p.wave), 4, 3.9, -1);
+  limb(g, chest, to(to([chest[0] + lerp(7.7, 5.6, cheer), chest[1] + lerp(-0.4 - 2.4 * a + s, -4.4, cheer) - p.arms], shin, p.tuck), [7.4, foot + 0.4], p.grab), 4, 3.9, 1);
   g.strokeStyle = color;
   g.lineWidth = 4.1;
   line(g, [hip[0], hip[1] - 0.5], [hip[0] + 0.5, hip[1] + 1.7]);
@@ -205,7 +224,8 @@ export function onSurf(g: G, p: Pose): void {
 
 /** A small dirt bike and who rides it. */
 export function onBike(g: G, p: Pose): void {
-  const { crouch: c, air: a, cheer, ink, soft, color } = p;
+  const { crouch: c, air: a, ink, soft, color } = p;
+  const cheer = Math.max(p.cheer, p.wave * 0.85);
   const alpha = g.globalAlpha;
   const hub = -3.7 + a * 0.6;
   g.lineCap = 'round';
@@ -251,19 +271,22 @@ export function onBike(g: G, p: Pose): void {
   line(g, [6, -8.6 + d], [10.6, -8.4 + d]);
 
   const hand: [number, number] = [4.4, -12.8 + d];
-  const hip: [number, number] = [-3.4 - cheer * 1.4, -12.2 + d - 1.6 * a + c * 1.6 - cheer * 1.6];
-  const chest: [number, number] = [1 - cheer * 3, -17.6 + d - 1.6 * a + c * 2.2 - cheer * 2];
-  const head: [number, number] = [3 - cheer * 3.4, -21 + d - 1.4 * a + c * 2.4 - cheer * 2];
+  // Stretched out they lie in the air behind the handlebars; over backwards they are close to the bike.
+  const out = p.stretch;
+  const hip = to([-3.4 - cheer * 1.4, -12.2 + d - 1.6 * a + c * 1.6 - cheer * 1.6 + p.tuck * 1.4], [-7.2, -17.4], out);
+  const chest = to([1 - cheer * 3 + p.tuck, -17.6 + d - 1.6 * a + c * 2.2 - cheer * 2 + p.tuck * 2], [-0.8, -17.9], out);
+  const head = to([3 - cheer * 3.4 + p.tuck, -21 + d - 1.4 * a + c * 2.4 - cheer * 2 + p.tuck * 2.4], [2.9, -19.8], out);
   g.strokeStyle = ink;
   line(g, [4.9, -11.4 + d], hand);
   g.lineWidth = 2.2;
-  limb(g, hip, [-0.6, -5 + d], 4.6, 4.6, -1);
+  limb(g, hip, to([-0.6, -5 + d], [-16.2, -15.6], out), 4.6, 4.6, -1);
+  if (out > 0.02) limb(g, hip, to([-0.6, -5 + d], [-15.4, -18.6], out), 4.6, 4.6, -1);
   g.strokeStyle = color;
   g.lineWidth = 3.4;
   line(g, hip, chest);
   g.strokeStyle = ink;
   g.lineWidth = 1.9;
-  limb(g, chest, [lerp(hand[0], chest[0] + 6, cheer), lerp(hand[1], chest[1] - 1.4, cheer)], 3.6, 3.4, 1);
+  limb(g, chest, [lerp(hand[0], chest[0] + 6.2, cheer), lerp(hand[1], chest[1] - 3.4, cheer)], 3.6, 3.4, 1);
   // The helmet, its visor and its peak.
   g.fillStyle = color;
   dot(g, head[0], head[1], 2.9);

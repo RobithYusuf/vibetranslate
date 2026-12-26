@@ -1296,7 +1296,7 @@ export default function RecordingOverlay() {
   const heldRef = useRef<React.ReactNode>(null);
   const heldWordsRef = useRef<React.ReactNode>(null); // the notch has them apart, beside the mark
   const levelBars = (
-    <div className="flex h-4 shrink-0 items-center gap-[3px]" aria-hidden="true">
+    <div className="flex h-[18px] shrink-0 items-center gap-[3px]" aria-hidden="true">
       {bars.map((b, i) => (
         <span
           key={i}
@@ -1417,20 +1417,21 @@ export default function RecordingOverlay() {
   const act: Act = waveMode === 'works' && turnsRef.current ? 'turns' : waveMode;
   // Somebody who rides needs a little more height than the wave: up to the edge of the popup.
   const wave = look === 'wave' ? <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />
-    : <PopupLook look={look} level={levelRef} act={act} className={look === 'light' ? 'h-full w-full' : layout.notch ? '-mt-1.5 h-[calc(100%+6px)] w-full' : '-mt-3 h-[calc(100%+12px)] w-full'} />;
-  const smallLook = look === 'wave' || layout.big ? null : <PopupLook look={look} level={levelRef} act={act} small className="h-[26px] w-[50px] shrink-0" />;
+    : <PopupLook look={look} level={levelRef} act={act} className={look === 'light' ? 'h-full w-full' : layout.notch ? '-mt-1.5 h-[calc(100%+6px)] w-full' : layout.medium ? '-mt-2 h-[calc(100%+8px)] w-full' : '-mt-3 h-[calc(100%+12px)] w-full'} />;
+  const wordSize = !layout.big ? 'text-[11.5px]' : layout.medium ? 'text-[12px]' : 'text-[13px]';
+  const smallLook = look === 'wave' || layout.big ? null : <PopupLook look={look} level={levelRef} act={act} small className={`h-[26px] shrink-0 ${layout.notch ? 'w-[84px]' : 'w-[50px]'}`} />;
 
   if (layout.notch) {
     if (!leaving) {
       heldWordsRef.current = recording && !layout.big ? null : (
-        <span key={`msg-${status}`} className={'vt-swap min-w-0 font-medium tracking-[-0.01em] text-[#F5F5F7] ' + (layout.big ? 'text-[13px]' : 'text-[11.5px]')} title={shownMessage}>
+        <span key={`msg-${status}`} className={'vt-swap min-w-0 font-medium tracking-[-0.01em] text-[#F5F5F7] ' + wordSize} title={shownMessage}>
           <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : copied ? t('vsCopied') : notchMessageRow ? t('vsDone') : shownMessage}</span>
         </span>
       );
       heldRef.current = (
         <>
           {(recording || processing) && (
-            <span className={'shrink-0 tabular-nums text-[#A3A3A9] ' + (layout.big ? 'text-[13px]' : 'text-[11.5px]')}>{recording ? elapsedLabel : procLabel}</span>
+            <span className={'shrink-0 tabular-nums text-[#A3A3A9] ' + wordSize}>{recording ? elapsedLabel : procLabel}</span>
           )}
           {notchActions}
         </>
@@ -1441,8 +1442,9 @@ export default function RecordingOverlay() {
         layout={layout}
         open={notchOpen}
         small={smallRef.current}
-        smallLeft={(recording || working) && smallLook ? smallLook : recording ? levelBars : working ? mark(18, 'text-white') : null}
-        smallRight={<span className="text-[11px] tabular-nums text-[#D4D4D8]">{smallTimeRef.current}</span>}
+        smallLeft={(recording || working) && smallLook ? smallLook
+          : recording ? <span className="flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{levelBars}</span> : working ? mark(18, 'text-white') : null}
+        smallRight={<span className="text-[12px] tabular-nums text-[#D4D4D8]">{smallTimeRef.current}</span>}
         onFolded={folded}
         onPointerDown={layout.movable ? drag : undefined}
         title={layout.movable && recording ? t('voiceDragHint') : undefined}
@@ -1467,12 +1469,12 @@ export default function RecordingOverlay() {
     // What could not be put in place, or went wrong, needs the room the wave had.
     const said = status === 'error' || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done);
     if (!leaving) {
-      const button = 'flex h-[28px] cursor-pointer items-center gap-1.5 rounded-[8px] pl-2.5 pr-1 text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ';
+      const button = `flex ${layout.medium ? 'h-[25px] rounded-[7px] text-[11.5px]' : 'h-[28px] rounded-[8px] text-[12px]'} cursor-pointer items-center gap-1.5 pl-2.5 pr-1 font-medium transition-all duration-150 active:scale-[0.97] `;
       const caps = config?.holdToTalk ? [] : finishCaps(config?.finishKey ?? '');
       heldRef.current = (
         <>
-          <span key={`msg-${status}`} className={'vt-swap min-w-0 truncate text-[13px] font-medium' + (processing ? ' vt-shimmer' : '')}>{shownMessage}</span>
-          {busy && <span className="shrink-0 text-[12.5px] tabular-nums text-hud-2">{recording ? elapsedLabel : procLabel}</span>}
+          <span key={`msg-${status}`} className={`vt-swap min-w-0 truncate font-medium ${wordSize}` + (processing ? ' vt-shimmer' : '')}>{shownMessage}</span>
+          {busy && <span className={`shrink-0 tabular-nums text-hud-2 ${layout.medium ? 'text-[11.5px]' : 'text-[12.5px]'}`}>{recording ? elapsedLabel : procLabel}</span>}
           <span className="flex-1" />
           {busy && (
             <button type="button" onClick={() => cancelHandlerRef.current()} className={button + 'text-hud-2 hover:bg-hud-ink/[0.06] hover:text-hud-ink'}>
@@ -1489,15 +1491,15 @@ export default function RecordingOverlay() {
       );
     }
     return (
-      <div onPointerDown={drag} title={layout.movable && recording ? t('voiceDragHint') : undefined} className={`relative flex h-screen w-screen flex-col overflow-hidden bg-hud-solid px-4 pb-3 pt-3 text-hud-ink select-none ${layout.movable ? 'cursor-grab' : ''} ${frame}`}>
+      <div onPointerDown={drag} title={layout.movable && recording ? t('voiceDragHint') : undefined} className={`relative flex h-screen w-screen flex-col overflow-hidden bg-hud-solid text-hud-ink select-none ${layout.medium ? 'px-3.5 pb-2 pt-2.5' : 'px-4 pb-3 pt-3'} ${layout.movable ? 'cursor-grab' : ''} ${frame}`}>
         {layout.movable && <span aria-hidden="true" className="absolute left-1/2 top-[5px] h-[3px] w-8 -translate-x-1/2 rounded-full bg-hud-ink/20" />}
         {said ? (
-          <div role="alert" className="vt-swap grid h-full content-center justify-items-center gap-1.5 px-6 text-center">
-            <div className="flex items-center gap-2 text-[14px] font-medium">
+          <div role="alert" className={`vt-swap grid h-full content-center justify-items-center px-6 text-center ${layout.medium ? 'gap-0.5' : 'gap-1.5'}`}>
+            <div className={`flex items-center gap-2 font-medium ${layout.medium ? 'text-[13px]' : 'text-[14px]'}`}>
               {status === 'error' ? icon(false) : mark(20, 'text-hud-ink')}
               {status === 'error' ? t('vsError') : copied ? t('vsCopied') : t('vsDone')}
             </div>
-            <div className="text-balance text-[13px] leading-[1.4] text-hud-2">{shownMessage}</div>
+            <div className={`text-balance text-hud-2 ${layout.medium ? 'text-[12px] leading-[1.35]' : 'text-[13px] leading-[1.4]'}`}>{shownMessage}</div>
             {copied && (
               <button type="button" onClick={dismiss} title={t('updateClose')} aria-label={t('updateClose')} className="absolute right-2.5 top-2.5 grid h-6 w-6 cursor-pointer place-items-center rounded-full text-hud-2 transition-colors hover:bg-hud-ink/[0.08] hover:text-hud-ink">
                 <X size={14} strokeWidth={2.2} />
@@ -1507,7 +1509,7 @@ export default function RecordingOverlay() {
         ) : (
           <>
             <div className="min-h-0 flex-1">{wave}</div>
-            <div className="mt-2 flex h-[28px] shrink-0 items-center gap-2">
+            <div className={`flex shrink-0 items-center gap-2 ${layout.medium ? 'mt-1.5 h-[25px]' : 'mt-2 h-[28px]'}`}>
               {recording ? <span className="vt-swap mx-0.5 h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />
                 : working ? mark(18, 'text-hud-ink')
                 : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}

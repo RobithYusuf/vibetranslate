@@ -16,12 +16,12 @@ import { readSelection, type Selection } from '@/services/selection';
 import { popupShape } from '@/services/popupPlace';
 
 /** Build the overlay if it is not there; true = just built (and its page is ready, or 3s passed). */
-async function prepareOverlay({ position, big }: { position: string; big: boolean }): Promise<boolean> {
+async function prepareOverlay({ position, size }: { position: string; size: string }): Promise<boolean> {
   let ready = () => {};
   const readyP = new Promise<void>((r) => { ready = r; });
   const un = await listen('recording-ready', () => ready());
   try {
-    const created = await invoke<boolean>('prepare_recording_window', { position, big });
+    const created = await invoke<boolean>('prepare_recording_window', { position, size });
     if (created) {
       const t0 = performance.now();
       const ok = await Promise.race([readyP.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]);
