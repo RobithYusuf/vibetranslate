@@ -240,7 +240,8 @@ export default function RecordingOverlay() {
   const [bars, setBars] = useState<number[]>(EMPTY_BARS);
   const idleRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const levelRef = useRef(0); // the sound as one number, for the big popup's wave
-  // What moves in it. Whoever wants less movement gets the wave, whatever was chosen.
+  // What moves in it. Chosen by hand it also moves where the system asks for less movement: many turn that
+  // on in Windows to make it faster, and would think that the choice does not work.
   const [look, setLook] = useState<Look>('wave');
   const lookRef = useRef<Look>('wave');
 
@@ -889,7 +890,7 @@ export default function RecordingOverlay() {
       setLeaving(false);
       finishedRef.current = false;
       configRef.current = payload.config;
-      lookRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'wave' : payload.config.popupLook ?? 'wave';
+      lookRef.current = payload.config.popupLook ?? 'wave';
       setLook(lookRef.current);
       {
         const cfg = payload.config;
