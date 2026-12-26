@@ -1,4 +1,4 @@
-import { bar, bird, clamp, css, dot, ease, lerp, mix, onBike, onBoard, type G, type Pose, type Rgb } from './draw';
+import { bar, bird, clamp, css, dot, ease, lerp, mix, onBike, onBoard, onSurf, type G, type Pose, type Rgb } from './draw';
 
 /** The looks of the voice popup (Settings › Appearance). 'wave' is the one it always had and is not in here
  *  (VoiceWave.tsx): the others draw the same bars and add something to them. */
@@ -30,7 +30,7 @@ const LIGHT = { red: [255, 59, 48] as Rgb, green: [4, 140, 100] as Rgb, soft: '#
 /** How each of them rides: the distance between its wheels, and what it does to the ground. */
 const RIDER: Record<Exclude<Added, 'light'>, { base: number; floats?: true; trail?: 'spray' | 'dust' }> = {
   glide: { base: 9, floats: true },
-  surf: { base: 12, trail: 'spray' },
+  surf: { base: 17, floats: true, trail: 'spray' },
   skate: { base: 11 },
   motor: { base: 16, trail: 'dust' },
 };
@@ -241,14 +241,15 @@ export class LookRun {
     this.beat += (dt / 1000) * (flies ? 20 : 9);
 
     // What flies up where it lands, and behind it.
-    const spray = css(trail === 'spray' ? color : ink);
-    if (impact > 1.5 * size) this.throwUp(small ? 3 : Math.min(9, 3 + Math.round(impact * 1.6)), this.x, middle - here, small ? 0.5 : 0.55 + impact * 0.17, small ? css(color) : spray, size);
-    if (trail && !flies && !done && !small && (this.trail += dt) > (trail === 'spray' ? 34 : 60)) {
+    const spray = css(trail === 'spray' ? mix(BLUE, ink, 0.25) : ink);
+    if (impact > 1.5 * size) this.throwUp(small ? 3 : Math.min(9, 3 + Math.round(impact * 1.6)), this.x, middle - here, small ? 0.5 : 0.55 + impact * 0.17, small && !trail ? css(color) : spray, size);
+    if (trail && !flies && !done && !small && (this.trail += dt) > (trail === 'spray' ? 26 : 60)) {
       this.trail = 0;
-      this.throwUp(1, this.x - this.dir * 10 * size, middle - here, trail === 'spray' ? 0.85 : 0.6, spray, size);
+      this.throwUp(trail === 'spray' ? 2 : 1, this.x - this.dir * (trail === 'spray' ? 14 : 10) * size, middle - here, trail === 'spray' ? 0.9 : 0.6, spray, size);
     }
     if (done && !this.landed && t > 300 && impact > 1.2 * size) this.landed = this.time;
 
+    if (look === 'surf') this.water(g, w, middle, ground);
     for (const b of bars) this.oneBar(g, b, w, middle, tall(b), ink, red, green);
     this.fall(g, w, middle, ground, n);
 
@@ -265,7 +266,8 @@ export class LookRun {
     g.rotate(this.angle - (look === 'motor' && done && !cheer ? 0.35 * Math.sin(clamp((t - 300) / 520) * Math.PI) : 0));
     if (look === 'motor') onBike(g, pose);
     else if (look === 'glide') bird(g, 0, -11 - this.air * 1.5, 25, 0, pose.beat, pose.color);
-    else onBoard(g, pose, look === 'surf');
+    else if (look === 'surf') onSurf(g, pose);
+    else onBoard(g, pose);
     g.restore();
   }
 
@@ -308,6 +310,35 @@ export class LookRun {
       return bar(g, b.x, y - ring * 0.6, tall + ring, ends * 0.75, css(mix(p?.is ?? ink, green, ease(t / 300))));
     }
     bar(g, b.x, y, tall, quiet, css(ink));
+  }
+
+  /** The surfer's ground is water: it stands as high as the voice, with the bars in it. */
+  private water(g: G, w: number, middle: number, ground: (x: number) => number): void {
+    const step = 4;
+    const top: number[] = [];
+    for (let x = -step; x <= w + step * 2; x += step) top.push(ground(x));
+    const smooth = top.map((v, i) => ((top[i - 1] ?? v) + 2 * v + (top[i + 1] ?? v)) / 4);
+    const fade = (alpha: number) => {
+      const c = g.createLinearGradient(0, 0, w, 0);
+      const at = (a: number) => `rgba(${BLUE.join(',')},${a})`;
+      c.addColorStop(0, at(0));
+      c.addColorStop(0.16, at(alpha));
+      c.addColorStop(this.act === 'hears' ? 1 : 0.86, at(alpha));
+      if (this.act !== 'hears') c.addColorStop(1, at(0));
+      return c;
+    };
+    const swell = (x: number) => Math.sin(x / 15 + this.time / 210) * 0.8;
+    g.globalAlpha = 1;
+    g.beginPath();
+    smooth.forEach((v, i) => { const x = (i - 1) * step; if (i) g.lineTo(x, middle - v - swell(x)); else g.moveTo(x, middle - v - swell(x)); });
+    g.strokeStyle = fade(0.95);
+    g.lineWidth = this.small ? 1.2 : 1.6;
+    g.lineJoin = 'round';
+    g.stroke();
+    for (let i = smooth.length - 1; i >= 0; i--) g.lineTo((i - 1) * step, middle + smooth[i] * 0.55 + 2);
+    g.closePath();
+    g.fillStyle = fade(0.24);
+    g.fill();
   }
 
   private throwUp(count: number, x: number, y: number, force: number, color: string, size: number): void {

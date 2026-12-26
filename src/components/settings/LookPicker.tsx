@@ -1,32 +1,27 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import { CheckCircle2, Circle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { CheckCircle2, ChevronRight, Circle, X } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import PopupLook from '@/components/PopupLook';
 import VoiceWave from '@/components/VoiceWave';
 import { LOOKS, type Act, type Look } from '@/looks/look';
+import { Row, btnGhost, btnPrimary, btnSecondary } from './ui';
 
-const NAMES: Record<Look, [name: TranslationKey, says: TranslationKey]> = {
-  wave: ['lookWave', 'lookWaveSays'],
-  light: ['lookLight', 'lookLightSays'],
-  glide: ['lookGlide', 'lookGlideSays'],
-  surf: ['lookSurf', 'lookSurfSays'],
-  skate: ['lookSkate', 'lookSkateSays'],
-  motor: ['lookMotor', 'lookMotorSays'],
+const NAMES: Record<Look, TranslationKey> = {
+  wave: 'lookWave', light: 'lookLight', glide: 'lookGlide', surf: 'lookSurf', skate: 'lookSkate', motor: 'lookMotor',
 };
 /** What a dictation goes through, over and over, with somebody speaking who is not there. */
 const ACTS: [act: Act, ms: number][] = [['hears', 5200], ['works', 1700], ['turns', 2300], ['done', 1700], ['waits', 350]];
 
 /** The acts one after another and a made-up voice: syllables, words, and a breath now and then. */
-function usePretended(on: boolean): { act: Act; level: RefObject<number> } {
+function usePretended(): { act: Act; level: RefObject<number> } {
   const [act, setAct] = useState(0);
   const level = useRef(0);
   useEffect(() => {
-    if (!on) return;
     const timer = setTimeout(() => setAct((a) => (a + 1) % ACTS.length), ACTS[act][1]);
     return () => clearTimeout(timer);
-  }, [act, on]);
+  }, [act]);
   useEffect(() => {
-    if (!on) return;
     let said = { at: performance.now(), long: 180, loud: 0.7 };
     let words = 0;
     const timer = setInterval(() => {
@@ -39,57 +34,98 @@ function usePretended(on: boolean): { act: Act; level: RefObject<number> } {
       level.current = 0.16 + (k < 0 || k > 1 ? 0 : Math.sin(Math.PI * k ** 0.7) * said.loud * 0.8);
     }, 22);
     return () => clearInterval(timer);
-  }, [on]);
+  }, []);
   return { act: ACTS[act][0], level };
 }
 
-/** Settings › Appearance: what moves in the recording popup. Each shows itself, from the voice to the end. */
+/** Settings › Appearance: what moves in the recording popup. One line; the choice opens over the page. */
 export default function LookPicker({ value, onChange }: { value: Look; onChange: (look: Look) => void }) {
   const { t } = useI18n();
-  const box = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
-  // Six of them move only while somebody can see them.
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    let near = false;
-    const look = () => setSeen(near && !document.hidden);
-    const watch = new IntersectionObserver(([e]) => { near = e.isIntersecting; look(); }, { rootMargin: '40px' });
-    watch.observe(el);
-    document.addEventListener('visibilitychange', look);
-    return () => { watch.disconnect(); document.removeEventListener('visibilitychange', look); };
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    button.current?.focus();
   }, []);
-  const { act, level } = usePretended(seen);
+  return (
+    <Row
+      title={t('lookTitle')}
+      desc={t('lookDesc')}
+      aside={
+        <button ref={button} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={btnSecondary}>
+          {t(NAMES[value])}<ChevronRight size={13} className="-mr-1 text-ink-3" />
+        </button>
+      }
+    >
+      {open && createPortal(<Looks value={value} onChange={onChange} onClose={close} />, document.body)}
+    </Row>
+  );
+}
+
+/** Each shows itself, from the voice to the end. */
+function Looks({ value, onChange, onClose }: { value: Look; onChange: (look: Look) => void; onClose: () => void }) {
+  const { t } = useI18n();
+  const box = useRef<HTMLDivElement>(null);
+  const { act, level } = usePretended();
+
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+      if (e.key !== 'Tab') return;
+      // What is under it is not to be reached while it is open.
+      const all = [...(box.current?.querySelectorAll<HTMLElement>('button') ?? [])];
+      const [from, to] = e.shiftKey ? [all[0], all[all.length - 1]] : [all[all.length - 1], all[0]];
+      if (document.activeElement === from) { e.preventDefault(); to?.focus(); }
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [onClose]);
 
   return (
-    <div ref={box} role="radiogroup" aria-label={t('lookTitle')} className="grid grid-cols-2 gap-2 p-2.5">
-      {LOOKS.map((look) => {
-        const on = value === look;
-        const [name, says] = NAMES[look];
-        return (
-          <button
-            key={look}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => onChange(look)}
-            className={`vt-press flex min-w-0 flex-col items-stretch justify-start rounded-[9px] border p-1.5 text-left ${on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-field hover:border-ink-3/60'}`}
-          >
-            <div className="h-[64px] shrink-0 overflow-hidden rounded-[6px] bg-[#1c1c1e] px-2.5 text-[#F5F5F7]">
-              {!seen ? null
-                : look === 'wave' ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="mt-[7px] h-[50px] w-full" />
-                : <PopupLook look={look} level={level} act={act} className="h-full w-full" />}
-            </div>
-            <div className="flex items-start gap-1.5 px-0.5 pb-0.5 pt-2">
-              {on ? <CheckCircle2 size={14} className="mt-px shrink-0 text-accent" /> : <Circle size={14} className="mt-px shrink-0 text-line-strong" />}
-              <span className="min-w-0">
-                <span className={`block text-[12.5px] leading-[1.3] text-ink ${on ? 'font-medium' : ''}`}>{t(name)}</span>
-                <span className="mt-0.5 block text-pretty text-[11.5px] leading-[1.4] text-ink-2">{t(says)}</span>
-              </span>
-            </div>
-          </button>
-        );
-      })}
+    <div className="vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
+      <div
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('lookTitle')}
+        className="vt-pop flex max-h-full w-full max-w-[660px] flex-col overflow-hidden rounded-[14px] border border-line bg-window shadow-pop"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <span className="text-[14px] font-semibold text-ink">{t('lookTitle')}</span>
+          <button type="button" onClick={onClose} className={`${btnGhost} w-7 !px-0`} aria-label={t('updateClose')}><X size={15} /></button>
+        </div>
+        <div role="radiogroup" aria-label={t('lookTitle')} className="grid grid-cols-2 gap-2.5 overflow-y-auto p-4 min-[620px]:grid-cols-3">
+          {LOOKS.map((look) => {
+            const on = value === look;
+            return (
+              <button
+                key={look}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => onChange(look)}
+                className={`vt-press min-w-0 rounded-[9px] border p-1.5 ${on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-field hover:border-ink-3/60'}`}
+              >
+                <div className="h-[64px] overflow-hidden rounded-[6px] bg-[#1c1c1e] px-2 text-[#F5F5F7]">
+                  {look === 'wave'
+                    ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="mt-[7px] h-[50px] w-full" />
+                    : <PopupLook look={look} level={level} act={act} className="h-full w-full" />}
+                </div>
+                <div className="flex items-center justify-center gap-1.5 pb-0.5 pt-2 text-[12.5px] text-ink">
+                  {on ? <CheckCircle2 size={14} className="text-accent" /> : <Circle size={14} className="text-line-strong" />}
+                  <span className={on ? 'font-medium' : ''}>{t(NAMES[look])}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-4 border-t border-line px-4 py-3">
+          <p className="min-w-0 flex-1 text-pretty text-[11.5px] leading-[1.4] text-ink-2">{t('lookNote')}</p>
+          <button type="button" onClick={onClose} className={btnPrimary}>{t('lookDone')}</button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -90,10 +90,10 @@ export interface Pose {
   color: string;
 }
 
-/** Somebody on a skateboard or a surfboard, seen from the side, on their way to the right. */
-export function onBoard(g: G, p: Pose, surf: boolean): void {
+/** Somebody on a skateboard, seen from the side, on their way to the right. */
+export function onBoard(g: G, p: Pose): void {
   const { crouch: c, air: a, cheer, ink, color } = p;
-  const deck = surf ? -1.6 : -3.6;
+  const deck = -3.6;
   const tuck = a * 2.2;
   g.lineCap = 'round';
   g.lineJoin = 'round';
@@ -108,24 +108,17 @@ export function onBoard(g: G, p: Pose, surf: boolean): void {
   }
   g.strokeStyle = g.fillStyle = color;
   g.beginPath();
-  if (surf) {
-    g.moveTo(-12, -1.2);
-    g.quadraticCurveTo(-3, 1.4, 13, -3.4);
-    g.quadraticCurveTo(-1, -3.2, -12, -1.2);
-    g.fill();
-  } else {
-    g.lineWidth = 1.7;
-    g.moveTo(-10, -5.4);
-    g.quadraticCurveTo(-8.2, -3.6, -6, -3.6);
-    g.lineTo(6, -3.6);
-    g.quadraticCurveTo(8.2, -3.6, 10, -5.4);
-    g.stroke();
-    for (const x of [-5.4, 5.4]) {
-      g.fillStyle = ink;
-      dot(g, x, -1.35, 1.45);
-      g.fillStyle = color;
-      dot(g, x + Math.cos(p.roll) * 0.5, -1.35 + Math.sin(p.roll) * 0.5, 0.5);
-    }
+  g.lineWidth = 1.7;
+  g.moveTo(-10, -5.4);
+  g.quadraticCurveTo(-8.2, -3.6, -6, -3.6);
+  g.lineTo(6, -3.6);
+  g.quadraticCurveTo(8.2, -3.6, 10, -5.4);
+  g.stroke();
+  for (const x of [-5.4, 5.4]) {
+    g.fillStyle = ink;
+    dot(g, x, -1.35, 1.45);
+    g.fillStyle = color;
+    dot(g, x + Math.cos(p.roll) * 0.5, -1.35 + Math.sin(p.roll) * 0.5, 0.5);
   }
   g.restore();
 
@@ -152,6 +145,62 @@ export function onBoard(g: G, p: Pose, surf: boolean): void {
   g.arc(head[0], head[1] - 0.35, 2.6, Math.PI, 0);
   g.fill();
   g.fillRect(head[0], head[1] - 1, 3.9, 0.95);
+}
+
+/** Somebody on a long surfboard: low, the arms wide, in shorts. When it is done they stand beside the
+ *  board, which is set up on its end. */
+export function onSurf(g: G, p: Pose): void {
+  const { air: a, cheer, ink, color } = p;
+  const c = 0.45 + 0.55 * p.crouch;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+
+  g.save();
+  g.translate(lerp(0, -8.5, cheer), lerp(-1.4 - a, -15, cheer));
+  g.rotate(lerp(0, -Math.PI / 2 + 0.07, cheer));
+  g.fillStyle = g.strokeStyle = color;
+  g.beginPath();
+  g.moveTo(-16, -0.4);
+  g.quadraticCurveTo(-3, 2.9, 18, -3.4);
+  g.quadraticCurveTo(1, -3.1, -16, -0.4);
+  g.fill();
+  g.beginPath();
+  g.moveTo(-12.6, 0.3);
+  g.lineTo(-9.4, 0.8);
+  g.lineTo(-13.4, 3.4);
+  g.fill();
+  g.strokeStyle = ink;
+  g.lineWidth = 0.8;
+  line(g, [-9, -0.5], [10, -1.6]);
+  g.restore();
+
+  const foot = lerp(-3 - a, 0, cheer);
+  const stand = c * (1 - cheer);
+  const hip: [number, number] = [-1.4 - stand * 2.4, foot - 9.8 * (1 - 0.52 * stand)];
+  const chest: [number, number] = [hip[0] + 0.6 + stand * 3.4, hip[1] - 7.6 * (1 - 0.14 * stand)];
+  const s = Math.sin(p.sway) * 1.1;
+  g.strokeStyle = ink;
+  g.lineWidth = 2.3;
+  limb(g, hip, [lerp(-7, -3, cheer), foot], 5.5, 5.4, 1);
+  limb(g, hip, [lerp(5.6, 1.6, cheer), foot], 5.5, 5.4, -1);
+  g.lineWidth = 3.2;
+  line(g, hip, chest);
+  g.lineWidth = 2.1;
+  limb(g, chest, [lerp(chest[0] - 7.7, -7.6, cheer), lerp(chest[1] - 1.8 - 2.6 * a - s, chest[1] + 2.6, cheer)], 4, 3.9, -1);
+  limb(g, chest, [chest[0] + lerp(7.7, 5.6, cheer), chest[1] + lerp(-0.4 - 2.4 * a + s, -4.4, cheer)], 4, 3.9, 1);
+  g.strokeStyle = color;
+  g.lineWidth = 4.1;
+  line(g, [hip[0], hip[1] - 0.5], [hip[0] + 0.5, hip[1] + 1.7]);
+  // A bare head with the hair blown back.
+  const head: [number, number] = [chest[0] + 1.1, chest[1] - 3.9];
+  g.fillStyle = ink;
+  dot(g, head[0], head[1], 2.5);
+  g.strokeStyle = color;
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.arc(head[0], head[1], 2.3, Math.PI * 0.95, Math.PI * 1.7);
+  g.stroke();
+  line(g, [head[0] - 2.2, head[1] + 0.2], [head[0] - 3.9, head[1] + 0.9 - s * 0.4]);
 }
 
 /** A small dirt bike and who rides it. */

@@ -2077,6 +2077,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               </>}
             />
           )}
+          <LookPicker value={prefs.popupLook} onChange={(v) => setPref('popupLook', v)} />
           <div className="p-2.5 grid gap-2" role="radiogroup" aria-label={t('voicePopupPosition')} style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
             {positions.map((p) => {
               const on = voicePopupPosition === p.value;
@@ -2117,12 +2118,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               );
             })}
           </div>
-        </Group>
-      </Section>
-
-      <Section title={t('lookTitle')} footnote={t('lookNote')}>
-        <Group>
-          <LookPicker value={prefs.popupLook} onChange={(v) => setPref('popupLook', v)} />
         </Group>
       </Section>
 
