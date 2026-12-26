@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.129',
+    date: '2026-12-27',
+    changes: [
+      { en: 'The history has a sturdier home on your computer: it stays quick however much is in it, and what you delete is really gone. What you had is moved by itself', id: 'Riwayat kini disimpan dengan cara yang lebih kokoh di komputermu: tetap cepat walau isinya banyak, dan yang dihapus benar-benar hilang. Riwayat lama dipindahkan otomatis' },
+    ],
+  },
+  {
     version: '1.0.128',
     date: '2026-12-27',
     changes: [

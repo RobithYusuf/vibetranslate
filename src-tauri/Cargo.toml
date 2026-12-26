@@ -1,6 +1,6 @@
 [package]
 name = "vibetranslate"
-version = "1.0.128"
+version = "1.0.129"
 edition = "2021"
 
 [build-dependencies]
@@ -38,6 +38,8 @@ base64 = "0.23"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 futures-util = "0.3"
 cpal = "0.18.2"
+# The history (src/history.rs): one file on this computer, SQLite built into the app. MIT; SQLite itself is public domain.
+rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_Graphics_Dwm", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_UI_HiDpi", "Win32_UI_Accessibility", "Win32_Storage_Xps", "Win32_Globalization", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation_Collections", "Networking_Connectivity"] }

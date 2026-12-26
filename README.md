@@ -219,7 +219,7 @@ An app that holds Accessibility permission owes you a straight answer:
 | **Your own API key** | the same, but straight to your provider — our servers are not involved |
 | **An offline speech model** | nothing — *unless* the model fails to load, in which case the audio falls back to your configured engine |
 | **Screenshot Translate** | not the picture: macOS (Vision) or Windows reads the text on your computer, and only that text goes to your engine |
-| **History** | nothing — it is a file on your device (`history.json`, crops in `history-images/`), deleted after the period you pick. What subtitles said is kept only if you switch that on, also only there (`history-texts/`) |
+| **History** | nothing — it is a file on your device (`history.db`, an SQLite database built into the app; crops in `history-images/`), deleted after the period you pick. What subtitles said is kept only if you switch that on, also only there |
 
 Plus a status check on launch and on focus (at most once per 5 minutes), and the updater's
 version check. Nothing is stored on our side, the free server is rate-limited by IP which is

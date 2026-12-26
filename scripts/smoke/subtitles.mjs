@@ -8,6 +8,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { look } from './history.mjs';
 import path from 'node:path';
 import { FILM, READ, UNSAID } from './shown-lines.mjs';
 
@@ -128,11 +129,10 @@ try {
   const ended = await until(10_000, () => noted().slice(then).match(/ended after.*/)?.[0]);
   check('the same shortcut ends them', /sound=true/.test(ended), ended ?? 'not ended');
   if (listening) {
-    // What was said is one entry of the history, with its words in a file beside it.
-    const films = () => { try { return JSON.parse(readFileSync(path.join(data, 'history.json'), 'utf8')).entries.filter((e) => e.kind === 'subtitle' && !e.deleted); } catch { return []; } };
-    const wordsOf = (e) => { try { return readFileSync(path.join(data, 'history-texts', e.text), 'utf8'); } catch { return ''; } };
-    const kept = await until(8000, () => films().find((e) => /weather|river|city/i.test(wordsOf(e))));
-    check('what was said is in the history, one entry with its words', kept, kept ? `${wordsOf(kept).split('\n').length - 1} lines, by ${kept.made?.map((m) => m.by).join(', ')}` : `${films().length} entries`);
+    // What was said is one entry of the history, with its words.
+    const films = () => look(data, "SELECT id, made, (SELECT group_concat(said, ' ') FROM lines WHERE entry = id) AS words, (SELECT count(*) FROM lines WHERE entry = id) AS lines FROM entries WHERE kind = 'subtitle' AND deleted = 0");
+    const kept = await until(8000, () => films().find((e) => /weather|river|city/i.test(e.words ?? '')));
+    check('what was said is in the history, one entry with its words', kept, kept ? `${kept.lines} lines, by ${JSON.parse(kept.made).map((m) => m.by).join(', ')}` : `${films().length} entries`);
   }
   // It opens with the wider box of its messages, and then has to stand where it stood.
   await sleep(1500);

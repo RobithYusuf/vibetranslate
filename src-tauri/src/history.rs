@@ -1,33 +1,37 @@
-//! Translation history, kept on this device only.
+//! The history, kept on this device only: what was translated, written down from speech or read from a
+//! picture, and (when it was asked for) what the subtitles of a film or a meeting said.
 //!
-//! One JSON file in the app's data folder (`history.json`), loaded once and rewritten
-//! atomically on each change. Small by design: a few thousand short texts.
+//! One SQLite file in the app's data folder (`history.db`), built into the app: nothing to install, no server.
+//! It is outside the app itself, so an update leaves it alone. Screenshots are files beside it.
 //!
-//! Built to sync later without a rewrite. Every entry has a random id, its own `updated_at`
-//! and a `deleted` tombstone instead of disappearing, so two devices can be merged entry by
-//! entry ("newest updated_at wins"). A deleted entry keeps no text. The file also carries a
-//! device id. Nothing here talks to a server: a sync adapter (accounts, end-to-end encrypted,
-//! see the plan) would read `changes_since` and apply remote entries through `merge`.
+//! Until 1.0.128 it was a JSON file, written anew with every change, and the words of films were files of their
+//! own. `move_in` brings all of that over once, in one piece or not at all, and keeps the old file for a while.
 //!
-//! What was heard and shown by the subtitles is one entry for a film or a meeting. Its words are far too many
-//! for this file, which is written anew with every change: they are in a file of their own, as a screenshot
-//! is (`history-texts`), and lines are only ever added to it.
+//! Built to sync later without a rewrite. Every entry has a random id, its own `updated_at` and a `deleted`
+//! mark instead of disappearing, so two devices can be merged entry by entry ("newest updated_at wins"). A
+//! deleted entry keeps no text. Nothing here talks to a server.
 //!
-//! Recording is gated HERE (`configure`), not in each window, so the voice overlay and the
-//! main window obey the same switch.
+//! Recording is gated HERE (`configure`), not in each window, so the voice overlay and the main window obey the
+//! same switch.
 
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-const FILE: &str = "history.json";
+const FILE: &str = "history.db";
 /// Hard cap on live entries; the oldest unpinned ones go first.
-const MAX_ENTRIES: usize = 5000;
-/// Tombstones are only needed until a sync could have seen them.
+const MAX_ENTRIES: i64 = 5000;
+/// The marks of deleted entries are only needed until a sync could have seen them.
 const TOMBSTONE_DAYS: i64 = 30;
 /// One text field is never stored longer than this (characters).
 const MAX_TEXT: usize = 20_000;
+/// Lines of one film: ten hours of talk are about half of this.
+const MAX_LINES: i64 = 20_000;
+/// How long the file from before is kept after it was moved.
+const OLD_FILE_DAYS: i64 = 14;
+const DAY: i64 = 86_400_000;
 
 /// One step of how a result came about (src/utils/made.ts): heard, read, translated... by which model, where.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -47,37 +51,26 @@ fn steps(made: Vec<Step>) -> Vec<Step> {
     made.into_iter().take(6).map(|s| Step { did: short(s.did), by: short(s.by), at: short(s.at), ms: s.ms }).collect()
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub id: String,
     pub created_at: i64,
     pub updated_at: i64,
-    #[serde(default)]
-    pub deleted: bool,
-    /// translate | popup | enhance | voice | voice-original | screenshot | subtitle
+    /// translate | popup | enhance | voice | voice-original | voice-edit | screenshot | subtitle
     pub kind: String,
+    /// Of a film these two are how it begins; all of it is in `lines`.
     pub source: String,
     pub result: String,
-    #[serde(default)]
     pub source_lang: String,
-    #[serde(default)]
     pub target_lang: String,
     /// The app it happened in, and its window (a browser's tab title).
-    #[serde(default)]
     pub app: String,
-    #[serde(default)]
     pub window: String,
-    #[serde(default)]
     pub pinned: bool,
     /// A screenshot entry's crop: a file name in the history images folder.
-    #[serde(default)]
     pub image: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub made: Vec<Step>,
-    /// Where the words of a film are: a file name in the folder for them. `source` and `result` hold how it begins.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub text: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -100,24 +93,16 @@ pub struct NewEntry {
     pub made: Vec<Step>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct Store {
-    version: u32,
-    device_id: String,
-    entries: Vec<Entry>,
-}
-
 struct State {
-    path: Option<PathBuf>,
-    store: Option<Store>,
+    dir: Option<PathBuf>,
+    db: Option<Connection>,
     enabled: bool,
     days: i64,
     /// The words of films and meetings as well: only when somebody asked for it.
     subtitles: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { path: None, store: None, enabled: true, days: 90, subtitles: false });
+static STATE: Mutex<State> = Mutex::new(State { dir: None, db: None, enabled: true, days: 90, subtitles: false });
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -148,41 +133,237 @@ fn clip(s: &str) -> String {
     }
 }
 
-fn load(app: &AppHandle, st: &mut State) {
-    if st.store.is_some() {
-        return;
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS entries (
+  id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL, source TEXT NOT NULL, result TEXT NOT NULL, source_lang TEXT NOT NULL, target_lang TEXT NOT NULL,
+  app TEXT NOT NULL, title TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, image TEXT NOT NULL, made TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS entries_by_time ON entries (deleted, created_at);
+CREATE TABLE IF NOT EXISTS lines (entry TEXT NOT NULL, at INTEGER NOT NULL, out TEXT NOT NULL, said TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS lines_of ON lines (entry);
+CREATE TABLE IF NOT EXISTS about (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+"#;
+
+const COLUMNS: &str = "id, created_at, updated_at, kind, source, result, source_lang, target_lang, app, title, pinned, image, made";
+
+fn entry_of(r: &Row) -> rusqlite::Result<Entry> {
+    Ok(Entry {
+        id: r.get(0)?,
+        created_at: r.get(1)?,
+        updated_at: r.get(2)?,
+        kind: r.get(3)?,
+        source: r.get(4)?,
+        result: r.get(5)?,
+        source_lang: r.get(6)?,
+        target_lang: r.get(7)?,
+        app: r.get(8)?,
+        window: r.get(9)?,
+        pinned: r.get(10)?,
+        image: r.get(11)?,
+        made: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
+    })
+}
+
+/// The file, ready to use. For this user of the computer only, and what is deleted is overwritten in it.
+fn open_file(path: &Path) -> rusqlite::Result<Connection> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let _ = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path);
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
-    let path = app.path().app_data_dir().ok().map(|d| d.join(FILE));
-    let Some(store) = path.as_deref().map_or_else(|| Some(empty_store()), read_store) else {
-        return; // unreadable right now: no store, so nothing is written over it either
-    };
-    st.path = path;
-    st.store = Some(store);
+    let db = Connection::open(path)?;
+    db.busy_timeout(std::time::Duration::from_secs(3))?;
+    db.execute_batch("PRAGMA auto_vacuum = FULL; PRAGMA secure_delete = ON;")?;
+    db.execute_batch(SCHEMA)?;
+    // SQLite's own LIKE only knows the letters of English in both cases.
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("has", 2, flags, |c| Ok(c.get_raw(0).as_str().unwrap_or("").to_lowercase().contains(c.get_raw(1).as_str().unwrap_or(""))))?;
+    Ok(db)
 }
 
-fn empty_store() -> Store {
-    Store { version: 1, device_id: random_id(), entries: Vec::new() }
+fn damaged(e: &rusqlite::Error) -> bool {
+    matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt))
 }
 
-/// The history on disk. A file that is there but cannot be used must never look like an empty
-/// history: the next save would replace it, and sweep away every screenshot it points to.
-/// None = it could not be read this time (locked by a backup or a virus scanner), try again
-/// later. Damaged = moved aside as `history.json.damaged`, then start empty.
-fn read_store(path: &std::path::Path) -> Option<Store> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(empty_store()),
+/// The history of this folder. None: it cannot be used right now (locked by a backup or a virus scanner), so
+/// nothing is written either, and the next call tries again. A damaged file is moved aside, never written over,
+/// and what the file from before still has comes back.
+fn open_history(dir: &Path) -> Option<Connection> {
+    let _ = std::fs::create_dir_all(dir);
+    let path = dir.join(FILE);
+    let db = match open_file(&path) {
+        Ok(db) => db,
+        Err(e) if damaged(&e) => {
+            crate::diag::log("history", "file damaged, moved aside");
+            std::fs::rename(&path, path.with_extension("db.damaged")).ok()?;
+            open_file(&path).ok()?
+        }
         Err(e) => {
-            crate::diag::log("history", &format!("not readable now: {:?}", e.kind()));
+            crate::diag::log("history", &format!("not usable now: {:?}", e.sqlite_error_code()));
             return None;
         }
     };
-    if let Ok(store) = serde_json::from_slice::<Store>(&bytes) {
-        return Some(store);
+    match old::move_in(&db, dir) {
+        Ok(()) => Some(db),
+        Err(why) => {
+            crate::diag::log("history", &format!("the one from before was not moved: {why}"));
+            None
+        }
     }
-    crate::diag::log("history", "file damaged, moved aside");
-    std::fs::rename(path, path.with_extension("json.damaged")).ok()?;
-    Some(empty_store())
+}
+
+/// The history as it was until 1.0.128.
+mod old {
+    use super::*;
+
+    pub const FILE: &str = "history.json";
+    /// What it is called once everything is in the new file.
+    pub const MOVED: &str = "history.json.moved";
+    pub const TEXTS: &str = "history-texts";
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        id: String,
+        created_at: i64,
+        updated_at: i64,
+        #[serde(default)]
+        deleted: bool,
+        kind: String,
+        source: String,
+        result: String,
+        #[serde(default)]
+        source_lang: String,
+        #[serde(default)]
+        target_lang: String,
+        #[serde(default)]
+        app: String,
+        #[serde(default)]
+        window: String,
+        #[serde(default)]
+        pinned: bool,
+        #[serde(default)]
+        image: String,
+        #[serde(default)]
+        made: Vec<Step>,
+        /// The file with the words of a film.
+        #[serde(default)]
+        text: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Store {
+        #[serde(default)]
+        device_id: String,
+        entries: Vec<Entry>,
+    }
+
+    fn lines(file: &Path) -> Vec<Line> {
+        let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        text.lines()
+            .filter_map(|l| {
+                let mut parts = l.splitn(3, '\t');
+                Some(Line { at: parts.next()?.parse().ok()?, out: parts.next()?.to_string(), said: parts.next().unwrap_or("").to_string() })
+            })
+            .collect()
+    }
+
+    /// All of it, once. Either every entry is in the new file afterwards or nothing has changed, and the old
+    /// file is still there. An error: try again next time.
+    pub fn move_in(db: &Connection, dir: &Path) -> Result<(), String> {
+        let said = |e: rusqlite::Error| format!("{:?}", e.sqlite_error_code());
+        let done: Option<String> = db.query_row("SELECT value FROM about WHERE name = 'moved'", [], |r| r.get(0)).optional().map_err(said)?;
+        if done.is_some() {
+            return Ok(());
+        }
+        // The new file was lost or damaged: what the old one had comes back.
+        let from = [FILE, MOVED].into_iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let bytes = match &from {
+            None => vec![],
+            Some(p) => std::fs::read(p).map_err(|e| format!("not readable: {:?}", e.kind()))?,
+        };
+        let store = match serde_json::from_slice::<Store>(&bytes) {
+            Ok(s) => s,
+            Err(_) => {
+                if let Some(p) = &from {
+                    crate::diag::log("history", "the file from before was damaged, moved aside");
+                    std::fs::rename(p, dir.join("history.json.damaged")).map_err(|e| format!("{:?}", e.kind()))?;
+                }
+                Store { device_id: String::new(), entries: vec![] }
+            }
+        };
+        let all = db.unchecked_transaction().map_err(said)?;
+        for e in &store.entries {
+            let made = serde_json::to_string(&e.made).unwrap_or_else(|_| "[]".into());
+            all.execute(
+                "INSERT OR IGNORE INTO entries VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![e.id, e.created_at, e.updated_at, e.deleted, e.kind, e.source, e.result, e.source_lang, e.target_lang, e.app, e.window, e.pinned, e.image, made],
+            )
+            .map_err(said)?;
+            let bare = e.text.strip_prefix("film-").and_then(|n| n.strip_suffix(".txt")).is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()));
+            if bare && !e.deleted {
+                put_lines(&all, &e.id, &lines(&dir.join(TEXTS).join(&e.text))).map_err(said)?;
+            }
+        }
+        let ids: std::collections::HashSet<&str> = store.entries.iter().map(|e| e.id.as_str()).collect();
+        let there: i64 = all.query_row("SELECT count(*) FROM entries", [], |r| r.get(0)).map_err(said)?;
+        if there < ids.len() as i64 {
+            return Err(format!("{there} of {} entries", ids.len())); // dropped here: nothing has changed
+        }
+        let device = if store.device_id.is_empty() { random_id() } else { store.device_id };
+        all.execute("INSERT OR REPLACE INTO about VALUES ('device', ?1), ('moved', ?2)", params![device, now_ms().to_string()]).map_err(said)?;
+        all.commit().map_err(said)?;
+        if from.is_some() {
+            crate::diag::log("history", &format!("moved to its new file: {} entries", ids.len()));
+            // Not being able to is no harm: it is never read again as long as the new one is there.
+            let _ = std::fs::rename(dir.join(FILE), dir.join(MOVED));
+        }
+        Ok(())
+    }
+
+    /// The old files go after a while, and at once when something is deleted: deleted means gone.
+    pub fn clear_out(db: &Connection, dir: &Path, now_at_once: bool) {
+        let moved: i64 = db.query_row("SELECT value FROM about WHERE name = 'moved'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(i64::MAX);
+        if !now_at_once && now_ms().saturating_sub(moved) < OLD_FILE_DAYS * DAY {
+            return;
+        }
+        for name in [FILE, MOVED] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        if let Ok(rd) = std::fs::read_dir(dir.join(TEXTS)) {
+            for f in rd.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("film-")) {
+                let _ = std::fs::remove_file(f.path());
+            }
+            let _ = std::fs::remove_dir(dir.join(TEXTS)); // only when nothing else is in it
+        }
+    }
+}
+
+/// Does something with the history. None: it cannot be used right now, or it went wrong.
+fn with<T>(app: &AppHandle, st: &mut State, f: impl FnOnce(&Connection, &Path) -> rusqlite::Result<T>) -> Option<T> {
+    if st.dir.is_none() {
+        st.dir = app.path().app_data_dir().ok();
+    }
+    let dir = st.dir.clone()?;
+    if st.db.is_none() {
+        st.db = open_history(&dir);
+    }
+    match f(st.db.as_ref()?, &dir) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            crate::diag::log("history", &format!("failed: {:?}", e.sqlite_error_code()));
+            if damaged(&e) {
+                st.db = None; // looked at again, and moved aside, with the next call
+            }
+            None
+        }
+    }
+}
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 const IMAGES: &str = "history-images";
@@ -193,8 +374,7 @@ fn is_image_name(n: &str) -> bool {
 
 /// Where screenshot crops are kept, when history is on (else the capture discards its crop).
 pub fn image_dir_if_enabled(app: &AppHandle) -> Option<PathBuf> {
-    let st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if !st.enabled {
+    if !state().enabled {
         return None;
     }
     app.path().app_data_dir().ok().map(|d| d.join(IMAGES))
@@ -202,15 +382,13 @@ pub fn image_dir_if_enabled(app: &AppHandle) -> Option<PathBuf> {
 
 /// Delete crops no live entry points to. Ten minutes' grace: a crop is written before its
 /// translation finishes and the entry that keeps it is added.
-fn sweep_images(st: &State) {
-    let (Some(path), Some(store)) = (&st.path, &st.store) else { return };
-    let Some(dir) = path.parent().map(|d| d.join(IMAGES)) else { return };
-    let Ok(rd) = std::fs::read_dir(&dir) else { return };
-    let keep: std::collections::HashSet<&str> =
-        store.entries.iter().filter(|e| !e.deleted && !e.image.is_empty()).map(|e| e.image.as_str()).collect();
+fn sweep_images(db: &Connection, dir: &Path) -> rusqlite::Result<()> {
+    let Ok(rd) = std::fs::read_dir(dir.join(IMAGES)) else { return Ok(()) };
+    let mut q = db.prepare("SELECT image FROM entries WHERE deleted = 0 AND image <> ''")?;
+    let keep = q.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
     for f in rd.flatten() {
         let name = f.file_name().to_string_lossy().into_owned();
-        if !is_image_name(&name) || keep.contains(name.as_str()) {
+        if !is_image_name(&name) || keep.contains(&name) {
             continue;
         }
         let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs() > 600).unwrap_or(true);
@@ -218,16 +396,14 @@ fn sweep_images(st: &State) {
             let _ = std::fs::remove_file(f.path());
         }
     }
+    Ok(())
 }
 
 fn image_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    load(app, &mut st);
-    let name = st.store.as_ref()?.entries.iter().find(|e| e.id == id && !e.deleted)?.image.clone();
-    if !is_image_name(&name) {
-        return None;
-    }
-    let p = st.path.as_ref()?.parent()?.join(IMAGES).join(name);
+    let p = with(app, &mut state(), |db, dir| {
+        let name: Option<String> = db.query_row("SELECT image FROM entries WHERE id = ?1 AND deleted = 0", [id], |r| r.get(0)).optional()?;
+        Ok(name.filter(|n| is_image_name(n)).map(|n| dir.join(IMAGES).join(n)))
+    })??;
     p.exists().then_some(p)
 }
 
@@ -254,54 +430,7 @@ pub fn history_open_image(app: AppHandle, id: String) {
     }
 }
 
-fn save(st: &State) {
-    sweep_images(st);
-    if let (Some(dir), Some(store)) = (texts_dir(st), &st.store) {
-        sweep_texts(&dir, store);
-    }
-    let (Some(path), Some(store)) = (&st.path, &st.store) else { return };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let Ok(bytes) = serde_json::to_vec(store) else { return };
-    // Write then rename: a crash mid-write never leaves a half file behind.
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
-        // For this user of the computer only.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-        }
-        let _ = std::fs::rename(&tmp, path);
-    }
-}
-
 // ---- The words of a film or a meeting ----
-
-const TEXTS: &str = "history-texts";
-/// Ten hours of talk are about half of this.
-const MAX_TEXT_FILE: u64 = 2 * 1024 * 1024;
-
-fn is_text_name(n: &str) -> bool {
-    n.strip_prefix("film-").and_then(|n| n.strip_suffix(".txt")).is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()))
-}
-
-fn texts_dir(st: &State) -> Option<PathBuf> {
-    st.path.as_ref()?.parent().map(|d| d.join(TEXTS))
-}
-
-/// Deleted means gone: a file no live entry points to goes at once.
-fn sweep_texts(dir: &std::path::Path, store: &Store) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let keep: std::collections::HashSet<&str> = store.entries.iter().filter(|e| !e.deleted && !e.text.is_empty()).map(|e| e.text.as_str()).collect();
-    for f in rd.flatten() {
-        let name = f.file_name().to_string_lossy().into_owned();
-        if is_text_name(&name) && !keep.contains(name.as_str()) {
-            let _ = std::fs::remove_file(f.path());
-        }
-    }
-}
 
 /// One line that was said: when, in seconds from the beginning, its translation and the words themselves.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -311,32 +440,14 @@ pub struct Line {
     said: String,
 }
 
-fn add_lines(file: &std::path::Path, lines: &[Line]) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut open = std::fs::OpenOptions::new();
-    open.create(true).append(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let mut f = open.open(file)?;
-    if f.metadata()?.len() > MAX_TEXT_FILE {
-        return Ok(());
-    }
+fn put_lines(db: &Connection, entry: &str, lines: &[Line]) -> rusqlite::Result<()> {
+    let there: i64 = db.query_row("SELECT count(*) FROM lines WHERE entry = ?1", [entry], |r| r.get(0))?;
+    let mut put = db.prepare_cached("INSERT INTO lines VALUES (?1, ?2, ?3, ?4)")?;
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let all: String = lines.iter().map(|l| format!("{}\t{}\t{}\n", l.at, flat(&l.out), flat(&l.said))).collect();
-    f.write_all(all.as_bytes())
-}
-
-fn read_lines(file: &std::path::Path) -> Vec<Line> {
-    let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let mut parts = l.splitn(3, '\t');
-            Some(Line { at: parts.next()?.parse().ok()?, out: parts.next()?.to_string(), said: parts.next().unwrap_or("").to_string() })
-        })
-        .collect()
+    for l in lines.iter().take((MAX_LINES - there).max(0) as usize) {
+        put.execute(params![entry, l.at, flat(&l.out), flat(&l.said)])?;
+    }
+    Ok(())
 }
 
 /// How it begins, for the list.
@@ -348,7 +459,7 @@ fn beginning(lines: &[Line], of: impl Fn(&Line) -> &str) -> String {
 /// Whether the words of a film are wanted at all; asked when the subtitles begin.
 #[tauri::command(async)]
 pub fn history_keeps_subtitles() -> bool {
-    let st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = state();
     st.enabled && st.subtitles
 }
 
@@ -356,104 +467,90 @@ pub fn history_keeps_subtitles() -> bool {
 #[tauri::command(async)]
 pub fn history_film(app: AppHandle, id: Option<String>, entry: NewEntry, lines: Vec<Line>) -> Option<String> {
     let id = {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = state();
         if !(st.enabled && st.subtitles) {
             return None;
         }
-        load(&app, &mut st);
-        let (dir, days) = (texts_dir(&st)?, st.days);
-        let store = st.store.as_mut()?;
-        let id = film(store, &dir, id, entry, &lines)?;
-        prune(store, days);
-        save(&st);
-        id
+        let days = st.days;
+        with(&app, &mut st, |db, _| {
+            let id = film(db, id, entry, &lines)?;
+            prune(db, days)?;
+            Ok(id)
+        })??
     };
     changed(&app);
     Some(id)
 }
 
-fn film(store: &mut Store, dir: &std::path::Path, id: Option<String>, entry: NewEntry, lines: &[Line]) -> Option<String> {
+fn film(db: &Connection, id: Option<String>, entry: NewEntry, lines: &[Line]) -> rusqlite::Result<Option<String>> {
     let now = now_ms();
+    let made = serde_json::to_string(&steps(entry.made.clone())).unwrap_or_else(|_| "[]".into());
+    let all = db.unchecked_transaction()?;
     if let Some(id) = id {
-        let e = store.entries.iter_mut().find(|e| e.id == id && !e.deleted && is_text_name(&e.text))?;
-        add_lines(&dir.join(&e.text), lines).ok()?;
-        e.made = steps(entry.made);
-        e.updated_at = now;
-        return Some(id);
+        if all.execute("UPDATE entries SET made = ?2, updated_at = ?3 WHERE id = ?1 AND deleted = 0 AND kind = 'subtitle'", params![id, made, now])? == 0 {
+            return Ok(None);
+        }
+        put_lines(&all, &id, lines)?;
+        all.commit()?;
+        return Ok(Some(id));
     }
-    if lines.is_empty() {
-        return None;
-    }
-    let id = random_id();
-    let text = format!("film-{id}.txt");
-    add_lines(&dir.join(&text), lines).ok()?;
-    store.entries.push(Entry {
-        id: id.clone(),
-        // It began with its first line, not when that was written down.
-        created_at: now - i64::from(lines[lines.len() - 1].at) * 1000,
-        updated_at: now,
-        deleted: false,
-        kind: "subtitle".into(),
-        source: beginning(lines, |l| &l.said),
-        result: beginning(lines, |l| &l.out),
-        source_lang: entry.source_lang,
-        target_lang: entry.target_lang,
-        app: entry.app.chars().take(200).collect(),
-        window: entry.window.chars().take(300).collect(),
-        pinned: false,
-        image: String::new(),
-        made: steps(entry.made),
-        text,
-    });
-    Some(id)
+    let Some(last) = lines.last() else { return Ok(None) };
+    let e = NewEntry { kind: "subtitle".into(), source: beginning(lines, |l| &l.said), result: beginning(lines, |l| &l.out), ..entry };
+    // It began with its first line, not when that was written down.
+    let id = put(&all, e, now - i64::from(last.at) * 1000, now)?;
+    put_lines(&all, &id, lines)?;
+    all.commit()?;
+    Ok(Some(id))
+}
+
+fn lines_of(db: &Connection, id: &str) -> rusqlite::Result<Vec<Line>> {
+    let mut q = db.prepare("SELECT at, out, said FROM lines WHERE entry = ?1 ORDER BY rowid")?;
+    let all = q.query_map([id], |r| Ok(Line { at: r.get(0)?, out: r.get(1)?, said: r.get(2)? }))?;
+    all.collect()
 }
 
 #[tauri::command(async)]
 pub fn history_film_lines(app: AppHandle, id: String) -> Vec<Line> {
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    load(&app, &mut st);
-    let name = st.store.as_ref().and_then(|s| s.entries.iter().find(|e| e.id == id && !e.deleted)).map(|e| e.text.clone()).unwrap_or_default();
-    texts_dir(&st).filter(|_| is_text_name(&name)).map(|d| read_lines(&d.join(name))).unwrap_or_default()
+    with(&app, &mut state(), |db, _| lines_of(db, &id)).unwrap_or_default()
 }
 
-/// Wipe an entry's content and mark it deleted (kept as a tombstone for a later sync).
-fn tombstone(e: &mut Entry, now: i64) {
-    e.deleted = true;
-    e.source.clear();
-    e.result.clear();
-    e.window.clear();
-    e.image.clear();
-    e.made.clear();
-    e.text.clear();
-    e.pinned = false;
-    e.updated_at = now;
+// ---- Adding, looking, deleting ----
+
+fn put(db: &Connection, e: NewEntry, created_at: i64, now: i64) -> rusqlite::Result<String> {
+    let id = random_id();
+    let short = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    // Only a bare name the capture made (shot-*.png): never a path from outside.
+    let image = if is_image_name(&e.image) { e.image.as_str() } else { "" };
+    let made = serde_json::to_string(&steps(e.made)).unwrap_or_else(|_| "[]".into());
+    db.execute(
+        "INSERT INTO entries VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)",
+        params![id, created_at, now, e.kind, clip(&e.source), clip(&e.result), e.source_lang, e.target_lang, short(&e.app, 200), short(&e.window, 300), image, made],
+    )?;
+    Ok(id)
 }
 
-/// Retention: unpinned entries older than `days` become tombstones, tombstones older than
-/// TOMBSTONE_DAYS are dropped, and the live set is capped at MAX_ENTRIES.
-fn prune(store: &mut Store, days: i64) {
+/// Wipes what these entries held and marks them deleted (kept as a mark for a later sync). `which` is ours,
+/// never something typed: a condition on the entries, with `?1` for `value`.
+fn wipe(db: &Connection, which: &str, value: &dyn rusqlite::ToSql) -> rusqlite::Result<usize> {
     let now = now_ms();
-    let day = 86_400_000i64;
-    for e in store.entries.iter_mut() {
-        if !e.deleted && !e.pinned && now - e.created_at > days * day {
-            tombstone(e, now);
-        }
-    }
-    store.entries.retain(|e| !(e.deleted && now - e.updated_at > TOMBSTONE_DAYS * day));
-    let live = store.entries.iter().filter(|e| !e.deleted).count();
+    db.execute(&format!("DELETE FROM lines WHERE entry IN (SELECT id FROM entries WHERE deleted = 0 AND ({which}))"), [value])?;
+    db.execute(
+        &format!("UPDATE entries SET deleted = 1, source = '', result = '', app = '', title = '', image = '', made = '[]', pinned = 0, updated_at = {now} WHERE deleted = 0 AND ({which})"),
+        [value],
+    )
+}
+
+/// Retention: unpinned entries older than `days` are wiped, the marks of deleted ones go after TOMBSTONE_DAYS,
+/// and there are never more than MAX_ENTRIES.
+fn prune(db: &Connection, days: i64) -> rusqlite::Result<()> {
+    let now = now_ms();
+    wipe(db, "pinned = 0 AND created_at < ?1", &(now - days * DAY))?;
+    db.execute("DELETE FROM entries WHERE deleted = 1 AND updated_at < ?1", [now - TOMBSTONE_DAYS * DAY])?;
+    let live: i64 = db.query_row("SELECT count(*) FROM entries WHERE deleted = 0", [], |r| r.get(0))?;
     if live > MAX_ENTRIES {
-        let mut extra = live - MAX_ENTRIES;
-        // Entries are kept oldest first.
-        for e in store.entries.iter_mut() {
-            if extra == 0 {
-                break;
-            }
-            if !e.deleted && !e.pinned {
-                tombstone(e, now);
-                extra -= 1;
-            }
-        }
+        wipe(db, "id IN (SELECT id FROM entries WHERE deleted = 0 AND pinned = 0 ORDER BY created_at, rowid LIMIT ?1)", &(live - MAX_ENTRIES))?;
     }
+    Ok(())
 }
 
 fn changed(app: &AppHandle) {
@@ -464,16 +561,16 @@ fn changed(app: &AppHandle) {
 /// user clears it with "Clear history".
 #[tauri::command(async)]
 pub fn history_configure(app: AppHandle, enabled: bool, days: i64, subtitles: Option<bool>) {
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut st = state();
     st.enabled = enabled;
     st.subtitles = subtitles.unwrap_or(false);
     st.days = days.clamp(1, 3650);
-    load(&app, &mut st);
     let days = st.days;
-    if let Some(store) = st.store.as_mut() {
-        prune(store, days);
-    }
-    save(&st);
+    with(&app, &mut st, |db, dir| {
+        prune(db, days)?;
+        old::clear_out(db, dir, false);
+        sweep_images(db, dir)
+    });
 }
 
 #[tauri::command(async)]
@@ -485,36 +582,17 @@ pub fn history_add(app: AppHandle, entry: NewEntry) -> Option<String> {
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(LastResult { kind: entry.kind.clone(), text: entry.result.clone() });
     }
     let id = {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = state();
         if !st.enabled {
             return None;
         }
-        load(&app, &mut st);
         let days = st.days;
-        let store = st.store.as_mut()?;
-        let now = now_ms();
-        let id = random_id();
-        store.entries.push(Entry {
-            id: id.clone(),
-            created_at: now,
-            updated_at: now,
-            deleted: false,
-            kind: entry.kind,
-            source: clip(&entry.source),
-            result: clip(&entry.result),
-            source_lang: entry.source_lang,
-            target_lang: entry.target_lang,
-            app: entry.app.chars().take(200).collect(),
-            window: entry.window.chars().take(300).collect(),
-            pinned: false,
-            // Only a bare name the capture made (shot-*.png): never a path from outside.
-            image: if is_image_name(&entry.image) { entry.image } else { String::new() },
-            made: steps(entry.made),
-            text: String::new(),
-        });
-        prune(store, days);
-        save(&st);
-        id
+        with(&app, &mut st, |db, _| {
+            let now = now_ms();
+            let id = put(db, entry, now, now)?;
+            prune(db, days)?;
+            Ok(id)
+        })?
     };
     changed(&app);
     Some(id)
@@ -536,18 +614,19 @@ pub fn last_result(app: AppHandle) -> Option<LastResult> {
     if let Some(last) = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Some(last);
     }
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut st = state();
     if !st.enabled {
         return None;
     }
-    load(&app, &mut st);
-    newest(st.store.as_ref()?)
+    with(&app, &mut st, |db, _| newest(db))?
 }
 
-fn newest(store: &Store) -> Option<LastResult> {
-    // A film is not something to paste.
-    let live = store.entries.iter().filter(|e| !e.deleted && e.kind != "subtitle" && !e.result.trim().is_empty());
-    live.max_by_key(|e| e.created_at).map(|e| LastResult { kind: e.kind.clone(), text: e.result.clone() })
+/// A film is not something to paste.
+fn newest(db: &Connection) -> rusqlite::Result<Option<LastResult>> {
+    db.query_row("SELECT kind, result FROM entries WHERE deleted = 0 AND kind <> 'subtitle' AND trim(result) <> '' ORDER BY created_at DESC, rowid DESC LIMIT 1", [], |r| {
+        Ok(LastResult { kind: r.get(0)?, text: r.get(1)? })
+    })
+    .optional()
 }
 
 /// Deleted from the history: then it is not pasted again either.
@@ -562,224 +641,278 @@ fn forget_last(text: Option<&str>) {
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     items: Vec<Entry>,
-    total: usize,
+    total: i64,
 }
 
-/// Newest first. `query` matches the texts, the app and the window title, case-insensitively.
-/// `kind` filters by kind; "pinned" lists pinned entries.
+/// Newest first. `query` matches the texts, the app and the window title, and every word of a film, in capitals
+/// or not. `kind` filters by kind; "pinned" lists pinned entries.
+fn list(db: &Connection, query: &str, kind: &str, offset: i64, limit: i64) -> rusqlite::Result<Page> {
+    const WHICH: &str = "deleted = 0
+        AND CASE ?1 WHEN '' THEN 1 WHEN 'all' THEN 1 WHEN 'pinned' THEN pinned WHEN 'voice' THEN kind LIKE 'voice%' WHEN 'text' THEN kind IN ('translate', 'popup', 'enhance') ELSE kind = ?1 END
+        AND (?2 = '' OR has(source, ?2) OR has(result, ?2) OR has(app, ?2) OR has(title, ?2)
+             OR (kind = 'subtitle' AND EXISTS (SELECT 1 FROM lines WHERE entry = id AND (has(out, ?2) OR has(said, ?2)))))";
+    let q = query.trim().to_lowercase();
+    let total = db.query_row(&format!("SELECT count(*) FROM entries WHERE {WHICH}"), params![kind, q], |r| r.get(0))?;
+    let mut all = db.prepare(&format!("SELECT {COLUMNS} FROM entries WHERE {WHICH} ORDER BY created_at DESC, rowid DESC LIMIT ?3 OFFSET ?4"))?;
+    let items = all.query_map(params![kind, q, limit, offset], entry_of)?.collect::<rusqlite::Result<_>>()?;
+    Ok(Page { items, total })
+}
+
 #[tauri::command(async)]
-pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>, offset: Option<usize>, limit: Option<usize>) -> Page {
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    load(&app, &mut st);
-    let Some(store) = st.store.as_ref() else { return Page { items: vec![], total: 0 } };
-    let q = query.unwrap_or_default().trim().to_lowercase();
-    let kind = kind.unwrap_or_default();
-    let texts = texts_dir(&st);
-    let in_film = |e: &Entry| is_text_name(&e.text) && texts.as_ref().and_then(|d| std::fs::read(d.join(&e.text)).ok()).is_some_and(|b| String::from_utf8_lossy(&b).to_lowercase().contains(&q));
-    let matches: Vec<&Entry> = store
-        .entries
-        .iter()
-        .rev()
-        .filter(|e| !e.deleted)
-        .filter(|e| match kind.as_str() {
-            "" | "all" => true,
-            "pinned" => e.pinned,
-            "voice" => e.kind.starts_with("voice"),
-            "text" => matches!(e.kind.as_str(), "translate" | "popup" | "enhance"),
-            k => e.kind == k,
-        })
-        .filter(|e| {
-            q.is_empty()
-                || e.source.to_lowercase().contains(&q)
-                || e.result.to_lowercase().contains(&q)
-                || e.app.to_lowercase().contains(&q)
-                || e.window.to_lowercase().contains(&q)
-                || in_film(e)
-        })
-        .collect();
-    let total = matches.len();
-    let offset = offset.unwrap_or(0);
-    let limit = limit.unwrap_or(50).min(500);
-    Page { items: matches.into_iter().skip(offset).take(limit).cloned().collect(), total }
+pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>, offset: Option<i64>, limit: Option<i64>) -> Page {
+    let (query, kind) = (query.unwrap_or_default(), kind.unwrap_or_default());
+    with(&app, &mut state(), |db, _| list(db, &query, &kind, offset.unwrap_or(0).max(0), limit.unwrap_or(50).clamp(0, 500))).unwrap_or(Page { items: vec![], total: 0 })
 }
 
 #[tauri::command(async)]
 pub fn history_delete(app: AppHandle, id: String) {
-    {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        load(&app, &mut st);
-        let now = now_ms();
-        if let Some(e) = st.store.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.id == id)) {
-            forget_last(Some(&e.result));
-            tombstone(e, now);
+    with(&app, &mut state(), |db, dir| {
+        let text: Option<String> = db.query_row("SELECT result FROM entries WHERE id = ?1 AND deleted = 0", [&id], |r| r.get(0)).optional()?;
+        if let Some(text) = text {
+            forget_last(Some(&text));
         }
-        save(&st);
-    }
+        wipe(db, "id = ?1", &id)?;
+        old::clear_out(db, dir, true);
+        sweep_images(db, dir)
+    });
     changed(&app);
 }
 
 /// A misheard word was put right: the entry, and what "paste the last result again" pastes.
 #[tauri::command(async)]
 pub fn history_correct(app: AppHandle, id: String, source: String, result: String) {
-    {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        load(&app, &mut st);
-        if let Some(e) = st.store.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.id == id && !e.deleted)) {
-            if let Some(last) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|l| l.text == e.result) {
-                last.text = result.clone();
-            }
-            e.source = clip(&source);
-            e.result = clip(&result);
-            e.updated_at = now_ms();
+    with(&app, &mut state(), |db, _| {
+        let was: Option<String> = db.query_row("SELECT result FROM entries WHERE id = ?1 AND deleted = 0", [&id], |r| r.get(0)).optional()?;
+        if let Some(last) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|l| Some(&l.text) == was.as_ref()) {
+            last.text = result.clone();
         }
-        save(&st);
-    }
+        db.execute("UPDATE entries SET source = ?2, result = ?3, updated_at = ?4 WHERE id = ?1 AND deleted = 0", params![id, clip(&source), clip(&result), now_ms()])
+    });
     changed(&app);
 }
 
 #[tauri::command(async)]
 pub fn history_set_pinned(app: AppHandle, id: String, pinned: bool) {
-    {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        load(&app, &mut st);
-        let now = now_ms();
-        if let Some(e) = st.store.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.id == id && !e.deleted)) {
-            e.pinned = pinned;
-            e.updated_at = now;
-        }
-        save(&st);
-    }
+    with(&app, &mut state(), |db, _| db.execute("UPDATE entries SET pinned = ?2, updated_at = ?3 WHERE id = ?1 AND deleted = 0", params![id, pinned, now_ms()]));
     changed(&app);
 }
 
-/// Delete everything (pinned too): every entry becomes a content-free tombstone.
+/// Delete everything (pinned too): every entry becomes a mark without content.
 #[tauri::command(async)]
 pub fn history_clear(app: AppHandle) {
-    {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        load(&app, &mut st);
-        let now = now_ms();
-        if let Some(store) = st.store.as_mut() {
-            for e in store.entries.iter_mut().filter(|e| !e.deleted) {
-                tombstone(e, now);
-            }
-        }
-        forget_last(None);
-        save(&st);
-    }
+    with(&app, &mut state(), |db, dir| {
+        wipe(db, "?1", &1)?;
+        old::clear_out(db, dir, true);
+        sweep_images(db, dir)
+    });
+    forget_last(None);
     changed(&app);
-}
-
-// ---- For a future sync adapter (unused until accounts exist) ----
-
-/// Every entry, tombstones included, changed after `since` (ms).
-#[allow(dead_code)]
-pub fn changes_since(app: &AppHandle, since: i64) -> Vec<Entry> {
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    load(app, &mut st);
-    st.store
-        .as_ref()
-        .map(|s| s.entries.iter().filter(|e| e.updated_at > since).cloned().collect())
-        .unwrap_or_default()
-}
-
-/// Apply entries from another device: newest `updated_at` wins, per id.
-#[allow(dead_code)]
-pub fn merge(app: &AppHandle, remote: Vec<Entry>) {
-    {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        load(app, &mut st);
-        let Some(store) = st.store.as_mut() else { return };
-        for r in remote {
-            match store.entries.iter_mut().find(|e| e.id == r.id) {
-                Some(e) if r.updated_at > e.updated_at => *e = r,
-                Some(_) => {}
-                None => store.entries.push(r),
-            }
-        }
-        store.entries.sort_by_key(|e| e.created_at);
-        save(&st);
-    }
-    changed(app);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{film, newest, read_lines, read_store, steps, sweep_texts, tombstone, Entry, Line, NewEntry, Step, Store};
+    use super::*;
 
-    #[test]
-    fn a_film_is_one_entry_and_its_words_go_with_it() {
-        let d = std::env::temp_dir().join(format!("vt-films-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        let line = |at: u32, out: &str, said: &str| Line { at, out: out.into(), said: said.into() };
-        let mut store = Store { version: 1, device_id: "a".into(), entries: vec![] };
-        let new = || NewEntry { app: "Player".into(), ..Default::default() };
-        assert_eq!(film(&mut store, &d, None, new(), &[]), None, "nothing was said");
-        let id = film(&mut store, &d, None, new(), &[line(3, "Halo.\tApa\nkabar?", "Hello. How are you?"), line(6, "Baik.", "Fine.")]).unwrap();
-        assert_eq!(film(&mut store, &d, Some(id.clone()), new(), &[line(65, "Sampai jumpa.", "See you.")]).as_ref(), Some(&id));
-        assert_eq!(store.entries.len(), 1);
-        let e = store.entries[0].clone();
-        assert_eq!((e.kind.as_str(), e.result.as_str(), e.source.as_str()), ("subtitle", "Halo. Apa kabar? Baik.", "Hello. How are you? Fine."));
-        assert!(e.updated_at - e.created_at >= 6000, "it began with its first line");
-        let file = d.join(&e.text);
-        assert_eq!(read_lines(&file), [line(3, "Halo. Apa kabar?", "Hello. How are you?"), line(6, "Baik.", "Fine."), line(65, "Sampai jumpa.", "See you.")]);
-        #[cfg(unix)]
-        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
-        assert_eq!(newest(&store), None, "not something to paste again");
-        // Somebody else's file in there stays, whatever happens to ours.
-        std::fs::write(d.join("notes.txt"), "x").unwrap();
-        sweep_texts(&d, &store);
-        assert!(file.exists());
-        tombstone(&mut store.entries[0], 9);
-        sweep_texts(&d, &store);
-        assert!(!file.exists() && d.join("notes.txt").exists());
-        assert_eq!(film(&mut store, &d, Some(id), new(), &[line(70, "a", "b")]), None, "deleted while it went on: nothing is written any more");
-        assert!(!file.exists());
-        // A name from outside never leads anywhere else.
-        assert!(!super::is_text_name("film-../../x.txt") && !super::is_text_name("film-.txt") && super::is_text_name("film-0a1f.txt"));
-        let _ = std::fs::remove_dir_all(&d);
+    /// A folder of its own, gone at the end.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let d = std::env::temp_dir().join(format!("vt-history-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Dir(d)
+        }
+        fn has(&self, name: &str) -> bool {
+            self.0.join(name).exists()
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn new(kind: &str, source: &str, result: &str) -> NewEntry {
+        NewEntry { kind: kind.into(), source: source.into(), result: result.into(), ..Default::default() }
+    }
+    fn line(at: u32, out: &str, said: &str) -> Line {
+        Line { at, out: out.into(), said: said.into() }
+    }
+    fn found(db: &Connection, query: &str, kind: &str) -> Vec<String> {
+        list(db, query, kind, 0, 500).unwrap().items.into_iter().map(|e| e.result).collect()
     }
 
-    #[test]
-    fn how_it_was_made_is_kept_and_goes_with_the_entry() {
-        // An entry from before has none, and is written back as it was.
-        let old = serde_json::json!({ "id": "1", "createdAt": 1, "updatedAt": 1, "kind": "voice", "source": "a", "result": "b" });
-        let mut e: Entry = serde_json::from_value(old).unwrap();
-        assert!(e.made.is_empty() && !serde_json::to_string(&e).unwrap().contains("made"));
-        let heard = serde_json::json!([{ "did": "heard", "by": "live-id", "at": "here", "ms": 210 }, { "did": "translated", "by": "x".repeat(500), "at": "free" }]);
-        e.made = steps(serde_json::from_value::<Vec<Step>>(heard).unwrap());
-        assert_eq!((e.made.len(), e.made[0].ms, e.made[1].by.len(), e.made[1].ms), (2, 210, 80, 0));
-        let back: Entry = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
-        assert_eq!(back.made, e.made);
-        tombstone(&mut e, 9);
-        assert!(e.made.is_empty());
-    }
-
-    #[test]
-    fn the_last_result_after_a_restart_is_the_newest_that_was_kept() {
-        let entry = |at: i64, result: &str| -> Entry {
-            serde_json::from_value(serde_json::json!({ "id": at.to_string(), "createdAt": at, "updatedAt": at, "kind": "voice-original", "source": "", "result": result })).unwrap()
+    /// As 1.0.128 wrote it: ordinary, pinned, with a crop, deleted, and a film with its file.
+    fn as_before(d: &Dir) {
+        let now = now_ms();
+        let e = |id: &str, at: i64, more: serde_json::Value| {
+            let mut v = serde_json::json!({ "id": id, "createdAt": now - at, "updatedAt": now - at, "kind": "voice", "source": "asal", "result": format!("hasil {id}") });
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            v
         };
-        let mut store = Store { version: 1, device_id: "a".into(), entries: vec![entry(1, "first"), entry(3, "third"), entry(2, "second"), entry(4, " ")] };
-        assert_eq!(newest(&store).unwrap().text, "third");
-        tombstone(&mut store.entries[1], 9);
-        assert_eq!(newest(&store).unwrap().text, "second");
-        store.entries.clear();
-        assert_eq!(newest(&store), None);
+        let store = serde_json::json!({ "version": 1, "deviceId": "dev", "entries": [
+            e("a", 5000, serde_json::json!({ "pinned": true, "sourceLang": "id", "targetLang": "en", "app": "Slack", "window": "umum" })),
+            e("b", 4000, serde_json::json!({ "image": "shot-1.png", "kind": "screenshot", "made": [{ "did": "heard", "by": "live-id", "at": "here", "ms": 210 }] })),
+            e("c", 3000, serde_json::json!({ "deleted": true, "source": "", "result": "" })),
+            e("f0", 2000, serde_json::json!({ "kind": "subtitle", "text": "film-f0.txt", "result": "Halo." })),
+            e("g", 1000, serde_json::json!({ "kind": "subtitle", "text": "film-../../etc.txt", "result": "Aneh." })),
+        ] });
+        std::fs::write(d.0.join(old::FILE), store.to_string()).unwrap();
+        std::fs::create_dir_all(d.0.join(old::TEXTS)).unwrap();
+        std::fs::write(d.0.join(old::TEXTS).join("film-f0.txt"), "3\tHalo.\tHello.\n65\tCuaca buruk.\tBad weather.\nnot a line\n").unwrap();
     }
 
     #[test]
-    fn a_damaged_history_is_kept_aside_not_replaced() {
-        let d = std::env::temp_dir().join(format!("vt-history-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("history.json");
-        assert!(read_store(&p).unwrap().entries.is_empty()); // first run
-        std::fs::write(&p, r#"{"version":1,"deviceId":"a","entries":[{"id":"1","#).unwrap();
-        assert!(read_store(&p).unwrap().entries.is_empty());
-        assert!(!p.exists() && d.join("history.json.damaged").exists());
-        std::fs::create_dir(&p).unwrap(); // there, but not readable
-        assert!(read_store(&p).is_none());
-        let _ = std::fs::remove_dir_all(&d);
+    fn the_history_from_before_is_moved_whole_and_only_once() {
+        let d = Dir::new("move");
+        as_before(&d);
+        let db = open_history(&d.0).unwrap();
+        assert!(!d.has(old::FILE) && d.has(old::MOVED), "the old file is kept, under another name");
+        let page = list(&db, "", "", 0, 50).unwrap();
+        assert_eq!((page.total, page.items.iter().map(|e| e.id.as_str()).collect::<Vec<_>>()), (4, vec!["g", "f0", "b", "a"]), "newest first, the deleted one not");
+        let (b, a) = (&page.items[2], &page.items[3]);
+        assert_eq!((a.pinned, a.source_lang.as_str(), a.target_lang.as_str(), a.app.as_str(), a.window.as_str(), a.source.as_str()), (true, "id", "en", "Slack", "umum", "asal"));
+        assert_eq!((b.image.as_str(), b.kind.as_str(), b.made[0].by.as_str(), b.made[0].ms), ("shot-1.png", "screenshot", "live-id", 210));
+        assert_eq!(lines_of(&db, "f0").unwrap(), [line(3, "Halo.", "Hello."), line(65, "Cuaca buruk.", "Bad weather.")]);
+        assert!(lines_of(&db, "g").unwrap().is_empty(), "a name that leads elsewhere is not followed");
+        let mark: i64 = db.query_row("SELECT count(*) FROM entries WHERE deleted = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(mark, 1);
+        // Something new, and the app starts again: nothing comes twice, nothing is lost.
+        put(&db, new("voice", "", "baru"), now_ms(), now_ms()).unwrap();
+        drop(db);
+        let db = open_history(&d.0).unwrap();
+        assert_eq!(list(&db, "", "", 0, 50).unwrap().total, 5);
+        assert_eq!(lines_of(&db, "f0").unwrap().len(), 2);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(d.0.join(FILE)).unwrap().permissions()) & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_new_file_that_breaks_gives_back_what_the_old_one_had() {
+        let d = Dir::new("break");
+        as_before(&d);
+        drop(open_history(&d.0).unwrap());
+        std::fs::write(d.0.join(FILE), "this is not a database, it is something else altogether".repeat(200)).unwrap();
+        let db = open_history(&d.0).unwrap();
+        assert!(d.has("history.db.damaged"), "kept aside, not written over");
+        assert_eq!(list(&db, "", "", 0, 50).unwrap().total, 4);
+        assert_eq!(lines_of(&db, "f0").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_never_taken_for_an_empty_history() {
+        let d = Dir::new("read");
+        std::fs::create_dir(d.0.join(old::FILE)).unwrap(); // there, but not readable
+        assert!(open_history(&d.0).is_none());
+        std::fs::remove_dir(d.0.join(old::FILE)).unwrap();
+        // Readable the next time: it is moved then.
+        as_before(&d);
+        assert_eq!(list(&open_history(&d.0).unwrap(), "", "", 0, 50).unwrap().total, 4);
+
+        let d = Dir::new("half");
+        std::fs::write(d.0.join(old::FILE), r#"{"version":1,"deviceId":"a","entries":[{"id":"1","#).unwrap();
+        assert_eq!(list(&open_history(&d.0).unwrap(), "", "", 0, 50).unwrap().total, 0);
+        assert!(d.has("history.json.damaged") && !d.has(old::FILE));
+
+        // And somebody who never had one.
+        let d = Dir::new("first");
+        assert_eq!(list(&open_history(&d.0).unwrap(), "", "", 0, 50).unwrap().total, 0);
+        assert!(d.has(FILE) && !d.has(old::MOVED));
+    }
+
+    #[test]
+    fn deleted_means_gone_from_every_file() {
+        let d = Dir::new("gone");
+        as_before(&d);
+        let db = open_history(&d.0).unwrap();
+        let id = put(&db, new("translate", "rahasiakukuku", "mysecretsecret"), now_ms(), now_ms()).unwrap();
+        old::clear_out(&db, &d.0, false);
+        assert!(d.has(old::MOVED), "not yet");
+        wipe(&db, "id = ?1", &id).unwrap();
+        old::clear_out(&db, &d.0, true);
+        assert!(!d.has(old::MOVED) && !d.has(old::TEXTS));
+        assert_eq!(list(&db, "secret", "", 0, 50).unwrap().total, 0);
+        wipe(&db, "?1", &1).unwrap();
+        let left: (i64, i64) = db.query_row("SELECT (SELECT count(*) FROM entries WHERE source || result || app || title || image <> ''), (SELECT count(*) FROM lines)", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(left, (0, 0));
+        drop(db);
+        let bytes = std::fs::read(d.0.join(FILE)).unwrap();
+        for word in ["rahasiakukuku", "mysecretsecret", "Cuaca buruk"] {
+            assert!(!bytes.windows(word.len()).any(|w| w == word.as_bytes()), "{word} is still in the file");
+        }
+    }
+
+    #[test]
+    fn a_film_is_one_entry_and_is_found_by_any_word_in_it() {
+        let d = Dir::new("film");
+        let db = open_history(&d.0).unwrap();
+        let player = || NewEntry { app: "Player".into(), made: vec![Step { did: "heard".into(), by: "live-en".into(), at: "here".into(), ms: 5 }], ..Default::default() };
+        assert_eq!(film(&db, None, player(), &[]).unwrap(), None, "nothing was said");
+        let id = film(&db, None, player(), &[line(3, "Halo.\tApa\nkabar?", "Hello. How are you?"), line(6, "Baik.", "Fine.")]).unwrap().unwrap();
+        assert_eq!(film(&db, Some(id.clone()), player(), &[line(65, "Sampai jumpa di Élysée.", "See you.")]).unwrap().as_ref(), Some(&id));
+        let page = list(&db, "", "subtitle", 0, 50).unwrap();
+        let e = &page.items[0];
+        assert_eq!((page.total, e.result.as_str(), e.source.as_str(), e.app.as_str(), e.made[0].by.as_str()), (1, "Halo. Apa kabar? Baik.", "Hello. How are you? Fine.", "Player", "live-en"));
+        assert!(e.updated_at - e.created_at >= 6000, "it began with its first line");
+        assert_eq!(lines_of(&db, &id).unwrap()[0], line(3, "Halo. Apa kabar?", "Hello. How are you?"));
+        for q in ["jumpa", "SEE YOU", "élysée", "ÉLYSÉE", "player"] {
+            assert_eq!(list(&db, q, "", 0, 50).unwrap().total, 1, "{q}");
+        }
+        assert_eq!(list(&db, "bandung", "", 0, 50).unwrap().total, 0);
+        assert_eq!(newest(&db).unwrap(), None, "not something to paste again");
+        wipe(&db, "id = ?1", &id).unwrap();
+        assert_eq!(film(&db, Some(id), player(), &[line(70, "a", "b")]).unwrap(), None, "deleted while it went on: nothing is written any more");
+        assert_eq!(db.query_row("SELECT count(*) FROM lines", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn found_by_kind_words_and_page() {
+        let d = Dir::new("list");
+        let db = open_history(&d.0).unwrap();
+        for (i, (kind, text)) in [("translate", "satu"), ("popup", "DUA %"), ("voice", "tiga"), ("voice-original", "empat"), ("screenshot", "lima_"), ("enhance", "enam 100%")].iter().enumerate() {
+            put(&db, new(kind, "", text), 1_000 + i as i64, 1).unwrap();
+        }
+        assert_eq!(found(&db, "", "text"), ["enam 100%", "DUA %", "satu"]);
+        assert_eq!(found(&db, "", "voice"), ["empat", "tiga"]);
+        assert_eq!(found(&db, " dua ", ""), ["DUA %"]);
+        assert_eq!(found(&db, "%", ""), ["enam 100%", "DUA %"], "the sign itself, not anything");
+        assert_eq!(found(&db, "'; DROP TABLE entries; --", ""), Vec::<String>::new());
+        assert_eq!(list(&db, "", "all", 1, 2).unwrap().items.iter().map(|e| e.result.as_str()).collect::<Vec<_>>(), ["lima_", "empat"]);
+        assert_eq!(newest(&db).unwrap().unwrap().text, "enam 100%");
+    }
+
+    #[test]
+    fn old_ones_go_pinned_ones_stay_and_there_is_an_end() {
+        let d = Dir::new("prune");
+        let db = open_history(&d.0).unwrap();
+        let now = now_ms();
+        let keep = put(&db, new("voice", "", "disematkan"), now - 400 * DAY, now).unwrap();
+        db.execute("UPDATE entries SET pinned = 1 WHERE id = ?1", [&keep]).unwrap();
+        put(&db, new("voice", "", "lama"), now - 91 * DAY, now).unwrap();
+        put(&db, new("voice", "", "baru"), now - 89 * DAY, now).unwrap();
+        prune(&db, 90).unwrap();
+        assert_eq!(found(&db, "", ""), ["baru", "disematkan"]);
+        db.execute("UPDATE entries SET updated_at = ?1 WHERE deleted = 1", [now - 31 * DAY]).unwrap();
+        prune(&db, 90).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM entries", [], |r| r.get::<_, i64>(0)).unwrap(), 2, "the mark is gone as well");
+        let all = db.unchecked_transaction().unwrap();
+        for i in 0..MAX_ENTRIES + 3 {
+            put(&all, new("voice", "asal kalimat yang biasa", &format!("n{i}")), now - 80 * DAY + i, now).unwrap();
+        }
+        all.commit().unwrap();
+        let t = std::time::Instant::now();
+        prune(&db, 90).unwrap();
+        assert_eq!(list(&db, "", "", 0, 1).unwrap().total, MAX_ENTRIES);
+        assert!(found(&db, "disematkan", "").len() == 1 && found(&db, "baru", "").is_empty(), "the oldest first, never a pinned one");
+        println!("cut to size and searched {MAX_ENTRIES} entries three times in {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        put(&db, new("voice", "", "satu lagi"), now, now).unwrap();
+        prune(&db, 90).unwrap();
+        println!("one more entry with {MAX_ENTRIES} there: {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn how_it_was_made_is_kept_short() {
+        let made = steps(vec![Step { did: "heard".into(), by: "x".repeat(500), at: "here".into(), ms: 9 }; 9]);
+        assert_eq!((made.len(), made[0].by.len(), made[0].ms), (6, 80, 9));
     }
 }

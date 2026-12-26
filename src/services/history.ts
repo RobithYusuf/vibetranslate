@@ -15,6 +15,7 @@ export interface HistoryEntry {
   createdAt: number;
   updatedAt: number;
   kind: HistoryKind;
+  /** Of a film, how it begins; all of its words are asked for with filmLines. */
   source: string;
   result: string;
   sourceLang: string;
@@ -26,8 +27,6 @@ export interface HistoryEntry {
   image?: string;
   /** How it was made; entries from before 1.0.128 do not have it. */
   made?: Step[];
-  /** The words of a film are in a file of their own (filmLines); `source` and `result` are how it begins. */
-  text?: string;
 }
 
 /** One line of a film: when, in seconds from the beginning, its translation, and the words when they differ. */

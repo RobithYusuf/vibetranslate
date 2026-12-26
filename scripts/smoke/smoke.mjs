@@ -8,6 +8,7 @@
 // no text or sound leaves the machine.
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { asBefore, movedIn } from './history.mjs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -132,8 +133,9 @@ const start = (more = {}, args = []) => {
   const c = child = spawn(app, args, { env: { ...env, ...more }, stdio: ['ignore', 'inherit', 'inherit'] });
   c.on('exit', (code) => { if (c === child) gone = code ?? 'signal'; });
 };
-start();
 const data = mac ? path.join(os.homedir(), 'Library/Application Support/id.vibetranslate.desktop') : win ? path.join(process.env.APPDATA, 'id.vibetranslate.desktop') : path.join(os.homedir(), '.local/share/id.vibetranslate.desktop');
+asBefore(data);
+start();
 const logs = mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
 // Starts a dictation and waits until the app says that it hears. A fixed time was not enough: the
 // first popup is built on demand, and on a slow machine the microphone opened 3.5 s after the
@@ -234,6 +236,7 @@ try {
   check('the app starts and registers its shortcuts', bound && gone === null, gone === null ? '' : `it ended: ${gone}`);
   await sleep(3000);
   shot('1-first-start');
+  await movedIn(data, until, check);
 
   // Only this: how long until the popup is there while every core is taken several times over, with
   // the app stepping in front (priority.rs) and without.
