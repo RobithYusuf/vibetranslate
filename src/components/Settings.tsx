@@ -5,7 +5,7 @@ import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/
 import {
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
-  Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
+  Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
   History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -1916,10 +1916,10 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             </Row>
             {prefs.screenshotEnabled && (
               <Row
-                title={t('screenshotOnePress')}
+                title={t('screenshotTakes')}
                 desc={
                   <>
-                    {t('screenshotOnePressDesc')}
+                    {t(prefs.screenshotOnePress ? 'screenshotWindowDesc' : isMac ? 'screenshotAreaDescMac' : 'screenshotAreaDesc')}
                     {prefs.screenshotOnePress && (
                       <span className="mt-1.5 flex items-center gap-1.5">
                         {withShift(prefs.screenshotShortcut) ? (
@@ -1934,7 +1934,17 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                     )}
                   </>
                 }
-                aside={<Toggle enabled={prefs.screenshotOnePress} onChange={(on) => setPref('screenshotOnePress', on)} label={t('screenshotOnePress')} />}
+                aside={
+                  <Segmented
+                    className="w-[260px]"
+                    value={prefs.screenshotOnePress ? 'window' : 'area'}
+                    onChange={(v) => setPref('screenshotOnePress', v === 'window')}
+                    options={[
+                      { value: 'area', label: t('screenshotArea'), icon: <Crop size={13} /> },
+                      { value: 'window', label: t('screenshotWindow'), icon: <AppWindow size={13} /> },
+                    ]}
+                  />
+                }
               />
             )}
             {prefs.screenshotEnabled && screenOk === false && (

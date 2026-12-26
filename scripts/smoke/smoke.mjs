@@ -803,6 +803,14 @@ try {
     await until(60_000, () => count('translated in') === 2); await sleep(1500);
     shot('11-window-translated');
     check('one press takes the window', /selamat malam lagi/i.test(asked[0]?.text ?? '') && count('translated in') === 2, JSON.stringify(asked).slice(0, 300));
+    // The window was too much: the popup lets one choose a part of it.
+    const regions = count('pressed (region)');
+    const picked = run(tool, mac ? ['press', 'Pick an area', path.basename(app)] : ['press', '^Pick an area$', '1'], { timeout: 40_000 }).stdout.trim();
+    await sleep(2000);
+    run(tool, ['drag', ...(mac ? ['50', '420', '690', '130'] : ['50', '410', '690', '560', path.join(out, '11-dragging-again.png')])]);
+    await until(60_000, () => count('translated in') === 3); await sleep(1500);
+    shot('11-area-after-window');
+    check('and then only an area of it', count('pressed (region)') === regions + 1 && count('region chosen') === 2 && count('translated in') === 3, `${picked}; ${JSON.stringify(asked).slice(0, 300)}`);
     ed5.kill();
 
     // The small notch on a Mac, drawn here for lack of a camera (Windows had it above).

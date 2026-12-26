@@ -89,11 +89,15 @@ export function useScreenshotTranslate() {
       stepRef.current = 'working';
       const { app } = await place;
       if (!mine() || (data && data.stage !== 'reading')) return; // read already
-      void tell({ stage: 'reading', shot: { id, app: app || undefined, at: id, preview: e.payload } });
+      void tell({ stage: 'reading', shot: { id, app: app || undefined, at: id, preview: e.payload, whole: mode === 'window' } });
     });
     // The window's cancel button.
     const cancel = new AbortController();
-    const unCancel = await listen('translation-cancel', () => cancel.abort());
+    const unCancel = await listen('translation-cancel', () => {
+      cancel.abort();
+      // Another one may be taken at once: this one is still reading, but nobody waits for it.
+      if (mine()) stepRef.current = 'idle';
+    });
     try {
       const ctx = await place;
       let shot: Shot | null;
@@ -113,14 +117,14 @@ export function useScreenshotTranslate() {
       const text = shot.text;
       if (!text.trim()) {
         diag('screenshot', `no text found by=${shot.mode}`);
-        await tell({ stage: 'failed', note: 'leNoTextInPicture', shot: { id, app: ctx.app || undefined, at: id, preview: shot.preview } });
+        await tell({ stage: 'failed', note: 'leNoTextInPicture', shot: { id, app: ctx.app || undefined, at: id, preview: shot.preview, whole: shot.mode === 'window' } });
         return;
       }
       const { from, to } = screenshotDirection(shot.lang, st.sourceLang, st.targetLang);
       diag('screenshot', `read chars=${text.length} lang=${shot.lang || '?'} ${from}->${to} by=${shot.mode}`);
 
       const origin = { kind: 'screenshot' as const, app: ctx.app, window: ctx.window, image: shot.image };
-      void tell({ stage: 'translating', original: text, sourceLang: from, targetLang: to, from: origin, shot: { id, app: ctx.app || undefined, at: id, preview: shot.preview } });
+      void tell({ stage: 'translating', original: text, sourceLang: from, targetLang: to, from: origin, shot: { id, app: ctx.app || undefined, at: id, preview: shot.preview, whole: shot.mode === 'window' } });
       const t0 = performance.now();
       const model = st.provider === 'custom' ? st.customModel : st.model;
       const result = await translateText({

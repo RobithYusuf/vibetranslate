@@ -29,6 +29,8 @@ export interface PopupData {
     at: number;
     /** Whether the capture can be fetched with `screenshot_preview`. */
     preview: boolean;
+    /** A whole window was taken, in one press: perhaps only a part of it was meant. */
+    whole?: boolean;
   };
 }
 

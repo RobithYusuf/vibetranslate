@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { emit, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Languages, Maximize2, RotateCcw, ScanText, Square, TextCursorInput, Volume2, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Crop, Languages, Maximize2, RotateCcw, ScanText, Square, TextCursorInput, Volume2, X } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { LANGUAGES, LANGUAGE_MAP } from '@/utils/constants';
 import { diag, errorKind } from '@/services/diag';
@@ -311,7 +311,7 @@ export default function TranslationPopup() {
   };
 
   const retake = async () => {
-    await invoke('hide_popup');
+    await handleClose(); // what it was doing is not wanted any more
     await invoke('retake_screenshot');
   };
 
@@ -462,6 +462,15 @@ export default function TranslationPopup() {
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
+                    {data.shot.whole && !nothingRead && (
+                      <button
+                        onClick={() => void retake()}
+                        title={t('popupPickAreaTip')}
+                        className="vt-press ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-control border border-line-strong bg-field px-2.5 text-[12px] text-ink shadow-control hover:bg-group-2"
+                      >
+                        <Crop size={13} className="text-ink-2" /> {t('popupPickArea')}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

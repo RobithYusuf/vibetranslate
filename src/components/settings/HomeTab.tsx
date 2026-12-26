@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Captions, ClipboardPaste, Copy, FileText, Languages, Mic, PenLine, ScanText, SpellCheck, Volume2, type LucideIcon } from 'lucide-react';
+import { Captions, ChevronRight, ClipboardPaste, Copy, FileText, Languages, Mic, PenLine, PictureInPicture2, ScanText, Speech, SpellCheck, Volume2, type LucideIcon } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { useSubtitlesWork } from '@/services/subtitleSupport';
@@ -17,6 +17,8 @@ interface Item {
   id: Feature;
   /** The heading it stands under. */
   under: TranslationKey;
+  /** Stands in the last column, which is opened with the arrow beside the table. */
+  aside?: boolean;
   icon: LucideIcon;
   chip: string;
   title: TranslationKey;
@@ -57,11 +59,11 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
   const voice = { off: !s.voiceEnabled, turnOn: () => s.setVoiceEnabled(true) };
   const items: Item[] = [
     { id: 'dictate', under: 'homeByVoice', icon: Mic, chip: PINK, title: 'voiceOriginalLabel', desc: 'homeDictate', keys: s.voiceOriginalShortcut, steps: [null, ...SPEAK[endingOf(s.voiceOriginalShortcut)]], ...voice },
-    { id: 'speak', under: 'homeByVoice', icon: Mic, chip: PINK, title: 'voiceTranslateLabel', desc: 'homeSpeak', keys: s.voiceShortcut, steps: [null, ...SPEAK[endingOf(s.voiceShortcut)]], ...voice },
-    { id: 'edit', under: 'homeByVoice', icon: PenLine, chip: PINK, title: 'voiceEditLabel', desc: 'homeEdit', keys: s.prefs.voiceEditShortcut, steps: ['homeSelect', SAY_CHANGE[endingOf(s.prefs.voiceEditShortcut)]], ...voice },
+    { id: 'speak', under: 'homeByVoice', icon: Speech, chip: PINK, title: 'voiceTranslateLabel', desc: 'homeSpeak', keys: s.voiceShortcut, steps: [null, ...SPEAK[endingOf(s.voiceShortcut)]], ...voice },
+    { id: 'edit', under: 'homeByVoice', aside: true, icon: PenLine, chip: PINK, title: 'voiceEditLabel', desc: 'homeEdit', keys: s.prefs.voiceEditShortcut, steps: ['homeSelect', SAY_CHANGE[endingOf(s.prefs.voiceEditShortcut)]], ...voice },
     { id: 'translate', under: 'homeSelected', icon: Languages, chip: GREEN, title: 'translateReplace', desc: 'homeTranslate', keys: s.shortcut, steps: ['homeSelect', 'homeReplaced'] },
-    { id: 'popup', under: 'homeSelected', icon: Languages, chip: GREEN, title: 'translatePopup', desc: 'homePopup', keys: s.popupShortcut, steps: ['homeSelect', 'homeInWindow'] },
-    { id: 'improve', under: 'homeSelected', icon: SpellCheck, chip: GREEN, title: 'enhanceMode', desc: 'homeImprove', keys: s.enhanceShortcut, steps: ['homeSelect', 'homeTidied'] },
+    { id: 'popup', under: 'homeSelected', icon: PictureInPicture2, chip: GREEN, title: 'translatePopup', desc: 'homePopup', keys: s.popupShortcut, steps: ['homeSelect', 'homeInWindow'] },
+    { id: 'improve', under: 'homeSelected', aside: true, icon: SpellCheck, chip: GREEN, title: 'enhanceMode', desc: 'homeImprove', keys: s.enhanceShortcut, steps: ['homeSelect', 'homeTidied'] },
     ...(subtitles ? [{
       id: 'subtitles' as const, under: 'homeScreen' as const, icon: Captions, chip: BLUE, title: 'subtitlesLabel' as const, desc: 'subtitlesDesc' as const,
       keys: s.prefs.subtitlesShortcut, steps: [null, 'homePlayVideo', 'homeLineShows'] as Item['steps'],
@@ -70,7 +72,7 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
       id: 'screenshot' as const, under: 'homeScreen' as const, icon: ScanText, chip: BLUE, title: 'screenshotTranslate' as const, desc: 'screenshotTranslateDesc' as const,
       keys: s.prefs.screenshotShortcut, steps: [null, 'homeDrag', 'homeInWindow'] as Item['steps'], off: !s.prefs.screenshotEnabled, turnOn: () => onScreenshots(true),
     }, {
-      id: 'screenText' as const, under: 'homeScreen' as const, icon: Copy, chip: BLUE, title: 'screenTextLabel' as const, desc: 'screenTextDesc' as const,
+      id: 'screenText' as const, under: 'homeScreen' as const, aside: true, icon: Copy, chip: BLUE, title: 'screenTextLabel' as const, desc: 'screenTextDesc' as const,
       keys: s.prefs.screenTextShortcut, steps: [null, 'homeDrag', 'homeCopied'] as Item['steps'],
     }] : []),
     { id: 'files', under: 'homeMore', icon: FileText, chip: PURPLE, title: 'filesLabel', desc: 'filesDesc', keys: '', steps: [null, 'filesStepDrop', 'filesStepLanguage', 'filesStepBack'], page: { name: 'tabFiles', open: onFiles } },
@@ -78,7 +80,7 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
       id: 'readAloud' as const, under: 'homeMore' as const, icon: Volume2, chip: PURPLE, title: 'readAloudLabel' as const, desc: 'readAloudDesc' as const,
       keys: s.prefs.readAloudShortcut, steps: ['homeSelect', 'homeListen'] as Item['steps'],
     }] : []),
-    { id: 'again', under: 'homeMore', icon: ClipboardPaste, chip: PURPLE, title: 'pasteLastLabel', desc: 'homeAgain', keys: s.prefs.pasteLastShortcut, steps: ['homePlace', 'homePastedThere'] },
+    { id: 'again', under: 'homeMore', aside: true, icon: ClipboardPaste, chip: PURPLE, title: 'pasteLastLabel', desc: 'homeAgain', keys: s.prefs.pasteLastShortcut, steps: ['homePlace', 'homePastedThere'] },
   ];
   const [picked, setPicked] = useState<Feature>('dictate');
   const [again, setAgain] = useState(0); // the same one picked once more: play it again
@@ -88,6 +90,9 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
   const [before, ...after] = item.steps;
   const steps = [...(before ? [t(before)] : []), ...(item.page ? [] : [item.keys ? hint.caption : t('homeNoKeys')]), ...after.map((k) => t(k))];
   const headings = [...new Set(items.map((i) => i.under))];
+  const [more, setMore] = useState(false);
+  const away = items.filter((i) => i.aside);
+  const wide = more ? 3 : 2;
   const trial = useTryIt(item.id, item.keys, s.voiceAutoStop ? 'pause' : 'again');
   // The subtitles are a window of their own, over whatever plays.
   const [subtitled, setSubtitled] = useState(false);
@@ -134,36 +139,55 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
       </Section>
 
       <Section>
-        {/* One kind per row, read from left to right. */}
-        <div role="radiogroup" aria-label={t('homeAll')} className="flex flex-col gap-px overflow-hidden rounded-group border border-line bg-line">
-          {headings.map((under) => {
-            const row = items.filter((i) => i.under === under);
-            return (
-              <div key={under} className="grid grid-cols-3 gap-px min-[960px]:grid-cols-[104px_repeat(3,minmax(0,1fr))]">
-                <div className="col-span-3 flex items-center bg-group px-3.5 pb-0.5 pt-2.5 text-[13px] font-semibold leading-tight text-ink min-[960px]:col-span-1 min-[960px]:py-2.5">{t(under)}</div>
-                {row.map((i) => {
-                  const on = i.id === item.id;
-                  return (
-                    <button
-                      key={i.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      onClick={() => { trial.close(); setPicked(i.id); setAgain((n) => n + 1); }}
-                      className={`flex min-h-[64px] items-center gap-2.5 px-3 py-2.5 text-left outline-offset-[-2px] transition-colors duration-150 ${on ? 'bg-accent-soft' : 'bg-group hover:bg-group-2'}`}
-                    >
-                      <span className={`grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] ${i.chip} ${on ? '!bg-group' : ''}`}><i.icon size={16} strokeWidth={2} /></span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="text-[13px] font-medium leading-[1.3] text-ink text-pretty">{t(i.title)}</span>
-                        <span className="flex h-[20px] items-center">{i.off ? <Badge>{t('off')}</Badge> : i.page ? <span className="text-[12px] text-ink-2">{t('homeOnPage').replace('{page}', t(i.page.name))}</span> : <Keys shortcut={i.keys} />}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-                {row.length < 3 && <div className="bg-group" style={{ gridColumn: `span ${3 - row.length}` }} />}
-              </div>
-            );
-          })}
+        {/* One kind per row, read from left to right. Twelve side by side were too many to choose from: the
+            least used of each kind stand in a column of their own, behind the arrow. Their keys work all the same. */}
+        <div className="flex gap-px overflow-hidden rounded-group border border-line bg-line">
+          <div role="radiogroup" aria-label={t('homeAll')} className="flex min-w-0 flex-1 flex-col gap-px">
+            {headings.map((under) => {
+              const row = items.filter((i) => i.under === under && (more || !i.aside));
+              return (
+                <div key={under} className={`grid flex-1 gap-px ${more ? 'grid-cols-2 min-[880px]:grid-cols-3 min-[980px]:grid-cols-[104px_repeat(3,minmax(0,1fr))]' : 'grid-cols-2 min-[820px]:grid-cols-[104px_repeat(2,minmax(0,1fr))]'}`}>
+                  <div className={`flex items-center bg-group px-3.5 pb-0.5 pt-2.5 text-[13px] font-semibold leading-tight text-ink ${more ? 'col-span-2 min-[880px]:col-span-3 min-[980px]:col-span-1 min-[980px]:py-2.5' : 'col-span-2 min-[820px]:col-span-1 min-[820px]:py-2.5'}`}>{t(under)}</div>
+                  {row.map((i) => {
+                    const on = i.id === item.id;
+                    return (
+                      <button
+                        key={i.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => { trial.close(); setPicked(i.id); setAgain((n) => n + 1); }}
+                        className={`flex min-h-[64px] items-center gap-2.5 px-3 py-2.5 text-left outline-offset-[-2px] transition-colors duration-150 ${on ? 'bg-accent-soft' : 'bg-group hover:bg-group-2'}`}
+                      >
+                        <span className={`grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[7px] ${i.chip} ${on ? '!bg-group' : ''}`}><i.icon size={16} strokeWidth={2} /></span>
+                        <span className="flex min-w-0 flex-1 flex-col gap-1">
+                          <span className="text-[13px] font-medium leading-[1.3] text-ink text-pretty">{t(i.title)}</span>
+                          <span className="flex h-[20px] items-center">{i.off ? <Badge>{t('off')}</Badge> : i.page ? <span className="text-[12px] text-ink-2">{t('homeOnPage').replace('{page}', t(i.page.name))}</span> : <Keys shortcut={i.keys} />}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {row.length < wide && <div className={`bg-group ${more ? 'hidden min-[880px]:block' : ''}`} style={{ gridColumn: `span ${wide - row.length}` }} />}
+                  {more && row.length % 2 > 0 && <div className="bg-group min-[880px]:hidden" />}
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            aria-expanded={more}
+            aria-label={t(more ? 'homeFewer' : 'homeOthers').replace('{n}', String(away.length))}
+            title={t(more ? 'homeFewer' : 'homeOthers').replace('{n}', String(away.length))}
+            onClick={() => {
+              // What is put away is not left standing above.
+              if (more && item.aside) { trial.close(); setPicked(items[0].id); }
+              setMore(!more);
+            }}
+            className="group flex w-[30px] shrink-0 flex-col items-center justify-center gap-1 bg-group text-ink-2 outline-offset-[-2px] transition-colors hover:bg-group-2 hover:text-ink"
+          >
+            <ChevronRight size={16} className={`transition-transform ${more ? 'rotate-180' : ''}`} />
+            {!more && <span className="text-[11px] font-semibold tabular-nums">+{away.length}</span>}
+          </button>
         </div>
       </Section>
 
