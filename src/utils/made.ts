@@ -13,17 +13,18 @@ export const step = (did: Step['did'], who: Doer | undefined, since: number): St
 
 const KNOWN: Record<string, string> = {
   'live-id': 'TinyASR Indonesia', 'live-en': 'TinyASR English', 'streaming-multi': 'Zipformer', 'whisper-turbo': 'Whisper Turbo', 'parakeet-v3': 'Parakeet v3',
-  'omnilingual-300m': 'Omnilingual 300M', 'offline-nllb': 'NLLB-200', vision: 'Apple Vision', 'windows-ocr': 'Windows OCR',
+  'omnilingual-300m': 'Omnilingual 300M', 'offline-nllb': 'NLLB-200', vision: 'Apple Vision', 'gpt-transcribe': 'GPT-Transcribe', 'windows-ocr': 'Windows OCR',
 };
 /** An id as people write the name: "openai/gpt-oss-120b" is GPT-OSS 120B. */
 export function modelName(id: string): string {
   if (KNOWN[id]) return KNOWN[id];
   if (id.startsWith('mt-')) return 'Firefox Translations';
-  const bare = (id.split('/').pop() ?? '').replace(/^gpt-oss-/i, 'GPT-OSS ').replace(/^gpt-/i, 'GPT-');
+  const bare = (id.split('/').pop() ?? '').replace(/(-it)?:free$/, '').replace(/^gpt-oss-/i, 'GPT-OSS ').replace(/^gpt-/i, 'GPT-');
   // A family we know: its parts are words. Any other name stays as somebody wrote it.
-  if (!/^(whisper|gemini|claude|llama|qwen|GPT)/i.test(bare)) return bare;
+  if (!/^(whisper|gemini|gemma|claude|llama|qwen|GPT)/i.test(bare)) return bare;
   const [first, ...rest] = bare.replace(/^GPT-(?!OSS)/, 'GPT~').split('-').join(' ').replace('GPT OSS', 'GPT-OSS').replace('~', '-').split(' ');
-  return [first[0].toUpperCase() + first.slice(1), ...rest].join(' ').replace(/\b(\d+)b\b/gi, '$1B');
+  const named = rest.map((w) => (/^(v?\d|mini$|nano$)/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)));
+  return [first[0].toUpperCase() + first.slice(1), ...named].join(' ').replace(/\b(\d+)b\b/gi, '$1B').replace('Flash Lite', 'Flash-Lite');
 }
 
 /** Whole minutes, for a film. */

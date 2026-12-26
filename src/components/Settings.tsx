@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { warmLive, releaseLive } from '@/services/sttStream';
 import { INSTANT_ENGINE } from '@/services/onThisComputer';
+import { currentModel } from '@/utils/currentModels';
 import { modelName } from '@/utils/made';
 import ShortcutStage from './ShortcutStage';
 import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
@@ -196,15 +197,18 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       ];
     }
     // "Auto" lets the app pick the provider's recommended model automatically.
-    const auto = { id: 'auto', name: '✨ Auto (recommended)', free: false, isServer: false };
+    const auto = { id: 'auto', name: t('modelAuto'), free: false, isServer: false };
     if (provider !== 'server' && fetchedModels.length > 0) {
-      return [auto, ...fetchedModels.map(id => ({ id, name: id, free: false, isServer: false }))];
+      // Without the ones that are about to go; the one that is chosen stands there whatever becomes of it.
+      const ids = fetchedModels.filter((id) => currentModel(provider, id) === id);
+      if (model && model !== 'auto' && model !== 'offline-nllb' && !ids.includes(model)) ids.unshift(model);
+      return [auto, ...ids.map(id => ({ id, name: modelName(id), free: false, isServer: false }))];
     }
     if (provider !== 'server' && provider !== 'custom') {
       return [auto, ...AI_PROVIDERS[provider].models.map(m => ({ ...m, isServer: false }))];
     }
     return AI_PROVIDERS[provider].models.map(m => ({ ...m, isServer: false }));
-  }, [provider, serverAvailable, serverModels, fetchedModels, mtReady]);
+  }, [provider, serverAvailable, serverModels, fetchedModels, mtReady, model, t]);
   
   // Filter providers - only show 'server' if serverAvailable
   const availableProviders = useMemo(() => {

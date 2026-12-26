@@ -11,13 +11,14 @@ import Select from '../Select';
 import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass } from './ui';
 import FixWords from './FixWords';
 import { Listen, ListenIcon } from './Listen';
-import Made from './Made';
+import Made, { PLACE, doerName } from './Made';
 import FilmText from './FilmText';
 import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { languageName } from '@/utils/helpers';
+import { minutes, seconds } from '@/utils/made';
 import {
   listHistory, deleteHistory, setHistoryPinned, clearHistory, historyImage, openHistoryImage,
   type HistoryEntry, type HistoryKind,
@@ -51,11 +52,17 @@ function langPair(e: HistoryEntry): string {
   const ui = useAppStore.getState().uiLanguage;
   const from = e.sourceLang && e.sourceLang !== 'auto' ? languageName(e.sourceLang, ui) : '';
   const to = e.targetLang ? languageName(e.targetLang, ui) : '';
-  if (!to) return from;
+  // Written down as it was said: nothing went from one language to another.
+  if (!to || e.kind === 'voice-original') return from || to;
   return from ? `${from} → ${to}` : `→ ${to}`;
 }
 
-const whereOf = (e: HistoryEntry) => [e.app, e.window && e.window !== e.app ? e.window : ''].filter(Boolean).join(' · ');
+/** The app, and its window where that says more. A title that begins with a sign for "busy" says the name
+ *  of the app once more behind it (terminals do that): once is enough. */
+const whereOf = (e: HistoryEntry) => {
+  const title = (e.window ?? '').replace(/^[\s\u2190-\u21FF\u25A0-\u25FF\u2700-\u27BF\u2800-\u28FF*•·…]+/u, '').trim();
+  return [e.app, title.toLowerCase() === (e.app ?? '').toLowerCase() ? '' : title].filter(Boolean).join(' › ');
+};
 
 function KindChip({ kind, size = 24 }: { kind: string; size?: number }) {
   const k = kindOf(kind);
@@ -112,22 +119,54 @@ function CopyButton({ text, t }: { text: string; t: T }) {
   );
 }
 
-/** Dense view: one line of result, one of where it came from. */
+/** The columns of the list, the same in its head and in every line. A narrow window has no room for the model. */
+const COLUMN = { model: 'w-[150px] shrink-0 max-[760px]:hidden', took: 'w-[58px] shrink-0 text-right', time: 'w-[42px] shrink-0 text-right', last: 'w-7 shrink-0' };
+
+function ListHead({ t }: { t: T }) {
+  return (
+    <span className="flex items-center gap-3 pr-2 text-[11px] text-ink-3">
+      <span className={COLUMN.model}>{t('histColModel')}</span>
+      <span className={COLUMN.took}>{t('histColTook')}</span>
+      <span className={COLUMN.time}>{t('histColTime')}</span>
+      <span className={`${COLUMN.last} -ml-1`} />
+    </span>
+  );
+}
+
+/** Dense view: what came out and where it was written, then who did it, how long that took, and when. */
 function ListRow({ e, time, t, onOpen }: { e: HistoryEntry; time: string; t: T; onOpen: () => void }) {
+  const { language } = useI18n();
   const where = whereOf(e);
+  // Two at most: who listened and who translated. The rest is in the details.
+  const by = (e.made ?? []).filter((s) => s.by && s.did !== 'tidied').slice(0, 2);
+  const ms = (e.made ?? []).reduce((sum, s) => sum + s.ms, 0), long = minutes(ms), took = long ? '' : ms > 0 ? seconds(Math.max(ms, 50), language) : '';
+  // Subtitles: that is how long the film was, not how long one waited.
+  const from = [where || e.source, long ? t('madeMinutes').replace('{n}', String(long)) : ''].filter(Boolean).join(', ');
   return (
     <div className="flex items-center pr-2 transition-colors first:rounded-t-group last:rounded-b-group hover:bg-group-2/70">
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2.5 pl-3 pr-2 text-left">
         <KindChip kind={e.kind} size={26} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] leading-[1.35] text-ink">{e.result}</span>
-          <span className="mt-0.5 block truncate text-[11.5px] leading-[1.35] text-ink-3">{where || e.source}</span>
+          <span className="mt-0.5 block truncate text-[11.5px] leading-[1.35] text-ink-3">{from}</span>
         </span>
         {e.image && <ScanText size={12} className="shrink-0 text-ink-3" aria-label={t('histKindScreenshot')} />}
         {e.pinned && <Pin size={12} className="shrink-0 fill-current text-accent" aria-label={t('histFilterPinned')} />}
-        <span className="shrink-0 text-[11.5px] tabular-nums text-ink-3">{time}</span>
+        <span className={`${COLUMN.model} space-y-0.5 text-[11.5px] leading-[1.35] text-ink-2`}>
+          {by.map((s, i) => {
+            const Icon = PLACE[s.at]?.icon ?? PLACE.free.icon;
+            return (
+              <span key={i} className="flex items-center gap-1.5" title={t(PLACE[s.at]?.name ?? PLACE.free.name)}>
+                <Icon size={12} className="shrink-0 text-ink-3" />
+                <span className="truncate">{doerName(s.by, t)}</span>
+              </span>
+            );
+          })}
+        </span>
+        <span className={`${COLUMN.took} text-[11.5px] tabular-nums text-ink-2`}>{took && t('madeSeconds').replace('{n}', took)}</span>
+        <span className={`${COLUMN.time} text-[11.5px] tabular-nums text-ink-3`}>{time}</span>
       </button>
-      {e.kind === 'subtitle' ? <span className="w-7 shrink-0" /> : <ListenIcon entry={e} />}
+      {e.kind === 'subtitle' ? <span className={COLUMN.last} /> : <ListenIcon entry={e} />}
     </div>
   );
 }
@@ -163,8 +202,7 @@ function Card({ e, time, t, onOpen }: { e: HistoryEntry; time: string; t: T; onO
         {(where || pair) && (
           <span className="mt-auto flex min-w-0 items-center gap-1 pt-1 text-[11px] text-ink-3">
             {where && <><AppWindow size={11} className="shrink-0" /><span className="truncate">{where}</span></>}
-            {where && pair && <span className="shrink-0">·</span>}
-            {pair && <span className="shrink-0">{pair}</span>}
+            {pair && <span className={`shrink-0 ${where ? 'ml-auto pl-2' : ''}`}>{pair}</span>}
           </span>
         )}
       </span>
@@ -206,7 +244,7 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
           <KindChip kind={e.kind} size={28} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-semibold text-ink">
-              {t(k.label)}{pair ? <span className="font-normal text-ink-2"> · {pair}</span> : null}
+              {t(k.label)}{pair ? <span className="ml-2.5 font-normal text-ink-2">{pair}</span> : null}
             </div>
             <div className="truncate text-[11.5px] text-ink-3">{when}</div>
           </div>
@@ -471,9 +509,12 @@ export default function HistoryTab() {
             )}
           </div>
         ) : (
-          groups.map((g) => (
+          groups.map((g, i) => (
             <div key={g.key} className="space-y-2">
-              <h3 className="px-px pt-1 text-[11.5px] font-semibold uppercase tracking-[0.05em] text-ink-3">{g.label}</h3>
+              <div className="flex items-end justify-between px-px pt-1">
+                <h3 className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-ink-3">{g.label}</h3>
+                {view === 'list' && i === 0 && <ListHead t={t} />}
+              </div>
               {view === 'list' ? (
                 <Group>
                   {g.items.map((e) => (

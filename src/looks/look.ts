@@ -101,8 +101,16 @@ export class LookRun {
   private gifts: { x: number; y: number; vx: number; vy: number; turn: number; life: number; paper: string; ribbon: string }[] = [];
   private paint = new Map<number, Paint>();
   private lights: { x: number; y: number; vx: number; vy: number; life: number; r: number }[] = [];
-  private fly = 12;
-  private at: [number, number] | null = null; // where the bird with the light was last
+  // The bird with the light, while somebody speaks: where it is, how fast, and what it leaves behind.
+  private at: [number, number] | null = null;
+  private vx = 0;
+  private lifts = 0; // how fast it rises
+  private stroke = 0; // the wings, at a syllable
+  private tail: { x: number; y: number; at: number }[] = [];
+  private rings: { x: number; at: number; force: number }[] = [];
+  private lit = new Map<number, number>(); // bars the light has touched go on shining for a while
+  private came: [number, number] = [0, 0]; // where it was when the act changed
+  private figure: { kind: 'loop' | 'dive' | 'roll'; at: number } | null = null;
 
   constructor(look: Added, small: boolean, tint: Tint | null = null) {
     this.look = look;
@@ -123,6 +131,7 @@ export class LookRun {
         // One that has begun is the end: there is no time for a second.
         this.hopped = !!this.stunt;
       }
+      if (this.at) this.came = this.at;
       this.act = act;
       this.since = this.time;
     }
@@ -138,7 +147,10 @@ export class LookRun {
   }
 
   private begin(): void {
-    Object.assign(this, { past: [], drops: [], gifts: [], lights: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, at: null });
+    Object.assign(this, { past: [], drops: [], gifts: [], lights: [], x: -1, y: -1, vy: 0, dir: 1, face: 1, pass: 0, crouch: 0.2, sinks: 0, arms: 0, air: 0, angle: 0, stunt: null, style: null, leans: 0, lows: 0, waves: 0, did: 0, didAt: this.time - REST_MS + 700, didPass: -1, climbs: 0, peak: 0, usual: 0.55, best: 0, hopped: false, landed: 0, sound: 0, room: 0.2, tail: [], rings: [], figure: null });
+    // Waiting for the microphone it is on its way already: it does not begin again.
+    if (this.act !== 'waits') this.at = null;
+    this.lit.clear();
     this.paint.clear();
     this.pushed = this.time;
   }
@@ -182,70 +194,167 @@ export class LookRun {
   private get age(): number { return this.time - this.since; }
   private get busy(): boolean { return this.act === 'works' || this.act === 'turns'; }
 
-  /** The wave as it always was. The light that runs through it at work is carried by the logo, which
-   *  then comes down on the line. */
+  /** The wave as it always was, and the logo that carries light over it. While somebody speaks it flies up and
+   *  down the wave: every syllable is a stroke of its wings and a ring of light through the bars, a loud
+   *  word a figure in the air. At work it takes the light through the wave, and at the end it comes down. */
   private withLight(g: G, w: number, h: number, bars: Bar[], dt: number, ink: Rgb, { red, green }: typeof DARK): void {
-    const t = this.age;
+    const t = this.age, { small } = this;
     const done = this.act === 'done';
-    this.beat += (dt / 1000) * 17;
+    const speaks = this.act === 'hears' || this.act === 'waits';
+    const middle = h * (small ? 0.5 : 0.56);
+    this.stroke *= 0.9 ** (dt / TICK);
+    this.beat += (dt / 1000) * (speaks ? 8 + 9 * this.sound + 12 * this.stroke : 17);
     const wings = 0.2 * (Math.sin(this.beat) * 0.72 - 0.28);
-    if (this.small) {
-      if (this.busy || done) return bird(g, w / 2, h / 2 - 1, h * 0.92, done ? -Math.PI * 2 * turned(t / 620) : 0, done ? 0.12 * Math.sin(t / 95) * Math.exp(-t / 200) : wings, css(green));
-      for (const b of bars) {
-        const lit = Math.exp(-(((w - 6 - b.x) / (w * 0.3)) ** 2)) * clamp(this.sound * 2);
-        bar(g, b.x, h / 2, Math.max(LEAST, b.v) * h * 0.8, 1, css(mix(red, this.glow, lit)), 2.4);
-      }
-      this.shine(g, w - 6, h / 2, h * 0.5, 0.25 + 0.5 * this.sound);
-      this.motes(g, w, h, w - 6, h / 2 - this.sound * h * 0.36, dt, 0.7);
-      return;
+    if (speaks) return this.carry(g, w, h, middle, bars, dt, small ? red : ink, green, wings);
+    this.tail = [];
+    if (small) {
+      const k = ease(t / 280), [x, y] = this.came[0] ? this.came : [w / 2, h / 2];
+      return bird(g, lerp(x, w / 2, k), lerp(y, h / 2 - 1, k), h * lerp(0.56, 0.92, k), done ? -Math.PI * 2 * turned(t / 620) : 0, done ? 0.12 * Math.sin(t / 95) * Math.exp(-t / 200) : wings, css(green));
     }
-    const q = (t % 1500) / 1500;
-    const light = this.act === 'turns' ? 1.2 - q * 1.4 : q * 1.4 - 0.2;
+    // It sets out from where it is.
+    const back = this.act === 'turns';
+    const ahead = t + (this.came[0] ? 1500 * clamp((back ? 1.2 - this.came[0] / w : this.came[0] / w + 0.2) / 1.4) : 0);
+    const q = (ahead % 1500) / 1500;
+    const light = back ? 1.2 - q * 1.4 : q * 1.4 - 0.2;
     const flat = done ? ease((t - 120) / 260) : 0;
     const land = t - 640;
     const give = done && land > 0 ? Math.sin(land / 75) * Math.exp(-land / 170) * 5 : 0;
     const down = done ? Math.max(0, 1 - t / 260) : 1;
-    // While somebody speaks it flies at the head of the wave, over its last bars, as high as the voice is
-    // loud: what it passes shines, and light falls off its wings.
-    const speaks = this.act === 'hears' || this.act === 'waits';
-    const flyX = w - h * 0.62;
-    if (speaks) {
-      const top = h * 0.56 - Math.max(...bars.filter((b) => Math.abs(b.x - flyX) < h * 0.4).map((b) => b.v), 0) * h * 0.39;
-      this.fly += (clamp(top - h * 0.2, h * 0.2, h * 0.42) - this.fly) * Math.min(1, 0.11 * (dt / TICK));
-      // Wide and low, so that it ends before the edges of the popup do.
-      g.save();
-      g.translate(flyX, h * 0.5);
-      g.scale(1.22, 1);
-      this.shine(g, 0, 0, h * 0.5, 0.22 + 0.42 * this.sound);
-      g.restore();
-    }
     for (const b of bars) {
       const near = this.busy ? Math.exp(-(((b.x / w - light) / 0.12) ** 2)) : 0;
       const v = b.v * down * 0.78;
-      const lit = speaks ? Math.exp(-(((b.x - flyX) / (h * 1.5)) ** 2)) * (0.35 + 0.65 * clamp(this.sound * 1.6)) : 0;
-      const y = h * 0.56 + flat * (h * 0.36 + give * Math.exp(-(((b.x - w / 2) / 46) ** 2)));
-      bar(g, b.x, y, Math.max(LEAST, v) * h, b.edge * (this.busy ? 0.3 + 0.7 * near : 1) * (v < 0.04 ? 0.45 : 1), css(speaks ? mix(ink, this.glow, lit) : mix(ink, green, done ? flat : near * 0.85)));
+      const y = middle + flat * (h * 0.36 + give * Math.exp(-(((b.x - w / 2) / 46) ** 2)));
+      // Where it comes down, the light runs off to both sides.
+      const ring = done && land > -60 ? Math.exp(-(((Math.abs(b.x - w / 2) - (land + 60) * 0.42) / 20) ** 2)) * Math.max(0, 1 - (land + 60) / 560) : 0;
+      const color = mix(mix(ink, green, done ? flat : near * 0.85), this.glow, ring);
+      bar(g, b.x, y - ring * 1.5, Math.max(LEAST, v + ring * 0.09) * h, b.edge * (this.busy ? 0.3 + 0.7 * near : lerp(0.3, 1, ease(t / 260))) * lerp(v < 0.04 ? 0.45 : 1, 1, ring), css(color));
     }
-    if (speaks) {
-      this.motes(g, w, h, flyX - h * 0.1, this.fly + h * 0.12, dt, 1);
-      this.at = [flyX, this.fly];
-      bird(g, flyX, this.fly, h * 0.5, -0.1 - 0.12 * this.sound, wings * (0.7 + 0.6 * this.sound), css(green));
-      return;
-    }
-    if (this.busy) this.motes(g, w, h, (this.at?.[0] ?? light * w), h * 0.5, dt, 1);
     if (this.busy) {
-      this.at = [light * w, h * 0.42 + Math.sin(this.time / 170) * 2];
+      this.motes(g, w, h, (this.at?.[0] ?? light * w), h * 0.5, dt, 1);
+      this.at = [light * w, lerp(this.came[1] || h * 0.42, h * 0.42, ease(t / 300)) + Math.sin(this.time / 170) * 2];
       // Every other time a loop on the way.
-      const u = Math.floor(t / 1500) % 2 ? 0 : clamp((q - 0.34) / 0.36);
-      this.loop(g, ...this.at, h, u, this.act === 'turns' ? -1 : 1, h * 0.56, this.act === 'turns' ? -0.12 : 0.12, wings, green);
+      const u = Math.floor(ahead / 1500) % 2 ? 0 : clamp((q - 0.34) / 0.36);
+      this.halo(g, ...this.at, h, h * 0.5, 0.42);
+      this.loop(g, ...this.at, h, u, back ? -1 : 1, h * 0.56, back ? -0.12 : 0.12, wings, green);
     } else if (done) {
       const k = ease(t / 640);
       const [x, y] = this.at ?? [w + 16, h * 0.3];
-this.loop(
+      this.halo(g, lerp(x, w / 2, k), lerp(y, h * 0.45, k), h, h * 0.62, 0.42 * (1 - k) + (land > -60 ? 0.6 * Math.exp(-(land + 60) / 260) : 0));
+      this.loop(
         g, lerp(x, w / 2, k), lerp(y, h * 0.45, k) - Math.sin(k * Math.PI) * h * 0.06 + give, h, clamp((t - 60) / 560), x > w / 2 ? -1 : 1,
         lerp(h * 0.5, h * 0.72, k), lerp(-0.16, 0, k), land > 0 ? -0.05 * Math.exp(-land / 200) * Math.cos(land / 70) : wings, green,
       );
     }
+  }
+
+  /** The flight over the wave while somebody speaks. */
+  private carry(g: G, w: number, h: number, middle: number, bars: Bar[], dt: number, ink: Rgb, green: Rgb, wings: number): void {
+    const { small, peak } = this, n = dt / TICK, wide = clamp(w / 428, 0.24, 1);
+    const size = h * (small ? 0.56 : 0.5), edge = size * (small ? 0.5 : 0.72);
+    let [x, y] = this.at ?? [w * 0.8, h * 0.3];
+    if (!this.at) { this.dir = -1; this.face = -1; }
+
+    // Every syllable throws it forward and up; in between it glides on, slower and slower, but never stands.
+    if (peak) {
+      const force = clamp(peak);
+      this.vx += this.dir * (0.5 + 2.6 * force) * wide;
+      this.lifts -= (0.35 + 1.1 * force) * (h / 56);
+      this.stroke = Math.max(this.stroke, 0.4 + 0.6 * force);
+      this.rings.push({ x, at: this.time, force });
+      const asked = asksFor(peak, this.usual);
+      if (asked && !this.figure && !small && this.time - this.didAt > REST_MS * 0.8) {
+        this.figure = { kind: asked === 2 ? (['loop', 'dive'] as const)[this.did++ % 2] : 'roll', at: 0 };
+        this.didAt = this.time;
+      }
+    }
+    const glides = this.dir * (0.42 + 0.9 * this.sound) * wide;
+    this.vx = glides + (this.vx - glides) * 0.93 ** n;
+    x += this.vx * n;
+    if (x < edge * 1.6 && this.dir < 0) this.dir = 1;
+    else if (x > w - edge && this.dir > 0) this.dir = -1;
+    x = clamp(x, edge, w - edge * 0.7);
+    this.face += clamp(this.dir - this.face, -0.11 * n, 0.11 * n);
+
+    // As high as the bars under it are tall, on a spring; when nobody speaks it rocks on the air.
+    const top = Math.max(0, ...bars.filter((b) => Math.abs(b.x - x) < size * 0.6).map((b) => b.v)) * h * 0.36;
+    const calm = 1 - clamp(this.sound * 3);
+    const rest = clamp(middle - h * 0.08 - top, h * 0.27, h * 0.5) + Math.sin(this.time / 420) * h * 0.075 * calm;
+    this.lifts += ((rest - y) * 0.035 - this.lifts * 0.17) * n;
+    y = clamp(y + this.lifts * n, h * 0.25, h * 0.62);
+    this.at = [x, y];
+
+    // A figure moves the bird, not the place it comes back to.
+    const f = this.figure, u = f ? clamp((f.at += dt) / 620) : 0;
+    const round = f && u < 1 ? turned(u) * Math.PI * 2 : 0, close = f && u < 1 ? held(u) : 0;
+    if (u === 1) this.figure = null;
+    const way = this.dir;
+    const px = x + (f?.kind === 'loop' ? way * Math.sin(round) * h * 0.16 : 0);
+    const py = clamp(y + (f?.kind === 'loop' ? h * 0.1 * close - (1 - Math.cos(round)) * h * 0.1 : f?.kind === 'dive' ? Math.sin(u * Math.PI) * (h * 0.74 - y) : 0), size * 0.42, h - size * 0.42);
+
+    // The light on the bars: where it is, where a ring runs, and where it has just been.
+    this.rings = this.rings.filter((o) => this.time - o.at < 700);
+    const breath = 0.3 + 0.14 * Math.sin(this.time / 520);
+    for (const b of bars) {
+      let ring = 0;
+      for (const o of this.rings) {
+        const ago = this.time - o.at;
+        ring = Math.max(ring, Math.exp(-(((Math.abs(b.x - o.x) - ago * 0.3 * Math.sqrt(wide)) / 11) ** 2)) * (1 - ago / 700) * (0.45 + 0.55 * o.force));
+      }
+      const near = Math.exp(-(((b.x - px) / (size * 0.85)) ** 2)) * clamp(breath + this.sound * 1.5 + close);
+      const lit = Math.max(near, ring, (this.lit.get(b.id) ?? 0) * 0.965 ** n);
+      if (lit > 0.03) this.lit.set(b.id, lit); else this.lit.delete(b.id);
+      const v = Math.max(LEAST, b.v * (small ? 0.8 : 0.78)) + ring * 0.13;
+      bar(g, b.x, middle, v * h, b.edge * lerp(b.v < 0.04 && !small ? 0.45 : 1, 1, lit), css(mix(ink, this.glow, clamp(lit))), small ? 2.4 : undefined);
+    }
+    if (this.lit.size > 200) for (const id of this.lit.keys()) if (id < this.count - 120) this.lit.delete(id);
+
+    // Behind it a ribbon of light, longer the faster it is.
+    this.tail.push({ x: px, y: py, at: this.time });
+    this.tail = this.tail.filter((p) => this.time - p.at < 520);
+    this.ribbon(g, size * 0.13);
+    this.halo(g, px, py, h, size, breath * 0.7 + 0.4 * this.sound + 0.25 * this.stroke);
+    this.motes(g, w, h, px - way * size * 0.2, py + size * 0.16, dt, small ? 0.6 : 1);
+
+    // Turning back it is seen from the front for a moment.
+    const side = Math.sin((this.face * Math.PI) / 2);
+    g.save();
+    g.translate(px, py);
+    g.scale((side < 0 ? -1 : 1) * Math.sqrt(0.08 + 0.92 * side * side), f?.kind === 'roll' && round ? (Math.abs(Math.cos(round)) < 0.16 ? 0.16 : Math.cos(round)) : 1);
+    const nose = clamp(this.lifts * 0.16, -0.34, 0.3) + (f?.kind === 'dive' ? Math.cos(u * Math.PI) * 0.7 * close : 0);
+    bird(g, 0, 0, size * (1 - 0.1 * close), nose - (f?.kind === 'loop' ? round : 0), wings * (0.8 + 1.9 * this.stroke) * (1 - 0.7 * close), css(green));
+    g.restore();
+  }
+
+  /** The light around the bird, flatter near the edge of the popup: cut off there it would look like a mistake. */
+  private halo(g: G, x: number, y: number, h: number, r: number, alpha: number): void {
+    g.save();
+    g.translate(x, y);
+    g.scale(1.2, clamp(Math.min(y, h - y) / (r * 0.78), 0.4, 1));
+    this.shine(g, 0, 0, r, alpha);
+    g.restore();
+  }
+
+  /** One soft band along the way it came, `thick` at the bird and nothing at the end. */
+  private ribbon(g: G, thick: number): void {
+    const way = this.tail, last = way.length - 1;
+    if (last < 3) return;
+    const side = (k: 1 | -1) => way.map((p, i) => {
+      const [a, b] = [way[Math.max(0, i - 2)], way[Math.min(last, i + 2)]];
+      const [dx, dy] = [b.x - a.x, b.y - a.y], long = Math.hypot(dx, dy) || 1;
+      const wide = thick * (i / last) ** 1.3 * clamp((last - i) / 4 + 0.1) * k;
+      return [p.x - (dy / long) * wide, p.y + (dx / long) * wide];
+    });
+    const [first, head] = [way[0], way[last]];
+    // Going round it may be where it began: a gradient needs two places.
+    const c = g.createLinearGradient(first.x, first.y, head.x + (Math.hypot(head.x - first.x, head.y - first.y) < 1 ? 1 : 0), head.y);
+    c.addColorStop(0, `rgba(${this.glow.join(',')},0)`);
+    c.addColorStop(1, `rgba(${this.glow.join(',')},0.72)`);
+    g.globalAlpha = 1;
+    g.fillStyle = c;
+    g.beginPath();
+    [...side(1), ...side(-1).reverse()].forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.closePath();
+    g.fill();
   }
 
   private shine(g: G, x: number, y: number, r: number, alpha: number): void {

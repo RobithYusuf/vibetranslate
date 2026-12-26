@@ -105,6 +105,36 @@ for (const [w, h] of [[428, 66], [348, 44], [50, 26]]) for (const look of ['glid
   assert.ok(!r.stunt, `${what}: down again before the popup goes`);
   assert.ok(top > -5, `${what}: the head stays in the popup (${top.toFixed(1)})`);
 }
+// The bird with the light goes up and down the whole wave, never stands, and every syllable carries it.
+for (const [w, h, small] of [[428, 54, false], [348, 36, false], [84, 26, true], [50, 26, true]]) for (const every of [16, 45]) {
+  const way = (loud) => {
+    const r = new LookRun('light', small), g = paper(), at = [];
+    for (let t = 0; t < 12_000; t += every) {
+      const word = Math.max(0, Math.sin(t / 95)) * (Math.sin(t / 700) > -0.4 ? 1 : 0);
+      r.draw(g, w, h, 'hears', 0.15 + 0.75 * loud * word, every, INK);
+      at.push(r.at);
+    }
+    return at;
+  };
+  const what = `light on ${w} x ${h}, every ${every} ms`, loud = way(1), quiet = way(0), far = (at) => Math.max(...at.map(([x]) => x)) - Math.min(...at.map(([x]) => x));
+  const went = (at) => at.reduce((sum, [x], i) => sum + (i ? Math.abs(x - at[i - 1][0]) : 0), 0);
+  assert.ok(far(loud) > w * 0.5, `${what}: from one end to the other (${far(loud).toFixed(0)})`);
+  assert.ok(went(loud) > went(quiet) * 1.8, `${what}: the voice carries it (${went(loud).toFixed(0)} against ${went(quiet).toFixed(0)})`);
+  const second = Math.round(1000 / every);
+  for (const at of [loud, quiet]) for (let i = second; i < at.length; i++) assert.ok(at.slice(i - second, i).some(([x, y]) => Math.hypot(x - at[i][0], y - at[i][1]) > (small ? 1 : 3)), `${what}: it stands still at ${i * every} ms`);
+  for (const [x, y] of [...loud, ...quiet]) assert.ok(x > 5 && x < w - 5 && y > h * 0.2 && y < h * 0.7, `${what}: inside the popup, not at ${x}, ${y}`);
+}
+// Written down at once it comes to the middle from where it was, not from the edge.
+{
+  const r = new LookRun('light', false), g = paper();
+  let was = null;
+  for (let t = 0; t < 7000; t += 16) {
+    r.draw(g, 428, 54, t < 4000 ? 'hears' : t < 5000 ? 'works' : t < 5700 ? 'turns' : 'done', t < 4000 ? 0.15 + 0.6 * Math.max(0, Math.sin(t / 95)) : 0, 16, INK);
+    const now = r.at;
+    if (was && t < 5700) assert.ok(Math.abs(now[0] - was[0]) < 12 || Math.abs(now[0] - was[0]) > 400, `the bird jumps at ${t} ms: ${was} to ${now}`);
+    was = now;
+  }
+}
 assert.equal(stunt('flip', 10).high, 10);
 assert.ok(stunt('spin', 10, 0).high < stunt('spin', 10, 1).high);
 assert.deepEqual([asksFor(0.5, 0.5), asksFor(0.7, 0.6), asksFor(0.9, 0.6), asksFor(0.55, 0.3), asksFor(0.3, 0.3)], [0, 1, 2, 2, 0]);

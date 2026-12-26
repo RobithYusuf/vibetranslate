@@ -67,18 +67,17 @@ export const AI_PROVIDERS: Record<AIProvider, {
     isServer: true,
   },
   // NOTE: these are FALLBACK lists shown before a key is entered. Once a key is set,
-  // the live /models list is fetched and used. IDs verified current as of Jun 2026.
+  // the live /models list is fetched and used. Checked against the providers' own pages on 2026-12-27;
+  // what they have switched off since is in currentModels.ts.
   openai: {
     name: 'OpenAI',
     baseURL: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini', // cheap, fast, great multilingual translation
+    defaultModel: 'gpt-6-luna', // the cheapest and fastest they have, and it can leave the thinking out
     models: [
-      { id: 'gpt-4o-mini', name: 'GPT-4o Mini (cheap, fast)' },
-      { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini' },
-      { id: 'gpt-4.1-mini', name: 'GPT-4.1 Mini' },
-      { id: 'gpt-5.4-nano', name: 'GPT-5.4 Nano (cheapest)' },
-      { id: 'gpt-4.1', name: 'GPT-4.1' },
-      { id: 'gpt-5.5', name: 'GPT-5.5 (most capable)' },
+      { id: 'gpt-6-luna', name: 'GPT-6 Luna (fast, cheapest)' },
+      { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+      { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+      { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra (most capable)' },
     ],
     keyPrefix: 'sk-',
     keyPlaceholder: 'sk-...',
@@ -86,13 +85,14 @@ export const AI_PROVIDERS: Record<AIProvider, {
   openrouter: {
     name: 'OpenRouter (Free)',
     baseURL: 'https://openrouter.ai/api/v1',
-    // Same sweep: OpenRouter's :free variant of Llama 3.3 70B is gone from its live list too
-    // (the paid variant remains). Replaced with models confirmed present today.
-    defaultModel: 'openai/gpt-oss-120b:free',
+    // What is free here changes often: the :free variants of Llama and of GPT-OSS are gone. These are on
+    // its live list today; Gemma knows the most languages of them.
+    defaultModel: 'google/gemma-4-31b-it:free',
     models: [
-      { id: 'openai/gpt-oss-120b:free', name: 'GPT-OSS 120B (free)', free: true },
       { id: 'google/gemma-4-31b-it:free', name: 'Gemma 4 31B (free)', free: true },
-      { id: 'openai/gpt-oss-20b:free', name: 'GPT-OSS 20B (free)', free: true },
+      { id: 'google/gemma-4-26b-a4b-it:free', name: 'Gemma 4 26B (free, fast)', free: true },
+      { id: 'z-ai/glm-5.3:free', name: 'GLM 5.3 (free)', free: true },
+      { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra (free)', free: true },
     ],
     keyPrefix: 'sk-or-',
     keyPlaceholder: 'sk-or-...',
@@ -103,7 +103,7 @@ export const AI_PROVIDERS: Record<AIProvider, {
     // Groq's PRODUCTION text models, checked against its live model list. Both Llama entries
     // that used to be here were removed by Groq outright — gone from GET /models, not merely
     // deprecated — and anyone whose saved model was one of them got a failure on every
-    // translation. Qwen3.6-27B works but Groq classes it "preview, for evaluation only", so
+    // translation. Qwen3.8-27B works but Groq classes it "preview, for evaluation only", so
     // it is deliberately not offered: preview is the category that just broke.
     defaultModel: 'openai/gpt-oss-120b',
     models: [
@@ -116,14 +116,11 @@ export const AI_PROVIDERS: Record<AIProvider, {
   gemini: {
     name: 'Google Gemini',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-2.5-flash', // stable, fast, strong multilingual
+    defaultModel: 'gemini-3.5-flash-lite', // their fastest, and the one they name for translation
     models: [
-      { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash (recommended)', free: true },
-      { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', free: true },
-      { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite (fast)', free: true },
-      { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite', free: true },
-      { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', free: true },
-      { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro (preview)', free: true },
+      { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite (recommended)', free: true },
+      { id: 'gemini-helium', name: 'Gemini Helium (most capable)', free: true },
+      { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', free: true },
     ],
     keyPrefix: 'AIza',
     keyPlaceholder: 'AIza...',
@@ -291,7 +288,7 @@ export const VAD_FLUX_CONFIRM_MS = 90;      // consecutive fluxActive ms (~2 fra
 export const VAD_HPF_HZ = 200;              // 2nd-order Butterworth cutoff: -12dB@100Hz, ~0dB@>=1kHz
 export const VAD_HPF_Q = 0.707;            // maximally-flat passband (no resonant bump)
 
-// STT providers that expose a Whisper-compatible /audio/transcriptions endpoint.
+// STT providers that expose an /audio/transcriptions endpoint as Whisper has it.
 // We reuse the user's existing per-provider API keys (no new key needed).
 // Order = preference: try groq first (free & fast), then openai.
 export const STT_PROVIDERS: {
@@ -307,7 +304,7 @@ export const STT_PROVIDERS: {
   {
     provider: 'openai',
     baseURL: 'https://api.openai.com/v1',
-    model: 'whisper-1',
+    model: 'gpt-transcribe', // whisper-1 is switched off on 2027-02-26
   },
 ];
 

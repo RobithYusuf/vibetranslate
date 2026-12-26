@@ -21,9 +21,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: '1.0.130',
     date: '2026-12-27',
     changes: [
-      { en: 'Dictation is as quick as before for everybody who has live text on: 1.0.128 made some people wait a few seconds for Whisper. Whoever wants Whisper chooses it once more', id: 'Dikte kembali secepat dulu untuk yang menyalakan teks langsung: di 1.0.128 sebagian orang jadi menunggu Whisper beberapa detik. Yang memang mau Whisper tinggal memilihnya sekali lagi' },
-      { en: 'The choice for transcription names every AI model, with the size of its download', id: 'Pilihan “Model AI transkripsi” kini menyebut nama tiap model dan ukuran unduhannya' },
-      { en: 'The settings window stands still while you work in another app, which saves power', id: 'Jendela Pengaturan diam saat kamu bekerja di aplikasi lain, jadi lebih hemat daya' },
+      { en: 'Dictation is as quick as before again: 1.0.128 made some people wait for Whisper. Whoever wants Whisper chooses it once more', id: 'Dikte kembali secepat dulu: di 1.0.128 sebagian orang jadi menunggu Whisper. Yang memang mau Whisper tinggal memilihnya sekali lagi' },
+      { en: 'With your own API key: models that are being switched off are gone, and yours is exchanged for its successor by itself', id: 'Pakai API key sendiri: model yang akan dimatikan sudah dihapus, dan pilihanmu otomatis diganti penerusnya' },
+      { en: 'The light bearer flies along with your voice, and the history shows the AI model and how long it took', id: 'Pembawa cahaya terbang mengikuti suaramu, dan Riwayat menampilkan model AI serta lama prosesnya' },
     ],
   },
   {

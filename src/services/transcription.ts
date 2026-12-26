@@ -320,9 +320,11 @@ async function transcribeDirect(
   const form = new FormData();
   form.append('file', blob, `recording.${ext}`);
   form.append('model', cfg.model);
-  form.append('response_format', 'verbose_json'); // per-segment quality signals
-  form.append('temperature', '0');                // deterministic; less gibberish
-  if (language && language !== 'auto') form.append('language', language);
+  // OpenAI's own model says nothing about single segments, and takes several languages instead of one.
+  const whisper = cfg.model.startsWith('whisper');
+  form.append('response_format', whisper ? 'verbose_json' : 'json'); // per-segment quality signals
+  if (whisper) form.append('temperature', '0');                      // deterministic; less gibberish
+  if (language && language !== 'auto') form.append(whisper ? 'language' : 'languages[]', language);
   if (prompt && prompt.trim()) form.append('prompt', prompt.trim());
 
   let response: Response;
@@ -354,7 +356,8 @@ async function transcribeDirect(
   const data = await response.json();
   const text = cleanTranscript(data); // drop hallucinated/silence segments + phrase blocklist
   if (!text) throw new Error('No speech detected — speak a bit louder/closer to the mic.');
-  return { text, language: normalizeLang(typeof data?.language === 'string' ? data.language : undefined), who: { by: cfg.model, at: 'own' } };
+  const heard = data?.language ?? data?.languages?.[0]?.code;
+  return { text, language: normalizeLang(typeof heard === 'string' ? heard : undefined), who: { by: cfg.model, at: 'own' } };
 }
 
 /**

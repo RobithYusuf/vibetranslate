@@ -106,6 +106,33 @@ const is = (got, want, what) => { assert.deepEqual(got, want, what); n += 1; };
     is((await translateText({ ...ask, provider, text: 'Buka **Tentang**.' })).translatedText, 'Open **About**.', `${name}: those that were stay`);
     is((await enhanceText({ provider, apiKey: 'k', text: 'buka tentang' })).translatedText, 'Open About.', `${name}: improved, none are added`);
   }
+  // What a model is asked for, and once more without what it does not know.
+  const asked = [];
+  globalThis.answer = async (_, body) => { asked.push(body); return { choices: [{ finish_reason: 'stop', message: { content: 'Open About.' } }] }; };
+  const wishes = async (provider, model) => { asked.length = 0; await translateText({ ...ask, provider, model, text: 'Buka Tentang.' }); return asked.map(({ messages: _, ...rest }) => rest); };
+  is(await wishes('openai', 'gpt-6-luna'), [{ model: 'gpt-6-luna', reasoning_effort: 'none' }], 'OpenAI: no temperature, no limit, no long thoughts');
+  is(await wishes('gemini', 'gemini-3.5-flash-lite'), [{ model: 'gemini-3.5-flash-lite' }], 'Gemini: nothing it has given up');
+  is(await wishes('gemini', 'gemini-helium'), [{ model: 'gemini-helium', reasoning_effort: 'minimal' }], 'Gemini Helium would think at length');
+  is((await wishes('groq', 'openai/gpt-oss-120b'))[0].temperature, 0.3, 'Groq as before');
+  const refusal = (status, message) => Object.assign(new Error(message), { status });
+  const answers = globalThis.answer;
+  globalThis.answer = async (o, body) => { const r = await answers(o, body); if (body.reasoning_effort) throw refusal(400, "Unsupported value: 'reasoning_effort' does not support 'none' with this model."); return r; };
+  is(await wishes('openai', 'gpt-6-luna'), [{ model: 'gpt-6-luna', reasoning_effort: 'none' }, { model: 'gpt-6-luna' }], 'refused, it is asked in the plainest way');
+  globalThis.answer = async (o, body) => { await answers(o, body); throw refusal(401, 'Incorrect API key provided'); };
+  await assert.rejects(wishes('openai', 'gpt-6-luna'));
+  is(asked.length, 1, 'a wrong key is not tried twice');
+
+  // Written down with a key of one's own: each model is asked in its own way.
+  const { transcribe } = await load('services/transcription.ts');
+  let form = null;
+  globalThis.fetch = async (_, o) => { form = o.body; return new Response(JSON.stringify({ text: 'Besok kita rapat.', languages: [{ code: 'id' }] }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+  const heard = async (provider) => {
+    let who = null;
+    const text = await transcribe({ blob: new Blob(['x'.repeat(4000)], { type: 'audio/wav' }), provider, preferProvider: provider, apiKeys: { [provider]: 'k' }, language: 'id', onWho: (w) => { who = w; } });
+    return [text, who?.by, Object.fromEntries([...form.entries()].filter(([k]) => k !== 'file'))];
+  };
+  is(await heard('openai'), ['Besok kita rapat.', 'gpt-transcribe', { model: 'gpt-transcribe', response_format: 'json', 'languages[]': 'id' }], 'OpenAI');
+  is(await heard('groq'), ['Besok kita rapat.', 'whisper-large-v3', { model: 'whisper-large-v3', response_format: 'verbose_json', temperature: '0', language: 'id' }], 'Groq');
   globalThis.fetch = offline;
   if (!store) delete globalThis.localStorage;
 }
@@ -399,11 +426,33 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   is([engineAsBefore('auto', true, false), engineAsBefore('live', true, false), engineAsBefore('groq', true, false)], ['auto', 'live', 'groq'], 'the others stay');
 }
 
+// ---- models that are switched off
+{
+  const { currentModel, effort, thinks, willStay } = await load('utils/currentModels.ts');
+  const { AI_PROVIDERS, STT_PROVIDERS } = await load('utils/constants.ts');
+  is(currentModel('openai', 'gpt-4o-mini'), 'gpt-6-luna', 'the default until 1.0.129, off on 2027-01-14');
+  is(currentModel('openai', 'gpt-4o-mini-2024-07-18'), 'gpt-6-luna', 'with its date too');
+  is(currentModel('gemini', 'models/gemini-2.5-flash'), 'models/gemini-3.5-flash-lite', 'as Google writes it');
+  is([currentModel('openai', 'gpt-5.5'), currentModel('gemini', 'gemini-2.5-flash-lite'), currentModel('groq', 'openai/gpt-oss-120b'), currentModel('openai', 'auto')], ['gpt-5.5', 'gemini-2.5-flash-lite', 'openai/gpt-oss-120b', 'auto'], 'what goes on stays');
+  is(currentModel('custom', 'gpt-4o-mini'), 'gpt-4o-mini', 'a server of ones own is left alone');
+  is(currentModel('openai', 'constructor'), 'constructor', 'no name out of nowhere');
+  for (const [name, p] of Object.entries(AI_PROVIDERS)) {
+    for (const id of [p.defaultModel, ...p.models.map((m) => m.id)].filter(Boolean)) is(currentModel(name, id), id, `${name} offers nothing that is off: ${id}`);
+    if (p.models.length) is(p.models.some((m) => m.id === p.defaultModel), true, `${name}: its default is in its list`);
+  }
+  is(STT_PROVIDERS.map((p) => p.model), ['whisper-large-v3', 'gpt-transcribe'], 'who writes down with ones own key');
+  is(['gpt-6-luna', 'gpt-6.1-terra', 'gpt-5.4-mini', 'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-5.5', 'o3', 'gpt-4o'].map((m) => effort('openai', m)), ['none', 'none', 'none', 'low', 'low', 'low', 'low', undefined], 'as little thought as each allows');
+  is(['gemini-3.5-flash-lite', 'models/gemini-helium', 'gemini-3.8-flash', 'gemini-4-neon', 'gemini-2.5-flash-lite'].map((m) => effort('gemini', m)), [undefined, 'minimal', 'low', 'low', undefined], 'and of Google');
+  is([effort('custom', 'gpt-6-luna'), effort('groq', 'openai/gpt-oss-120b')], [undefined, undefined], 'nobody else is asked');
+  is(['gpt-6-luna', 'openai/gpt-6.2-sol', 'gpt-10', 'o4-mini', 'gpt-4.1', 'openai/gpt-oss-120b', 'gpt-4o'].map(thinks), [true, true, true, true, false, false, false], 'who thinks');
+  is([{ id: 'a' }, { id: 'a', shutdown_date: null, active: true }, { id: 'a', shutdown_date: '2027-01-14' }, { id: 'a', active: false }].map(willStay), [true, true, false, false], 'a list that says so');
+}
+
 // ---- how a result came about, in the words people use
 {
   const { modelName, seconds, step } = await load('utils/made.ts');
-  for (const [id, name] of [['live-id', 'TinyASR Indonesia'], ['whisper-large-v3-turbo', 'Whisper large v3 turbo'], ['whisper-large-v3', 'Whisper large v3'], ['whisper-1', 'Whisper 1'], ['openai/gpt-oss-120b', 'GPT-OSS 120B'],
-    ['gpt-4o-mini', 'GPT-4o mini'], ['gemini-2.5-flash', 'Gemini 2.5 flash'], ['my-own-model', 'my-own-model'], ['', '']]) is(modelName(id), name, id);
+  for (const [id, name] of [['live-id', 'TinyASR Indonesia'], ['whisper-large-v3-turbo', 'Whisper Large v3 Turbo'], ['whisper-large-v3', 'Whisper Large v3'], ['whisper-1', 'Whisper 1'], ['openai/gpt-oss-120b', 'GPT-OSS 120B'],
+    ['gpt-6-luna', 'GPT-6 Luna'], ['gpt-5.4-mini', 'GPT-5.4 mini'], ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite'], ['gemini-helium', 'Gemini Helium'], ['google/gemma-4-31b-it:free', 'Gemma 4 31B'], ['gpt-transcribe', 'GPT-Transcribe'], ['gemini-2.5-flash', 'Gemini 2.5 Flash'], ['my-own-model', 'my-own-model'], ['', '']]) is(modelName(id), name, id);
   is([seconds(210, 'id'), seconds(1400, 'en'), seconds(20, 'id')], ['0,2', '1.4', ''], 'as the language writes it, and nothing for no time at all');
   const s = step('heard', { by: 'live-id', at: 'here' }, performance.now() - 200);
   is([s.did, s.by, s.at, s.ms >= 200 && s.ms < 400], ['heard', 'live-id', 'here', true], 'a step');
