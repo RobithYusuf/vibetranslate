@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.128',
+    date: '2026-12-27',
+    changes: [
+      { en: 'The history shows how each result was made: which model, on your computer or on a server, and how long it took', id: 'Riwayat kini menunjukkan cara tiap hasil dibuat: model apa, di komputermu atau di server, dan berapa lama' },
+      { en: 'Subtitles can be kept too: one entry for each film or meeting, with everything that was said, to search and copy (off until you switch it on, History › settings)', id: 'Subtitle juga bisa disimpan: satu catatan untuk tiap tontonan atau rapat, lengkap dengan ucapannya, bisa dicari dan disalin (nyalakan dulu di Riwayat › pengaturan)' },
+      { en: 'Mac: a video that plays on your computer no longer gets into the first words of a dictation', id: 'Mac: suara video yang sedang diputar tidak lagi ikut tertulis di awal dikte' },
+    ],
+  },
+  {
     version: '1.0.127',
     date: '2026-12-27',
     changes: [

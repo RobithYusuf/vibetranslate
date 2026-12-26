@@ -20,6 +20,7 @@ import { isMac, languageName, readsAloud } from '@/utils/helpers';
 import Bird from '@/skins/Bird';
 import PopupScene, { night } from '@/skins/PopupScene';
 import { useSkin } from '@/skins/useSkin';
+import { step } from '@/utils/made';
 
 /** Large for a phrase, calmer for a page of text, so neither feels wrong in the same window. */
 function translationSize(text: string): string {
@@ -229,6 +230,7 @@ export default function TranslationPopup() {
     setIsRetranslating(true);
     const requestId = ++retranslateIdRef.current;
     try {
+      const asked = performance.now();
       const result = await (improve ? enhanceText : translateText)({
         text: data.original,
         sourceLang: data.sourceLang,
@@ -240,7 +242,7 @@ export default function TranslationPopup() {
       if (!improve) cacheTranslation(cacheKey, result.translatedText);
       show(result.translatedText);
       if (failed && data.from) {
-        recordHistory({ ...data.from, source: data.original, result: result.translatedText, sourceLang: data.sourceLang, targetLang: newLang });
+        recordHistory({ ...data.from, source: data.original, result: result.translatedText, sourceLang: data.sourceLang, targetLang: newLang, made: [...(data.from.made ?? []), step(improve ? 'improved' : 'translated', result.who, asked)] });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

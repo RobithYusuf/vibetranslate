@@ -11,6 +11,8 @@ import { openPopup, updatePopup, type PopupData } from '@/services/popup';
 import { failureNote } from '@/utils/failure';
 import { translations, type TranslationKey } from '@/i18n';
 import { LANGUAGE_MAP } from '@/utils/constants';
+import { step, type Step } from '@/utils/made';
+import { isMac } from '@/utils/helpers';
 
 interface Shot {
   text: string;
@@ -123,7 +125,8 @@ export function useScreenshotTranslate() {
       const { from, to } = screenshotDirection(shot.lang, st.sourceLang, st.targetLang);
       diag('screenshot', `read chars=${text.length} lang=${shot.lang || '?'} ${from}->${to} by=${shot.mode}`);
 
-      const origin = { kind: 'screenshot' as const, app: ctx.app, window: ctx.window, image: shot.image };
+      const made: Step[] = [{ did: 'read', by: isMac() ? 'vision' : 'windows-ocr', at: 'here', ms: 0 }];
+      const origin = { kind: 'screenshot' as const, app: ctx.app, window: ctx.window, image: shot.image, made };
       void tell({ stage: 'translating', original: text, sourceLang: from, targetLang: to, from: origin, shot: { id, app: ctx.app || undefined, at: id, preview: shot.preview, whole: shot.mode === 'window' } });
       const t0 = performance.now();
       const model = st.provider === 'custom' ? st.customModel : st.model;
@@ -144,6 +147,7 @@ export function useScreenshotTranslate() {
         result: result.translatedText,
         sourceLang: result.detectedLang || from,
         targetLang: to,
+        made: [...made, step('translated', result.who, t0)],
       });
       await tell({ stage: undefined, translated: result.translatedText, sourceLang: result.detectedLang || from });
       diag('screenshot', `translated in ${Math.round(performance.now() - t0)}ms, shown`);

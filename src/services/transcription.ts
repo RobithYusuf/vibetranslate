@@ -7,6 +7,7 @@ import { STT_PROVIDERS } from '@/utils/constants';
 import APP_CONFIG from '@/config';
 import type { Allowance } from '@/services/allowance';
 import { diag } from '@/services/diag';
+import type { Doer } from '@/utils/made';
 import { hedgedFetch } from '@/services/hedge';
 
 interface TranscribeOptions {
@@ -22,6 +23,8 @@ interface TranscribeOptions {
   // Whisper context/vocabulary hint — biases recognition toward these words/phrases
   // (e.g. "typo, hapus, commit, deploy"). Fixes similar-sounding short words.
   prompt?: string;
+  /** Told which model wrote it, for the history. */
+  onWho?: (who: Doer) => void;
   signal?: AbortSignal;
   // What the on-device live model heard for the same recording, when there is one. An
   // independent second opinion: a closing "terima kasih" that Whisper adds but the live model
@@ -31,7 +34,7 @@ interface TranscribeOptions {
 
 // What one transcription call returns: the text, and the language Whisper detected (ISO code
 // when known). The language is what lets an auto-detect run be checked at all.
-interface SttResult { text: string; language?: string }
+interface SttResult { text: string; language?: string; who?: Doer }
 
 // Whisper auto-detect mis-transcribes short/noisy audio specifically into CJK scripts
 // (Chinese / Japanese kana / Korean hangul) — that's the hallucination we guard against.
@@ -292,7 +295,7 @@ async function transcribeViaServer(
   const text = stripHallucinatedTail((data?.text ?? '').trim());
   if (!text || isHallucinationPhrase(text)) throw new Error('No speech detected. Please try again.');
   // `language` is sent by servers from this release on; older ones simply leave it out.
-  return { text, language: normalizeLang(typeof data?.language === 'string' ? data.language : undefined) };
+  return { text, language: normalizeLang(typeof data?.language === 'string' ? data.language : undefined), who: { by: typeof data?.model === 'string' ? data.model : '', at: 'free' } };
 }
 
 // Direct transcription using the user's own Groq/OpenAI key.
@@ -351,7 +354,7 @@ async function transcribeDirect(
   const data = await response.json();
   const text = cleanTranscript(data); // drop hallucinated/silence segments + phrase blocklist
   if (!text) throw new Error('No speech detected — speak a bit louder/closer to the mic.');
-  return { text, language: normalizeLang(typeof data?.language === 'string' ? data.language : undefined) };
+  return { text, language: normalizeLang(typeof data?.language === 'string' ? data.language : undefined), who: { by: cfg.model, at: 'own' } };
 }
 
 /**
@@ -378,6 +381,7 @@ export async function transcribe(options: TranscribeOptions): Promise<string> {
   const finish = (r: SttResult) => {
     const t = stripHallucinatedTail(r.text, witness);
     if (!t) throw new Error('No speech detected. Please try again.');
+    if (r.who) options.onWho?.(r.who);
     return t;
   };
 

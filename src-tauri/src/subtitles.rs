@@ -251,6 +251,12 @@ pub async fn subtitles_apps() -> Vec<computer_sound::Player> {
     computer_sound::players()
 }
 
+/// Another app plays something right now: a dictation then silences it before the microphone listens.
+#[tauri::command(async)]
+pub fn computer_plays() -> bool {
+    computer_sound::something_plays()
+}
+
 /// What is listened to, and in which run: the model, the language, the app.
 type Listens = (u64, String, String, Option<String>);
 static LISTENS: Mutex<Option<Listens>> = Mutex::new(None);

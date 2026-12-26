@@ -38,6 +38,14 @@ pub struct Player {
     pub playing: bool,
 }
 
+/// Whether another app plays something at this moment. Where the system does not say, nobody does.
+pub fn something_plays() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::plays();
+    #[cfg(not(target_os = "macos"))]
+    return false;
+}
+
 /// The apps that can be listened to on their own, those that play now first. Empty where that is not possible.
 pub fn players() -> Vec<Player> {
     #[cfg(target_os = "macos")]
@@ -301,6 +309,12 @@ mod mac {
                 Some((object, app.id.clone(), app.name.clone()))
             })
             .collect()
+    }
+
+    /// Asked at the press of a shortcut, so without looking up whose sound it is.
+    pub fn plays() -> bool {
+        let me = ourselves();
+        objects().into_iter().any(|object| Some(object) != me && about(object, b"piro") == Some(1))
     }
 
     pub fn players() -> Vec<super::Player> {

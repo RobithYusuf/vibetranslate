@@ -287,6 +287,7 @@ async function tryServerTranslate(
     return {
       translatedText: asWritten(text, data.translatedText, enhance ? undefined : targetLang),
       detectedLang: sourceLang === 'auto' ? undefined : sourceLang,
+      who: { by: typeof data.model === 'string' ? data.model : '', at: 'free' },
     };
   } catch (err) {
     // Network error or server down - fallback silently
@@ -342,7 +343,7 @@ export async function translateText(
       try {
         const out = await invoke<string>('translate_local', { text, from: sourceLang, to: targetLang });
         if (out && out.trim()) {
-          return { translatedText: out.trim(), detectedLang: sourceLang };
+          return { translatedText: out.trim(), detectedLang: sourceLang, who: { by: 'offline-nllb', at: 'here' } };
         }
       } catch (e) {
         console.warn('[Translate] Offline model failed, falling back to online:', e);
@@ -395,6 +396,7 @@ export async function translateText(
     return {
       translatedText,
       detectedLang: sourceLang === 'auto' ? undefined : sourceLang,
+      who: { by: modelToUse, at: 'own' },
     };
   } catch (error) {
     // Handle abort
@@ -558,6 +560,7 @@ export async function enhanceText(
 
     return {
       translatedText: enhancedText,
+      who: { by: modelToUse, at: 'own' },
     };
   } catch (error) {
     // Handle abort

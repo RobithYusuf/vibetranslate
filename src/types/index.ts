@@ -1,3 +1,4 @@
+import type { Doer } from '@/utils/made';
 export interface Translation {
   original: string;
   translated: string;
@@ -8,6 +9,8 @@ export interface Translation {
 export interface TranslateResult {
   translatedText: string;
   detectedLang?: string;
+  /** Who did it, for the history. */
+  who?: Doer;
 }
 
 export type TranslationMode = 'replace' | 'popup';

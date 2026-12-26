@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
+import type { Step } from '@/utils/made';
 
 /**
  * Translation history, stored on this device by the native side (src-tauri/src/history.rs).
@@ -7,7 +8,7 @@ import { useAppStore } from '@/stores/appStore';
  * cloud sync replaces nothing in the UI.
  */
 
-export type HistoryKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voice-original' | 'voice-edit' | 'screenshot';
+export type HistoryKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voice-original' | 'voice-edit' | 'screenshot' | 'subtitle';
 
 export interface HistoryEntry {
   id: string;
@@ -23,7 +24,14 @@ export interface HistoryEntry {
   pinned: boolean;
   /** A screenshot entry's crop (see historyImage). */
   image?: string;
+  /** How it was made; entries from before 1.0.128 do not have it. */
+  made?: Step[];
+  /** The words of a film are in a file of their own (filmLines); `source` and `result` are how it begins. */
+  text?: string;
 }
+
+/** One line of a film: when, in seconds from the beginning, its translation, and the words when they differ. */
+export interface FilmLine { at: number; out: string; said: string }
 
 export interface HistoryPage {
   items: HistoryEntry[];
@@ -54,6 +62,7 @@ export function recordHistory(entry: {
   app?: string;
   window?: string;
   image?: string;
+  made?: Step[];
 }): void {
   void invoke('history_add', {
     entry: {
@@ -84,7 +93,8 @@ export const clearHistory = () => invoke('history_clear');
 /** A screenshot entry's crop as a data URL (null when it has none). */
 export const historyImage = (id: string) => invoke<string | null>('history_image', { id });
 export const openHistoryImage = (id: string) => invoke('history_open_image', { id });
-export const configureHistory = (enabled: boolean, days: number) => invoke('history_configure', { enabled, days });
+export const filmLines = (id: string) => invoke<FilmLine[]>('history_film_lines', { id });
+export const configureHistory = (enabled: boolean, days: number, subtitles: boolean) => invoke('history_configure', { enabled, days, subtitles });
 
 /** Where the "Translating" indicator goes: centred, or wherever the voice popup goes. */
 export function loadingPosition(): string {

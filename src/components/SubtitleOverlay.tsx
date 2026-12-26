@@ -23,6 +23,7 @@ import { plainSpeech } from '@/utils/plainSpeech';
 import { PacedRows, type Row } from '@/utils/rows';
 import { SubtitleFlow, type SubtitleView } from '@/utils/subtitleFlow';
 import { isMac, languageName } from '@/utils/helpers';
+import { FROM_CAPTIONS, FROM_FILM, SubtitleKeeper } from '@/services/subtitleKeeper';
 
 type Stage =
   | { is: 'checking' | 'loading' | 'listening' | 'nothing' }
@@ -143,6 +144,7 @@ export default function SubtitleOverlay() {
     let flow: SubtitleFlow | null = null;
     let film: FilmFollower | null = null;
     let own: ShownFollower | null = null;
+    let keeper: SubtitleKeeper | null = null;
     let quiet: ReturnType<typeof setTimeout> | undefined;
     const took: number[] = []; // each translation, in ms
     const offs: Promise<() => void>[] = [];
@@ -193,9 +195,14 @@ export default function SubtitleOverlay() {
         // The text never waits for the voice: that has to say one sentence after the other, and was
         // up to ten seconds behind the film.
         let told = 0; // the last sentence the other one knows of
+        keeper = new SubtitleKeeper({ sourceLang: from, targetLang: translate ? to : '', translator: translate ? `mt-${from}-${to}` : null });
         flow = new SubtitleFlow(into, (v) => {
           live = v;
-          for (const b of v.blocks) if (b.id > told && b.final) { told = b.id; own?.heard(b.said, b.final); }
+          for (const b of v.blocks) if (b.id > told && b.final) {
+            told = b.id;
+            own?.heard(b.said, b.final);
+            if (!exact && !own?.leads) keeper?.add(HEARD[from][0], b.said, b.final);
+          }
           if (!exact && !own?.leads) setView(v);
         });
         film = followerRef.current = new FilmFollower({
@@ -208,6 +215,7 @@ export default function SubtitleOverlay() {
           show: (l) => {
             if (l && !exact) { exact = true; flow?.restart(); }
             exact = l !== null;
+            if (l && (l.out || !translate)) keeper?.add(FROM_CAPTIONS, l.said, l.out);
             setView(l ? whole(l) : live);
             if (l) others.fits();
           },
@@ -223,6 +231,7 @@ export default function SubtitleOverlay() {
             rests: () => film?.leads ?? false,
             show: (l) => {
               if (exact) return;
+              if (l) keeper?.add(FROM_FILM, l.said, l.out);
               setView(l ? whole(l) : live);
               if (l?.said && !l.out) setFollows((was) => was ?? true);
               if (l) others.fits();
@@ -281,6 +290,7 @@ export default function SubtitleOverlay() {
     })();
     return () => {
       over = true;
+      keeper?.end();
       switchRef.current = null;
       others.end();
       clearTimeout(quiet);

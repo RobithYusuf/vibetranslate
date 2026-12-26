@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import {
-  Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, SpellCheck, AppWindow, X,
+  Captions, Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, SpellCheck, AppWindow, X,
   History as HistoryIcon, LayoutGrid, List, Maximize2, PencilLine, Settings2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -11,6 +11,8 @@ import Select from '../Select';
 import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass } from './ui';
 import FixWords from './FixWords';
 import { Listen, ListenIcon } from './Listen';
+import Made from './Made';
+import FilmText from './FilmText';
 import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -23,7 +25,7 @@ import {
 
 const PAGE = 40;
 
-type Filter = 'all' | 'translate' | 'voice' | 'screenshot' | 'pinned';
+type Filter = 'all' | 'translate' | 'voice' | 'screenshot' | 'subtitle' | 'pinned';
 type T = (key: TranslationKey) => string;
 
 // One soft hue per kind: a tinted chip, never a loud fill, so a long list stays calm to read.
@@ -36,6 +38,7 @@ const KIND: Record<HistoryKind, { icon: typeof Languages; label: TranslationKey;
   'voice-original': { icon: Mic, label: 'histKindVoiceOriginal', chip: 'bg-tile-pink/[0.12] text-tile-pink' },
   'voice-edit': { icon: Mic, label: 'histKindVoiceEdit', chip: 'bg-tile-purple/[0.14] text-tile-purple' },
   screenshot: { icon: ScanText, label: 'histKindScreenshot', chip: 'bg-tile-blue/[0.14] text-tile-blue' },
+  subtitle: { icon: Captions, label: 'histKindSubtitle', chip: 'bg-tile-blue/[0.14] text-tile-blue' },
 };
 const kindOf = (k: string) => KIND[k as HistoryKind] ?? KIND.translate;
 
@@ -124,7 +127,7 @@ function ListRow({ e, time, t, onOpen }: { e: HistoryEntry; time: string; t: T; 
         {e.pinned && <Pin size={12} className="shrink-0 fill-current text-accent" aria-label={t('histFilterPinned')} />}
         <span className="shrink-0 text-[11.5px] tabular-nums text-ink-3">{time}</span>
       </button>
-      <ListenIcon entry={e} />
+      {e.kind === 'subtitle' ? <span className="w-7 shrink-0" /> : <ListenIcon entry={e} />}
     </div>
   );
 }
@@ -231,7 +234,7 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
               </span>
             </button>
           )}
-          <div>
+          {e.kind === 'subtitle' ? <FilmText entry={e} /> : <div>
             <div className="mb-1 flex items-center justify-between">
               <span className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-ink-3">
                 {e.kind === 'voice-original' ? t('histKindVoiceOriginal') : e.kind === 'enhance' ? t('histKindEnhance') : t('histTranslation')}
@@ -244,8 +247,8 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
             {heard === 'result' && fixing !== null
               ? <FixWords entry={e} text={e.result} picked={fixing} onDone={() => setFixing(null)} />
               : <ReadableText text={e.result} className="text-[15px] leading-[1.6] text-ink" />}
-          </div>
-          {e.source && e.source !== e.result && (
+          </div>}
+          {e.kind !== 'subtitle' && e.source && e.source !== e.result && (
             <div className="rounded-[10px] bg-group-2/70 px-3 py-2.5">
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-[11.5px] font-semibold uppercase tracking-[0.05em] text-ink-3">{t('histOriginal')}</span>
@@ -259,7 +262,8 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
                 : <ReadableText text={e.source} className="text-[13px] leading-[1.6] text-ink-2" />}
             </div>
           )}
-          <Listen entry={e} />
+          {e.kind !== 'subtitle' && <Listen entry={e} />}
+          {!!e.made?.length && <Made steps={e.made} />}
           {where && (
             <div className="flex items-start gap-1.5 text-[12px] text-ink-2">
               <AppWindow size={13} className="mt-[2px] shrink-0 text-ink-3" />
@@ -370,6 +374,12 @@ export default function HistoryTab() {
               aside={<Toggle enabled={prefs.historyEnabled} onChange={(v) => setPref('historyEnabled', v)} label={t('histKeep')} />}
             />
             <Row
+              title={t('histSubtitles')}
+              desc={t('histSubtitlesDesc')}
+              className={prefs.historyEnabled ? '' : 'opacity-50'}
+              aside={<Toggle enabled={prefs.historySubtitles && prefs.historyEnabled} disabled={!prefs.historyEnabled} onChange={(v) => setPref('historySubtitles', v)} label={t('histSubtitles')} />}
+            />
+            <Row
               title={t('histRetention')}
               aside={
                 <Select
@@ -447,6 +457,7 @@ export default function HistoryTab() {
             { value: 'translate', label: t('histFilterText') },
             { value: 'voice', label: t('histFilterVoice') },
             { value: 'screenshot', label: t('histFilterScreenshot') },
+            ...(prefs.historySubtitles || filter === 'subtitle' ? [{ value: 'subtitle' as const, label: t('histKindSubtitle') }] : []),
             { value: 'pinned', label: t('histFilterPinned') },
           ]}
         />

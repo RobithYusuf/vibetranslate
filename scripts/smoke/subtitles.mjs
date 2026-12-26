@@ -88,7 +88,7 @@ const anew = async () => {
 };
 
 try {
-  change({});
+  change({ historySubtitles: true });
   await start();
   run('keys', SUBTITLES);
   // What they need comes without a button, and here within a few seconds.
@@ -127,6 +127,13 @@ try {
   run('keys', SUBTITLES);
   const ended = await until(10_000, () => noted().slice(then).match(/ended after.*/)?.[0]);
   check('the same shortcut ends them', /sound=true/.test(ended), ended ?? 'not ended');
+  if (listening) {
+    // What was said is one entry of the history, with its words in a file beside it.
+    const films = () => { try { return JSON.parse(readFileSync(path.join(data, 'history.json'), 'utf8')).entries.filter((e) => e.kind === 'subtitle' && !e.deleted); } catch { return []; } };
+    const wordsOf = (e) => { try { return readFileSync(path.join(data, 'history-texts', e.text), 'utf8'); } catch { return ''; } };
+    const kept = await until(8000, () => films().find((e) => /weather|river|city/i.test(wordsOf(e))));
+    check('what was said is in the history, one entry with its words', kept, kept ? `${wordsOf(kept).split('\n').length - 1} lines, by ${kept.made?.map((m) => m.by).join(', ')}` : `${films().length} entries`);
+  }
   // It opens with the wider box of its messages, and then has to stand where it stood.
   await sleep(1500);
   run('keys', SUBTITLES);

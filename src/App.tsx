@@ -229,8 +229,8 @@ function App() {
   // History is recorded natively (any window can add to it): tell it the switch and retention.
   useEffect(() => {
     if (!(isMainWindow || isBrain)) return;
-    void configureHistory(prefs.historyEnabled, prefs.historyDays).catch(() => {});
-  }, [isMainWindow, isBrain, prefs.historyEnabled, prefs.historyDays]);
+    void configureHistory(prefs.historyEnabled, prefs.historyDays, prefs.historySubtitles).catch(() => {});
+  }, [isMainWindow, isBrain, prefs.historyEnabled, prefs.historyDays, prefs.historySubtitles]);
 
   // Appearance: apply the selected font app-wide (every window) via the --app-font
   // CSS variable, and the UI zoom only in the main settings window (so floating

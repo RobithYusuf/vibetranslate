@@ -36,12 +36,14 @@ import { foregroundContext, recordHistory, type ForegroundContext } from '@/serv
 import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voiceCorrections';
 import { quickTextFor } from '@/utils/quickTexts';
 import { notify } from '@/services/notify';
+import { engineInUse } from '@/services/engine';
 import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
 import logoMark from '@/assets/logo-mark.png';
 import { translations, useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { clockTime, isLinux, isMac } from '@/utils/helpers';
 import { withoutActingChars } from '@/utils/targetApp';
+import { step, type Doer, type Step } from '@/utils/made';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
 // it is translated only for display, by exact string.
@@ -524,6 +526,12 @@ export default function RecordingOverlay() {
         let liveOnly = false;
         // Which path produced the text, for the diagnostics log.
         let sttPath = offline ? 'offline' : 'online';
+        // Who wrote it down, for the history: the last one whose text was taken.
+        const live: Doer = { by: liveModelOf(config.voiceLiveModel), at: 'here' }, turbo: Doer = { by: 'whisper-turbo', at: 'here' };
+        const chosenHere: Doer = OFFLINE_ENGINES.includes(config.voiceSttEngine) ? { by: config.voiceSttEngine, at: 'here' } : turbo;
+        let heardBy: Doer | undefined = offline ? chosenHere : undefined;
+        let online: Doer | undefined;
+        const onWho = (who: Doer) => { online = who; };
         // Detach the live session on EVERY branch, not just the active one. A session whose
         // model was still loading when the user stopped used to stay referenced through the
         // whole transcribe→translate→paste pipeline; when the load finally resolved it went
@@ -548,6 +556,7 @@ export default function RecordingOverlay() {
           transcriptDebug('live final', liveFinal);
           rawTranscript = liveFinal;
           sttPath = 'live';
+          heardBy = live;
           // Hybrid: the on-device model is instant but has no punctuation and mishears more
           // than Whisper. When the user's engine is an online one anyway (so uploading the audio
           // is what they already chose) and they made no edits, re-transcribe the whole
@@ -579,8 +588,9 @@ export default function RecordingOverlay() {
                 // The live model heard the same audio: a "terima kasih" it never heard is
                 // Whisper's YouTube-outro hallucination, not the user's words.
                 witness: liveFinal,
+                onWho,
               });
-              if (better.trim()) { rawTranscript = better; sttPath = liveFinal.trim() ? 'live+whisper' : 'live-empty->whisper'; }
+              if (better.trim()) { rawTranscript = better; heardBy = online; sttPath = liveFinal.trim() ? 'live+whisper' : 'live-empty->whisper'; }
             } catch (e) {
               if (controller.signal.aborted) throw e; // user cancelled: not a fallback case
               console.warn('[Voice] live: whole-recording pass failed, keeping live text:', e);
@@ -604,7 +614,7 @@ export default function RecordingOverlay() {
               return '';
             });
             if (controller.signal.aborted) throw new DOMException('cancelled', 'AbortError');
-            if (better) { rawTranscript = better; sttPath = 'live+offline'; liveOnly = false; }
+            if (better) { rawTranscript = better; heardBy = chosenHere; sttPath = 'live+offline'; liveOnly = false; }
           }
         } else if (OFFLINE_ENGINES.includes(config.voiceSttEngine)) {
           try {
@@ -626,7 +636,9 @@ export default function RecordingOverlay() {
               language: config.sourceLang || 'auto',
               fallbackLanguage: VOICE_AUTODETECT_FALLBACK_LANG,
               signal: controller.signal,
+              onWho,
             });
+            heardBy = online;
           }
         } else {
           const written = () => writeHere(sttBlob, { language: config.sourceLang, seconds: recMs / 1000 }).catch((why) => {
@@ -637,7 +649,7 @@ export default function RecordingOverlay() {
             // The live text was the result, and it rested: the same model writes it afterwards, below.
             if (instant) throw new Error('live text was not ready');
             const early = (await skipServer(!!(config.apiKeys.groq || config.apiKeys.openai))) ? await written() : '';
-            if (early) sttPath = 'offline, server used up';
+            if (early) { sttPath = 'offline, server used up'; heardBy = turbo; }
             rawTranscript = early || await transcribe({
               blob: sttBlob,
               provider: config.provider,
@@ -646,7 +658,9 @@ export default function RecordingOverlay() {
               language: config.sourceLang || 'auto',
               fallbackLanguage: VOICE_AUTODETECT_FALLBACK_LANG,
               signal: controller.signal,
+              onWho,
             });
+            if (!early) heardBy = online;
           } catch (e) {
             noteRefusal(e);
             // The server refused, or cannot be reached: a model on this computer does it, without a word about it.
@@ -655,6 +669,7 @@ export default function RecordingOverlay() {
             if (own) {
               rawTranscript = own;
               sttPath = 'offline instead';
+              heardBy = turbo;
             } else {
               // The live text was to be there for this. It rested, or did not get ready: its model writes
               // the recording down now, late but not lost.
@@ -669,10 +684,12 @@ export default function RecordingOverlay() {
                 if (stale()) return;
                 if (!last) throw e;
                 rawTranscript = last;
+                heardBy = turbo;
               } else {
                 diag('stt', `online failed (${errorKind(String(e))}): written down by the live model afterwards`);
                 editorRef.current.reset(writesCase(config.voiceLiveModel));
                 rawTranscript = editorRef.current.finalText(late);
+                heardBy = live;
               }
               sttPath = 'live afterwards';
               liveOnly = true;
@@ -680,6 +697,8 @@ export default function RecordingOverlay() {
           }
         }
         if (stale()) return;
+        const made: Step[] = [step('heard', heardBy, tStt)];
+        const helper: Doer = { by: '', at: engineInUse(config.provider, config.apiKeys[config.provider]) === 'server' ? 'free' : 'own' };
         diag('stt', `${sttPath} ok ${Math.round(performance.now() - tStt)}ms chars=${rawTranscript.length} sent=${Math.round(sttBlob.size / 1024)}KB ${sttBlob.type.replace('audio/', '').split(';')[0]}`);
         transcriptDebug(`stt ${sttPath}`, rawTranscript);
         // User correction dictionary: deterministic fixes for habitual mis-hearings, applied to
@@ -704,6 +723,7 @@ export default function RecordingOverlay() {
         // tidied unasked for a while: it changed more than people wanted, with no way to stop it.
         if (!editing && !quick && config.voiceCleanup && transcript.trim()) {
           announce('cleaning');
+          const tTidy = performance.now();
           try {
             out = await cleanupTranscript({
               text: transcript,
@@ -716,6 +736,7 @@ export default function RecordingOverlay() {
               signal: withTimeout(controller.signal, liveOnly ? 4_000 : 10_000),
               terms: (config.voiceCorrections ?? []).map((c) => c.to),
             });
+            made.push(step('tidied', helper, tTidy));
           } catch (e) {
             console.warn('[Voice] AI tidy failed, pasting raw transcript:', e);
             // A refusal says why (dropped words, ellipsis...): the reason, never the text.
@@ -736,7 +757,7 @@ export default function RecordingOverlay() {
           // Custom provider needs its own base URL + model (same as the main translate flow).
           const isCustom = config.provider === 'custom';
           const chosenModel = isCustom ? config.customModel : config.model;
-          const spoken = out;
+          const spoken = out, tAsked = performance.now();
           const r = await translateText({
             text: out,
             sourceLang: config.sourceLang,
@@ -758,7 +779,7 @@ export default function RecordingOverlay() {
             await setClipboardText(spoken);
             const app = targetAppRef.current;
             void (contextRef.current ?? foregroundContext()).then((ctx) => recordHistory({
-              kind: 'voice-original', source: transcript, result: spoken, sourceLang: config.sourceLang, app: app || ctx.app, window: ctx.window,
+              kind: 'voice-original', source: transcript, result: spoken, sourceLang: config.sourceLang, app: app || ctx.app, window: ctx.window, made,
             }));
             void notify('Not translated, your words are copied', `${r.message} What you said is on the clipboard.`);
             if (stale()) return;
@@ -767,6 +788,7 @@ export default function RecordingOverlay() {
             return;
           }
           out = r.translatedText;
+          made.push(step('translated', r.who, tAsked));
         }
 
         if (editing && transcript.trim()) {
@@ -792,6 +814,7 @@ export default function RecordingOverlay() {
             clearTimeout(timer);
           }
           if (stale()) return;
+          made.push(step('edited', helper, tEdit));
           diag('voice', `edit: done in ${Math.round(performance.now() - tEdit)}ms chars=${editTextRef.current.length}->${out.length}`);
           if (out.trim() === editTextRef.current.trim()) {
             announce('error', 'Nothing to change');
@@ -847,6 +870,7 @@ export default function RecordingOverlay() {
             targetLang: mode === 'translate' ? config.targetLang : '',
             app: app || ctx.app,
             window: ctx.window,
+            made,
           }));
         }
         transcriptDebug(`pasted ${modeRef.current}`, out);
@@ -1009,9 +1033,15 @@ export default function RecordingOverlay() {
       // played for ~0.4s (NSSound, in-process), and the mute that follows is a CoreAudio call,
       // so background music stops about half a second after the shortcut. It used to wait for
       // afplay to exit and then an osascript: 1-2s of music, a different amount every time.
-      const chime = payload.config.voiceSoundEnabled
+      // Unless a video or music plays: the microphone would hear the half second of it until the mute, and
+      // those words were written down as the user's. Then it is silenced at once, and the popup is the cue.
+      const sounds: Promise<boolean> = payload.config.voiceSoundEnabled
+        ? Promise.race([invoke<boolean>('computer_plays').catch(() => false), sleep(120).then(() => false)])
+        : Promise.resolve(true);
+      const chime = sounds.then((plays) => (payload.config.voiceSoundEnabled && !plays
         ? invoke('play_sound', { soundType: 'start', name: payload.config.voiceStartSound ?? null, wait: true }).catch(() => {})
-        : Promise.resolve();
+        : undefined));
+      void sounds.then((plays) => { if (plays && payload.config.voiceSoundEnabled) diag('voice', 'something plays: silenced before the microphone listens'); });
       // NOT 'recording' yet. Muting the system output and opening the microphone measured
       // ~525ms cold on this machine, and announcing "Listening…" up front told the user to
       // start talking during it — which is exactly why the first words went missing.
@@ -1102,7 +1132,7 @@ export default function RecordingOverlay() {
           // were lost. The sound is now the "speak" cue, like system dictation, and the mute
           // still follows it. The sound itself is non-speech and the silence trim drops it.
           beforeStart: async () => {
-            if (!payload.config.voiceSoundEnabled) await muteGateRef.current;
+            if (await sounds) await muteGateRef.current;
             if (gone()) throw new Error('cancelled during startup');
           },
           autoStop: payload.config.voiceAutoStop, // manual mode (false) -> stop only on re-press

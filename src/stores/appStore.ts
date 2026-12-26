@@ -40,6 +40,8 @@ export interface Prefs {
   /** Keep a local history of translations, and for how many days. */
   historyEnabled: boolean;
   historyDays: number;
+  /** What the subtitles of films and meetings said, too. Off until somebody asks for it: it can be other people's words. */
+  historySubtitles: boolean;
   /** Called historyView while cards were the default. */
   historyLook: 'cards' | 'list';
   /** Translate the text in a screenshot region (macOS and Windows). */
@@ -97,6 +99,7 @@ export const DEFAULT_PREFS: Prefs = {
   loadingPosition: 'center',
   historyEnabled: true,
   historyDays: 90,
+  historySubtitles: false,
   historyLook: 'list',
   screenshotEnabled: true,
   screenshotShortcut: 'CommandOrControl+Alt+O',

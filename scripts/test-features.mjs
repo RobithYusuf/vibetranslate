@@ -389,5 +389,41 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   await assert.rejects(writeHere(sound, { seconds: 1 }), /worker gone/); n += 1;
   globalThis.tauri = undefined;
 }
+
+// ---- how a result came about, in the words people use
+{
+  const { modelName, seconds, step } = await load('utils/made.ts');
+  for (const [id, name] of [['live-id', 'TinyASR Indonesia'], ['whisper-large-v3-turbo', 'Whisper large v3 turbo'], ['whisper-large-v3', 'Whisper large v3'], ['whisper-1', 'Whisper 1'], ['openai/gpt-oss-120b', 'GPT-OSS 120B'],
+    ['gpt-4o-mini', 'GPT-4o mini'], ['gemini-2.5-flash', 'Gemini 2.5 flash'], ['my-own-model', 'my-own-model'], ['', '']]) is(modelName(id), name, id);
+  is([seconds(210, 'id'), seconds(1400, 'en'), seconds(20, 'id')], ['0,2', '1.4', ''], 'as the language writes it, and nothing for no time at all');
+  const s = step('heard', { by: 'live-id', at: 'here' }, performance.now() - 200);
+  is([s.did, s.by, s.at, s.ms >= 200 && s.ms < 400], ['heard', 'live-id', 'here', true], 'a step');
+  is(step('translated', undefined, performance.now()).by, '', 'a server that does not say which model');
+}
+
+// ---- the words of a film: one entry, and only when they are wanted
+{
+  const { SubtitleKeeper, FROM_CAPTIONS, FROM_FILM } = await load('services/subtitleKeeper.ts');
+  const { minutes } = await load('utils/made.ts');
+  is([minutes(59_000), minutes(4_320_000)], [0, 72], 'a film in minutes');
+  const rest = () => new Promise((r) => setTimeout(r, 5));
+  let sent = [], wants = true, id = 'f1';
+  globalThis.tauri = async (name, args) => { if (name === 'history_keeps_subtitles') return wants; if (name === 'foreground_context') return { app: 'Player', window: 'x' }; if (name === 'history_film') { sent.push(args); return id; } };
+  const about = { sourceLang: 'en', targetLang: 'id', translator: 'mt-en-id' };
+  let k = new SubtitleKeeper(about);
+  k.add('live-en', 'Hello.', 'Halo.'); k.add('live-en', 'Hello.', 'Halo.'); k.add('live-en', ' ', ' ');
+  k.add(FROM_CAPTIONS, 'How are you?', 'Apa kabar?'); k.add(FROM_FILM, 'Baik saja.', '');
+  k.end(); await rest();
+  is(sent.length, 1, 'one entry');
+  is(sent[0].lines.map((l) => [l.out, l.said]), [['Halo.', 'Hello.'], ['Apa kabar?', 'How are you?'], ['Baik saja.', '']], 'each line once; the same words are not kept twice');
+  is([sent[0].id, sent[0].entry.kind, sent[0].entry.app, sent[0].entry.made.map((m) => [m.did, m.by])], [null, 'subtitle', 'Player', [['heard', 'live-en'], ['read', FROM_CAPTIONS], ['read', FROM_FILM], ['translated', 'mt-en-id']]], 'and how it came about');
+  sent = []; k.add('live-en', 'Late.', 'Telat.'); k.end(); await rest();
+  is(sent.length, 0, 'over is over');
+  k = new SubtitleKeeper(about); k.add('live-en', 'One.', 'Satu.'); k.add('live-en', 'Two.', 'Dua.'); k.end(); await rest();
+  is(sent.length, 0, 'two lines were a try');
+  wants = false; k = new SubtitleKeeper(about); await rest(); for (const w of ['a', 'b', 'c', 'd']) k.add('live-en', w, w); k.end(); await rest();
+  is(sent.length, 0, 'not switched on: nothing leaves the window');
+  globalThis.tauri = undefined;
+}
 console.log(`features: ${n} checks ok`);
 process.exit(0); // a request's timer would keep it open for two minutes

@@ -437,6 +437,18 @@ try {
     check('and the message leaves', read(logs).includes('pasted by hand'));
     check('the clipboard holds an ordinary text again', !kinds().includes('TransientType') && getClip().trim().startsWith('this was spoken'), kinds());
 
+    // Something plays: it is silenced before the microphone listens, not half a second later.
+    const tune = path.join(out, 'tune.wav'), rate = 8000, long = rate * 25, wave = Buffer.alloc(44 + long * 2);
+    wave.write('RIFF', 0); wave.writeUInt32LE(36 + long * 2, 4); wave.write('WAVEfmt ', 8); wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+    wave.writeUInt32LE(rate, 24); wave.writeUInt32LE(rate * 2, 28); wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(long * 2, 40);
+    for (let i = 0; i < long; i++) wave.writeInt16LE(Math.round(3000 * Math.sin(i / 6)), 44 + i * 2);
+    writeFileSync(tune, wave);
+    const playing = spawn('afplay', [tune]);
+    await sleep(1200);
+    await speak(async () => {});
+    playing.kill();
+    check('what plays on the computer is silenced before the microphone listens', read(logs).includes('something plays: silenced'));
+
     // Orca opens another page by itself while somebody dictates, without a click: the words belong
     // to the chat or the terminal the dictation was started in, never to the new one.
     const o = pretendOrca();
@@ -563,7 +575,9 @@ try {
     const WAIT = 'ExcludeClipboardContentFromMonitorProcessing';
     run('reg', ['add', 'HKCU\\Software\\Microsoft\\Clipboard', '/v', 'EnableClipboardHistory', '/t', 'REG_DWORD', '/d', '1', '/f']);
     setClip('OLD CLIPBOARD');
-    spawn('mspaint', [], { detached: true, stdio: 'ignore' }).on('error', () => {}); await sleep(5000);
+    spawn('mspaint', [], { detached: true, stdio: 'ignore' }).on('error', () => {});
+    // On a busy machine it took longer than five seconds, and the words went into the editor, as they should.
+    await until(40_000, () => !/Smoke editor/i.test(run(tool, ['front']).stdout)); await sleep(3000);
     console.log(`     in front: ${run(tool, ['front']).stdout}`);
     n = speech();
     await listen(DICTATE);

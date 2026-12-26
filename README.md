@@ -52,7 +52,7 @@ in a private repository. The live website is public; its source is not part of t
 | 🖼️ **Screenshot Translate** *(macOS, Windows)* | Drag over any part of the screen — an image, a video, a PDF, an app that won't let you select — and its text is read on your computer and translated in the popup |
 | 💬 **Live Subtitles** *(macOS 14.2+, Windows)* | What your computer plays, a video or a call, written and translated on your computer while it plays; on a Mac from one app or all of them, and the translation can also be spoken |
 | 📄 **Files** | PDF and Word files translated with their layout, recordings turned into text or subtitles |
-| 🕘 **History** | Every translation, kept on this device with the app and window it came from; search it, pin it, and reopen a screenshot's crop |
+| 🕘 **History** | Every translation, kept on this device with the app and window it came from; search it, pin it, reopen a screenshot's crop, and see which model made each result. Subtitles of films and meetings too, if you switch that on |
 
 Also: 11 languages with auto-detect, a recording indicator that can sit in the MacBook notch,
 start and finish sounds you pick, multi-monitor aware overlays, mouse-button and single-key
@@ -219,7 +219,7 @@ An app that holds Accessibility permission owes you a straight answer:
 | **Your own API key** | the same, but straight to your provider — our servers are not involved |
 | **An offline speech model** | nothing — *unless* the model fails to load, in which case the audio falls back to your configured engine |
 | **Screenshot Translate** | not the picture: macOS (Vision) or Windows reads the text on your computer, and only that text goes to your engine |
-| **History** | nothing — it is a file on your device (`history.json`, crops in `history-images/`), deleted after the period you pick |
+| **History** | nothing — it is a file on your device (`history.json`, crops in `history-images/`), deleted after the period you pick. What subtitles said is kept only if you switch that on, also only there (`history-texts/`) |
 
 Plus a status check on launch and on focus (at most once per 5 minutes), and the updater's
 version check. Nothing is stored on our side, the free server is rate-limited by IP which is

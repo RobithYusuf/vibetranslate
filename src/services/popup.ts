@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { TranslationKey } from '@/i18n';
 import type { HistoryKind } from '@/services/history';
+import type { Step } from '@/utils/made';
 
 /** What the result window shows (TranslationPopup). It opens as soon as the text is known, and the
  *  translation comes into the same window. */
@@ -20,7 +21,7 @@ export interface PopupData {
   /** What went wrong, or why the result is shown here. */
   note?: TranslationKey;
   /** For the history entry, when a second try is made in the window itself. */
-  from?: { kind: HistoryKind; app: string; window: string; image?: string };
+  from?: { kind: HistoryKind; app: string; window: string; image?: string; made?: Step[] };
   /** Set when the text was read from a screenshot (useScreenshotTranslate). */
   shot?: {
     id: number;

@@ -18,6 +18,7 @@ import { replaceTyped, selectedText, type Selected } from '@/services/terminal';
 import { detectAppType, isTerminalApp, sanitizeForTerminal, type AppType } from '@/utils/targetApp';
 import { captureForegroundHwnd, offerText, type Landed } from '@/services/keyboard';
 import type { TranslationKey } from '@/i18n';
+import { step } from '@/utils/made';
 
 // Debug mode - set to false in production to hide sensitive logs
 const DEBUG_MODE = import.meta.env.DEV;
@@ -470,6 +471,7 @@ export function useTranslation() {
       // Step 3: Translate
       console.log('▶️ [Translate] Step 3: API call...');
       setTranslationStatus('translating');
+      const asked = performance.now();
       const result = await translateText({
         text: textToTranslate,
         sourceLang: from,
@@ -489,6 +491,7 @@ export function useTranslation() {
         targetLang: to,
         app: capturedApp || ctx.app,
         window: ctx.window,
+        made: [step('translated', result.who, asked)],
       }));
       
       // Check if source and target language are the same
@@ -864,6 +867,7 @@ export function useTranslation() {
       console.log('▶️ [Enhance] Step 3: API call...');
       console.log(`[Enhance] Target language: ${targetLang}`);
       setTranslationStatus('translating');
+      const asked = performance.now();
       const result = await enhanceText({
         text: textToEnhance,
         targetLang,
@@ -881,6 +885,7 @@ export function useTranslation() {
         targetLang,
         app: capturedApp || ctx.app,
         window: ctx.window,
+        made: [step('improved', result.who, asked)],
       }));
       
       // Check if text was unchanged (nothing to enhance)
