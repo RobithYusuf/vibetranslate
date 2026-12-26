@@ -11,7 +11,7 @@ use objc::runtime::{
 };
 use objc::{class, msg_send, sel, sel_impl};
 use std::os::raw::c_char;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::OnceLock;
 
 extern "C" {
@@ -26,6 +26,14 @@ const NAME: &str = "VTPanel";
 /// The next window tao makes is to be a panel.
 static WANTED: AtomicBool = AtomicBool::new(false);
 static PANEL: OnceLock<Option<&'static Class>> = OnceLock::new();
+/// How often a mouse button went down on one of these panels, and what tao itself did with an event.
+static TOUCHES: AtomicU32 = AtomicU32::new(0);
+static SEND: OnceLock<Option<Imp>> = OnceLock::new();
+
+/// None when our windows are ordinary ones, which do not count.
+pub fn touches() -> Option<u32> {
+    PANEL.get().copied().flatten().map(|_| TOUCHES.load(SeqCst))
+}
 
 /// Runs `build`, which makes one window, so that it is such a panel. When that cannot be done it is
 /// an ordinary window, as before.
@@ -65,6 +73,11 @@ unsafe fn panel_like(window: &'static Class) -> Option<&'static Class> {
             return None;
         }
     }
+    // Before those of tao, for the first one of a name stays.
+    let send = sel!(sendEvent:);
+    let sent: extern "C" fn(&Object, Sel, *mut Object) = send_event;
+    SEND.get_or_init(|| window.instance_methods().iter().find(|m| method_getName(**m) == send).map(|m| m.implementation()));
+    class_addMethod(made, send, std::mem::transmute::<_, Imp>(sent), method_getTypeEncoding(panel.instance_method(send)?));
     for method in window.instance_methods().iter() {
         class_addMethod(made, method_getName(*method), method.implementation(), method_getTypeEncoding(*method));
     }
@@ -74,6 +87,22 @@ unsafe fn panel_like(window: &'static Class) -> Option<&'static Class> {
     class_addMethod(made, sel, std::mem::transmute::<_, Imp>(born), types);
     objc_registerClassPair(made);
     Some(&*made)
+}
+
+/// Every event for the panel passes here first.
+extern "C" fn send_event(this: &Object, sel: Sel, event: *mut Object) {
+    const LEFT_DOWN: u64 = 1;
+    const RIGHT_DOWN: u64 = 3;
+    unsafe {
+        let kind: u64 = msg_send![event, type];
+        if kind == LEFT_DOWN || kind == RIGHT_DOWN {
+            TOUCHES.fetch_add(1, SeqCst);
+        }
+        match SEND.get().copied().flatten() {
+            Some(tao) => std::mem::transmute::<Imp, extern "C" fn(&Object, Sel, *mut Object)>(tao)(this, sel, event),
+            None => msg_send![super(this, class!(NSPanel)), sendEvent: event],
+        }
+    }
 }
 
 extern "C" fn init(this: &Object, _: Sel, rect: NSRect, mask: u64, backing: u64, defer: BOOL) -> *mut Object {

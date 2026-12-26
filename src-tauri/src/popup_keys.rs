@@ -8,6 +8,7 @@
 //! hides, when the user goes to another place, and by a watch when none of that happened.
 use crate::commands::pointer_on_popup;
 use crate::keyboard::pid_focus::frontmost_pid;
+use crate::mac_panel::touches;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -26,6 +27,8 @@ const KEYS: [(&str, &str, bool); 6] = [
 const LOOK_EVERY: Duration = Duration::from_millis(60);
 /// An app that is in front for less than this only flickered by.
 const SETTLED: Duration = Duration::from_millis(300);
+/// A click is counted by the system before the popup hears of it.
+const HEARD: Duration = Duration::from_millis(250);
 /// The popup is off the screen for this long: nobody dictates any more.
 const HIDDEN: Duration = Duration::from_millis(1200);
 
@@ -141,15 +144,39 @@ pub fn end(app: &AppHandle) -> bool {
     STAYED.swap(false, SeqCst)
 }
 
-fn watch(app: &AppHandle, pid: i32, turn: u64) {
-    let mut clicked = clicks();
-    let (mut elsewhere, mut hidden): (Option<Instant>, Option<Instant>) = (None, None);
-    let long = |since: &mut Option<Instant>, now: bool, limit: Duration| {
-        if !now {
-            *since = None;
+/// Whether something has been so for `limit`, looked at again and again.
+fn long(since: &mut Option<Instant>, now: bool, limit: Duration) -> bool {
+    if !now {
+        *since = None;
+    }
+    now && since.get_or_insert_with(Instant::now).elapsed() >= limit
+}
+
+/// Tells a click on the popup from one in another place.
+struct Clicks {
+    all: u32,
+    others: u32,
+    since: Option<Instant>,
+}
+
+impl Clicks {
+    fn new(all: u32, ours: Option<u32>) -> Self {
+        Clicks { all, others: all.wrapping_sub(ours.unwrap_or(0)), since: None }
+    }
+
+    fn elsewhere(&mut self, all: u32, ours: Option<u32>, on_popup: impl Fn() -> bool) -> bool {
+        match ours {
+            // Counted by the popup itself. Where the mouse is a moment later says little: somebody
+            // who moves the popup is ahead of it.
+            Some(ours) => long(&mut self.since, all.wrapping_sub(ours) != self.others, HEARD),
+            None => std::mem::replace(&mut self.all, all) != all && !on_popup(),
         }
-        now && since.get_or_insert_with(Instant::now).elapsed() >= limit
-    };
+    }
+}
+
+fn watch(app: &AppHandle, pid: i32, turn: u64) {
+    let mut clicked = Clicks::new(clicks(), touches());
+    let (mut elsewhere, mut hidden): (Option<Instant>, Option<Instant>) = (None, None);
     loop {
         std::thread::sleep(LOOK_EVERY);
         if TURN.load(SeqCst) != turn {
@@ -157,10 +184,7 @@ fn watch(app: &AppHandle, pid: i32, turn: u64) {
         }
         let shown = app.get_webview_window("recording").is_some_and(|w| w.is_visible().unwrap_or(false));
         let away = frontmost_pid().is_some_and(|p| p != pid);
-        let count = clicks();
-        // The buttons of the popup are no other place.
-        let left = count != clicked && !pointer_on_popup(app);
-        clicked = count;
+        let left = clicked.elsewhere(clicks(), touches(), || pointer_on_popup(app));
         if left || long(&mut elsewhere, away, SETTLED) || long(&mut hidden, !shown, HIDDEN) {
             if TURN.compare_exchange(turn, turn + 1, SeqCst, SeqCst).is_ok() {
                 STAYED.store(false, SeqCst);
@@ -169,5 +193,34 @@ fn watch(app: &AppHandle, pid: i32, turn: u64) {
             }
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_on_the_popup_is_no_other_place() {
+        let far = || false; // the mouse is ahead of a popup that is moved
+        let mut c = Clicks::new(40, Some(7));
+        assert!(!c.elsewhere(41, Some(7), far)); // the system has counted it, the popup not yet
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!c.elsewhere(41, Some(8), far));
+        std::thread::sleep(HEARD);
+        assert!(!c.elsewhere(41, Some(8), far));
+        // One in another place stays unclaimed.
+        assert!(!c.elsewhere(42, Some(8), far));
+        std::thread::sleep(HEARD);
+        assert!(c.elsewhere(42, Some(8), far));
+    }
+
+    #[test]
+    fn without_counting_windows_the_place_of_the_mouse_decides() {
+        let mut c = Clicks::new(3, None);
+        assert!(!c.elsewhere(3, None, || false));
+        assert!(!c.elsewhere(4, None, || true));
+        assert!(!c.elsewhere(4, None, || false));
+        assert!(c.elsewhere(5, None, || false));
     }
 }
