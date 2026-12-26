@@ -73,6 +73,15 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
+      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
+      # the note that they were fetched: then it is not found while linking.
+      - name: Fetch the speech library again when the cache left it out
+        shell: bash
+        run: |
+          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
+            rm -rf src-tauri/target/sherpa-onnx-prebuilt
+            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
+          fi
       # The frontend must exist before Rust checks: tauri.conf.json points at dist/.
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm build

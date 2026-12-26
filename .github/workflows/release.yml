@@ -109,6 +109,15 @@ jobs:
         with:
           workspaces: src-tauri
           key: macos-arm
+      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
+      # the note that they were fetched: then it is not found while linking.
+      - name: Fetch the speech library again when the cache left it out
+        shell: bash
+        run: |
+          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
+            rm -rf src-tauri/target/sherpa-onnx-prebuilt
+            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
+          fi
       # Frozen: a release binary is signed and auto-distributed, so its dependency tree must
       # be exactly the reviewed one.
       - run: pnpm install --frozen-lockfile
@@ -205,6 +214,15 @@ jobs:
         with:
           workspaces: src-tauri
           key: macos-intel
+      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
+      # the note that they were fetched: then it is not found while linking.
+      - name: Fetch the speech library again when the cache left it out
+        shell: bash
+        run: |
+          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
+            rm -rf src-tauri/target/sherpa-onnx-prebuilt
+            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
+          fi
       - run: pnpm install --frozen-lockfile
       # Stable code signature, so macOS keeps the Accessibility and Microphone grants across
       # updates. Ad-hoc signing makes the app's identity its binary hash, which changes with
@@ -287,6 +305,15 @@ jobs:
         with:
           workspaces: src-tauri
           key: windows
+      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
+      # the note that they were fetched: then it is not found while linking.
+      - name: Fetch the speech library again when the cache left it out
+        shell: bash
+        run: |
+          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
+            rm -rf src-tauri/target/sherpa-onnx-prebuilt
+            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
+          fi
       - run: pnpm install --frozen-lockfile
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
@@ -352,6 +379,15 @@ jobs:
         with:
           workspaces: src-tauri
           key: linux-22
+      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
+      # the note that they were fetched: then it is not found while linking.
+      - name: Fetch the speech library again when the cache left it out
+        shell: bash
+        run: |
+          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
+            rm -rf src-tauri/target/sherpa-onnx-prebuilt
+            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
+          fi
       - run: pnpm install --frozen-lockfile
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
