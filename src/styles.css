@@ -170,6 +170,8 @@ html, body, #root { height: 100%; }
 
 @keyframes vt-spin { to { transform: rotate(360deg); } }
 .vt-spin { animation: vt-spin 0.9s linear infinite; }
+/* Another app is in front (App.tsx). What turns while something is being done goes on turning. */
+.vt-away *:not(.vt-spin):not(.animate-spin), .vt-away *::before, .vt-away *::after { animation-play-state: paused !important; }
 
 /* ---- Motion -------------------------------------------------------------------------------
    One curve, three durations, one entrance (a short rise + fade). Quick and settled, never

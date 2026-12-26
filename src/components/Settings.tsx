@@ -1,13 +1,14 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { warmLive, releaseLive } from '@/services/sttStream';
 import { INSTANT_ENGINE } from '@/services/onThisComputer';
+import { modelName } from '@/utils/made';
 import ShortcutStage from './ShortcutStage';
 import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
 import {
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Lock, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput, Zap,
+  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -1191,12 +1192,12 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     { value: 'groq', group: online, label: t('sttEngineGroq'), description: t('sttEngineGroqDesc'), icon: <KeyRound size={14} /> },
     { value: 'openai', group: online, label: t('sttEngineOpenai'), description: t('sttEngineOpenaiDesc'), icon: <Lock size={14} /> },
     {
-      value: INSTANT_ENGINE, group: offline, label: t('sttEngineLive'), description: t('sttEngineLiveDesc'),
-      icon: <Zap size={14} />, badge: tag(t('sttBadgeFastest'), 'accent'), aside: localStatus(liveUsed),
+      value: INSTANT_ENGINE, group: offline, label: t('sttEngineLive').replace('{model}', modelName(liveUsed).split(' ')[0]), description: t('sttEngineLiveDesc').replace('{model}', modelName(liveUsed)),
+      icon: <HardDrive size={14} />, badge: tag(t('sttBadgeFastest'), 'accent'), aside: localStatus(liveUsed),
     },
     {
       value: 'whisper-turbo', group: offline, label: t('sttEngineTurbo'), description: t('sttEngineTurboDesc'),
-      icon: <HardDrive size={14} />, badge: tag(t('sttBadgeRecommended'), 'accent'), aside: localStatus('whisper-turbo'),
+      icon: <HardDrive size={14} />, badge: tag(t('sttBadgeBest'), 'accent'), aside: localStatus('whisper-turbo'),
     },
     {
       value: 'omnilingual-300m', group: offline, label: t('sttEngineOmni'), description: t('sttEngineOmniDesc'),
@@ -1228,9 +1229,12 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   useEffect(() => {
     if (liveWanted && sttReady[liveWanted]) switchLive(liveWanted);
   }, [liveWanted, sttReady, switchLive]);
+  /** The model that writes the result, where it is one on this computer. */
+  const engineModel = voiceSttEngine === INSTANT_ENGINE ? liveUsed : voiceSttEngine;
   /** Its result is the live text: that is switched on with it, and fetched when it is not here yet. */
   const chooseEngine = (engine: string) => {
     setVoiceSttEngine(engine);
+    setPref('voiceEngineMeant', true);
     if (engine !== INSTANT_ENGINE) return;
     setPref('voiceLiveModel', liveUsed);
     setVoiceLiveMode(true);
@@ -1658,21 +1662,21 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               aside={<Select value={voiceSttEngine} onChange={chooseEngine} options={sttOptions} className="w-[220px]" maxHeight={460} menuWidth={400} />}
             >
               {/* Offline model chosen but not installed -> inline download */}
-              {voiceSttEngine in LOCAL_STT_MODELS && sttReady[voiceSttEngine] === false && (
+              {engineModel in LOCAL_STT_MODELS && sttReady[engineModel] === false && (
                 <div className="mt-2.5">
-                  {sttDl[voiceSttEngine] ? (
+                  {sttDl[engineModel] ? (
                     <div>
                       <div className="flex justify-between text-[11px] text-ink-2 mb-1">
                         <span>{t('sttDownloading')}</span>
-                        <span className="tabular-nums">{Math.round(sttDl[voiceSttEngine].received / 1048576)} / {Math.max(1, Math.round(sttDl[voiceSttEngine].total / 1048576))} MB</span>
+                        <span className="tabular-nums">{Math.round(sttDl[engineModel].received / 1048576)} / {Math.max(1, Math.round(sttDl[engineModel].total / 1048576))} MB</span>
                       </div>
                       <div className="h-1.5 bg-group-2 rounded-full overflow-hidden">
-                        <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${Math.min(100, (sttDl[voiceSttEngine].received / Math.max(1, sttDl[voiceSttEngine].total)) * 100)}%` }} />
+                        <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${Math.min(100, (sttDl[engineModel].received / Math.max(1, sttDl[engineModel].total)) * 100)}%` }} />
                       </div>
                     </div>
                   ) : (
-                    <button type="button" onClick={() => downloadStt(voiceSttEngine)} className={btnSecondary}>
-                      <Download size={14} /> {t('sttDownloadCta').replace('{size}', LOCAL_STT_MODELS[voiceSttEngine]?.size ?? '')}
+                    <button type="button" onClick={() => downloadStt(engineModel)} className={btnSecondary}>
+                      <Download size={14} /> {t('sttDownloadCta').replace('{size}', LOCAL_STT_MODELS[engineModel]?.size ?? '')}
                     </button>
                   )}
                 </div>
@@ -1719,6 +1723,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                       onChange={(on) => {
                         setPref('voiceLiveModel', liveUsed);
                         setVoiceLiveMode(on);
+                        // The engine beside it is meant as it stands: it goes on writing the result.
+                        if (on) setPref('voiceEngineMeant', true);
                         // Without it there would be nothing to paste.
                         if (!on && voiceSttEngine === INSTANT_ENGINE) setVoiceSttEngine('auto');
                         // Load now, while the user is still in Settings, rather than on the
@@ -1731,7 +1737,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 </>}
               >
                 {/* The model of the chosen language is not here yet. */}
-                {sttReady[liveShown] === false && <div className="mt-2.5">{liveDownload}</div>}
+                {sttReady[liveShown] === false && engineModel !== liveShown && <div className="mt-2.5">{liveDownload}</div>}
               </Row>
             </>
         </Group>

@@ -83,6 +83,8 @@ export interface Prefs {
   micBoostDb: number;
   /** The model that writes live text (utils/liveModels.ts); '' = never chosen. */
   voiceLiveModel: string;
+  /** The engine was chosen by hand while live text was on (see utils/engineMeant.ts). */
+  voiceEngineMeant: boolean;
   /** Phrases that are written as something longer when they are said on their own. */
   quickTexts: QuickText[];
   /** Apps in which the shortcuts stand aside (src-tauri/src/quiet_apps.rs). */
@@ -120,6 +122,7 @@ export const DEFAULT_PREFS: Prefs = {
   voicePopupMovable: false,
   micBoostDb: -1,
   voiceLiveModel: '',
+  voiceEngineMeant: false,
   quickTexts: [],
   quietApps: [],
 };

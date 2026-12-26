@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.130',
+    date: '2026-12-27',
+    changes: [
+      { en: 'Dictation is as quick as before for everybody who has live text on: 1.0.128 made some people wait a few seconds for Whisper. Whoever wants Whisper chooses it once more', id: 'Dikte kembali secepat dulu untuk yang menyalakan teks langsung: di 1.0.128 sebagian orang jadi menunggu Whisper beberapa detik. Yang memang mau Whisper tinggal memilihnya sekali lagi' },
+      { en: 'The choice for transcription names every AI model, with the size of its download', id: 'Pilihan “Model AI transkripsi” kini menyebut nama tiap model dan ukuran unduhannya' },
+      { en: 'The settings window stands still while you work in another app, which saves power', id: 'Jendela Pengaturan diam saat kamu bekerja di aplikasi lain, jadi lebih hemat daya' },
+    ],
+  },
+  {
     version: '1.0.129',
     date: '2026-12-27',
     changes: [

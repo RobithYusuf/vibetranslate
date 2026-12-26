@@ -390,6 +390,15 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   globalThis.tauri = undefined;
 }
 
+// ---- nobody gets slower by an update
+{
+  const { engineAsBefore } = await load('utils/engineMeant.ts');
+  is(engineAsBefore('whisper-turbo', true, false), 'live', 'the live text was the result: it stays so');
+  is(engineAsBefore('whisper-turbo', true, true), 'whisper-turbo', 'chosen by hand since');
+  is(engineAsBefore('whisper-turbo', false, false), 'whisper-turbo', 'without live text it always wrote the result');
+  is([engineAsBefore('auto', true, false), engineAsBefore('live', true, false), engineAsBefore('groq', true, false)], ['auto', 'live', 'groq'], 'the others stay');
+}
+
 // ---- how a result came about, in the words people use
 {
   const { modelName, seconds, step } = await load('utils/made.ts');

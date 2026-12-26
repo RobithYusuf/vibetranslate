@@ -33,7 +33,7 @@ export default function PopupLook({ look, level, act, small = false, className =
     let last = performance.now();
     let frame = requestAnimationFrame(function draw(t) {
       frame = requestAnimationFrame(draw);
-      if (t - last < FRAME_MS) return;
+      if (t - last < FRAME_MS || document.documentElement.classList.contains('vt-away')) return;
       const [w, h, dpr] = [el.clientWidth, el.clientHeight, window.devicePixelRatio || 1];
       if (!w || !h) return;
       if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {

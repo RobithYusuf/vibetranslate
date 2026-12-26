@@ -75,6 +75,15 @@ function App() {
   useEffect(() => { if (drawn && !intro && !slow) setBoot('gone'); }, [drawn, intro, slow]);
 
   useSettings();
+  // Nothing moves in the settings while another app is in front: it used a third of a processor for nobody.
+  useEffect(() => {
+    if (!isMainWindow) return;
+    const set = () => document.documentElement.classList.toggle('vt-away', !document.hasFocus());
+    set();
+    window.addEventListener('focus', set);
+    window.addEventListener('blur', set);
+    return () => { window.removeEventListener('focus', set); window.removeEventListener('blur', set); };
+  }, [isMainWindow]);
   // Light/dark tokens for every window (settings, popup, overlays) from one stored choice.
   useApplyTheme();
 

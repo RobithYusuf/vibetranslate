@@ -11,6 +11,7 @@ import { isValidShortcut } from '@/utils/validShortcut';
 import { emit, listen } from '@tauri-apps/api/event';
 import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT } from '@/utils/constants';
 import { SETTINGS_REPLACED } from '@/utils/settingsFile';
+import { engineAsBefore } from '@/utils/engineMeant';
 
 // App (every window) and Settings (main window) both call this hook, so the load ran twice in
 // the main window: double keychain reads and migration, and the second pass could land after
@@ -258,6 +259,8 @@ export function useSettings() {
             // The notch was picked for being small while one speaks: it does not grow with an update.
             if (raw && !('popupSize' in raw) && useAppStore.getState().voicePopupPosition === 'notch' && (raw as { voicePopupSize?: unknown }).voicePopupSize !== 'big') loaded.popupSize = 'compact';
             useAppStore.setState({ prefs: loaded });
+            const { voiceSttEngine: engine, voiceLiveMode: live, setVoiceSttEngine } = useAppStore.getState();
+            setVoiceSttEngine(engineAsBefore(engine, live, loaded.voiceEngineMeant));
           }
           if (settings.soundEnabled !== undefined) setSoundEnabled(settings.soundEnabled);
           if (settings.loadingEnabled !== undefined) setLoadingEnabled(settings.loadingEnabled);
