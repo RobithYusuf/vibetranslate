@@ -317,7 +317,7 @@ try {
   keys(`${ctrl}+a`); await sleep(200);
   await listen(`${ctrl}+alt+shift+v`);
   shot('5-listening');
-  if (!win && !mac) check('the popup is in the middle, and the large one', ...middle(460));
+  if (!win && !mac) check('the popup is in the middle, and the medium one', ...middle(376));
   if (process.env.SMOKE_MICROPHONE) {
     keys(`${ctrl}+alt+shift+v`);
     const spoken = await until(15_000, () => read(text).includes('this was spoken'));
@@ -468,7 +468,7 @@ try {
     await tryIt((name) => press(`^${name}$`));
     press('^(Appearance|Tampilan)$'); await sleep(1200);
 
-    // The small one first: the large one, which a new app starts with, comes further on.
+    // The small one first, then the large one; a new app starts with the one between.
     const small = press('^(Small|Kecil)$'); await sleep(1200);
     check('the popup can be made compact', small === 'pressed', small);
     const offered = press('^Notch$'); await sleep(1200);
