@@ -83,7 +83,9 @@ jobs:
           Get-AppxPackage | Where-Object { $_.PackageFamilyName -eq $env:SMOKE_PACKAGE } | Remove-AppxPackage
           foreach ($left in "$env:LOCALAPPDATA\Packages\$env:SMOKE_PACKAGE", "$env:APPDATA\id.vibetranslate.desktop", "$env:LOCALAPPDATA\id.vibetranslate.desktop") {
             "$left  $(Test-Path $left)" | Out-File -Append -Encoding utf8 smoke-out\after-removal.txt
+            if (Test-Path $left) { $still = $true }
           }
+          if ($still) { throw 'something of the app is left behind' }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:

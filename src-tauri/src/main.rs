@@ -72,6 +72,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(sound_off::GUARD_ARG) {
         sound_off::guard(std::env::args_os().nth(2).unwrap_or_default().into());
     }
+    packaged::keep_inside();
     let builder = tauri::Builder::default();
     // Opening the app again shows the one that runs (macOS does this by itself). A second copy
     // meant two tray icons, shortcuts that only one of them got, and mouse shortcuts firing

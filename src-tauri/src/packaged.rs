@@ -38,6 +38,20 @@ pub fn is_packaged() -> bool {
     family().is_some()
 }
 
+/// Before anything is written: whatever the app keeps lies in the folder of the package, which goes when the app is
+/// removed. Windows leads our files there only when their folder is there already, and the browser inside the app, a
+/// program of its own, never does: it is told where. (Without this, its files and our log were left behind.)
+pub fn keep_inside() {
+    let (Some(family), Some(local)) = (family(), std::env::var_os("LOCALAPPDATA")) else { return };
+    let cache = Path::new(&local).join("Packages").join(family).join("LocalCache");
+    for part in ["Local", "Roaming"] {
+        let _ = std::fs::create_dir_all(cache.join(part).join(OURS));
+    }
+    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", cache.join("Local").join(OURS));
+}
+/// The app's folder under AppData (tauri.conf.json, identifier).
+const OURS: &str = "id.vibetranslate.desktop";
+
 /// Where another program finds a file of ours. What was there before the package was installed (from
 /// the app of the website) stays in its place, so the folder of the package is only taken if it is there.
 pub fn seen_by_others(path: &Path) -> PathBuf {

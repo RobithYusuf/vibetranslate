@@ -28,6 +28,13 @@ static class Tool {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [StructLayout(LayoutKind.Sequential)] struct Spot { public int X, Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
+  // Above all ordinary windows and below those that are always on top. Windows puts a new window of a program that is
+  // not in front behind the windows of the one that is, and then a test looks at the wrong one.
+  static void Raise(IntPtr h) {
+    const uint STAY = 1 | 2 | 0x10; // no size, no move, not activated
+    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, STAY); SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, STAY);
+  }
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint which);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int what);
@@ -216,6 +223,7 @@ static class Tool {
       BackColor = Color.HotPink; Location = new Point(x - 20, y - 6); MinimumSize = Size = new Size(40, 12);
       MouseDown += delegate { Hit = true; };
     }
+    protected override void OnShown(EventArgs e) { base.OnShown(e); Raise(Handle); }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000080; return p; } }
   }
@@ -307,7 +315,10 @@ static class Tool {
       box.TextChanged += delegate { File.WriteAllText(file, box.Text); };
       // Like a menu or an inline edit: leaving the window is noted, so a stolen focus shows up.
       Deactivate += delegate { File.AppendAllText(file + ".blur", "x"); };
-      Shown += delegate { TopMost = true; SetForegroundWindow(Handle); Activate(); TopMost = false; box.Focus(); box.SelectAll(); File.WriteAllText(file, box.Text); };
+      Shown += delegate { TopMost = true; SetForegroundWindow(Handle); Activate(); TopMost = false; box.Focus(); box.SelectAll(); File.WriteAllText(file, box.Text);
+        // Not let to the front: a click on the title is always obeyed, and leaves the selection as it is.
+        if (GetForegroundWindow() != Handle) { Main(new string[] { "click", (Left + 220).ToString(), (Top + 14).ToString() }); }
+      };
     }
   }
 }
