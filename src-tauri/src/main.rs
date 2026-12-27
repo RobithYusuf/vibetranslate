@@ -51,6 +51,7 @@ mod sound;
 mod sound_off;
 mod ocr;
 mod brain;
+mod pause;
 mod quiet_apps;
 #[cfg(target_os = "windows")]
 mod priority;
