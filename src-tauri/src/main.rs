@@ -38,6 +38,7 @@ mod subtitles;
 mod film_text;
 mod film_lines;
 mod internet;
+mod fall;
 mod files;
 mod dub;
 mod say;
@@ -51,6 +52,7 @@ mod sound;
 mod sound_off;
 mod ocr;
 mod brain;
+mod pause;
 mod quiet_apps;
 #[cfg(target_os = "windows")]
 mod priority;
@@ -276,6 +278,8 @@ fn main() {
             ocr::screenshot_text,
             ocr::screenshot_preview,
             ocr::text_language,
+            fall::fall_open,
+            fall::fall_over,
             mascot::mascot_state,
             mascot::mascot_set,
             mascot::mascot_plain_icon,

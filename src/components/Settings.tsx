@@ -18,7 +18,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useSettings } from '@/hooks/useSettings';
 import { useServerNotice } from '@/hooks/useServerNotice';
 import { useServerModels } from '@/hooks/useServerModels';
-import toast, { Toaster } from 'react-hot-toast';
+import toast from 'react-hot-toast';
 import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, FONT_OPTIONS, scaleValueFor } from '@/utils/constants';
 import { CHANGELOG } from '@/utils/changelog';
 import { AIProvider } from '@/types';
@@ -46,6 +46,8 @@ import Select from './Select';
 import { Welcome } from './Welcome';
 import LookPicker from './settings/LookPicker';
 import MascotCard from './settings/MascotCard';
+import Notices from './settings/Notices';
+import { savedNotice, snapshot, type Snapshot } from '@/utils/savedNotice';
 import TextSize from './settings/TextSize';
 import SilencePause from './settings/SilencePause';
 import SkinPicker, { PopupSkinRow } from '@/skins/SkinPicker';
@@ -91,6 +93,9 @@ interface SettingsProps {
   /** A version that was put off with "Later", when it was last looked for, and whether that worked. */
   update?: { waiting: string | null; checkedAt: number | null; failed: boolean; show: () => void };
 }
+
+/** A change this long after the last press is not the user's (saving waits half a second itself). */
+const HAND_MS = 4000;
 
 export default function Settings({ onCheckForUpdates, update }: SettingsProps = {}) {
   const {
@@ -544,12 +549,11 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         console.log('[Settings] Autostart disabled in OS');
       }
       setAutoStart(enabled);
-      toast.success(enabled ? 'Start at login enabled' : 'Start at login disabled');
     } catch (err) {
       console.error('[Settings] Failed to change autostart:', err);
-      toast.error('Failed to change startup setting');
+      toast.error(t('noticeFailed'));
     }
-  }, [setAutoStart]);
+  }, [setAutoStart, t]);
 
   // Auto-test API key after typing stops
   useEffect(() => {
@@ -589,18 +593,33 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   }, [apiKey, provider, model, customModel, customBaseURL]);
 
   // Auto-save with debounce
+  const keptRef = useRef<Snapshot | null>(null);
+  // When somebody last pressed something here: the app changes some things by itself (the model of the free server).
+  const handRef = useRef(0);
+  useEffect(() => {
+    const hand = () => { handRef.current = Date.now(); };
+    window.addEventListener('pointerdown', hand, true);
+    window.addEventListener('keydown', hand, true);
+    return () => { window.removeEventListener('pointerdown', hand, true); window.removeEventListener('keydown', hand, true); };
+  }, []);
   const autoSave = useCallback(async () => {
     setSaveStatus('saving');
     try {
       await save();
       setSaveStatus('saved');
+      // By its name, where the eyes are: the word at the bottom of the sidebar was hardly seen. Not for what another
+      // window changed, and not for what was only read in.
+      const now = snapshot(useAppStore.getState()), was = keptRef.current;
+      keptRef.current = now;
+      const said = was && Date.now() - handRef.current < HAND_MS ? savedNotice(was, now, t, useAppStore.getState().uiLanguage) : null;
+      if (said) toast.success(said, { id: 'saved', duration: 1900 });
       console.log('[AutoSave] Settings saved');
       setTimeout(() => setSaveStatus('idle'), 1500);
     } catch (error) {
       console.error('[AutoSave] Failed:', error);
       setSaveStatus('idle');
     }
-  }, [save]);
+  }, [save, t]);
 
   useEffect(() => {
     // Don't autosave until persisted settings have loaded — otherwise the 500ms debounce
@@ -1741,7 +1760,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                     options={liveOptions}
                     className="w-[165px]"
                     maxHeight={320}
-                    menuWidth={270}
+                    menuWidth="fit"
                   />
                   {sttReady[liveUsed] === undefined ? (
                     // Status check still in flight: a Toggle here would arm live mode with no model.
@@ -2225,8 +2244,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               </>}
             />
           )}
-          <PopupSkinRow />
+          <PopupSkinRow part="voice" />
           <LookPicker value={prefs.popupLook} onChange={(v) => setPref('popupLook', v)} />
+          <PopupSkinRow part="text" />
           {prefs.popupLook !== 'wave' && (
             <Row
               title={t('loadingLook')}
@@ -2511,20 +2531,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   return (
     <div className="h-full flex bg-canvas text-ink overflow-hidden">
-      <Toaster
-        position="top-center"
-        toastOptions={{
-          style: {
-            background: 'rgb(var(--c-group))',
-            color: 'rgb(var(--c-text))',
-            border: '1px solid rgb(var(--c-line))',
-            boxShadow: '0 10px 30px var(--shadow)',
-            fontSize: '13px',
-            borderRadius: '10px',
-          },
-          success: { iconTheme: { primary: 'rgb(var(--c-accent))', secondary: 'rgb(var(--c-on-accent))' } },
-        }}
-      />
+      <Notices />
 
       {/* Sidebar: brand, sections, and the master switch for every shortcut. A panel floating
           inside the window, as in macOS 26; on macOS the window buttons sit in its top row

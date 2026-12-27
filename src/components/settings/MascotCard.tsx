@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import toast from 'react-hot-toast';
 import { listen } from '@tauri-apps/api/event';
 import { useI18n } from '@/i18n';
 import Select from '@/components/Select';
@@ -33,7 +34,7 @@ export default function MascotCard() {
         <Row
           title={t('mascotShow')}
           desc={t('mascotShowDesc')}
-          aside={<Toggle enabled={state.on} label={t('mascotShow')} onChange={(on) => { setState({ ...state, on }); void invoke('mascot_set', { on }).catch(() => {}); }} />}
+          aside={<Toggle enabled={state.on} label={t('mascotShow')} onChange={(on) => { setState({ ...state, on }); toast.success(`${t('mascotShow')}: ${t(on ? 'noticeOn' : 'noticeOff')}\n${t('saved')}`, { id: 'saved', duration: 1900 }); void invoke('mascot_set', { on }).catch(() => {}); }} />}
         />
         {state.on && <>
           <Row

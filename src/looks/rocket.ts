@@ -35,7 +35,7 @@ export class Rocket implements World {
     const power = f.act === 'hears' ? f.sound : f.busy ? 0.6 : 0;
 
     if (!this.stars.length) this.stars = Array.from({ length: small ? 5 : 18 }, (_, i) => ({ x: ((i * 0.618) % 1) * w, y: (0.06 + ((i * 0.377) % 1) * 0.88) * h, z: 0.3 + ((i * 0.731) % 1) * 0.7 }));
-    this.space(f, power + this.boost * 0.4);
+    if (!f.alone) this.space(f, power + this.boost * 0.4);
 
     const ground = h * 0.93, landed = 850;
     let [x, y, angle] = [fly.x, fly.y, fly.angle];
@@ -67,7 +67,9 @@ export class Rocket implements World {
     const tail: [number, number] = [x - cx * 10 * size, y - cy * 10 * size];
     const color = colorOf(f);
     this.wave.draw(f, h * 0.56, 0.62, ground, (at) => Math.exp(-(((at - tail[0]) / (15 * size)) ** 2)) * (0.25 + this.flame), (at) => (t > landed ? Math.exp(-(((Math.abs(at - w / 2) - (t - landed) * 0.4) / 16) ** 2)) * Math.max(0, 1 - (t - landed) / 420) : 0));
-    this.smoke(f, tail, [cx, cy], size, ground, done && t < landed && t > 560, landed);
+    if (!f.alone) this.smoke(f, tail, [cx, cy], size, ground, done && t < landed && t > 560, landed);
+    // Without fuel.
+    if (f.alone) this.flame = 0;
     if (done && this.was < landed && t >= landed) for (let i = 0; i < (small ? 8 : 18); i++) {
       const side = i % 2 ? 1 : -1;
       this.puffs.push({ x: w / 2 + side * 3 * size, y: ground - 1, vx: side * (0.5 + Math.random() * 2) * size, vy: -Math.random() * 0.5, r: (1.4 + Math.random() * 1.6) * size, life: 1, fades: 0.03, hot: false });
@@ -82,6 +84,11 @@ export class Rocket implements World {
     this.ship(g, f, color, fly.facing);
     g.restore();
     g.globalAlpha = 1;
+  }
+
+  parts(_w: number, h: number, small: boolean): ReturnType<World['parts']> {
+    const wide = 34 * clamp(h / 60, 0.44, 1) * (small ? 1.12 : 1);
+    return [{ x: this.from.x, y: this.from.y, w: wide, h: wide, late: 0 }];
   }
 
   /** Stars go by; the louder the voice, the longer they are drawn out. */

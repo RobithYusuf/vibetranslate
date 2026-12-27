@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { isSkinKey, readPopupChoice, readPopupSkin, savePopupChoice, saveSkin, windowSkin, type PopupSkin, type Skin } from './skins';
+import { isSkinKey, readNoticeDressed, readPopupChoice, readPopupSkin, saveNoticeDressed, savePopupChoice, saveSkin, windowSkin, type PopupPart, type PopupSkin, type Skin } from './skins';
 
 /** Follows a choice that this window or another one may change. */
 function useStored<T>(read: () => T): [T, (v: T) => void] {
@@ -24,9 +24,16 @@ export function useSkin(): [Skin, (skin: Skin) => void] {
   return [worn ?? skin, useCallback((next: Skin) => { setSkin(next); saveSkin(next); }, [setSkin])];
 }
 
-export function usePopupChoice(): [PopupSkin, (own: PopupSkin) => void] {
-  const [own, setOwn] = useStored(readPopupChoice);
-  return [own, useCallback((next: PopupSkin) => { setOwn(next); savePopupChoice(next); }, [setOwn])];
+const popupOf = { voice: () => readPopupChoice('voice'), text: () => readPopupChoice('text') };
+export function usePopupChoice(part: PopupPart = 'voice'): [PopupSkin, (own: PopupSkin) => void] {
+  const [own, setOwn] = useStored(popupOf[part]);
+  return [own, useCallback((next: PopupSkin) => { setOwn(next); savePopupChoice(next, part); }, [setOwn, part])];
 }
 
-export const usePopupSkin = (): Skin => useStored(readPopupSkin)[0];
+const voiceSkin = () => readPopupSkin('voice');
+export const usePopupSkin = (): Skin => useStored(voiceSkin)[0];
+
+export function useNoticeDressed(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useStored(readNoticeDressed);
+  return [on, useCallback((next: boolean) => { setOn(next); saveNoticeDressed(next); }, [setOn])];
+}

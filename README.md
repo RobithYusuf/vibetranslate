@@ -142,6 +142,10 @@ key fires every time it is pressed, in any app, so pick one you never type with 
 
 ## 📦 Install
 
+**With an AI agent** (Claude Code, Codex, Cursor …): send it this.
+
+> Install VibeTranslate on this computer. Follow https://vibetranslate.web.id/install.md, tell me what you are going to run first, and at the end tell me what I still have to allow myself.
+
 Get it from [vibetranslate.web.id/download](https://vibetranslate.web.id/download) or [Releases](../../releases).
 
 - **macOS** — open the DMG, drag to Applications, then grant **Accessibility** when prompted

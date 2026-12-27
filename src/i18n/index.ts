@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useAppStore } from '@/stores/appStore';
 import { translations, Language, TranslationKey } from './translations';
 
@@ -7,9 +8,9 @@ export { translations };
 export function useI18n() {
   const uiLanguage = useAppStore((state) => state.uiLanguage);
   
-  const t = (key: TranslationKey): string => {
-    return translations[uiLanguage][key] || translations.en[key] || key;
-  };
+  // The same function until the language changes: a new one for each picture made whoever depends on it start over,
+  // and Settings saved itself again and again.
+  const t = useCallback((key: TranslationKey): string => translations[uiLanguage][key] || translations.en[key] || key, [uiLanguage]);
   
   return { t, language: uiLanguage };
 }

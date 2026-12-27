@@ -2529,6 +2529,71 @@ pub(crate) fn build_mascot(app: &AppHandle, label: &str) -> tauri::Result<tauri:
     Ok(window)
 }
 
+/// The window somebody falls through out of the recording popup (fall.rs): over the popup, `below` points longer, clear,
+/// and whatever is clicked there arrives at what lies under it.
+#[cfg_attr(target_os = "linux", allow(unused_variables, unused_mut))]
+pub(crate) fn build_fall(app: &AppHandle, label: &str, popup: &tauri::WebviewWindow, below: f64) -> tauri::Result<tauri::WebviewWindow> {
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("fall.html".into()))
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .title("")
+        .inner_size(376.0, 330.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .skip_taskbar(true)
+        .visible(false);
+    #[cfg(target_os = "windows")]
+    {
+        builder = win_notch::clear(builder);
+    }
+    let window = build_over_all(|| builder.build())?;
+    #[cfg(target_os = "macos")]
+    {
+        round_hud_window(&window, 0.0);
+        let _ = window.set_shadow(false);
+        see_through_page(&window);
+        keep_page_awake(&window);
+        clicks_through(&window, true);
+        let under = popup.ns_window()? as usize;
+        let level = overlay_level_for("recording") + 1;
+        let _ = window.with_webview(move |wv| unsafe {
+            use cocoa::base::{id, nil, YES};
+            use cocoa::foundation::NSRect;
+            use objc::{msg_send, sel, sel_impl};
+            let ns = wv.ns_window() as id;
+            if ns == nil {
+                return;
+            }
+            let mut place: NSRect = msg_send![under as id, frame];
+            // From below: the lower edge goes down, the upper one stays.
+            place.origin.y -= below;
+            place.size.height += below;
+            let _: () = msg_send![ns, setLevel: level];
+            let behavior: u64 = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8); // allSpaces|stationary|ignoresCycle|fsAux
+            let _: () = msg_send![ns, setCollectionBehavior: behavior];
+            let _: () = msg_send![ns, setFrame: place display: YES];
+            let _: () = msg_send![ns, orderFrontRegardless];
+        });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        no_room_for_a_title(&window);
+        win_notch::undress(&window);
+        let (at, size, scale) = (popup.outer_position()?, popup.outer_size()?, popup.scale_factor()?);
+        let long = tauri::PhysicalSize { width: size.width, height: size.height + (below * scale) as u32 };
+        // Placed twice: arriving on a screen with another scale, Windows resizes the window.
+        window.set_position(at)?;
+        window.set_size(long)?;
+        window.set_position(at)?;
+        clicks_through(&window, true);
+        let _ = appear(app, &window, true);
+        clicks_through(&window, true);
+    }
+    Ok(window)
+}
+
 /// The free part of every screen (no menu bar, Dock or taskbar) in the space of `cursor_in_space`, the first screen
 /// first, with how many of its units make a point of a page there.
 pub(crate) fn free_screens(window: &tauri::WebviewWindow) -> Vec<(Rect, f64)> {

@@ -3,6 +3,9 @@ import { Download, RefreshCw, AlertTriangle, ChevronDown, ChevronRight } from 'l
 import logoMark from '@/assets/logo-mark.png';
 import { useI18n } from '@/i18n';
 import type { UpdatePhase, UpdateInfo } from '@/hooks/useUpdater';
+import Bird from '@/skins/Bird';
+import SkinScene from '@/skins/SkinScene';
+import { useNoticeDressed, useSkin } from '@/skins/useSkin';
 import { btnPrimary, btnSecondary } from './settings/ui';
 
 interface UpdateModalProps {
@@ -23,6 +26,8 @@ interface UpdateModalProps {
 export default function UpdateModal({ phase, info, progress, stalled, error, onInstall, onDismiss, onRetry, onSkip }: UpdateModalProps) {
   const { t } = useI18n();
   const [showNotes, setShowNotes] = useState(false);
+  const [skin] = useSkin();
+  const [dressed] = useNoticeDressed();
   const visible = phase === 'available' || phase === 'downloading' || phase === 'installing' || phase === 'error';
   if (!visible) return null;
 
@@ -69,7 +74,13 @@ export default function UpdateModal({ phase, info, progress, stalled, error, onI
         aria-label={title}
         className="vt-drop mt-[52px] self-start w-full max-w-[440px] bg-group rounded-b-[12px] shadow-sheet overflow-hidden"
       >
-        {/* Header */}
+        {/* Header, with the picture of the theme and its bird above it */}
+        {dressed && (
+          <div className="relative h-[116px] overflow-hidden" aria-hidden="true" data-theme="dark" data-skin={skin}>
+            <SkinScene skin={skin} lively className="h-full w-full" />
+            <Bird skin={skin} body alive className="absolute bottom-[2px] left-1/2 w-[118px] -translate-x-1/2" />
+          </div>
+        )}
         <div className="flex items-center gap-3.5 px-5 pt-5 pb-4">
           <span className="w-11 h-11 rounded-[10px] bg-group-2 border border-line grid place-items-center shrink-0">
             <img src={logoMark} alt="" className="w-7 h-7 object-contain" draggable={false} />

@@ -181,6 +181,21 @@ for (const costume of ['santa', 'party', 'lantern', 'snorkel', 'flower', 'tophat
   for (let t = 0; t < 30_000; t += 16) { r.draw(pad, 428, 66, 'hears', 0.15 + 0.75 * Math.max(0, Math.sin(t / 95)) * (Math.sin(t / 700) > -0.4 ? 1 : 0), 16, INK); presents = Math.max(presents, r.gifts.length); }
   assert.ok(presents >= 1 && presents < 8, `presents on the ground at once: ${presents}`);
 }
+// Nobody said anything: the wave lies down, whatever it was at, and it says when there is room for words.
+for (const look of LOOKS.slice(1)) for (const small of [false, true]) for (const before of ['hears', 'works', 'turns']) {
+  const r = new LookRun(look, small), pad = paper(), [w, h] = small ? [50, 26] : [348, 44];
+  for (let t = 0; t < 1500; t += 16) r.draw(pad, w, h, before === 'hears' || t < 700 ? 'hears' : before, 0.2, 16, INK);
+  r.holds = true;
+  for (let t = 0; t < 2000; t += 16) r.draw(pad, w, h, 'falls', 0, 16, INK);
+  assert.ok(!r.fallen, `${look}: it waits until it is told where to fall`);
+  const { cut } = r.tumble;
+  assert.ok(cut.pieces.length >= 1 && cut.pieces.every((p) => p.w > 0 && p.h > 0) && (before !== 'hears' || cut.pieces.some((p) => p.x + p.w > 0 && p.x < w)), `${look}: who falls is in the picture`);
+  r.release(true);
+  let ms = 0;
+  for (; !r.fallen && ms < 4000; ms += 16) r.draw(pad, w, h, 'falls', 0, 16, INK);
+  assert.ok(ms > 900 && ms < 1300, `${look}: gone after ${ms} ms`);
+  assert.equal(pad.open(), 0);
+}
 const g = paper(), all = LOOKS.slice(1).map((l) => new LookRun(l, false)), began = performance.now();
 for (let i = 0; i < 300; i++) for (const r of all) r.draw(g, 428, 66, 'hears', 0.5 + 0.4 * Math.sin(i / 5), 16, INK);
 const ms = (performance.now() - began) / 300;

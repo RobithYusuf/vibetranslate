@@ -504,6 +504,8 @@ jobs:
           }
           EOF
           echo "--- latest.json ---"; cat downloads/latest.json
+          # For the scripts of the website (install.sh, install.ps1): they compare what they fetched with this.
+          (cd downloads && sha256sum "${APP_NAME}"_* > SHA256SUMS && cat SHA256SUMS)
           node scripts/changelog-notes.mjs "$VERSION" | sed 's/^• /- /' > release-notes.md
 
       - name: Publish GitHub Release

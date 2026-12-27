@@ -6,7 +6,7 @@
  * node scripts/smoke/mascot.mjs <the built app> <out folder>
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -102,6 +102,12 @@ try {
       check('a click opens the app', await until(12_000, settings));
       await sleep(1500);
       shot('17-mascot-opened');
+      // Left alone, Settings writes nothing: it once saved itself every other second, and a change came late.
+      const kept = path.join(data, 'settings.json'), when = () => statSync(kept).mtimeMs;
+      await sleep(4000);
+      const was = when();
+      await sleep(5000);
+      check('left alone, nothing is saved again and again', when() === was, `${was} -> ${when()}`);
       run('click', x, y);
       check('another one puts it away', await until(8_000, () => !settings()));
       check('the bird is still there', bird());

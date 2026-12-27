@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, ChevronRight, Circle, X } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { Bell, Bird as BirdIcon, CheckCircle2, ChevronRight, Circle, Languages, Mic, X, type LucideIcon } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { useI18n, type TranslationKey } from '@/i18n';
 import Select from '@/components/Select';
 import Toggle from '@/components/Toggle';
-import { Row, btnGhost, btnPrimary, btnSecondary } from '@/components/settings/ui';
+import { Group, Row, btnGhost, btnPrimary, btnSecondary } from '@/components/settings/ui';
 import Bird from './Bird';
 import SkinScene from './SkinScene';
-import { SKINS, type PopupSkin, type Skin } from './skins';
-import { usePopupChoice, useSkin } from './useSkin';
+import { readLook, saveLook } from '@/mascot/look';
+import { SKINS, type PopupPart, type PopupSkin, type Skin } from './skins';
+import { useNoticeDressed, usePopupChoice, useSkin } from './useSkin';
 
 export const SKIN_NAMES: Record<Skin, TranslationKey> = {
   emerald: 'skinEmerald', ocean: 'skinOcean', sunset: 'skinSunset', rose: 'skinRose', gold: 'skinGold', christmas: 'skinChristmas', newyear: 'skinNewYear', ramadan: 'skinRamadan',
@@ -45,13 +48,13 @@ export default function SkinPicker() {
 }
 
 /** What the popups wear: with the app, plain, or something of their own. */
-export function PopupSkinRow() {
+export function PopupSkinRow({ part }: { part: PopupPart }) {
   const { t } = useI18n();
-  const [own, setOwn] = usePopupChoice();
+  const [own, setOwn] = usePopupChoice(part);
   return (
     <Row
-      title={t('popupSkin')}
-      desc={t('popupSkinDesc')}
+      title={t(part === 'voice' ? 'popupSkin' : 'popupSkinText')}
+      desc={t(part === 'voice' ? 'popupSkinDesc' : 'popupSkinTextDesc')}
       aside={
         <Select
           value={own}
@@ -71,10 +74,10 @@ export function PopupSkinRow() {
 function Shop({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const [skin, setSkin] = useSkin();
-  const [popup, setPopup] = usePopupChoice();
+  // First the theme, then what goes along with it.
+  const [step, setStep] = useState<'theme' | 'along'>('theme');
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
       if (e.key !== 'Tab') return;
@@ -85,6 +88,8 @@ function Shop({ onClose }: { onClose: () => void }) {
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [onClose]);
+  useEffect(() => { box.current?.querySelector<HTMLElement>(step === 'theme' ? '[role="radio"][aria-checked="true"]' : '[data-done]')?.focus(); }, [step]);
+  const done = () => { toast.success(`${t('skinTitle')}: ${t(SKIN_NAMES[skin])}\n${t('saved')}`, { id: 'saved' }); onClose(); };
   return (
     <div className="vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-6 backdrop-blur-[3px]" onMouseDown={onClose}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={t('skinTitle')} onMouseDown={(e) => e.stopPropagation()}
@@ -93,24 +98,61 @@ function Shop({ onClose }: { onClose: () => void }) {
           <span className="text-[14px] font-semibold text-ink">{t('skinTitle')}</span>
           <button type="button" onClick={onClose} className={`${btnGhost} w-7 !px-0`} aria-label={t('updateClose')}><X size={15} /></button>
         </div>
-        <div role="radiogroup" aria-label={t('skinTitle')} className="space-y-4 overflow-y-auto p-4">
-          {SHELVES.map(([shelf, skins]) => (
-            <div key={shelf}>
-              <p className="mb-2 text-[12px] font-medium text-ink-2">{t(shelf)}</p>
-              <div className="grid grid-cols-2 gap-2.5 min-[720px]:grid-cols-3">
-                {skins.map((id) => <Card key={id} id={id} on={skin === id} onPick={() => setSkin(id)} />)}
+        {step === 'theme' ? (
+          <div role="radiogroup" aria-label={t('skinTitle')} className="space-y-4 overflow-y-auto p-4">
+            {SHELVES.map(([shelf, skins]) => (
+              <div key={shelf}>
+                <p className="mb-2 text-[12px] font-medium text-ink-2">{t(shelf)}</p>
+                <div className="grid grid-cols-2 gap-2.5 min-[720px]:grid-cols-3">
+                  {skins.map((id) => <Card key={id} id={id} on={skin === id} onPick={() => setSkin(id)} />)}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-        <div className="flex items-center gap-4 border-t border-line px-4 py-3">
-          <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[12.5px] text-ink">
-            <Toggle size="sm" enabled={popup === 'same'} onChange={(on) => setPopup(on ? 'same' : 'emerald')} label={t('skinPopupToo')} />
-            {t('skinPopupToo')}
-          </span>
-          <button type="button" onClick={onClose} className={btnPrimary}>{t('lookDone')}</button>
+            ))}
+          </div>
+        ) : <Along skin={skin} />}
+        <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
+          {step === 'theme'
+            ? <button type="button" onClick={() => setStep('along')} className={btnPrimary}>{t('skinNext')}<ChevronRight size={14} className="-mr-1" /></button>
+            : <>
+              <button type="button" onClick={() => setStep('theme')} className={`${btnSecondary} mr-auto`}>{t('skinBack')}</button>
+              <button type="button" data-done onClick={done} className={btnPrimary}>{t('lookDone')}</button>
+            </>}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** What wears the theme along with the app. All of it, until somebody says otherwise. */
+function Along({ skin }: { skin: Skin }) {
+  const { t } = useI18n();
+  const [voice, setVoice] = usePopupChoice('voice');
+  const [text, setText] = usePopupChoice('text');
+  const [notices, setNotices] = useNoticeDressed();
+  const [mascot, setMascot] = useState(() => readLook().costume === 'same');
+  const [hasMascot, setHasMascot] = useState(false);
+  useEffect(() => { void invoke<{ supported: boolean }>('mascot_state').then((m) => setHasMascot(m.supported)).catch(() => {}); }, []);
+  const rows: [LucideIcon, TranslationKey, TranslationKey, boolean, (on: boolean) => void][] = [
+    [Mic, 'alongVoice', 'alongVoiceDesc', voice === 'same', (on) => setVoice(on ? 'same' : 'emerald')],
+    [Languages, 'alongText', 'alongTextDesc', text === 'same', (on) => setText(on ? 'same' : 'emerald')],
+    ...(hasMascot ? [[BirdIcon, 'mascotTitle', 'alongMascotDesc', mascot, (on: boolean) => { setMascot(on); saveLook({ ...readLook(), costume: on ? 'same' : 'emerald' }); }] as [LucideIcon, TranslationKey, TranslationKey, boolean, (on: boolean) => void]] : []),
+    [Bell, 'alongNotices', 'alongNoticesDesc', notices, setNotices],
+  ];
+  return (
+    <div className="overflow-y-auto p-4">
+      <div className="relative isolate mb-4 h-[132px] overflow-hidden rounded-[10px]" data-theme="dark" data-skin={skin}>
+        <SkinScene skin={skin} lively className="absolute inset-0 -z-10 h-full w-full" />
+        <Bird skin={skin} body alive className="absolute bottom-[10px] right-[24px] w-[150px]" />
+        <div className="flex h-full max-w-[58%] flex-col justify-center pl-5 text-white [text-shadow:0_1px_6px_rgb(0_0_0/0.55)]">
+          <span className="text-[17px] font-semibold">{t('alongTitle').replace('{skin}', t(SKIN_NAMES[skin]))}</span>
+          <span className="mt-1 text-[12.5px] text-white/85">{t('alongSays')}</span>
+        </div>
+      </div>
+      <Group>
+        {rows.map(([Icon, title, desc, on, set]) => (
+          <Row key={title} title={<span className="flex items-center gap-2"><Icon size={15} className="text-ink-2" />{t(title)}</span>} desc={t(desc)} aside={<Toggle enabled={on} label={t(title)} onChange={set} />} />
+        ))}
+      </Group>
     </div>
   );
 }
