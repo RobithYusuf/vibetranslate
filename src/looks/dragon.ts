@@ -108,6 +108,13 @@ export class Dragon implements World {
     g.globalAlpha = 1;
   }
 
+  /** Its head first, and the rest after it, as a rope that is let go. */
+  parts(w: number, h: number, small: boolean): ReturnType<World['parts']> {
+    const long = 2 * clamp(h / 60, 0.5, 1) * (small ? 1.05 : 1), all = this.past.map((p) => p.x), { x } = this.head;
+    const [from, to] = [Math.max(0, Math.min(...all, x) - 8 * long), Math.min(w, Math.max(...all, x) + 8 * long)];
+    return Array.from({ length: Math.ceil((to - from) / long) }, (_, i) => from + (i + 0.5) * long).map((at) => ({ x: at, y: h / 2, w: long + 0.6, h, late: Math.min(330, Math.max(0, Math.abs(at - x) - 8 * long) * 3.2) }));
+  }
+
   private go(far: number, room: Parameters<Flight['step']>[1], wish: boolean): boolean {
     const fly = this.flight!, began = fly.step(far, room, wish);
     this.up += clamp(fly.facing - this.up, -far * 0.055, far * 0.055);

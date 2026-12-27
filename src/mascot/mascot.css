@@ -1,10 +1,10 @@
 html, body, #root { height: 100%; margin: 0; background: transparent; overflow: hidden; -webkit-user-select: none; user-select: none; }
 .m-all { position: fixed; inset: 0; }
 .m-edge, .m-fx { position: absolute; left: 0; top: 0; pointer-events: none; }
-.m-edge { filter: drop-shadow(0 5px 11px rgb(0 0 0 / 0.32)); }
+/* No shadow: WebKit left thin dark lines of the old one behind whenever the shape changed, and a notch has none. */
 .m-bird { position: absolute; left: 0; top: 0; touch-action: none; cursor: pointer; will-change: transform; -webkit-user-drag: none; }
 .m-bird img { display: block; width: 100%; pointer-events: none; }
-.m-bird canvas { position: absolute; aspect-ratio: 1; pointer-events: none; filter: drop-shadow(0 6px 7px rgb(0 0 0 / 0.36)); }
+.m-bird canvas { position: absolute; aspect-ratio: 1; pointer-events: none; will-change: transform; filter: drop-shadow(0 6px 7px rgb(0 0 0 / 0.36)); }
 .m-bird.has-body img { visibility: hidden; }
 .m-tools { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 40px; height: 100px; opacity: 0; pointer-events: none; transition: opacity 90ms; }
 .m-tools.flat { flex-direction: row; width: 100px; height: 40px; }

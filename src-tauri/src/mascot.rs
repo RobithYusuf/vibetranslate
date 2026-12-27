@@ -167,6 +167,8 @@ pub struct Spot {
     bottom: f64,
     /// Where the mouse has it, while it is held.
     grab: Option<(f64, f64)>,
+    /// How many units of `at` make a point of the page.
+    scale: f64,
 }
 
 impl Place {
@@ -174,28 +176,45 @@ impl Place {
         let half = self.side * self.scale / 2.0;
         let (cx, cy, f) = (self.x + half, self.y + half, self.free);
         let far = |v: f64| v / self.scale;
-        Spot { at: (cx, cy), left: far(cx - f.x), top: far(cy - f.y), right: far(f.x + f.w - cx), bottom: far(f.y + f.h - cy), grab: lock(&GRAB).map(|g| g.at) }
+        Spot { at: (cx, cy), left: far(cx - f.x), top: far(cy - f.y), right: far(f.x + f.w - cx), bottom: far(f.y + f.h - cy), grab: lock(&GRAB).map(|g| g.at), scale: self.scale }
+    }
+
+    /// As near to here as the window lies wholly on the free part of its screen. A window that lies on two screens is
+    /// put somewhere else by macOS a moment later, and does not go back however often it is told to (seen on
+    /// 2026-12-27 with a Mac and two displays: 13 of 326 throws; wholly on one screen none of 421).
+    fn inside(&self) -> (f64, f64) {
+        let (long, f) = (self.side * self.scale, self.free);
+        let fit = |v: f64, from: f64, room: f64| if room <= long { from + (room - long) / 2.0 } else { v.clamp(from, from + room - long) };
+        (fit(self.x, f.x, f.w), fit(self.y, f.y, f.h))
     }
 }
 
-/// The page is drawn, or its bird has another size: a window of `side` points around `at`. Without a place, or with
+/// The screen a point is on, its menu bar included, or the nearest one: its free part, and its size of a point.
+fn screen_of(screens: &[(Rect, f64, Rect)], (x, y): (f64, f64)) -> Option<(Rect, f64)> {
+    let far = |r: &Rect| (r.x - x).max(x - r.x - r.w).max(0.0).hypot((r.y - y).max(y - r.y - r.h).max(0.0));
+    screens.iter().min_by(|a, b| far(&a.2).total_cmp(&far(&b.2))).map(|s| (s.0, s.1))
+}
+
+/// The page is drawn, or its bird has another size: a window of `side` points around `at`, or as near to it as it lies on
+/// one screen. Without a place, or with
 /// one that is on no screen any more, at the right edge of the first screen: `None` in the answer's second part says so.
 #[tauri::command]
 pub async fn mascot_place(app: AppHandle, side: f64, at: Option<(f64, f64)>) -> Result<(Spot, bool), String> {
     let w = app.get_webview_window(LABEL).ok_or("closed")?;
     let side = side.clamp(160.0, 640.0);
     let screens = crate::commands::free_screens(&w);
-    let on = at.and_then(|(x, y)| screens.iter().find(|s| s.0.contains(x, y)).map(|s| ((x, y), *s)));
+    let on = at.and_then(|(x, y)| screens.iter().find(|s| s.2.contains(x, y)).map(|s| ((x, y), (s.0, s.1))));
     let ((cx, cy), (free, scale)) = match on {
         Some(found) => found,
         None => {
-            let first = screens.first().copied().ok_or("no screen")?;
+            let first = screens.first().map(|s| (s.0, s.1)).ok_or("no screen")?;
             let f = first.0;
             ((f.x + f.w - 60.0 * first.1, f.y + f.h * 0.62), first)
         }
     };
     let half = side * scale / 2.0;
-    let place = Place { x: cx - half, y: cy - half, side, scale, free };
+    let mut place = Place { x: cx - half, y: cy - half, side, scale, free };
+    (place.x, place.y) = place.inside();
     crate::commands::show_mascot(&app, &w, side, place.x, place.y)?;
     *lock(&PLACE) = Some(place);
     SHOWN_ANEW.store(true, SeqCst);
@@ -216,11 +235,33 @@ pub fn mascot_grab(at: (f64, f64), to: (f64, f64)) {
     *lock(&GRAB) = Some(Grab { at, to });
 }
 
+/// Let go. It is on the screen the mouse is on: that may be another one than a moment ago.
 #[tauri::command]
-pub fn mascot_drop() -> Option<Spot> {
-    let spot = lock(&PLACE).map(|p| p.spot());
+pub async fn mascot_drop(app: AppHandle) -> Option<Spot> {
     *lock(&GRAB) = None;
-    spot
+    let w = app.get_webview_window(LABEL)?;
+    let mouse = cursor_in_space(&w);
+    let screens = crate::commands::free_screens(&w);
+    let mut place = lock(&PLACE);
+    let p = place.as_mut()?;
+    let half = p.side * p.scale / 2.0;
+    if let Some((free, scale)) = screen_of(&screens, mouse.unwrap_or((p.x + half, p.y + half))) {
+        (p.free, p.scale) = (free, scale);
+    }
+    Some(p.spot())
+}
+
+/// The page knows where it was let go: now its window may slide wholly onto that screen, under the bird.
+#[tauri::command]
+pub fn mascot_settle() {
+    SETTLES.store(true, SeqCst);
+}
+static SETTLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Back to where it was the first time, wherever it has got to (Settings › Appearance).
+#[tauri::command]
+pub fn mascot_home(app: AppHandle) {
+    let _ = app.emit_to(LABEL, "mascot-home", ());
 }
 
 /// What its buttons and its menu do.
@@ -246,9 +287,10 @@ fn watch(app: &AppHandle, window: &WebviewWindow, turn: u64) {
     let (mut said, mut told, mut looked) = ((f64::NAN, f64::NAN, false), Instant::now(), Instant::now());
     let mut carried_since: Option<Instant> = None;
     let mut asked = Instant::now();
+    let (mut sliding, mut rests_since, mut checked) = (false, Instant::now(), Instant::now());
     loop {
         let held = lock(&GRAB).is_some();
-        std::thread::sleep(Duration::from_millis(if held { 8 } else if near { 50 } else { 125 }));
+        std::thread::sleep(Duration::from_millis(if held || sliding { 8 } else if near { 50 } else { 125 }));
         if WATCH.load(SeqCst) != turn || app.get_webview_window(LABEL).is_none() {
             return;
         }
@@ -288,6 +330,24 @@ fn watch(app: &AppHandle, window: &WebviewWindow, turn: u64) {
             continue;
         }
         carried_since = None;
+        if SETTLES.swap(false, SeqCst) {
+            sliding = true;
+        }
+        if sliding {
+            sliding = slide(app, window);
+            rests_since = Instant::now();
+            continue;
+        }
+        // Whether it really lies where we think: often after it was let go, then now and then. And whether its screen
+        // is still there, and still as large: displays come and go, and are arranged anew.
+        let every = if rests_since.elapsed() < Duration::from_secs(3) { 250 } else { 2000 };
+        if checked.elapsed() > Duration::from_millis(every) {
+            checked = Instant::now();
+            sliding = !still_right(window);
+            if sliding {
+                continue;
+            }
+        }
         let Some(p) = *lock(&PLACE) else { continue };
         let (x, y) = ((cx - p.x) / p.scale, (cy - p.y) / p.scale);
         let on = lock(&TOUCH).iter().any(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]);
@@ -302,6 +362,46 @@ fn watch(app: &AppHandle, window: &WebviewWindow, turn: u64) {
             let _ = app.emit_to(LABEL, "mascot-mouse", said);
         }
     }
+}
+
+/// One step towards lying wholly on one screen. The page is told each time, and keeps the bird where it is seen.
+/// False: it is there.
+fn slide(app: &AppHandle, window: &WebviewWindow) -> bool {
+    let mut place = lock(&PLACE);
+    let Some(p) = place.as_mut() else { return false };
+    let (tx, ty) = p.inside();
+    let (dx, dy) = (tx - p.x, ty - p.y);
+    let there = dx.abs() < 1.0 && dy.abs() < 1.0;
+    (p.x, p.y) = if there { (tx, ty) } else { (p.x + dx * 0.22, p.y + dy * 0.22) };
+    let (x, y, spot) = (p.x, p.y, p.spot());
+    drop(place);
+    crate::commands::set_window_pos(window, x, y);
+    let _ = app.emit_to(LABEL, "mascot-slid", spot);
+    !there
+}
+
+/// False: its screen has changed, and it has to slide to where it can be seen.
+fn still_right(window: &WebviewWindow) -> bool {
+    let screens = crate::commands::free_screens(window);
+    let mut place = lock(&PLACE);
+    let (Some(p), false) = (place.as_mut(), screens.is_empty()) else { return true };
+    if !screens.iter().any(|s| s.0 == p.free && s.1 == p.scale) {
+        let half = p.side * p.scale / 2.0;
+        if let Some((free, scale)) = screen_of(&screens, (p.x + half, p.y + half)) {
+            (p.free, p.scale) = (free, scale);
+            crate::diag::log("mascot", "the screens have changed");
+            return false;
+        }
+    }
+    let (x, y) = (p.x, p.y);
+    drop(place);
+    if let Some((rx, ry)) = crate::commands::corner_in_space(window) {
+        if (rx - x).abs() > 2.0 || (ry - y).abs() > 2.0 {
+            crate::diag::log("mascot", &format!("it lay {:.0},{:.0} beside its place", rx - x, ry - y));
+            crate::commands::set_window_pos(window, x, y);
+        }
+    }
+    true
 }
 
 /// One step after the mouse. The window slides under it bit by bit until the bird is in its middle: in one go it would
@@ -319,7 +419,7 @@ fn carry(window: &WebviewWindow, (cx, cy): (f64, f64), asked: &mut Instant) {
     // (Asked now and then: it is also outside when it is over the menu bar.)
     if !p.free.contains(cx, cy) && asked.elapsed() > Duration::from_millis(150) {
         *asked = Instant::now();
-        if let Some((free, scale)) = crate::commands::free_screens(window).into_iter().find(|s| s.0.contains(cx, cy)) {
+        if let Some((free, scale, _)) = crate::commands::free_screens(window).into_iter().find(|s| s.2.contains(cx, cy)) {
             (p.free, p.scale) = (free, scale);
         }
     }
@@ -341,6 +441,25 @@ mod tests {
         // Windows at 150 %: the page counts in larger points.
         let s = Place { x: 0.0, y: 0.0, side: 200.0, scale: 1.5, free: Rect { x: 0.0, y: 0.0, w: 3000.0, h: 1500.0 } }.spot();
         assert_eq!((s.at, s.left, s.right), ((150.0, 150.0), 100.0, 1900.0));
+    }
+
+    /// The Mac and the two displays of 2026-12-27.
+    #[test]
+    fn it_lies_on_one_screen_only() {
+        let mac = Rect { x: 0.0, y: 33.0, w: 1728.0, h: 1017.0 };
+        let right = Rect { x: 1728.0, y: -1003.0, w: 2560.0, h: 1440.0 };
+        let above = Rect { x: -832.0, y: -1440.0, w: 2560.0, h: 1440.0 };
+        let all = [(mac, 1.0, Rect { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 }), (right, 1.0, right), (above, 1.0, above)];
+        assert_eq!(screen_of(&all, (1815.0, 425.0)).unwrap().0, right);
+        assert_eq!(screen_of(&all, (1600.0, 425.0)).unwrap().0, mac);
+        assert_eq!(screen_of(&all, (1700.0, 15.0)).unwrap().0, mac, "over the menu bar");
+        assert_eq!(screen_of(&all, (9000.0, -500.0)).unwrap().0, right, "a display that is gone");
+        // Let go at the left edge of the right one, low down: over both others.
+        let p = Place { x: 1687.0, y: 298.0, side: 256.0, scale: 1.0, free: right };
+        assert_eq!(p.inside(), (1728.0, 181.0));
+        assert_eq!(Place { x: 2000.0, y: -300.0, ..p }.inside(), (2000.0, -300.0), "wholly on it already");
+        // Smaller than the window: in the middle.
+        assert_eq!(Place { side: 640.0, free: Rect { x: 0.0, y: 0.0, w: 600.0, h: 900.0 }, x: 50.0, y: 20.0, scale: 1.0 }.inside(), (-20.0, 20.0));
     }
 
     #[test]

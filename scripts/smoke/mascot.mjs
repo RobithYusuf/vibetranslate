@@ -6,7 +6,7 @@
  * node scripts/smoke/mascot.mjs <the built app> <out folder>
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -73,7 +73,7 @@ try {
   check('the bird is on the screen', at, noted().split('\n').filter((l) => /mascot/.test(l)).join(' / '));
   if (at) {
     const right = middle * 2, cy = at[1] + at[3] / 2;
-    check('at the right edge, the first time', Math.abs(at[0] + at[2] / 2 - (right - 60)) < 8, `${at}, the screen ends at ${right}`);
+    check('at the right edge, the first time, and wholly on the screen', Math.abs(at[0] + at[2] - right) < 4, `${at}, the screen ends at ${right}`);
     check('Settings is not open', !settings(), settings());
     check('a click beside it reaches what lies under its window', run('probe', at[0] + 30, at[1] + 40) === 'yes');
     // Until the app itself has started: that is not what the bird costs.
@@ -102,6 +102,12 @@ try {
       check('a click opens the app', await until(12_000, settings));
       await sleep(1500);
       shot('17-mascot-opened');
+      // Left alone, Settings writes nothing: it once saved itself every other second, and a change came late.
+      const kept = path.join(data, 'settings.json'), when = () => statSync(kept).mtimeMs;
+      await sleep(4000);
+      const was = when();
+      await sleep(5000);
+      check('left alone, nothing is saved again and again', when() === was, `${was} -> ${when()}`);
       run('click', x, y);
       check('another one puts it away', await until(8_000, () => !settings()));
       check('the bird is still there', bird());

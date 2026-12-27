@@ -1,7 +1,7 @@
 import { bar, clamp, css, ease, lerp, mix, type Costume, type G, type Rgb } from './draw';
 
-/** What the popup is at: nothing yet, listening, writing the words down, translating them, or done. */
-export type Act = 'waits' | 'hears' | 'works' | 'turns' | 'done';
+/** What the popup is at: nothing yet, listening, writing the words down, translating them, done, or nobody said anything. */
+export type Act = 'waits' | 'hears' | 'works' | 'turns' | 'done' | 'falls';
 
 /** One bar of the wave. It keeps its number while it runs to the left. */
 export interface Bar { x: number; id: number; v: number; edge: number }
@@ -35,12 +35,16 @@ export interface Frame {
   second: Rgb;
   own: Rgb | null;
   costume?: Costume;
+  /** Only who rides, without the world around: it is cut out, to fall (tumble.ts). */
+  alone?: boolean;
 }
 
 /** A look with a world of its own. `begin` is called before each dictation, not between waiting and listening. */
 export interface World {
   begin(): void;
   draw(f: Frame): void;
+  /** Where it is, in parts that fall one after the other: the middle, how wide and high, and how much later. */
+  parts(w: number, h: number, small: boolean): { x: number; y: number; w: number; h: number; late: number }[];
 }
 
 /** How much of the theme's colour a bar has: the newest nearly all of it, half a popup later none. */

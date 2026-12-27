@@ -12,7 +12,8 @@
 //!   down fast / up slowly) and the limiter after it (-6dBFS, ratio 20, 3ms / 250ms);
 //! - the level bars (1024-point spectrum, Blackman window, smoothing 0.3, -100..-30dB, 5 bands
 //!   over the first 96 bins, with the boost added in dB), on the 200Hz high-passed signal;
-//! - Silero thresholds 0.35, minimum speech 0.4s, pause length from Settings, 8s no-speech;
+//! - Silero, minimum speech 0.4s, pause length from Settings, 8s no-speech (how it listens for the
+//!   end is our own: see `Ears`);
 //! - the silence trim (pause > 0.7s shortened to 0.25s, 0.25s padding, an energy veto that
 //!   keeps anything clearly louder than the room, only when it removes at least 1s).
 //! The recording is 16 kHz mono WAV, which is what every speech engine here decodes to anyway.
@@ -28,10 +29,12 @@ use serde::{Deserialize, Serialize};
 use sherpa_onnx::{LinearResampler, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
 use tauri::{Emitter, Manager};
 
+use crate::pause::{Ears, Pause};
+
 use crate::computer_sound::TAP_NAME;
 use crate::mic_level::{db, Heard, Pieces, PIECE};
 
-const SR: usize = 16000;
+pub(crate) const SR: usize = 16000;
 /// As much louder as "Boost" makes a microphone nothing is known about yet: 8 dB.
 const MIC_BOOST_GAIN: f32 = 2.5;
 /// And never more than this: 24 dB.
@@ -262,7 +265,7 @@ impl Meter {
 }
 
 /// The boost graph: adaptive gain, then a limiter.
-struct Boost {
+pub(crate) struct Boost {
     rate: f32,
     most: f32,
     gain: f32,
@@ -279,7 +282,7 @@ struct Boost {
 impl Boost {
     /// `known`: what this microphone needs, so it is right from the first word on. Otherwise it is
     /// found out while somebody speaks.
-    fn new(rate: f32, known: Option<f32>) -> Self {
+    pub(crate) fn new(rate: f32, known: Option<f32>) -> Self {
         let from = known.unwrap_or(1.0);
         Self {
             rate,
@@ -296,7 +299,7 @@ impl Boost {
             rel: 1.0 - (-1.0 / (0.25 * rate)).exp(),
         }
     }
-    fn run(&mut self, x: f32) -> f32 {
+    pub(crate) fn run(&mut self, x: f32) -> f32 {
         self.tick_peak = self.tick_peak.max(x.abs());
         self.tick_left -= 1;
         if self.tick_left == 0 {
@@ -323,10 +326,14 @@ impl Boost {
 }
 
 fn vad(model: &str, min_silence_s: f32, min_speech_s: f32) -> Option<VoiceActivityDetector> {
+    vad_at(model, min_silence_s, min_speech_s, 0.35)
+}
+
+pub(crate) fn vad_at(model: &str, min_silence_s: f32, min_speech_s: f32, threshold: f32) -> Option<VoiceActivityDetector> {
     let cfg = VadModelConfig {
         silero_vad: SileroVadModelConfig {
             model: Some(model.into()),
-            threshold: 0.35,
+            threshold,
             min_silence_duration: min_silence_s,
             min_speech_duration: min_speech_s,
             window_size: 512,
@@ -337,43 +344,6 @@ fn vad(model: &str, min_silence_s: f32, min_speech_s: f32) -> Option<VoiceActivi
         ..Default::default()
     };
     VoiceActivityDetector::create(&cfg, 30.0)
-}
-
-/// The pause that ends a recording, counted here. The detector cannot be left to count it: once somebody has talked for
-/// 20 seconds in one go it takes a tenth of a second for the end, whatever was asked of it, and it cut them off in the
-/// middle of a sentence. It is only asked whether there is a voice right now.
-struct Pause {
-    wanted_ms: f64,
-    run_ms: f64,    // this stretch of voice
-    voiced_ms: f64, // all of them
-    quiet_ms: f64,
-    spoken: bool,
-}
-
-/// How long the detector goes on saying "voice" after one, and how short a word may be and still count.
-const VOICE_TAIL_MS: f64 = 250.0;
-const VOICE_FROM_MS: f64 = 100.0;
-/// A knock or a cough at the start is not yet somebody speaking.
-const SPOKEN_FROM_MS: f64 = 400.0;
-
-impl Pause {
-    fn new(wanted_ms: u32) -> Self {
-        Self { wanted_ms: wanted_ms as f64, run_ms: 0.0, voiced_ms: 0.0, quiet_ms: 0.0, spoken: false }
-    }
-
-    /// The next `ms` of sound, with a voice in it or not. True once the pause is as long as it was asked to be.
-    fn over(&mut self, voice: bool, ms: f64) -> bool {
-        if voice {
-            self.run_ms += ms;
-            self.voiced_ms += ms;
-            self.quiet_ms = VOICE_TAIL_MS;
-            self.spoken |= self.run_ms >= SPOKEN_FROM_MS + VOICE_TAIL_MS;
-            return false;
-        }
-        self.run_ms = 0.0;
-        self.quiet_ms += ms;
-        self.spoken && self.quiet_ms >= self.wanted_ms
-    }
 }
 
 // --- one recording ---------------------------------------------------------------------------
@@ -442,7 +412,8 @@ struct Proc {
     meter: Meter,
     boost: Option<Boost>,
     rs_rec: Option<LinearResampler>,
-    vad_end: Option<VoiceActivityDetector>,
+    rs_ear: Option<LinearResampler>,
+    ears: Option<Ears>,
     vad_trim: Option<VoiceActivityDetector>,
     pcm: Vec<f32>,
     live_carry: Vec<f32>,
@@ -543,13 +514,14 @@ impl Proc {
 
         let ms = self.elapsed * 1000 / self.rate as u64;
         if self.opts.auto_stop {
-            if let Some(v) = &self.vad_end {
-                // With the boost: a soft voice as the microphone gave it was no voice to the detector.
-                v.accept_waveform(&rec16);
-                while v.front().is_some() {
-                    v.pop();
-                }
-                if self.pause.over(v.detected(), rec16.len() as f64 / 16.0) {
+            let near = match &self.rs_ear { Some(r) => r.resample(raw, false), None => raw.to_vec() };
+            if let Some(e) = &mut self.ears {
+                let speaks = e.hear(&near);
+                if self.pause.over(speaks, near.len() as f64 / 16.0) {
+                    if !self.fired {
+                        let (voice, room) = e.levels();
+                        crate::diag::log("audio", &format!("a pause of {:.1}s ended it after {:.1}s: voice {voice} dB, room {room} dB", self.pause.wanted_ms / 1000.0, ms as f64 / 1000.0));
+                    }
                     self.fire("silence");
                 } else if !self.pause.spoken && ms >= NO_SPEECH_MS {
                     self.fire("nospeech");
@@ -925,15 +897,8 @@ fn start(app: tauri::AppHandle, mut opts: StartOpts, check: Option<String>) -> R
         }
     };
 
-    let (vad_end, vad_trim) = match &model {
-        Ok(m) => (
-            if opts.auto_stop {
-                vad(m, VOICE_TAIL_MS as f32 / 1000.0, VOICE_FROM_MS as f32 / 1000.0)
-            } else {
-                None
-            },
-            vad(m, 0.7, 0.1),
-        ),
+    let (ears, vad_trim) = match &model {
+        Ok(m) => (if opts.auto_stop { Ears::new(m) } else { None }, vad(m, 0.7, 0.1)),
         Err(e) => {
             crate::diag::log("audio", &format!("silero unavailable ({e}): no auto-stop, no trim"));
             (None, None)
@@ -945,7 +910,7 @@ fn start(app: tauri::AppHandle, mut opts: StartOpts, check: Option<String>) -> R
         None => overlay_sink(app.clone()),
     };
     let mut gone_sink = sink();
-    let proc = Proc::new(sink(), rate, opts, vad_end, vad_trim);
+    let proc = Proc::new(sink(), rate, opts, ears, vad_trim);
     let stop_p = stop.clone();
     let process = std::thread::Builder::new()
         .name("native-audio-process".into())
@@ -988,7 +953,7 @@ impl Proc {
         sink: Sink,
         rate: usize,
         opts: StartOpts,
-        vad_end: Option<VoiceActivityDetector>,
+        ears: Option<Ears>,
         vad_trim: Option<VoiceActivityDetector>,
     ) -> Self {
     let pause = Pause::new(opts.silence_ms.filter(|s| *s >= 500).unwrap_or(DEFAULT_SILENCE_MS));
@@ -999,7 +964,8 @@ impl Proc {
         meter: Meter::new(),
         boost: opts.auto_gain.then(|| Boost::new(rate as f32, opts.known_boost())),
         rs_rec: if rate == SR { None } else { LinearResampler::create(rate as i32, SR as i32) },
-        vad_end,
+        rs_ear: if rate == SR || ears.is_none() { None } else { LinearResampler::create(rate as i32, SR as i32) },
+        ears,
         vad_trim,
         pcm: Vec::with_capacity(SR * 30),
         live_carry: Vec::new(),
@@ -1148,7 +1114,7 @@ mod tests {
             ev.lock().unwrap().push((t, s));
         });
         let opts = StartOpts { device: None, auto_gain, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(1500), max_ms: None, live: true };
-        let mut p = Proc::new(sink, 48000, opts, vad(model, 0.25, 0.1), vad(model, 0.7, 0.1));
+        let mut p = Proc::new(sink, 48000, opts, Ears::new(model), vad(model, 0.7, 0.1));
         for c in raw.chunks(480) {
             fed.fetch_add(c.len() as u64, Ordering::SeqCst);
             p.feed(c);
@@ -1278,7 +1244,7 @@ mod tests {
                 let stopped = Arc::new(AtomicBool::new(false));
                 let s = stopped.clone();
                 let opts = StartOpts { device: None, auto_gain: true, boost_db: Some(15.0), boosts: Default::default(), auto_stop: true, silence_ms: Some(wanted), max_ms: None, live: false };
-                let mut p = Proc::new(Box::new(move |e| if matches!(e, Event::Stop(_)) { s.store(true, Ordering::SeqCst) }), SR, opts, vad(model, 0.25, 0.1), None);
+                let mut p = Proc::new(Box::new(move |e| if matches!(e, Event::Stop(_)) { s.store(true, Ordering::SeqCst) }), SR, opts, Ears::new(model), None);
                 let at = raw.chunks(160).position(|c| { p.feed(c); stopped.load(Ordering::SeqCst) }).map(|i| i * 160);
                 runs += 1;
                 // The detector left to count the pause itself, as it was until 1.0.132.
@@ -1293,6 +1259,101 @@ mod tests {
             }
             late.sort();
             println!("voice {down:>4} dB room {room} dB | asked {wanted} ms, pauses of {gap_ms:>4} ms: cut off {before:>2} before, {cut:>2} now of {runs}, never {never}, ends after {:?} ms (half), {:?} (last)", late.get(late.len() / 2), late.last());
+        }
+    }
+
+    /// By hand, what a laptop does to a voice: six dictations of four sentences each, asked to end after 3 s.
+    /// PAUSE_CASE=trails|knock|gate|echo|typing|tv|loudroom|nobody PAUSE_CLIPS=<folder of 16k mono wav>
+    #[test]
+    #[ignore]
+    fn pauses_by_microphone() {
+        let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../public/silero_vad_v5.onnx");
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("PAUSE_CLIPS").unwrap()).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        let level = |c: &[f32]| 10.0 * (c.iter().map(|x| x * x).sum::<f32>() / c.len().max(1) as f32).max(1e-12).log10();
+        let clips: Vec<Vec<f32>> = files.iter().take(24).map(|p| {
+            let all = wav_samples(p);
+            let v = vad(model, 0.25, 0.1).unwrap();
+            let (mut a, mut z) = (all.len(), 0);
+            let mut take = || while let Some(s) = v.front() { (a, z) = (a.min(s.start() as usize), z.max((s.start() + s.n()) as usize)); v.pop(); };
+            all.chunks(512).for_each(|c| { v.accept_waveform(c); take(); });
+            v.flush(); take();
+            let c = all[a.min(z)..z.min(all.len())].to_vec();
+            let g = 10f32.powf((-25.0 - level(&c)) / 20.0);
+            c.iter().map(|x| x * g).collect()
+        }).collect();
+        let wanted = 3000u32;
+        // Voice and room in dBFS (mean), as a microphone gives them: a good one, laptops, and laptops in a loud room.
+        let case = std::env::var("PAUSE_CASE").unwrap_or_default();
+        for (voice, room) in if case == "loudroom" { [(-35.0f32, -45.0f32), (-45.0, -53.0), (-50.0, -56.0)] } else { [(-35.0f32, -60.0f32), (-50.0, -70.0), (-55.0, -70.0)] } {
+            let mut line = format!("{case:<8} voice {voice:>4} room {room:>4}:");
+            for ear in ["new", "known"] {
+                let (mut cut, mut never, mut late, mut runs, mut heard) = (0, 0, Vec::new(), 0, 0);
+                for group in clips.chunks(4) {
+                    let g = 10f32.powf((voice + 25.0) / 20.0);
+                    let mut raw = vec![0.0f32; SR / 2];
+                    for (i, c) in group.iter().enumerate() {
+                        if i > 0 { raw.extend(std::iter::repeat_n(0.0, 1200 * SR / 1000)); }
+                        let n = c.len() as f32;
+                        raw.extend(c.iter().enumerate().map(|(k, x)| x * g * match case.as_str() {
+                            "trails" => 10f32.powf(-20.0 * k as f32 / n / 20.0),
+                            "louder" if i == 0 => 10.0,
+                            _ => 1.0,
+                        }));
+                        if case == "knock" { let at = raw.len() - c.len() / 2; (0..400).for_each(|k| raw[at + k] += 0.9 * (-(k as f32) / 90.0).exp() * if k % 9 < 5 { 1.0 } else { -1.0 }); }
+                    }
+                    if case == "nobody" { raw = vec![0.0; 10 * SR]; }
+                    let end = raw.len();
+                    raw.extend(std::iter::repeat_n(0.0, 7 * SR));
+                    if case == "echo" {
+                        // A bare room, half a metre and more away: four bounces a hundredth of a second, gone in 0.6 s.
+                        let mut seed = 3u32;
+                        let taps: Vec<(usize, f32)> = (0..50).map(|k| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); let d = 160 + k * 190 + (seed % 190) as usize; (d, 0.6 * 10f32.powf(-3.0 * d as f32 / (0.6 * SR as f32)) * if seed & 64 == 0 { 1.0 } else { -1.0 }) }).collect();
+                        let dry = raw.clone();
+                        for (d, a) in taps { for k in d..raw.len() { raw[k] += dry[k - d] * a; } }
+                    }
+                    if case == "typing" {
+                        // Six keys a second, close to the microphone, all the time.
+                        let a = 10f32.powf((voice + 12.0) / 20.0);
+                        for at in (0..raw.len() - 500).step_by(SR / 6) { (0..300).for_each(|k| raw[at + (at / 7) % 190 + k] += a * (-(k as f32) / 60.0).exp() * if (k * 7 + at) % 11 < 5 { 1.0 } else { -1.0 }); }
+                    }
+                    if case == "tv" {
+                        // Somebody else talks all the time, 18 dB softer.
+                        let other: Vec<f32> = clips.iter().rev().flatten().copied().collect();
+                        let a = g * 10f32.powf(-18.0 / 20.0);
+                        raw.iter_mut().zip(other.iter().cycle()).for_each(|(x, o)| *x += o * a);
+                    }
+                    // A fan: more below than above.
+                    let (mut seed, mut low) = (7u32, 0.0f32);
+                    let mut noise: Vec<f32> = (0..raw.len()).map(|_| {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let w = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                        low += (w - low) * 0.12;
+                        low + w * 0.12
+                    }).collect();
+                    let n = 10f32.powf((room - level(&noise)) / 20.0);
+                    noise.iter_mut().for_each(|x| *x *= n);
+                    raw.iter_mut().zip(&noise).for_each(|(x, n)| *x += n);
+                    if case == "gate" {
+                        // What Windows does to the noise of a weak microphone: whatever is not much louder than the room is gone.
+                        let from = 10f32.powf((room + 14.0) / 20.0);
+                        raw.chunks_mut(320).for_each(|c| { let r = (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt(); if r < from { c.iter_mut().for_each(|x| *x *= 0.02); } });
+                    }
+                    runs += 1;
+                    let (stopped, why) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new("")));
+                    let (s, w) = (stopped.clone(), why.clone());
+                    let known = (ear == "known").then_some((-25.0 - voice).clamp(0.0, 24.0));
+                    let opts = StartOpts { device: None, auto_gain: true, boost_db: known, boosts: Default::default(), auto_stop: true, silence_ms: Some(wanted), max_ms: None, live: false };
+                    let mut p = Proc::new(Box::new(move |e| if let Event::Stop(r) = e { *w.lock().unwrap() = r; s.store(true, Ordering::SeqCst) }), SR, opts, Ears::new(model), None);
+                    let at = raw.chunks(160).position(|c| { p.feed(c); stopped.load(Ordering::SeqCst) }).map(|i| i * 160);
+                    if case == "nobody" { heard += usize::from(p.pause.spoken); }
+                    match at { None => never += 1, Some(at) if at < end => cut += 1, Some(at) => late.push((at - end) / 16) }
+                }
+                late.sort();
+                if case == "nobody" { line += &format!("  {ear}: takes the room for a voice {heard}/{runs}"); continue; }
+                line += &format!("  {ear} {cut}/{runs}{}", if never > 0 { format!(" never {never}") } else { late.get(late.len() / 2).map_or(String::new(), |l| format!(" ({:.1}s)", *l as f32 / 1000.0)) });
+            }
+            println!("{line}");
         }
     }
 

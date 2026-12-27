@@ -78,7 +78,7 @@ function Sample({ look }: { look: Look }) {
       <PopupWeather level={level} />
       <span className="absolute left-[4px] top-0 block h-[50px] w-[140px] origin-top-left scale-[0.6]">
         {look === 'wave'
-          ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="h-full w-full" />
+          ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act === 'falls' ? 'waits' : act} className="h-full w-full" />
           : <PopupLook look={look} level={level} act={act} className="h-full w-full" />}
       </span>
     </span>
@@ -137,7 +137,7 @@ function Looks({ value, onChange, onClose }: { value: Look; onChange: (look: Loo
                   <PopupScene fade="bar" className="opacity-60" />
                   <PopupWeather level={level} />
                   {look === 'wave'
-                    ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act} className="relative mt-[7px] h-[50px] w-full" />
+                    ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act === 'falls' ? 'waits' : act} className="relative mt-[7px] h-[50px] w-full" />
                     : <PopupLook look={look} level={level} act={act} className="relative h-full w-full" />}
                 </div></Worn.Provider>
                 <div className="flex items-center justify-center gap-1.5 pb-0.5 pt-2 text-[12.5px] text-ink">

@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.135',
+    date: '2026-12-27',
+    changes: [
+      { en: 'A dictation that ends by itself no longer cuts you off with the soft microphone of a laptop, when your voice gets softer, or after a knock on the table', id: 'Dikte yang selesai otomatis tidak lagi memotong ucapanmu di mic laptop yang pelan, saat suaramu mengecil, atau setelah ada ketukan di meja' },
+      { en: 'Settings tells you by name what was saved, and after choosing a theme you decide what else wears it: popups, mascot, messages', id: 'Pengaturan menyebut apa yang baru tersimpan, dan setelah memilih tema kamu menentukan apa saja yang ikut: popup, maskot, notifikasi' },
+      { en: 'The mascot no longer jumps away or gets stuck with several displays; and when nobody spoke, whoever rides on your wave falls out of the popup', id: 'Maskot tidak lagi melompat atau macet di beberapa monitor; dan kalau tidak ada suara, penunggang gelombangmu jatuh keluar dari popup' },
+    ],
+  },
+  {
     version: '1.0.134',
     date: '2026-12-27',
     changes: [

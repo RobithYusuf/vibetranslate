@@ -1,0 +1,61 @@
+# Does what https://vibetranslate.web.id/install.md tells an AI agent, on a fresh machine of each kind: the very blocks
+# from that page, against the newest release. By hand, after a release or a change of that page.
+name: Install as the website says
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set -euo pipefail
+          block() { curl -fsSL "https://vibetranslate.web.id/install.md?r=$RANDOM" | awk -v k="$1" '$0 ~ "^```.* " k "$" { on = 1; next } /^```/ { on = 0 } on'; }
+          block macos | tee run.sh; test -s run.sh; sh run.sh
+          want="$(curl -fsSL https://vibetranslate.web.id/downloads/latest.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+          is="$(defaults read /Applications/VibeTranslate.app/Contents/Info.plist CFBundleShortVersionString)"
+          echo "installed $is, newest $want"; test "$is" = "$want"
+          sleep 8; pgrep -x vibetranslate
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [linux-deb, linux-appimage]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set -euo pipefail
+          block() { curl -fsSL "https://vibetranslate.web.id/install.md?r=$RANDOM" | awk -v k="$1" '$0 ~ "^```.* " k "$" { on = 1; next } /^```/ { on = 0 } on'; }
+          block ${{ matrix.kind }} | tee run.sh; test -s run.sh; sudo apt-get update -qq; bash -e run.sh
+          if [ "${{ matrix.kind }}" = linux-deb ]; then dpkg-query -W -f='${Package} ${Version}\n' | grep -i vibe
+          else file ~/.local/bin/VibeTranslate.AppImage | grep -i elf; test -x ~/.local/bin/VibeTranslate.AppImage; fi
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      # The PowerShell every Windows has, and then the new one, over what is installed by then.
+      - shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $page = (Invoke-WebRequest "https://vibetranslate.web.id/install.md?r=$(Get-Random)" -UseBasicParsing).Content
+          if ($page -is [byte[]]) { $page = [Text.Encoding]::UTF8.GetString($page) }
+          if ($page -notmatch '(?s)```powershell windows\r?\n(.*?)\r?\n```') { throw 'no block for Windows' }
+          $Matches[1]; Invoke-Expression $Matches[1]
+          $want = (Invoke-RestMethod 'https://vibetranslate.web.id/downloads/latest.json').version
+          $is = Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -EA 0 | ? DisplayName -eq VibeTranslate | % DisplayVersion
+          "installed $is, newest $want"; if ($is -ne $want) { throw 'not the newest version' }
+          Start-Sleep 8; Get-Process | ? ProcessName -like '*vibetranslate*' | % ProcessName
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $page = (Invoke-WebRequest "https://vibetranslate.web.id/install.md?r=$(Get-Random)" -UseBasicParsing).Content
+          if ($page -is [byte[]]) { $page = [Text.Encoding]::UTF8.GetString($page) }
+          if ($page -notmatch '(?s)```powershell windows\r?\n(.*?)\r?\n```') { throw 'no block for Windows' }
+          $Matches[1]; Invoke-Expression $Matches[1]
+          $want = (Invoke-RestMethod 'https://vibetranslate.web.id/downloads/latest.json').version
+          $is = Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -EA 0 | ? DisplayName -eq VibeTranslate | % DisplayVersion
+          "installed $is, newest $want"; if ($is -ne $want) { throw 'not the newest version' }
+          Start-Sleep 8; Get-Process | ? ProcessName -like '*vibetranslate*' | % ProcessName

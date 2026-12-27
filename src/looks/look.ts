@@ -4,11 +4,13 @@ import { Dragon } from './dragon';
 import { newest, type Act, type Bar, type World } from './frame';
 import { Rocket } from './rocket';
 import type { Tint } from './tint';
+import { FALLS_MS, Tumble } from './tumble';
 import { asksFor, held, stunt, STYLE_MS, turned, type Stunt, type Style, type Trick } from './tricks';
 
 /** The looks of the voice popup (Settings › Appearance). 'wave' is the one it always had and is not in here
  *  (VoiceWave.tsx): the others draw the same bars and add something to them. */
 export const LOOKS = ['wave', 'light', 'glide', 'surf', 'skate', 'motor', 'dragon', 'rocket', 'coaster'] as const;
+export { FALLS_MS };
 export { newest };
 export type { Act };
 export type Look = (typeof LOOKS)[number];
@@ -116,6 +118,12 @@ export class LookRun {
   private lit = new Map<number, number>(); // bars the light has touched go on shining for a while
   private came: [number, number] = [0, 0]; // where it was when the act changed
   private figure: { kind: 'loop' | 'dive' | 'roll'; at: number } | null = null;
+  private alone = false;
+  /** Nobody said anything: who rides, ready to fall. */
+  tumble: Tumble | null = null;
+  /** It waits on its wave until it is told where to fall. */
+  holds = false;
+  private outside = false;
 
   constructor(look: Added, small: boolean, tint: Tint | null = null) {
     this.look = look;
@@ -130,6 +138,10 @@ export class LookRun {
   draw(g: G, w: number, h: number, act: Act, sound: number, ms: number, ink: Rgb): void {
     const dt = clamp(ms, 0, 50);
     this.time += dt;
+    const usual = ink[0] > 128 ? DARK : LIGHT;
+    // Small, the bars alone say that the microphone is on: those stay red.
+    const color = this.tint ? { ...usual, red: this.small ? usual.red : this.tint.own, green: this.tint.own } : usual;
+    if (act === 'falls' && this.act !== 'falls') this.tumble = this.letGo(g, w, h, ink, color);
     if (act !== this.act) {
       if (act === 'hears' && this.act !== 'hears') this.begin();
       if (act === 'done') {
@@ -143,16 +155,57 @@ export class LookRun {
     }
     this.hear(sound, dt, Math.ceil(w / PITCH) + 3);
     const bars = this.bars(w);
-    const usual = ink[0] > 128 ? DARK : LIGHT;
-    // Small, the bars alone say that the microphone is on: those stay red.
-    const color = this.tint ? { ...usual, red: this.small ? usual.red : this.tint.own, green: this.tint.own } : usual;
+    if (act === 'falls') {
+      // It may fall further than the wave is high, where there is room for that.
+      g.clearRect(0, 0, w, h * 4);
+      const [y, reach] = this.look in WORLDS || this.look === 'light' ? [0.56, 0.62] : this.small ? [0.86, 0.32] : [0.735, 0.5];
+      if (this.holds) this.since = this.time;
+      this.tumble?.draw(g, h, bars, this.age, dt / TICK, { y: h * y, reach: h * reach, wide: this.small ? 2.4 : undefined }, ink, this.outside);
+      return;
+    }
     g.clearRect(0, 0, w, h);
+    this.picture(g, w, h, bars, dt, ink, color);
+  }
+
+  /** `outside`: it is drawn in a window of its own from now on (services/fall.ts). */
+  release(outside: boolean): void { this.holds = false; this.outside = outside; }
+  get fallen(): boolean { return this.act === 'falls' && !this.holds && this.age > FALLS_MS; }
+
+  private picture(g: G, w: number, h: number, bars: Bar[], dt: number, ink: Rgb, color: typeof DARK): void {
     if (this.look === 'light') this.withLight(g, w, h, bars, dt, ink, color);
     else if (this.world) {
       const { red, green, soft } = color, { act, busy, small, age, time, sound, peak, usual: mostly, second, glow, tint } = this;
-      this.world.draw({ g, w, h, bars, dt, n: dt / TICK, act, busy, done: act === 'done', small, age, time, sound, peak, usual: mostly, ink, red, green, soft, glow, second, own: tint?.own ?? null, costume: tint?.costume });
+      this.world.draw({ g, w, h, bars, dt, n: dt / TICK, act, busy, done: act === 'done', small, age, time, sound, peak, usual: mostly, ink, red, green, soft, glow, second, own: tint?.own ?? null, costume: tint?.costume, alone: this.alone });
     } else this.ride(g, w, h, bars, dt, ink, color, this.look as Rides);
     g.globalAlpha = 1;
+  }
+
+  /** Who rides, cut out of the picture as it was last, ready to fall. */
+  private letGo(g: G, w: number, h: number, ink: Rgb, color: typeof DARK): Tumble {
+    const scale = g.getTransform?.()?.a || 1, size = this.small ? 0.68 : 0.95 * clamp(h / 56, 0.66, 1);
+    const sheet = typeof document === 'undefined' ? null : document.createElement('canvas');
+    const on = sheet?.getContext('2d');
+    if (sheet && on) {
+      sheet.width = Math.ceil(w * scale);
+      sheet.height = Math.ceil(h * scale);
+      on.setTransform(scale, 0, 0, scale, 0, 0);
+      this.alone = true;
+      [this.drops, this.gifts, this.lights, this.tail, this.rings] = [[], [], [], [], []];
+      // The one with the light without it: that has gone out.
+      if (this.look === 'light') bird(on, this.at?.[0] ?? w / 2, this.at?.[1] ?? h / 2, h * (this.small ? 0.56 : 0.42), 0, 0.1, css(color.green));
+      else this.picture(on, w, h, [], 0, ink, color);
+      this.alone = false;
+    }
+    const middle = h * (this.small ? 0.86 : 0.735), wide = 46 * size;
+    const parts = this.world?.parts(w, h, this.small) ?? (this.look === 'light'
+      ? [{ x: this.at?.[0] ?? w / 2, y: this.at?.[1] ?? h / 2, w: Math.min(wide, h), h: Math.min(wide, h), late: 0 }]
+      : [{ x: this.x, y: middle - Math.max(0, this.y) - 13 * size, w: wide, h: wide, late: 0 }]);
+    const rope = parts.length > 4, first = parts.reduce((a, b) => (b.late < a.late ? b : a), parts[0]);
+    const pieces = parts.map((p, i) => ({
+      x: p.x - p.w / 2, y: p.y - p.h / 2, w: p.w, h: p.h, late: p.late,
+      spin: rope ? 0 : (6.2 + i * 0.9) * (i % 2 ? -1 : 1) * (this.dir || 1), drift: rope ? 0 : (34 + i * 9) * (i % 2 ? -1 : 1) * (this.dir || 1),
+    }));
+    return new Tumble({ scale, pieces, at: [first.x, first.y], size }, sheet && on ? sheet : null);
   }
 
   private begin(): void {
@@ -543,7 +596,7 @@ export class LookRun {
     }
     if (done && !this.landed && t > 300 && impact > 1.2 * size) this.landed = this.time;
 
-    if (look === 'surf') this.water(g, w, middle, ground);
+    if (look === 'surf' && !this.alone) this.water(g, w, middle, ground);
     for (const b of bars) this.oneBar(g, b, w, middle, tall(b), ink, red, green);
     this.fall(g, w, middle, ground, n);
     this.presents(g, middle, ground, n);

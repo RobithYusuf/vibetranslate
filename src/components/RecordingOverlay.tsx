@@ -7,7 +7,7 @@ import PopupLook from '@/components/PopupLook';
 import PopupWeather from '@/components/PopupWeather';
 import PopupScene, { night } from '@/skins/PopupScene';
 import { useSkin } from '@/skins/useSkin';
-import { LOOK_ENDS_MS, type Act, type Look } from '@/looks/look';
+import { FALLS_MS, LOOK_ENDS_MS, type Act, type Look } from '@/looks/look';
 import { waveHeight } from '@/utils/micScore';
 import VoiceWave, { type WaveMode } from '@/components/VoiceWave';
 import { Cap, finishCaps } from '@/components/KeyCaps';
@@ -251,6 +251,7 @@ export default function RecordingOverlay() {
   const openingRef = useRef(0); // the frame request that will open it
   // The popup is on its way out: what it shows is held still (see `held` below).
   const [leaving, setLeaving] = useState(false);
+  const [falling, setFalling] = useState(false); // nobody said anything: who rides falls out of the popup first
   const muteGateRef = useRef<Promise<void> | null>(null);
   // Bumped once per voice session. The mute is global system state, so an un-mute belonging to
   // a session that has already ended must never be allowed to fire during the NEXT one.
@@ -353,6 +354,16 @@ export default function RecordingOverlay() {
     if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
     if (lingerMs) hideTimerRef.current = setTimeout(leave, lingerMs);
     else leave();
+  };
+
+  // Nobody said anything. Who rides on the wave falls out of the popup first (looks/tumble.ts); the words come
+  // once there is room for them. The sound and the app in front are given back at once all the same.
+  const nobodySpoke = (reason: string) => {
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches, falls = lookRef.current !== 'wave' && !calm;
+    if (calm) diag('voice', 'nobody spoke: the system asks for less movement, nobody falls');
+    setFalling(falls);
+    announce('error', reason);
+    finishSession('error', falls ? 2600 + FALLS_MS + 400 : 2600);
   };
 
   // The notch folds back into the camera housing first; the window hides once it is in
@@ -502,8 +513,7 @@ export default function RecordingOverlay() {
           const reason = await noSpeechReason();
           diag('voice', `no speech (auto): ${reason}`);
           if (stale()) return;
-          announce('error', reason);
-          finishSession('error');
+          nobodySpoke(reason);
           return;
         }
 
@@ -851,8 +861,7 @@ export default function RecordingOverlay() {
           const reason = await noSpeechReason();
           diag('voice', `empty result: ${reason}`);
           if (stale()) return;
-          announce('error', reason);
-          finishSession('error');
+          nobodySpoke(reason);
           return;
         }
 
@@ -938,8 +947,7 @@ export default function RecordingOverlay() {
           cancelRecording();
           const reason = await noSpeechReason();
           if (sessionIdRef.current !== runId) return;
-          announce('error', reason);
-          finishSession('error');
+          nobodySpoke(reason);
         } else if (/accessibility/i.test(msg)) {
           // The text is already on the clipboard (written just before the paste). Was labelled
           // "Mic permission needed", which sent the user to the wrong setting and hid the text.
@@ -1007,6 +1015,7 @@ export default function RecordingOverlay() {
         openingRef.current = requestAnimationFrame(() => setNotchOpen(true));
       });
       setLeaving(false);
+      setFalling(false);
       finishedRef.current = false;
       configRef.current = payload.config;
       lookRef.current = payload.config.popupLook ?? 'wave';
@@ -1188,8 +1197,7 @@ export default function RecordingOverlay() {
               void noSpeechReason().then((why) => {
                 if (sessionIdRef.current !== mySession || finishedRef.current) return; // cancelled meanwhile
                 processingRef.current = false;
-                announce('error', why);
-                finishSession('error');
+                nobodySpoke(why);
               });
             } else if (reason === 'maxed') {
               // Recording-cap hit: a TIMER verdict, not a VAD one. Process like a manual stop —
@@ -1313,7 +1321,7 @@ export default function RecordingOverlay() {
   }, []);
   // The notch's wings hold a status word at most. An error gets a row of its own underneath,
   // and the shape shrinks back when the next session starts.
-  const notchMessageRow = layout.notch && (status === 'error' || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done));
+  const notchMessageRow = layout.notch && ((status === 'error' && !falling) || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done));
   useEffect(() => {
     if (!layout.notch || layout.big) return; // the big one has room for it
     void invoke('set_recording_expanded', { expanded: notchMessageRow }).catch(() => { /* cosmetic */ });
@@ -1413,6 +1421,14 @@ export default function RecordingOverlay() {
     return () => { if (idleRef.current) clearInterval(idleRef.current); idleRef.current = null; };
   }, [status, recStartedAt, layout.big]);
 
+  // Should it never say that it has fallen: the words do not wait for ever.
+  useEffect(() => {
+    if (!falling) return;
+    const t = setTimeout(() => setFalling(false), FALLS_MS + 1100);
+    return () => clearTimeout(t);
+  }, [falling]);
+
+  const falls = falling && status === 'error';
   const recording = status === 'recording';
   const processing = status === 'transcribing' || status === 'translating' || status === 'pasting';
   // How long the work after recording has taken ("Transcribing 1.2s"), in tenths.
@@ -1430,13 +1446,13 @@ export default function RecordingOverlay() {
   // to say what to do.
   const inRow = (layout.notch || layout.big) && (copied ? 'vsNoField' : message === UNSURE ? 'lnUnsure' : null);
   const words = inRow ? t(inRow) : VOICE_MSG_KEYS[message] ? t(VOICE_MSG_KEYS[message]) : message;
-  const shownMessage = isMac() ? words : words.replace('⌘V', 'Ctrl+V');
+  const shownMessage = falls ? '' : isMac() ? words : words.replace('⌘V', 'Ctrl+V');
 
   // The notch is hardware-black in both themes, so it always uses the dark palette.
   // Working and done share one mark (VoiceBloom), so finishing reads as the same thing
   // settling, not one icon swapped for another.
   const working = processing || status === 'cleaning' || status === 'done';
-  const icon = (onBlack: boolean) => recording ? null
+  const icon = (onBlack: boolean) => recording || falls ? null
     : status === 'error' ? <AlertCircle size={16} className={onBlack ? 'text-[#F0565B]' : 'text-danger'} />
     // Opening the mic: a breathing record dot says "about to listen" better than a spinner.
     : status === 'starting' ? <span className="grid h-4 w-4 place-items-center"><span className="vt-breathe h-2 w-2 rounded-full bg-rec" /></span>
@@ -1564,18 +1580,19 @@ export default function RecordingOverlay() {
   // Set down as the text goes into its field, it goes on with what it was at.
   const turnsRef = useRef(false);
   if (status !== 'pasting') turnsRef.current = status === 'translating';
-  const act: Act = waveMode === 'works' && turnsRef.current ? 'turns' : waveMode;
+  const act: Act = falls ? 'falls' : waveMode === 'works' && turnsRef.current ? 'turns' : waveMode;
+  const fallen = () => setFalling(false);
   // Somebody who rides needs a little more height than the wave: up to the edge of the popup.
   const wave = look === 'wave' ? <VoiceWave level={levelRef} mode={waveMode} className="h-full w-full" />
-    : <PopupLook look={look} level={levelRef} act={act} className={look === 'light' ? 'h-full w-full' : layout.notch ? '-mt-1.5 h-[calc(100%+6px)] w-full' : layout.medium ? '-mt-[7px] h-[calc(100%+7px)] w-full' : '-mt-[9px] h-[calc(100%+9px)] w-full'} />;
+    : <PopupLook look={look} level={levelRef} act={act} onFallen={fallen} className={look === 'light' ? 'h-full w-full' : layout.notch ? '-mt-1.5 h-[calc(100%+6px)] w-full' : layout.medium ? '-mt-[7px] h-[calc(100%+7px)] w-full' : '-mt-[9px] h-[calc(100%+9px)] w-full'} />;
   const wordSize = !layout.big ? 'text-[11.5px]' : layout.medium ? 'text-[12px]' : 'text-[13px]';
-  const smallLook = look === 'wave' || layout.big ? null : <PopupLook look={look} level={levelRef} act={act} small className={`h-[26px] shrink-0 ${layout.notch ? 'w-[84px]' : 'w-[50px]'}`} />;
+  const smallLook = look === 'wave' || layout.big ? null : <PopupLook look={look} level={levelRef} act={act} onFallen={fallen} small className={`h-[26px] shrink-0 ${layout.notch ? 'w-[84px]' : 'w-[50px]'}`} />;
 
   if (layout.notch) {
     if (!leaving) {
       heldWordsRef.current = recording && !layout.big ? null : (
         <span key={`msg-${status}`} className={'vt-swap min-w-0 font-medium tracking-[-0.01em] text-[#F5F5F7] ' + wordSize} title={shownMessage}>
-          <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{status === 'error' ? t('vsError') : copied ? t('vsCopied') : notchMessageRow ? t('vsDone') : shownMessage}</span>
+          <span className={'block truncate' + (processing ? ' vt-shimmer' : '')}>{falls ? '' : status === 'error' ? t('vsError') : copied ? t('vsCopied') : notchMessageRow ? t('vsDone') : shownMessage}</span>
         </span>
       );
       heldRef.current = (
@@ -1592,7 +1609,7 @@ export default function RecordingOverlay() {
         layout={layout}
         open={notchOpen}
         small={smallRef.current}
-        smallLeft={(recording || working) && smallLook ? smallLook
+        smallLeft={(recording || working || falls) && smallLook ? smallLook
           : recording ? <span className="flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{levelBars}</span> : working ? mark(18, 'text-white') : null}
         smallRight={<span className="text-[12px] tabular-nums text-[#D4D4D8]">{smallTimeRef.current}</span>}
         onFolded={folded}
@@ -1600,11 +1617,12 @@ export default function RecordingOverlay() {
         title={layout.movable && recording ? t('voiceDragHint') : undefined}
         message={notchMessageRow ? shownMessage : null}
         panel={layout.big ? <><PopupScene fade="notch" className="opacity-60" /><PopupWeather level={levelRef} /><div className="relative h-full w-full">{wave}</div></> : undefined}
-        failed={status === 'error'}
+        failed={status === 'error' && !falls}
         // No logo tile here: on hardware black it read as a sticker. The red dot says
         // "recording", the bloom says "working".
         left={<>
           {recording ? <span className="vt-swap flex items-center gap-2.5"><span className="h-2 w-2 shrink-0 rounded-full bg-rec" aria-hidden="true" />{!layout.big && (smallLook ?? levelBars)}</span>
+            : falls && smallLook ? smallLook
             : working ? mark(22, 'text-white')
             : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(true)}</span>}
           {heldWordsRef.current}
@@ -1617,7 +1635,7 @@ export default function RecordingOverlay() {
   if (layout.big) {
     const config = configRef.current;
     // What could not be put in place, or went wrong, needs the room the wave had.
-    const said = status === 'error' || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done);
+    const said = (status === 'error' && !falls) || (status === 'done' && message !== VOICE_STATUS_MESSAGES.done);
     if (!leaving) {
       const button = `flex ${layout.medium ? 'h-[25px] rounded-[7px] text-[11.5px]' : 'h-[28px] rounded-[8px] text-[12px]'} cursor-pointer items-center gap-1.5 px-2 font-medium transition-all duration-150 active:scale-[0.97] `;
       const caps = config?.holdToTalk ? [] : finishCaps(config?.finishKey ?? '');
@@ -1705,7 +1723,7 @@ export default function RecordingOverlay() {
   return (
     <div className={`relative flex h-screen w-screen items-center gap-2 overflow-hidden bg-hud-solid px-2.5 text-hud-ink select-none ${frame}`}>
       {logo}
-      {recording ? <div className="vt-swap ml-0.5">{smallLook ?? levelBars}</div>
+      {recording || falls ? <div className="vt-swap ml-0.5">{smallLook ?? levelBars}</div>
         : working ? mark(20, 'text-hud-ink')
         : <span key={`icon-${status}`} className="vt-pop shrink-0">{icon(false)}</span>}
       {heldRef.current}

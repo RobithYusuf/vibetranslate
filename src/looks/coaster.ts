@@ -15,6 +15,7 @@ interface Place { x: number; y: number; angle: number; hands: number }
 
 /** A roller coaster: the voice builds the hills, the bars carry the track, and a loud word puts a loop in the way. */
 export class Coaster implements World {
+  private cars: [number, number][] = [];
   private x = -1; // the first car
   private fast = 0;
   private loop: Loop | null = null;
@@ -62,8 +63,10 @@ export class Coaster implements World {
       bar(g, b.x, floor - top / 2, Math.max(small ? 2 : 2.6, top), alpha, css(busy ? mix(usual, f.green, near * 0.85) : done ? mix(usual, f.green, down) : usual), small ? 2.2 : undefined);
     }
     g.globalAlpha = 1;
-    if (loop) this.ring(g, f, loop, real(loop.x), at(loop.x), size, rail);
-    this.rails(g, f, at, real, size, rail);
+    if (!f.alone) {
+      if (loop) this.ring(g, f, loop, real(loop.x), at(loop.x), size, rail);
+      this.rails(g, f, at, real, size, rail);
+    }
 
     const places = Array.from({ length: CARS }, (_, i) => this.place(i * gap, at, size));
     places.forEach((p, i) => { this.hands[i] += (Math.max(p.hands, this.thrill, done ? ease((t - 620) / 200) : 0) - this.hands[i]) * Math.min(1, 0.22 * n); });
@@ -74,6 +77,7 @@ export class Coaster implements World {
       for (let i = 0; i < (small ? 8 : 26); i++) this.bits.push({ x: w / 2 + (Math.random() - 0.5) * 34 * size, y: floor - 12 * size, vx: (Math.random() - 0.5) * 3.4 * size, vy: (-1.3 - Math.random() * 1.7) * size, turn: Math.random() * 6, life: 1, color: paints[i % 4] });
     }
     if (busy || inside) shine(g, f.glow, real(places[0].x) + (this.back ? -5 : 5) * size, places[0].y - 4 * size, 13 * size, 0.42);
+    this.cars = places.map((p) => [real(p.x), p.y - 5 * size]);
     // The one in the middle last: it is where the eye is to rest.
     for (const i of [2, 0, 1]) {
       const p = places[i];
@@ -86,6 +90,12 @@ export class Coaster implements World {
     }
     this.fall(f, floor);
     g.globalAlpha = 1;
+  }
+
+  /** One car after the other. */
+  parts(_w: number, h: number, small: boolean): ReturnType<World['parts']> {
+    const size = clamp(h / 60, 0.5, 1) * (small ? 0.88 : 1);
+    return this.cars.map(([x, y], i) => ({ x, y, w: 12.6 * size, h: 27 * size, late: i * 120 }));
   }
 
   /** How far the train gets in this picture. */

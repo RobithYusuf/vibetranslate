@@ -44,6 +44,7 @@ let typed = ''; // what the page to write in holds
 let focused = false; // whether the keyboard is with one of the two pages, as the page itself sees it
 let thinks = 1500; // how long a translation takes
 let refuse = false; // answer translations with "busy", as the free server does when it is full
+let nothing = false; // nobody said anything
 http.createServer((req, res) => {
   const parts = [];
   req.on('data', (d) => parts.push(d));
@@ -75,7 +76,7 @@ http.createServer((req, res) => {
       const at = body.indexOf('\r\n\r\n') + 4;
       asked.push({ kind: 'speech', head: body.subarray(at, at + 4).toString('latin1'), bytes: body.length });
       await sleep(600);
-      reply = { success: true, text: 'this was spoken', language: 'en' };
+      reply = { success: true, text: nothing ? '' : 'this was spoken', language: 'en' };
     }
     res.writeHead(code, { ...cors, 'content-type': 'application/json' });
     res.end(JSON.stringify(reply));
@@ -126,7 +127,7 @@ const copies = () => (win
 
 // ---- the app
 // VT_FAKE_ORCA: the Orca further down is a pretended one, and only a debug build believes it (origin.rs).
-const env = { ...process.env, VT_FAKE_ORCA: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests' };
+const env = { ...process.env, VT_FAKE_ORCA: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests --force-prefers-no-reduced-motion' }; // a Windows without a user asks for less movement
 let gone = null;
 let child;
 const start = (more = {}, args = []) => {
@@ -942,6 +943,21 @@ try {
       await sleep(3500);
       check(`dictation works with it (${look})`, read(text).toLowerCase().includes('this was spoken'), `text "${read(text)}"`);
       if (mac) { const left = run(tool, ['window', '376']).stdout.trim(); check(`and the popup is gone again (${look})`, !/\d/.test(left), left); }
+      if ((mac && look === 'motor') || (win && look === 'coaster')) {
+        // Nobody said anything: who rides falls out of the popup, in a window that is there for a second.
+        nothing = true;
+        const words = read(text), before = read(logs).length, since = () => read(logs).slice(before);
+        await listen(DICTATE); keys(DICTATE);
+        const fell = await until(20_000, () => since().includes('it falls out of the popup'));
+        for (const n of [1, 2, 3]) { shot(`13-fall-${n}`); await sleep(90); }
+        check('nobody spoke: who rides falls out of the popup', fell, since().split('\n').filter((l) => /nobody|falls|no speech|empty/.test(l)).join(' / '));
+        check('and the window it fell through is gone', await until(6000, () => since().includes('the window below the popup is gone')));
+        await sleep(600);
+        shot('13-fall-words');
+        check('nothing is typed', read(text) === words, read(text));
+        nothing = false;
+        await sleep(4000);
+      }
       if (mac && look === 'light') {
         // Somebody who wants to stay where they went meanwhile does.
         const was = read(text).split('this was spoken').length;

@@ -501,3 +501,10 @@ html:has(.vt-subtitles), body:has(.vt-subtitles) { background: transparent; }
   .vt-bloom-blob, .vt-bloom-check, .vt-bloom-ring, .vt-bloom-ring-done { transition-duration: 1ms !important; transition-delay: 0ms !important; }
   .vt-notch-bar, .vt-notch-wing, .vt-notch-wing > *, .vt-notch-row, .vt-notch-small { transition-duration: 1ms !important; transition-delay: 0ms !important; animation-duration: 1ms !important; }
 }
+
+/* The short messages at the top of Settings (settings/Notices.tsx). */
+.vt-note-in { animation: vt-note-in 300ms cubic-bezier(0.2, 1.25, 0.4, 1) both; }
+.vt-note-out { animation: vt-note-out 170ms ease-in both; }
+@keyframes vt-note-in { from { opacity: 0; transform: translateY(-18px) scale(0.95); } }
+@keyframes vt-note-out { to { opacity: 0; transform: translateY(-12px) scale(0.97); } }
+@media (prefers-reduced-motion: reduce) { .vt-note-in, .vt-note-out { animation-duration: 1ms; } }

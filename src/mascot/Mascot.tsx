@@ -12,7 +12,7 @@ import { bulge, isSide, nearestEdge, onEdge, type Edge, type Room } from './edge
 import { costumeOf, LOOK_KEY, OFTEN, readLook, SIZES } from './look';
 
 /** Where its window stands (src-tauri/src/mascot.rs). */
-interface Spot extends Room { at: [number, number]; grab: [number, number] | null }
+interface Spot extends Room { at: [number, number]; grab: [number, number] | null; scale: number }
 
 /** In widths of the bird: how large its window is, from where an edge reaches out for it, and from where it is caught. */
 const WINDOW = 3.05, REACH = 1.16, CATCH = 0.66;
@@ -61,7 +61,7 @@ export default function Mascot() {
     x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, turn: 0, size: 1,
     edge: null as Edge | null, along: 0, home: [0, 0] as [number, number],
     held: false, down: null as [number, number] | null, grabbed: [0, 0] as [number, number], off: [0, 0] as [number, number], speed: [0, 0] as [number, number], moved: 0,
-    over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, loud: 0,
+    over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, loud: 0, played: false,
     notch: { edge: 'right' as Edge, u: 0, a: 24, d: 0, vu: 0, va: 0, vd: 0 }, quick: null as Edge | null,
     fx: new Effects(), act: null as Act | null, k: 0, was: 0, next: 4, lately: [] as Act[], touch: '',
   }).current;
@@ -87,18 +87,32 @@ export default function Mascot() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Its window has moved under it: the bird, and the place it goes back to, stay where they are on the screen. */
+  const slid = (spot: Spot) => {
+    const dx = (spot.at[0] - s.at[0]) / spot.scale, dy = (spot.at[1] - s.at[1]) / spot.scale, { notch: n } = s;
+    s.x -= dx; s.y -= dy; s.tx -= dx; s.ty -= dy;
+    s.home = [s.home[0] - dx, s.home[1] - dy];
+    if (s.edge) s.along -= isSide(s.edge) ? dy : dx;
+    n.u -= isSide(n.edge) ? dy : dx;
+    s.room = spot; s.at = spot.at;
+  };
+  const keep = () => {
+    try { localStorage.setItem(PLACE_KEY, JSON.stringify({ at: s.at, edge: s.edge, along: s.along, home: s.home } satisfies Kept)); } catch { /* then it begins at the edge again */ }
+  };
+
   // Its window, where it was the last time.
   useEffect(() => {
     const was = s.room ? null : readPlace();
     void invoke<[Spot, boolean]>('mascot_place', { side, at: s.room ? s.at : was?.at ?? null }).then(([spot, known]) => {
-      const first = !s.room;
-      s.room = spot; s.at = spot.at;
-      if (first) {
-        if (known && was) { s.edge = was.edge; s.along = was.along; s.home = was.home; } else { s.edge = 'right'; s.along = 0; }
+      if (s.room) slid(spot);
+      else {
+        if (known && was) { s.edge = was.edge; s.along = was.along; s.home = was.home; s.at = was.at; slid(spot); } else { s.edge = 'right'; s.along = 0; }
+        s.room = spot; s.at = spot.at;
         s.touched = performance.now();
       }
       wakeUp.current();
     }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [side, s]);
 
   // The bird with a body. Until it is there, and where it cannot be, the picture.
@@ -132,7 +146,8 @@ export default function Mascot() {
     s.edge = far < wide * CATCH ? edge : null;
     s.along = isSide(edge) ? s.ty : s.tx;
     s.home = [s.tx, s.ty];
-    try { localStorage.setItem(PLACE_KEY, JSON.stringify({ at: s.at, edge: s.edge, along: s.along, home: s.home } satisfies Kept)); } catch { /* then it begins at the edge again */ }
+    keep();
+    void invoke('mascot_settle').catch(() => {});
   };
 
   useEffect(() => {
@@ -153,6 +168,20 @@ export default function Mascot() {
       if (spot.grab) s.off = [spot.grab[0], spot.grab[1]];
     }));
     offs.push(listen<Spot | null>('mascot-dropped', ({ payload }) => land(payload)));
+    let keeps: ReturnType<typeof setTimeout> | undefined;
+    offs.push(listen<Spot>('mascot-slid', ({ payload }) => {
+      if (s.held || !s.room) return;
+      slid(payload);
+      clearTimeout(keeps); keeps = setTimeout(keep, 300);
+      wakeUp.current();
+    }));
+    // Back to the beginning, wherever it is.
+    offs.push(listen('mascot-home', () => {
+      void invoke<[Spot, boolean]>('mascot_place', { side: Math.round(now.current.w * WINDOW), at: null }).then(([spot]) => {
+        Object.assign(s, { room: spot, at: spot.at, held: false, down: null, edge: 'right', along: 0, home: [0, 0], speed: [0, 0], x: 0, y: 0, vx: 0, vy: 0 });
+        begin(null); touched(); keep();
+      }).catch(() => {});
+    }));
     offs.push(listen<boolean>('mascot-away', ({ payload }) => { s.away = payload; if (!payload) touched(); }));
     offs.push(listen('voice-start', () => { heardAt = performance.now(); setHears(true); begin(null); touched(); }));
     offs.push(listen('voice-finished', () => {
@@ -161,7 +190,7 @@ export default function Mascot() {
       heardAt = 0;
     }));
     offs.push(listen<{ loud: number }>('native-audio-level', ({ payload }) => { s.loud = clamp((payload.loud + 54) / 36, 0, 1); }));
-    return () => { clearTimeout(leaving); offs.forEach((o) => void o.then((f) => f())); };
+    return () => { clearTimeout(leaving); clearTimeout(keeps); offs.forEach((o) => void o.then((f) => f())); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -277,6 +306,11 @@ export default function Mascot() {
         if (doing) { s.fx.during(doing, s.k, s.was, c.skin, X, Y, big, dt); s.was = s.k; } else if (sleeps) s.fx.during('nap', 0.5, 0.5, c.skin, X, Y, big, dt);
         s.fx.draw(g, dt);
         if (doing) s.fx.props(g, doing, s.k, c.skin, X, Y, big, turn, s.y + c.mid);
+        s.played = true;
+      } else if (g && s.played) {
+        // Nothing of its last game stays behind.
+        s.played = false;
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height);
       }
       if (doing && s.k >= 1) { s.act = null; s.next = OFTEN[c.look.often] * (0.7 + Math.random() * 0.6); } else if (s.next > OFTEN[c.look.often] * 1.4) s.next = OFTEN[c.look.often];
 

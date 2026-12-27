@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { RotateCcw } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { listen } from '@tauri-apps/api/event';
 import { useI18n } from '@/i18n';
 import Select from '@/components/Select';
@@ -8,7 +10,7 @@ import { readLook, saveLook, type MascotLook, type MascotSize, type Often } from
 import { SKIN_NAMES } from '@/skins/SkinPicker';
 import { SKINS } from '@/skins/skins';
 import { isMac } from '@/utils/helpers';
-import { Group, Row, Section, Segmented } from './ui';
+import { btnGhost, Group, Row, Section, Segmented } from './ui';
 
 interface State { supported: boolean; on: boolean; plainIcon: boolean }
 
@@ -33,38 +35,44 @@ export default function MascotCard() {
         <Row
           title={t('mascotShow')}
           desc={t('mascotShowDesc')}
-          aside={<Toggle enabled={state.on} label={t('mascotShow')} onChange={(on) => { setState({ ...state, on }); void invoke('mascot_set', { on }).catch(() => {}); }} />}
+          aside={<>
+            {state.on && <button type="button" onClick={() => { void invoke('mascot_home').catch(() => {}); }} title={t('mascotHomeDesc')} className={btnGhost}><RotateCcw size={13} />{t('mascotHome')}</button>}
+            <Toggle enabled={state.on} label={t('mascotShow')} onChange={(on) => { setState({ ...state, on }); toast.success(`${t('mascotShow')}: ${t(on ? 'noticeOn' : 'noticeOff')}\n${t('saved')}`, { id: 'saved', duration: 1900 }); void invoke('mascot_set', { on }).catch(() => {}); }} />
+          </>}
         />
         {state.on && <>
           <Row
-            title={t('mascotSize')}
-            aside={<Segmented<MascotSize> className="w-[260px]" value={look.size} onChange={(size) => change({ size })} options={[{ value: 'small', label: t('sizeCompact') }, { value: 'medium', label: t('sizeMedium') }, { value: 'big', label: t('sizeBig') }]} />}
-          />
-          <Row
-            title={t('mascotCostume')}
-            aside={
+            title={t('mascotLooks')}
+            aside={<>
+              <Segmented<MascotSize> className="w-[210px]" value={look.size} onChange={(size) => change({ size })} options={[{ value: 'small', label: t('sizeCompact') }, { value: 'medium', label: t('sizeMedium') }, { value: 'big', label: t('sizeBig') }]} />
               <Select
                 value={look.costume}
                 ariaLabel={t('mascotCostume')}
                 onChange={(v) => change({ costume: v as MascotLook['costume'] })}
                 options={[{ value: 'same', label: t('mascotSame') }, ...SKINS.map((s) => ({ value: s, label: t(SKIN_NAMES[s]) }))]}
-                className="w-[180px]"
+                className="w-[170px]"
                 maxHeight={330}
               />
-            }
+            </>}
           />
           <Row
             title={t('mascotActs')}
             desc={t('mascotActsDesc')}
-            aside={<Segmented<Often> className="w-[260px]" value={look.often} onChange={(often) => change({ often })} options={[{ value: 'often', label: t('mascotOften') }, { value: 'sometimes', label: t('mascotSometimes') }, { value: 'never', label: t('mascotNever') }]} />}
+            aside={<Segmented<Often> className="w-[210px]" value={look.often} onChange={(often) => change({ often })} options={[{ value: 'often', label: t('mascotOften') }, { value: 'sometimes', label: t('mascotSometimes') }, { value: 'never', label: t('mascotNever') }]} />}
           />
-          <Row title={t('mascotRests')} desc={t('mascotRestsDesc')} aside={<Toggle enabled={look.rests} label={t('mascotRests')} onChange={(rests) => change({ rests })} />} />
-          <Row title={t('mascotQuick')} desc={t('mascotQuickDesc')} aside={<Toggle enabled={look.quick} label={t('mascotQuick')} onChange={(quick) => change({ quick })} />} />
+          <Row
+            title={t('mascotAtEdge')}
+            aside={([['rests', 'mascotRests', 'mascotRestsDesc'], ['quick', 'mascotQuick', 'mascotQuickDesc']] as const).map(([key, label, desc]) => (
+              <label key={key} title={t(desc)} className="flex items-center gap-2 pl-2 text-[12.5px] text-ink">
+                {t(label)}<Toggle size="sm" enabled={look[key]} label={t(label)} onChange={(on) => change({ [key]: on })} />
+              </label>
+            ))}
+          />
         </>}
         {isMac() && (
           <Row
             title={t('mascotIcon')}
-            aside={<Segmented className="w-[260px]" value={state.plainIcon ? 'plain' : 'bird'} onChange={(v) => { const plain = v === 'plain'; setState({ ...state, plainIcon: plain }); void invoke('mascot_plain_icon', { plain }).catch(() => {}); }} options={[{ value: 'bird', label: t('mascotIconBird') }, { value: 'plain', label: t('mascotIconPlain') }]} />}
+            aside={<Segmented className="w-[210px]" value={state.plainIcon ? 'plain' : 'bird'} onChange={(v) => { const plain = v === 'plain'; setState({ ...state, plainIcon: plain }); void invoke('mascot_plain_icon', { plain }).catch(() => {}); }} options={[{ value: 'bird', label: t('mascotIconBird') }, { value: 'plain', label: t('mascotIconPlain') }]} />}
           />
         )}
       </Group>

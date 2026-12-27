@@ -924,7 +924,7 @@ pub async fn hide_loading(app: AppHandle, folded: Option<u64>) -> Result<(), Str
 // position windows with Position::Logical. Windows reports true physical for both cursor and
 // monitors, so there the raw physical math is the correct one.
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Rect {
     pub x: f64,
     pub y: f64,
@@ -980,6 +980,13 @@ pub(crate) fn cursor_in_space(window: &tauri::WebviewWindow) -> Option<(f64, f64
     {
         Some((pos.x, pos.y))
     }
+}
+
+/// The upper left corner of a window as the system has it, in the same space.
+pub(crate) fn corner_in_space(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    let at = window.outer_position().ok()?;
+    let unit = if cfg!(target_os = "macos") { window.scale_factor().ok()?.max(0.5) } else { 1.0 };
+    Some((at.x as f64 / unit, at.y as f64 / unit))
 }
 
 /// The mouse is on the voice popup or on the live text that belongs to it.
@@ -1873,7 +1880,23 @@ pub async fn move_with_mouse(app: AppHandle, window: tauri::WebviewWindow, grab:
                 std::thread::sleep(std::time::Duration::from_millis(7));
             }
             on_main(&app, move || unsafe {
-                let _: () = msg_send![ns as id, release];
+                let ns = ns as id;
+                // Let go over two screens, macOS would put it somewhere else a moment later (see mascot.rs, `inside`).
+                if !was.0.is_nan() && TURN.load(Ordering::SeqCst) == turn {
+                    let r: NSRect = msg_send![ns, frame];
+                    let screens: id = msg_send![class!(NSScreen), screens];
+                    let many: u64 = msg_send![screens, count];
+                    let all: Vec<Rect> = (0..many).map(|i| {
+                        let screen: id = msg_send![screens, objectAtIndex: i];
+                        let s: NSRect = msg_send![screen, frame];
+                        Rect { x: s.origin.x, y: s.origin.y, w: s.size.width, h: s.size.height }
+                    }).collect();
+                    let lies = Rect { x: was.0, y: was.1, w: r.size.width, h: r.size.height };
+                    if let Some((x, y)) = onto_one_screen(lies, (was.0 + at.0, was.1 + at.1), &all) {
+                        let _: () = msg_send![ns, setFrameOrigin: NSPoint::new(x, y)];
+                    }
+                }
+                let _: () = msg_send![ns, release];
             });
         });
     }
@@ -2529,9 +2552,93 @@ pub(crate) fn build_mascot(app: &AppHandle, label: &str) -> tauri::Result<tauri:
     Ok(window)
 }
 
+/// Where a window has to go to lie wholly on the screen that `mouse` is on. None: it lies on no more than one, and may
+/// stay where it is, also partly out of sight.
+#[cfg(any(target_os = "macos", test))]
+fn onto_one_screen(lies: Rect, mouse: (f64, f64), screens: &[Rect]) -> Option<(f64, f64)> {
+    let over = |s: &&Rect| lies.x < s.x + s.w - 1.0 && lies.x + lies.w > s.x + 1.0 && lies.y < s.y + s.h - 1.0 && lies.y + lies.h > s.y + 1.0;
+    if screens.iter().filter(over).count() < 2 {
+        return None;
+    }
+    let s = screens.iter().find(|s| s.contains(mouse.0, mouse.1))?;
+    let fit = |v: f64, long: f64, from: f64, room: f64| if room <= long { from } else { v.clamp(from, from + room - long) };
+    Some((fit(lies.x, lies.w, s.x, s.w), fit(lies.y, lies.h, s.y, s.h)))
+}
+
+/// The window somebody falls through out of the recording popup (fall.rs): over the popup, `below` points longer, clear,
+/// and whatever is clicked there arrives at what lies under it.
+#[cfg_attr(target_os = "linux", allow(unused_variables, unused_mut))]
+pub(crate) fn build_fall(app: &AppHandle, label: &str, popup: &tauri::WebviewWindow, below: f64) -> tauri::Result<tauri::WebviewWindow> {
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("fall.html".into()))
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .title("")
+        .inner_size(376.0, 330.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .skip_taskbar(true)
+        .visible(false);
+    #[cfg(target_os = "windows")]
+    {
+        builder = win_notch::clear(builder);
+    }
+    let window = build_over_all(|| builder.build())?;
+    #[cfg(target_os = "macos")]
+    {
+        round_hud_window(&window, 0.0);
+        let _ = window.set_shadow(false);
+        see_through_page(&window);
+        keep_page_awake(&window);
+        clicks_through(&window, true);
+        let under = popup.ns_window()? as usize;
+        let level = overlay_level_for("recording") + 1;
+        let _ = window.with_webview(move |wv| unsafe {
+            use cocoa::base::{id, nil, YES};
+            use cocoa::foundation::NSRect;
+            use objc::{msg_send, sel, sel_impl};
+            let ns = wv.ns_window() as id;
+            if ns == nil {
+                return;
+            }
+            let mut place: NSRect = msg_send![under as id, frame];
+            // From below: the lower edge goes down, the upper one stays. Not onto the next screen: macOS puts a window
+            // that lies on two of them somewhere else.
+            let screen: id = msg_send![under as id, screen];
+            let floor = if screen == nil { f64::MIN } else { let s: NSRect = msg_send![screen, frame]; s.origin.y };
+            let below = below.min(place.origin.y - floor).max(0.0);
+            place.origin.y -= below;
+            place.size.height += below;
+            let _: () = msg_send![ns, setLevel: level];
+            let behavior: u64 = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8); // allSpaces|stationary|ignoresCycle|fsAux
+            let _: () = msg_send![ns, setCollectionBehavior: behavior];
+            let _: () = msg_send![ns, setFrame: place display: YES];
+            let _: () = msg_send![ns, orderFrontRegardless];
+        });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        no_room_for_a_title(&window);
+        win_notch::undress(&window);
+        let (at, size, scale) = (popup.outer_position()?, popup.outer_size()?, popup.scale_factor()?);
+        let floor = popup.current_monitor()?.map_or(i32::MAX, |m| m.position().y + m.size().height as i32);
+        let below = ((below * scale) as i32).min(floor.saturating_sub(at.y + size.height as i32)).max(0);
+        let long = tauri::PhysicalSize { width: size.width, height: size.height + below as u32 };
+        // Placed twice: arriving on a screen with another scale, Windows resizes the window.
+        window.set_position(at)?;
+        window.set_size(long)?;
+        window.set_position(at)?;
+        clicks_through(&window, true);
+        let _ = appear(app, &window, true);
+        clicks_through(&window, true);
+    }
+    Ok(window)
+}
+
 /// The free part of every screen (no menu bar, Dock or taskbar) in the space of `cursor_in_space`, the first screen
-/// first, with how many of its units make a point of a page there.
-pub(crate) fn free_screens(window: &tauri::WebviewWindow) -> Vec<(Rect, f64)> {
+/// first, with how many of its units make a point of a page there, and all of the screen.
+pub(crate) fn free_screens(window: &tauri::WebviewWindow) -> Vec<(Rect, f64, Rect)> {
     let mut all = window.available_monitors().unwrap_or_default();
     let first = window.primary_monitor().ok().flatten().map(|m| *m.position());
     all.sort_by_key(|m| Some(*m.position()) != first);
@@ -2540,7 +2647,8 @@ pub(crate) fn free_screens(window: &tauri::WebviewWindow) -> Vec<(Rect, f64)> {
             let (area, scale) = (m.work_area(), m.scale_factor().max(0.5));
             let (unit, point) = if cfg!(target_os = "macos") { (scale, 1.0) } else { (1.0, scale) };
             let v = |n: f64| n / unit;
-            (Rect { x: v(area.position.x as f64), y: v(area.position.y as f64), w: v(area.size.width as f64), h: v(area.size.height as f64) }, point)
+            let whole = Rect { x: v(m.position().x as f64), y: v(m.position().y as f64), w: v(m.size().width as f64), h: v(m.size().height as f64) };
+            (Rect { x: v(area.position.x as f64), y: v(area.position.y as f64), w: v(area.size.width as f64), h: v(area.size.height as f64) }, point, whole)
         })
         .collect()
 }
@@ -3582,6 +3690,18 @@ pub async fn open_microphone_settings() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Mac, one display to its right and one above it, from below as macOS counts.
+    #[test]
+    fn a_window_let_go_over_two_screens() {
+        let all = [Rect { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 }, Rect { x: 1728.0, y: 680.0, w: 2560.0, h: 1440.0 }, Rect { x: -832.0, y: 1117.0, w: 2560.0, h: 1440.0 }];
+        let popup = |x, y| Rect { x, y, w: 376.0, h: 86.0 };
+        assert_eq!(onto_one_screen(popup(1600.0, 900.0), (1800.0, 950.0), &all), Some((1728.0, 900.0)), "to the right one");
+        assert_eq!(onto_one_screen(popup(1600.0, 900.0), (1700.0, 950.0), &all), Some((1352.0, 900.0)), "back to the Mac");
+        assert_eq!(onto_one_screen(popup(400.0, 1080.0), (500.0, 1100.0), &all), Some((400.0, 1031.0)), "below the one above");
+        assert_eq!(onto_one_screen(popup(400.0, 300.0), (500.0, 350.0), &all), None);
+        assert_eq!(onto_one_screen(popup(-200.0, 300.0), (50.0, 350.0), &all), None, "partly out of sight, but on one screen");
+    }
 
     #[test]
     fn the_options_stay_on_the_screen_and_the_words_come_back() {
