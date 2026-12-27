@@ -180,7 +180,8 @@ export const PALETTES = [
 export type PaletteId = (typeof PALETTES)[number]['id'];
 
 export type Align = 'left' | 'center' | 'right';
-export type Position = 'top' | 'middle' | 'bottom';
+/** free: where the user put it, see Look.at. */
+export type Position = 'top' | 'middle' | 'bottom' | 'free';
 
 /** 'auto': the one of the style. */
 export type FontChoice = FontId | 'auto';

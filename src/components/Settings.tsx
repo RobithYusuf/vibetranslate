@@ -27,7 +27,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
+import { setStartAtLogin, startsAtLogin, usePackaged } from '@/services/packaged';
 import { translateText, fetchModels } from '@/services/openai';
 import { engineInUse } from '@/services/engine';
 import { failureNote } from '@/utils/failure';
@@ -376,6 +376,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   const [showConsole, setShowConsole] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const packaged = usePackaged(); // from the Microsoft Store, which also updates it
 
   // Manual "Check for updates": runs the app-wide updater check. If an update is found,
   // App's UpdateModal shows it; otherwise we tell the user they're up to date.
@@ -436,7 +437,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   useEffect(() => {
     const syncAutostart = async () => {
       try {
-        const osEnabled = await isAutostartEnabled();
+        const osEnabled = await startsAtLogin();
         console.log('[Settings] OS Autostart status:', osEnabled);
         // Always sync from OS - it's the source of truth
         setAutoStart(osEnabled);
@@ -453,14 +454,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   const handleAutoStartChange = useCallback(async (enabled: boolean) => {
     console.log('[Settings] Auto Start:', enabled);
     try {
-      if (enabled) {
-        await enableAutostart();
-        console.log('[Settings] Autostart enabled in OS');
-      } else {
-        await disableAutostart();
-        console.log('[Settings] Autostart disabled in OS');
-      }
-      setAutoStart(enabled);
+      const is = await setStartAtLogin(enabled);
+      setAutoStart(is);
+      if (is !== enabled) toast.error(t('startAtLoginBlocked'));
     } catch (err) {
       console.error('[Settings] Failed to change autostart:', err);
       toast.error(t('noticeFailed'));
@@ -1772,7 +1768,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     | { type?: 'item'; label: string; action: string; icon: LucideIcon; keys?: string; checked?: boolean; external?: boolean; busy?: boolean; danger?: boolean };
   const keyGlyph = (k: string) => (menuKey === 'Cmd' ? `⌘${k}` : `Ctrl+${k}`);
   const moreItems: MoreItem[] = [
-    { label: t('checkForUpdates'), action: 'check-updates', icon: RefreshCw, busy: checkingUpdate },
+    ...(packaged === false ? [{ label: t('checkForUpdates'), action: 'check-updates', icon: RefreshCw, busy: checkingUpdate }] : []),
     { label: t('whatsNew'), action: 'whats-new', icon: ScrollText },
     { type: 'separator' },
     { label: t('reportProblem'), action: 'report', icon: MessageSquare },

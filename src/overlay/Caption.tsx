@@ -37,7 +37,7 @@ function Caption({ look, line, words, under = '', small = false }: { look: Look;
       data-style={look.style} data-anim={look.animation} data-align={look.align} data-position={look.position}
       style={variables(look) as CSSProperties}
     >
-      {gone && <Words key={`gone ${gone.line}`} look={look} words={gone.words} leaving />}
+      {gone && <div key={`gone ${gone.line}`} className="cap-now"><Words look={look} words={gone.words} leaving /></div>}
       <div key={line} className="cap-now">
         <Words look={look} words={words} />
         {under && words.length > 0 && <div className="cap-under">{under}</div>}

@@ -5,6 +5,7 @@ import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { isPackaged } from '@/services/packaged';
 import { useAppStore } from '@/stores/appStore';
 
 // In-app auto-update (Tauri updater). Runs ONLY in the main window. Auto-checks shortly
@@ -61,6 +62,7 @@ export function useUpdater(enabled: boolean) {
   }, [enabled, phase]);
 
   const runCheck = useCallback(async (manual: boolean) => {
+    if (await isPackaged()) return false; // the Store brings the new versions
     try {
       setError(null);
       setPhase('checking');

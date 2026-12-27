@@ -119,5 +119,11 @@
 }
 .cap-leaves { animation: cap-leaves 200ms ease-in forwards; }
 @keyframes cap-leaves { to { opacity: 0; transform: translateY(-24px); } }
+/* Put there by hand. In hundredths of the room that is left, so that it never lies outside the picture. */
+.cap-stage[data-position='free'] { position: relative; display: block; padding: 0; }
+.cap-stage[data-position='free'] > .cap-now {
+  position: absolute; left: calc(1.5% + var(--cap-x) * 0.97); top: calc(1.5% + var(--cap-y) * 0.97); width: max-content; max-width: 94%; justify-items: center;
+  transform: translate(calc(var(--cap-x) * -1), calc(var(--cap-y) * -1));
+}
 /* A sample is one line, whatever the width. */
 .cap-thumb .cap-line { flex-wrap: nowrap; white-space: nowrap; }

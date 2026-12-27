@@ -8,6 +8,8 @@ export interface Look {
   palette: PaletteChoice;
   align: Align;
   position: Position;
+  /** Its place when that is free, in hundredths: 0 lies at the left or upper edge, 100 at the other one. */
+  at: { x: number; y: number };
   /** Then a new line begins. */
   wordsPerLine: number;
   /** Nobody speaks: gone after this long. */
@@ -20,11 +22,17 @@ export interface Look {
 }
 
 export const DEFAULT_LOOK: Readonly<Look> = {
-  style: 'tegas', animation: 'pop', font: 'auto', palette: 'auto', align: 'center', position: 'bottom',
+  style: 'tegas', animation: 'pop', font: 'auto', palette: 'auto', align: 'center', position: 'bottom', at: { x: 50, y: 88 },
   wordsPerLine: 5, clearAfterMs: 2000, fontSize: 72, uppercase: false, marks: true,
 };
 
 export const RANGES = { wordsPerLine: [1, 10], clearAfterMs: [500, 6000], fontSize: [32, 160] } as const;
+
+function placeOf(v: unknown): Look['at'] {
+  const s = (v !== null && typeof v === 'object' ? v : {}) as Record<string, unknown>, d = DEFAULT_LOOK.at;
+  const part = (n: unknown, or: number) => (typeof n === 'number' && Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n * 10) / 10)) : or);
+  return { x: part(s.x, d.x), y: part(s.y, d.y) };
+}
 
 /** Whatever was stored, as a look that can be drawn. */
 export function lookOf(v: unknown): Look {
@@ -40,7 +48,8 @@ export function lookOf(v: unknown): Look {
     font: s.font === 'auto' || isFontId(s.font) ? s.font : d.font,
     palette: s.palette === 'auto' || isPaletteId(s.palette) ? s.palette : d.palette,
     align: one(s.align, ['left', 'center', 'right'], d.align),
-    position: one(s.position, ['top', 'middle', 'bottom'], d.position),
+    position: one(s.position, ['top', 'middle', 'bottom', 'free'], d.position),
+    at: placeOf(s.at),
     wordsPerLine: number('wordsPerLine'),
     clearAfterMs: number('clearAfterMs'),
     fontSize: number('fontSize'),
@@ -61,6 +70,7 @@ function clear(hex: string, alpha: number): string {
 export function variables(l: Look): Record<string, string> {
   const style = getStyle(l.style), font = getFont(l.font === 'auto' ? style.font : l.font), c = colorsOf(l);
   return {
+    '--cap-x': `${l.at.x}%`, '--cap-y': `${l.at.y}%`,
     '--cap-size': `${l.fontSize}px`, '--cap-font': font.family, '--cap-font-scale': String(font.scale), '--cap-weight': String(font.weight),
     '--cap-text': c.text, '--cap-accent': c.accent, '--cap-stroke': c.stroke, '--cap-stroke-soft': clear(c.stroke, 0.55), '--cap-box': clear(c.box, style.boxAlpha),
   };

@@ -254,7 +254,7 @@ pub fn diag_clear() {
 
 #[tauri::command]
 pub fn diag_open_folder() -> Result<(), String> {
-    let dir = folder().ok_or("log folder unknown")?;
+    let dir = crate::packaged::seen_by_others(&folder().ok_or("log folder unknown")?);
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("/usr/bin/open");
     #[cfg(target_os = "windows")]

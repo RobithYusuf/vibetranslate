@@ -1,0 +1,122 @@
+# The package for the Microsoft Store. Every run installs one on a real Windows and uses the app in it,
+# as "Try the app" does with the bare program: in a package its files lie elsewhere, starting at login
+# goes another way and our own updater has to keep quiet.
+#
+# With the three values of Partner Center (Apps and games > the app > Product identity) it also makes the
+# package to upload there. That one is not signed: the Store does it.
+name: Store package
+
+on:
+  push:
+    branches: ['msix/**'] # not try/**: that would try the bare app on three systems as well
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Package/Identity/Name (empty = only the trial)
+        type: string
+      publisher:
+        description: Package/Identity/Publisher, CN=...
+        type: string
+      publisher_name:
+        description: Package/Properties/PublisherDisplayName
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  try:
+    name: Install it and use it
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VITE_API_URL: http://localhost:3000 # answered by scripts/smoke/smoke.mjs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm tauri build --debug --no-bundle
+      - name: Pack it, with a name for the trial
+        run: node scripts/msix/pack.mjs --exe src-tauri/target/debug/vibetranslate.exe --out msix --name VibeTranslate.Trial --publisher "CN=VibeTranslate Trial" --publisher-name "VibeTranslate Trial" --alias
+      # Windows PowerShell: the newer one reaches the package commands only through a detour.
+      - name: Sign it with a certificate of this machine and install it
+        shell: powershell
+        run: |
+          $file = (Get-ChildItem msix\*.msix).FullName
+          $family = scripts\msix\install-test.ps1 -Package $file -Publisher 'CN=VibeTranslate Trial' | Select-Object -Last 1
+          "SMOKE_PACKAGE=$family" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      # By its alias: only so does it start as the package and still hear the settings of the test.
+      - name: Use it
+        shell: bash
+        run: node scripts/smoke/smoke.mjs "$LOCALAPPDATA/Microsoft/WindowsApps/vibetranslate.exe" smoke-out
+        env:
+          SMOKE_MICROPHONE: 1
+          VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      - name: It goes away without a trace
+        if: ${{ always() && env.SMOKE_PACKAGE }}
+        shell: powershell
+        run: |
+          Get-Process vibetranslate -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+          Get-AppxPackage | Where-Object { $_.PackageFamilyName -eq $env:SMOKE_PACKAGE } | Remove-AppxPackage
+          foreach ($left in "$env:LOCALAPPDATA\Packages\$env:SMOKE_PACKAGE", "$env:APPDATA\id.vibetranslate.desktop", "$env:LOCALAPPDATA\id.vibetranslate.desktop") {
+            "$left  $(Test-Path $left)" | Tee-Object -Append smoke-out\after-removal.txt
+          }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: package-trial
+          path: |
+            smoke-out/*.png
+            smoke-out/*.txt
+            smoke-out/*.log
+            msix/package/AppxManifest.xml
+
+  store:
+    name: The package to upload
+    needs: try
+    if: ${{ inputs.name && inputs.publisher && inputs.publisher_name }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # v1
+        with:
+          toolchain: stable
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --no-bundle
+      # The values go through the environment: written into the line, they could be commands.
+      - shell: bash
+        env:
+          NAME: ${{ inputs.name }}
+          PUBLISHER: ${{ inputs.publisher }}
+          PUBLISHER_NAME: ${{ inputs.publisher_name }}
+        run: node scripts/msix/pack.mjs --exe src-tauri/target/release/vibetranslate.exe --out msix --name "$NAME" --publisher "$PUBLISHER" --publisher-name "$PUBLISHER_NAME"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: store-package
+          path: msix/*.msix
