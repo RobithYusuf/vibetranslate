@@ -136,8 +136,8 @@ static class Tool {
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
       case "inner": return Inner();
-      // bring <program>: its window to the front, as somebody who clicks on its title. Says what is in front then.
-      case "bring": return Bring(a[1]);
+      // to-front <program>: its window to the front, as somebody who clicks on its title. Says what is in front then.
+      case "to-front": return Bring(a[1]);
       // The window with this title, if it is on the screen: "x y width height".
       // A Windows Server asks its programs for less movement: here they are to move as on a computer of somebody.
       case "animations": Console.WriteLine(SystemParametersInfo(0x1043, 0, (IntPtr)1, 2) ? "on" : "no"); return 0;
