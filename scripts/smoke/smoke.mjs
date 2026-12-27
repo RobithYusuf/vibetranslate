@@ -600,6 +600,8 @@ try {
     run('reg', ['add', 'HKCU\\Software\\Microsoft\\Clipboard', '/v', 'EnableClipboardHistory', '/t', 'REG_DWORD', '/d', '1', '/f']);
     setClip('OLD CLIPBOARD');
     spawn('mspaint', [], { detached: true, stdio: 'ignore' }).on('error', () => {});
+    // Beside a package Windows leaves a new program behind the others.
+    if (win) run(tool, ['bring', 'mspaint'], { timeout: 45_000 });
     // On a busy machine it took longer than five seconds, and the words went into the editor, as they should.
     await until(40_000, () => !/Smoke editor/i.test(run(tool, ['front']).stdout)); await sleep(3000);
     console.log(`     in front: ${run(tool, ['front']).stdout}`);
@@ -816,6 +818,7 @@ try {
       const b = spawn(program, [`--user-data-dir=${path.join(out, `browser-${page}`)}`, '--no-first-run', '--no-default-browser-check', '--window-size=900,500', `--app=http://localhost:3000/${page}`], { stdio: 'ignore' });
       b.on('error', (e) => console.log(`     no browser: ${e.message}`));
       await sleep(win ? 9000 : 7000);
+      if (win) console.log(`     brought to the front: ${run(tool, ['bring', 'msedge'], { timeout: 45_000 }).stdout}`);
       // On a slow machine the window comes to the front later than that.
       if (!await until(25_000, () => focused)) console.log('     the browser did not come to the front');
       await sleep(1000);

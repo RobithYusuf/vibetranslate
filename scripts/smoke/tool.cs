@@ -28,6 +28,7 @@ static class Tool {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [StructLayout(LayoutKind.Sequential)] struct Spot { public int X, Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
   // Above all ordinary windows and below those that are always on top. Windows puts a new window of a program that is
   // not in front behind the windows of the one that is, and then a test looks at the wrong one.
@@ -43,6 +44,23 @@ static class Tool {
     Spot p = new Spot(); p.X = x; p.Y = y;
     IntPtr h = WindowFromPoint(p);
     return "under " + Which(h) + ", in " + Which(GetAncestor(h, 2)) + ", front " + Which(GetForegroundWindow());
+  }
+  static int Bring(string program) {
+    IntPtr found = IntPtr.Zero;
+    for (int i = 0; i < 60 && found == IntPtr.Zero; i++) {
+      EnumWindows(delegate(IntPtr h, IntPtr l) {
+        Rect r; uint pid; GetWindowThreadProcessId(h, out pid);
+        if (!IsWindowVisible(h) || Title(h) == "" || !GetWindowRect(h, out r) || r.R - r.L < 200) return true;
+        try { if (Process.GetProcessById((int)pid).ProcessName == program) { found = h; return false; } } catch (ArgumentException) { }
+        return true;
+      }, IntPtr.Zero);
+      if (found == IntPtr.Zero) Thread.Sleep(500);
+    }
+    if (found != IntPtr.Zero && GetForegroundWindow() != found) {
+      Rect at; Raise(found); Thread.Sleep(200); GetWindowRect(found, out at);
+      Main(new string[] { "click", ((at.L + at.R) / 2).ToString(), (at.T + 14).ToString() }); Thread.Sleep(500);
+    }
+    Console.Out.Write(found == IntPtr.Zero ? "no window of " + program : Title(GetForegroundWindow())); return 0;
   }
   // A window in words: what it is, and its extended style.
   static string Which(IntPtr h) {
@@ -118,6 +136,8 @@ static class Tool {
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
       case "inner": return Inner();
+      // bring <program>: its window to the front, as somebody who clicks on its title. Says what is in front then.
+      case "bring": return Bring(a[1]);
       // The window with this title, if it is on the screen: "x y width height".
       // A Windows Server asks its programs for less movement: here they are to move as on a computer of somebody.
       case "animations": Console.WriteLine(SystemParametersInfo(0x1043, 0, (IntPtr)1, 2) ? "on" : "no"); return 0;
