@@ -218,6 +218,11 @@ fn send(app: &AppHandle, a: Action) {
     ensure(app);
 }
 
+/// From the bird or the menu of the tray: as if the shortcut was pressed. (Letting go is only for a key that is held.)
+pub fn press(app: &AppHandle, action: &str) {
+    dispatch(app, action, true);
+}
+
 /// "Take it again" in the popup of a screenshot: as if the shortcut for a region was pressed.
 #[tauri::command]
 pub fn retake_screenshot(app: AppHandle) {

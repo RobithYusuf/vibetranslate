@@ -9,7 +9,7 @@ import rose from './birds/rose.webp';
 import sunset from './birds/sunset.webp';
 import type { Skin } from './skins';
 
-const BIRD: Record<Skin, string> = { emerald, ocean, sunset, rose, gold, christmas, newyear, ramadan };
+export const BIRD: Record<Skin, string> = { emerald, ocean, sunset, rose, gold, christmas, newyear, ramadan };
 
 /** Thirty pictures a second, as the scenery behind it. */
 const FRAME_MS = 32;
@@ -50,16 +50,14 @@ export default function Bird({ skin, className = '', alive = false, body = alive
     const key = `bird${++birds}`;
     let gone = false, frame = 0, leave = () => {};
     void (async () => {
-      const [{ theStage, ROOM }, { bookOf, fileOf }] = await Promise.all([import('./bird3d/stage'), import('./bird3d/files')]);
+      const [{ theStage, placeOf }, { bookOf, fileOf }] = await Promise.all([import('./bird3d/stage'), import('./bird3d/files')]);
       const stage = theStage(), book = bookOf(skin);
       if (!stage || gone) return;
       await stage.enter(key, skin, book, fileOf);
       leave = () => stage.leave(key);
       const el = canvas.current, g = el?.getContext('2d');
       if (gone || !el || !g) return leave();
-      // The drawing is larger than the picture, for the wings; laid so that the bird stands where the picture stood.
-      const [x0, y0, x1, y1] = book.seen, start = (book.size * (1 - ROOM)) / 2, share = (v: number, of: number) => `${((v / of) * 100).toFixed(2)}%`;
-      setPlace({ left: share(start - x0, x1 - x0), top: share(start - y0, y1 - y0), width: share(book.size * ROOM, x1 - x0) });
+      setPlace(placeOf(book));
       jump.current = () => stage.tumble(key);
       let last = 0, time = 0, seen = true, shown = false;
       const look = new IntersectionObserver(([e]) => { seen = e.isIntersecting; });

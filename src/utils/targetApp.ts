@@ -13,9 +13,11 @@ const TERMINAL_PATTERNS = ['powershell', 'cmd', 'terminal', 'command prompt', 'c
  */
 // macOS terminal apps (by frontmost-process name).
 const MAC_TERMINAL_PATTERNS = ['terminal', 'iterm', 'warp', 'alacritty', 'kitty', 'wezterm', 'hyper', 'tabby', 'ghostty', 'orca'];
+// Names that are too ordinary to look for inside another one. Warp's program is called "stable".
+const MAC_TERMINALS_EXACTLY = ['rio', 'cmux', 'termius', 'stable', 'wave', 'waveterm', 'termy', 'contour', 'black box'];
 export function isMacTerminalApp(capturedApp: string): boolean {
-  const appLower = capturedApp.toLowerCase();
-  return MAC_TERMINAL_PATTERNS.some(pattern => appLower.includes(pattern));
+  const appLower = capturedApp.toLowerCase().trim();
+  return MAC_TERMINALS_EXACTLY.includes(appLower) || MAC_TERMINAL_PATTERNS.some(pattern => appLower.includes(pattern));
 }
 
 // Terminal detection for BOTH platforms. In a terminal, plain paste can't replace the selection

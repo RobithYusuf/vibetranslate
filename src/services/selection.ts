@@ -53,9 +53,11 @@ export async function copySelection(before: string, waitMs: number, tries = 2): 
  * only on Windows is there a copy to fall back to (on Linux the key would reach the running
  * program as an interrupt).
  */
-export async function copyTerminalSelection(before: string): Promise<string> {
-  const direct = await getTerminalSelection().catch(() => '');
-  if (direct.trim() || isLinux()) return direct;
+export async function copyTerminalSelection(): Promise<string> {
+  let nothing = false;
+  const direct = await getTerminalSelection().catch((e: unknown) => { nothing = /no text selected/i.test(String(e)); return ''; });
+  // With nothing selected, the right-click below does not copy in the old console: it pastes.
+  if (direct.trim() || nothing || isLinux()) return direct;
   const serial = await clipboardSerial();
   try {
     for (let i = 0; i < 2; i++) {
@@ -68,8 +70,8 @@ export async function copyTerminalSelection(before: string): Promise<string> {
   } catch (err) {
     console.warn('[Selection] terminal copy failed:', err);
   }
-  // Git Bash and PuTTY copy as soon as text is selected: then it is already there.
-  return before;
+  // Not what was there before: that may be a password, copied long ago.
+  return '';
 }
 
 /**

@@ -81,6 +81,8 @@ pub fn mouse_hook_active() -> bool {
 pub fn set_mouse_bindings(keys: Vec<u32>) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
+        // The left (0) or right (2) button alone would be swallowed in every app: nobody could click it back.
+        let keys: Vec<u32> = keys.into_iter().filter(|k| !matches!(k, 0 | 2)).collect();
         let mut hold_mask = 0u32;
         for &k in &keys {
             let hold = (k >> 16) & 0xFF;

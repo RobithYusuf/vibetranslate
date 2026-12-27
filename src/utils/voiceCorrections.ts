@@ -18,8 +18,11 @@ export function sanitizeCorrections(value: unknown): VoiceCorrection[] {
   for (const item of value) {
     if (out.length >= MAX_CORRECTIONS) break;
     if (!item || typeof item !== 'object') continue;
-    const from = String((item as VoiceCorrection).from ?? '').trim().slice(0, MAX_CORRECTION_LEN);
-    const to = String((item as VoiceCorrection).to ?? '').trim().slice(0, MAX_CORRECTION_LEN);
+    // One line, as in the field they are typed into: only a file from somebody else has more.
+    // eslint-disable-next-line no-control-regex
+    const line = (v: unknown) => String(v ?? '').replace(/[\x00-\x1F\x7F-\x9F\u2028\u2029]+/g, ' ').trim().slice(0, MAX_CORRECTION_LEN);
+    const from = line((item as VoiceCorrection).from);
+    const to = line((item as VoiceCorrection).to);
     if (from || to) out.push({ from, to });
   }
   return out;

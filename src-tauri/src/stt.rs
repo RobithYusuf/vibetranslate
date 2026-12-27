@@ -936,6 +936,11 @@ pub(crate) fn installed_which_language(app: &tauri::AppHandle) -> Option<std::pa
     file.exists().then_some(file)
 }
 
+/// The voice detector that comes with every small live model.
+pub(crate) fn installed_voice_detector(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    ["live-id", "live-en"].iter().filter_map(|id| Some(model_dir(app, id).ok()?.join(crate::live_small::VAD_FILE))).find(|f| f.exists())
+}
+
 /// The languages the small live models know: those the subtitles can listen for.
 pub(crate) fn live_languages() -> Vec<&'static str> {
     MODELS.iter().filter_map(|m| if let ModelKind::SmallLive { langs } = m.kind { Some(langs) } else { None }).flatten().copied().collect()
@@ -1061,9 +1066,20 @@ async fn fetch_file(
     let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
     let mut received = 0;
     let mut stream = resp.bytes_stream();
+    // The hint is about right. A source that goes on and on would fill the disk before the check below.
+    let most = spec_file.size_hint * 2 + 5_000_000;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(FetchError::passing)?;
-        std::io::Write::write_all(&mut file, &chunk).map_err(FetchError::here)?;
+        if received + chunk.len() as u64 > most {
+            drop(file);
+            let _ = std::fs::remove_file(&part);
+            return Err(FetchError::refused(format!("{name}: larger than it should be")));
+        }
+        if let Err(e) = std::io::Write::write_all(&mut file, &chunk) {
+            drop(file);
+            let _ = std::fs::remove_file(&part); // the disk is full: give the space back
+            return Err(FetchError::here(e));
+        }
         sha2::Digest::update(&mut hasher, &chunk);
         received += chunk.len() as u64;
         progress(received);

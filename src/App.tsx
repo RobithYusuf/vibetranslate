@@ -33,7 +33,7 @@ import BootScreen, { firstOpen } from './components/BootScreen';
 function App() {
   const { shortcut, popupShortcut, enhanceShortcut, appEnabled,
     voiceEnabled, voiceShortcut, voiceOriginalShortcut, uiFont, uiScale, recordingShortcut,
-    voiceLiveMode, prefs, settingsLoaded, autoUpdateCheck, skippedUpdateVersion } = useAppStore();
+    voiceLiveMode, prefs, settingsLoaded, autoUpdateCheck, skippedUpdateVersion, uiLanguage } = useAppStore();
   const translateScreenshot = useScreenshotTranslate();
   const screenshotOn = readsPictures() && prefs.screenshotEnabled;
   const { translate, translatePopup, enhance } = useTranslation();
@@ -165,10 +165,10 @@ function App() {
       voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, pasteLastShortcut: prefs.pasteLastShortcut, screenshotOn,
       subtitlesShortcut: subtitles ? prefs.subtitlesShortcut : '', readAloudShortcut: readsAloud() ? prefs.readAloudShortcut : '', screenTextShortcut: readsPictures() ? prefs.screenTextShortcut : '',
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
-      autoUpdateCheck, skippedUpdateVersion, quietApps: prefs.quietApps.map((a) => a.id),
+      uiLanguage, autoUpdateCheck, skippedUpdateVersion, quietApps: prefs.quietApps.map((a) => a.id),
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, prefs.subtitlesShortcut, subtitles, prefs.readAloudShortcut, prefs.screenTextShortcut, prefs.quietApps, autoUpdateCheck, skippedUpdateVersion]);
+  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, prefs.subtitlesShortcut, subtitles, prefs.readAloudShortcut, prefs.screenTextShortcut, prefs.quietApps, autoUpdateCheck, skippedUpdateVersion, uiLanguage]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {

@@ -50,7 +50,7 @@ async function selectedInTerminal(app: string, before: string): Promise<Selected
   if (told?.trim()) return inTerminal(told, seen);
   if (!isMac()) {
     const { screen } = await seen;
-    return inTerminal(screen ? (seenThere(screen, before) ? before : '') : await copyTerminalSelection(before), seen);
+    return inTerminal(screen ? (seenThere(screen, before) ? before : '') : await copyTerminalSelection(), seen);
   }
   // Orca is a terminal with chats and editors beside it. Those are text boxes like any other.
   const copied = async (text: string): Promise<Selected> => {
@@ -65,7 +65,8 @@ async function selectedInTerminal(app: string, before: string): Promise<Selected
   const { screen } = await seen;
   if (seenThere(screen, before)) return inTerminal(before, seen);
   const slow = await copySelection(before, 1500, 1);
-  return slow ? copied(slow) : inTerminal(screen ? '' : before, seen);
+  // A terminal that does not show its screen: what is on the clipboard may be a password copied long ago.
+  return slow ? copied(slow) : inTerminal('', seen);
 }
 
 /** Puts what is on the clipboard in the place of `t`. */

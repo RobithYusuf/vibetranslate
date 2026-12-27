@@ -1,8 +1,8 @@
 use tauri::{
     image::Image,
-    menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, IconMenuItem, Menu, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Listener, Runtime,
+    AppHandle, Listener, Wry,
 };
 use std::sync::Mutex;
 
@@ -31,6 +31,12 @@ struct TrayShortcuts {
     subtitles: String,
     #[serde(rename = "voiceEnabled")]
     voice_enabled: bool,
+    /// Empty: this computer cannot do it, or the shortcut was taken away.
+    #[serde(rename = "screenText", default)]
+    screen_text: String,
+    /// The language of the app.
+    #[serde(default)]
+    lang: String,
 }
 
 impl Default for TrayShortcuts {
@@ -45,6 +51,8 @@ impl Default for TrayShortcuts {
             voice_edit: "CommandOrControl+Alt+Shift+E".into(),
             subtitles: "CommandOrControl+Alt+Shift+U".into(),
             voice_enabled: true,
+            screen_text: String::new(),
+            lang: String::new(),
         }
     }
 }
@@ -61,56 +69,100 @@ fn acc(s: &str) -> Option<&str> {
     }
 }
 
-fn show_settings<R: Runtime>(app: &AppHandle<R>) {
+fn show_settings(app: &AppHandle) {
     crate::commands::reveal_settings(app);
 }
 
-// Build the tray menu: an app-name header, then each feature with its shortcut shown as the
-// accelerator (feature rows are DISABLED = informational — they exist so you can see what each
-// shortcut does; the real trigger is the global shortcut, since clicking here would act on the
-// tray, not your target app), then Open Settings + Quit.
-fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, s: &TrayShortcuts) -> tauri::Result<Menu<R>> {
-    let title = MenuItem::with_id(app, "title", "VibeTranslate", false, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let f_translate = MenuItem::with_id(app, "f_translate", "Translate & Replace", false, acc(&s.translate))?;
-    let f_popup = MenuItem::with_id(app, "f_popup", "Popup Translate", false, acc(&s.popup))?;
-    let f_enhance = MenuItem::with_id(app, "f_enhance", "Improve Text", false, acc(&s.enhance))?;
-    let f_voice = MenuItem::with_id(app, "f_voice", "Voice → Translate", false, acc(&s.voice))?;
-    let f_voice_orig = MenuItem::with_id(app, "f_voice_orig", "Voice → Dictation", false, acc(&s.voice_original))?;
-    let f_voice_edit = MenuItem::with_id(app, "f_voice_edit", "Voice → Edit Selection", false, acc(&s.voice_edit))?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    // The one feature that needs no app in front: it can be started from here.
-    let subtitles = MenuItem::with_id(app, "subtitles", "Live Subtitles", true, acc(&s.subtitles))?;
-    let sep3 = PredefinedMenuItem::separator(app)?;
-    // "Check for Updates…", or, once a newer version is known, an offer to install it: the
-    // update dialog lives in Settings, which is usually closed, so this is where it is seen.
-    let update_label = match UPDATE_VERSION.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
-        Some(v) => format!("Update to {v}…"),
-        None => "Check for Updates…".to_string(),
+/// The pictures of the menu, in colours that can be seen on a light menu and on a dark one. A Mac and Linux draw them
+/// at the size of the text, Windows as large as they are.
+macro_rules! picture {
+    ($name:literal) => {
+        if cfg!(target_os = "windows") { include_bytes!(concat!("../icons/menu/", $name, "-16.png")).as_slice() } else { include_bytes!(concat!("../icons/menu/", $name, ".png")).as_slice() }
     };
-    let updates = MenuItem::with_id(app, "check_updates", update_label, true, None::<&str>)?;
-    let open = MenuItem::with_id(app, "settings", "Open Settings", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-
-    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&title, &sep1, &f_translate, &f_popup, &f_enhance];
-    if s.voice_enabled {
-        items.push(&f_voice);
-        items.push(&f_voice_orig);
-        items.push(&f_voice_edit);
-    }
-    items.push(&sep2);
-    if SUBTITLES.load(std::sync::atomic::Ordering::Relaxed) {
-        items.push(&subtitles);
-        items.push(&sep3);
-    }
-    items.push(&updates);
-    items.push(&open);
-    items.push(&quit);
-
-    Menu::with_items(app, &items)
 }
 
-pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> {
+// Build the tray menu: each feature with its shortcut shown as the accelerator, then the mascot, Settings and Quit.
+//
+// On a Mac a feature can be started from here: the menu leaves the app in front where it is, so the feature acts there,
+// as with its shortcut. Elsewhere the taskbar has the keyboard while the menu is open, and most of them are only there to
+// show their shortcut (disabled); the two that need no app in front work everywhere.
+fn build_tray_menu(app: &AppHandle, s: &TrayShortcuts) -> tauri::Result<Menu<Wry>> {
+    let id = s.lang == "id";
+    let say = |en: &'static str, indonesian: &'static str| if id { indonesian } else { en };
+    let anywhere = cfg!(target_os = "macos");
+    let item = |key: &str, text: &str, on: bool, keys: &str, picture: &[u8]| {
+        IconMenuItem::with_id(app, key, text, on, Image::from_bytes(picture).ok(), acc(keys))
+    };
+    let line = || PredefinedMenuItem::separator(app);
+    let menu = Menu::new(app)?;
+    if s.voice_enabled {
+        menu.append(&item("do:voiceOriginal", say("Voice to text", "Suara ke teks"), anywhere, &s.voice_original, picture!("voice"))?)?;
+        menu.append(&item("do:voice", say("Voice to text (translate)", "Suara ke teks (terjemah)"), anywhere, &s.voice, picture!("voicet"))?)?;
+        menu.append(&item("do:voiceEdit", say("Edit by voice", "Edit pakai suara"), anywhere, &s.voice_edit, picture!("edit"))?)?;
+        menu.append(&line()?)?;
+    }
+    menu.append(&item("do:translate", say("Translate & replace", "Terjemahkan & ganti"), anywhere, &s.translate, picture!("translate"))?)?;
+    menu.append(&item("do:popup", say("Translate in a popup", "Terjemahkan di popup"), anywhere, &s.popup, picture!("popup"))?)?;
+    menu.append(&item("do:enhance", say("Improve text", "Perbaiki teks"), anywhere, &s.enhance, picture!("improve"))?)?;
+    menu.append(&line()?)?;
+    // These need no app in front.
+    if SUBTITLES.load(std::sync::atomic::Ordering::Relaxed) {
+        menu.append(&item("do:subtitles", say("Live subtitles", "Subtitle langsung"), true, &s.subtitles, picture!("subtitles"))?)?;
+    }
+    if !s.screen_text.is_empty() {
+        menu.append(&item("do:screenText", say("Copy text from the screen", "Salin teks dari layar"), true, &s.screen_text, picture!("screentext"))?)?;
+    }
+    menu.append(&line()?)?;
+    if crate::mascot::supported() {
+        menu.append(&CheckMenuItem::with_id(app, "mascot", say("Mascot on the screen", "Maskot melayang"), true, crate::mascot::is_on(app), None::<&str>)?)?;
+        menu.append(&line()?)?;
+    }
+    // "Check for updates…", or, once a newer version is known, an offer to install it: the
+    // update dialog lives in Settings, which is usually closed, so this is where it is seen.
+    let update = match UPDATE_VERSION.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
+        Some(v) => format!("{} {v}…", say("Update to", "Update ke")),
+        None => say("Check for updates…", "Cek update…").to_string(),
+    };
+    menu.append(&item("settings", say("Open VibeTranslate", "Buka VibeTranslate"), true, "", picture!("open"))?)?;
+    menu.append(&item("check_updates", &update, true, "", picture!("update"))?)?;
+    menu.append(&item("quit", say("Quit", "Keluar"), true, "", picture!("quit"))?)?;
+    Ok(menu)
+}
+
+/// The same menu beside the bird.
+pub fn popup(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let s = LAST_SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    if let Err(e) = build_tray_menu(app, &s).and_then(|m| window.popup_menu(&m)) {
+        crate::diag::log("mascot", &format!("menu: {e}"));
+    }
+}
+
+/// The language of the app, as far as it is known here ("" before a page has said it).
+pub fn language() -> String {
+    LAST_SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.lang.clone()).unwrap_or_default()
+}
+
+/// Something on the menu changed that it does not hear of by itself.
+pub fn refresh(app: &AppHandle) {
+    rebuild_menu(app);
+}
+
+/// The bird in the menu bar, or the one-coloured picture that macOS paints to match the bar. The taskbar of Windows
+/// and the panels of Linux keep the app's own icon.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+pub fn show_icon(app: &AppHandle, plain: bool) {
+    #[cfg(target_os = "macos")]
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_icon_with_as_template(mac_icon(plain), plain);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mac_icon(plain: bool) -> Option<Image<'static>> {
+    Image::from_bytes(if plain { include_bytes!("../icons/tray-icon.png").as_slice() } else { include_bytes!("../icons/tray-bird.png").as_slice() }).ok()
+}
+
+pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let menu = build_tray_menu(&handle, &TrayShortcuts::default())?;
 
@@ -124,8 +176,9 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
     // invisible on a dark one, the white one on a light one (the Windows 11 default). The app's
     // own icon brings its background along. Linux panels are dark: the white glyph.
     #[cfg(target_os = "macos")]
-    let icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png"))
-        .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
+    let plain = crate::mascot::plain_icon(&handle);
+    #[cfg(target_os = "macos")]
+    let icon = mac_icon(plain).unwrap_or_else(|| app.default_window_icon().unwrap().clone());
     #[cfg(target_os = "windows")]
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))
         .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
@@ -154,9 +207,11 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
             "settings" => {
                 show_settings(app);
             }
-            "subtitles" => {
-                let _ = tauri::Emitter::emit(app, "tray-subtitles", ()); // main.rs opens or closes them
+            "mascot" => {
+                let on = !crate::mascot::is_on(app);
+                tauri::async_runtime::spawn(crate::mascot::mascot_set(app.clone(), on));
             }
+            id if id.starts_with("do:") => crate::brain::press(app, &id[3..]),
             "check_updates" => {
                 // Settings runs the check and shows the update dialog (or "up to date").
                 crate::commands::request_update_check(app);
@@ -176,7 +231,7 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
     // Template icon on macOS (auto-adjusts to menu bar colour).
     #[cfg(target_os = "macos")]
     {
-        builder = builder.icon_as_template(true);
+        builder = builder.icon_as_template(plain);
     }
 
     let _tray = builder.build(app)?;
@@ -195,14 +250,14 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
 
 /// The labels saved with the shortcut bindings (brain.rs), so the menu shows the user's own
 /// shortcuts from launch, before any page has sent them.
-pub fn restore_shortcuts<R: Runtime>(app: &AppHandle<R>, value: serde_json::Value) {
+pub fn restore_shortcuts(app: &AppHandle, value: serde_json::Value) {
     if let Ok(s) = serde_json::from_value::<TrayShortcuts>(value) {
         *LAST_SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
         rebuild_menu(app);
     }
 }
 
-fn rebuild_menu<R: Runtime>(app: &AppHandle<R>) {
+fn rebuild_menu(app: &AppHandle) {
     let s = LAST_SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
     if let Some(tray) = app.tray_by_id("main") {
         if let Ok(menu) = build_tray_menu(app, &s) {
@@ -214,7 +269,7 @@ fn rebuild_menu<R: Runtime>(app: &AppHandle<R>) {
 /// Settings reports a newer version it found (or None once there is none to offer), and the
 /// menu-bar menu offers it.
 #[tauri::command]
-pub fn set_tray_update<R: Runtime>(app: tauri::AppHandle<R>, version: Option<String>) -> Result<(), String> {
+pub fn set_tray_update(app: AppHandle, version: Option<String>) -> Result<(), String> {
     {
         let mut cur = UPDATE_VERSION.lock().unwrap_or_else(|e| e.into_inner());
         if *cur == version {
@@ -230,7 +285,7 @@ pub fn set_tray_update<R: Runtime>(app: tauri::AppHandle<R>, version: Option<Str
 // noticed with the Settings window closed. Settings sends it whenever the state changes.
 // (Windows tray icons have no title; the tooltip says it there.)
 #[tauri::command]
-pub fn set_tray_attention<R: Runtime>(app: tauri::AppHandle<R>, on: bool) -> Result<(), String> {
+pub fn set_tray_attention(app: AppHandle, on: bool) -> Result<(), String> {
     if let Some(tray) = app.tray_by_id("main") {
         #[cfg(target_os = "macos")]
         let _ = tray.set_title(if on { Some("!") } else { None });

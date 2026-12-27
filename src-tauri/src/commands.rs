@@ -298,6 +298,8 @@ pub fn update_popup(app: AppHandle, result: serde_json::Value) -> bool {
 /// it was taken from. Returns what became of it, like simulate_paste.
 #[tauri::command]
 pub async fn paste_from_popup(app: AppHandle, text: String) -> Result<Option<String>, String> {
+    // Written by a model: nothing in it may act instead of being shown.
+    let text: String = text.replace("\r\n", "\n").chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect();
     if !crate::keyboard::aim_again() {
         return Err("Paste failed: no target".to_string());
     }
@@ -916,15 +918,15 @@ pub async fn hide_loading(app: AppHandle, folded: Option<u64>) -> Result<(), Str
 // monitors, so there the raw physical math is the correct one.
 
 #[derive(Clone, Copy)]
-struct Rect {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+pub(crate) struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 impl Rect {
-    fn contains(&self, x: f64, y: f64) -> bool {
+    pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
@@ -953,7 +955,7 @@ fn monitor_rect(m: &tauri::Monitor) -> Rect {
 }
 
 // Cursor position in the same space as monitor_rect.
-fn cursor_in_space(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+pub(crate) fn cursor_in_space(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     let app = window.app_handle();
     let pos = app.cursor_position().ok()?;
     #[cfg(target_os = "macos")]
@@ -985,7 +987,7 @@ pub(crate) fn pointer_on_popup(app: &AppHandle) -> bool {
 }
 
 // Move a window so its top-left is at (x, y) in our math space.
-fn set_window_pos(window: &tauri::WebviewWindow, x: f64, y: f64) {
+pub(crate) fn set_window_pos(window: &tauri::WebviewWindow, x: f64, y: f64) {
     #[cfg(target_os = "macos")]
     let _ = window.set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
     #[cfg(not(target_os = "macos"))]
@@ -1461,15 +1463,15 @@ mod win_notch {
         builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
         label: &str,
     ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
-        if is_clear(label) {
-            // The page is see-through from its very first frame: its own background, there before
-            // anything is drawn, showed as a white box for a moment, longer on a busy computer.
-            builder.transparent(true).no_redirection_bitmap(true).shadow(false).initialization_script(
+        if is_clear(label) { clear(builder) } else { builder }
+    }
+
+    pub fn clear<'a>(builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+        // The page is see-through from its very first frame: its own background, there before
+        // anything is drawn, showed as a white box for a moment, longer on a busy computer.
+        builder.transparent(true).no_redirection_bitmap(true).shadow(false).initialization_script(
                 "{ const s = new CSSStyleSheet(); s.replaceSync('html, body { background: transparent !important }'); document.adoptedStyleSheets = [s]; }",
-            )
-        } else {
-            builder
-        }
+        )
     }
 
     /// Nothing of the system's own around it: no round corners, no hairline, no opening animation
@@ -1734,9 +1736,13 @@ const NOTCH_POINTED_AT_MS: u64 = 240;
 const NOTCH_LEFT_ALONE_MS: u64 = 600;
 
 fn notch_clicks_through(window: &tauri::WebviewWindow, through: bool) {
-    if NOTCH_LETS_CLICKS_THROUGH.swap(through, std::sync::atomic::Ordering::SeqCst) == through {
-        return;
+    if NOTCH_LETS_CLICKS_THROUGH.swap(through, std::sync::atomic::Ordering::SeqCst) != through {
+        clicks_through(window, through);
     }
+}
+
+/// Let the mouse through to what lies under this window, or not.
+pub(crate) fn clicks_through(window: &tauri::WebviewWindow, through: bool) {
     // Not set_ignore_cursor_events: tao shows the window again after every such change, in the way
     // that also hands it the keyboard, away from wherever the user has gone meanwhile.
     #[cfg(target_os = "windows")]
@@ -2457,6 +2463,138 @@ fn see_through_page(window: &tauri::WebviewWindow) {
             let _: () = msg_send![wk, setValue: no forKey: key];
         }
     });
+}
+
+/// The window of the bird (mascot.rs): clear, over the windows of other apps and under our own popups.
+pub(crate) fn build_mascot(app: &AppHandle, label: &str) -> tauri::Result<tauri::WebviewWindow> {
+    #[allow(unused_mut)]
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("mascot.html".into()))
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .title("")
+        .inner_size(342.0, 342.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .accept_first_mouse(true)
+        .skip_taskbar(true)
+        .visible(false);
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.visible_on_all_workspaces(true);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        builder = win_notch::clear(builder);
+    }
+    let window = build_over_all(|| builder.build())?;
+    #[cfg(target_os = "macos")]
+    {
+        round_hud_window(&window, 0.0);
+        let _ = window.set_shadow(false);
+        see_through_page(&window);
+        keep_page_awake(&window);
+        crate::mac_pointer::watch(&window);
+        let _ = window.with_webview(|wv| unsafe {
+            use cocoa::base::{id, nil, BOOL, NO, YES};
+            use objc::{msg_send, sel, sel_impl};
+            let ns = wv.ns_window() as id;
+            if ns == nil {
+                return;
+            }
+            let _: () = msg_send![ns, setLevel: 24i64]; // one below the popups
+            // On every desktop, but not over the full screen of another app, and not in the list of windows.
+            let behavior: u64 = (1 << 0) | (1 << 4) | (1 << 6); // allSpaces|stationary|ignoresCycle
+            let _: () = msg_send![ns, setCollectionBehavior: behavior];
+            // A click on it leaves the app that is in front where it is.
+            let known: BOOL = msg_send![ns, respondsToSelector: sel!(_setPreventsActivation:)];
+            if known != NO {
+                let _: () = msg_send![ns, _setPreventsActivation: YES];
+            }
+        });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        no_room_for_a_title(&window);
+        win_notch::undress(&window);
+    }
+    Ok(window)
+}
+
+/// The free part of every screen (no menu bar, Dock or taskbar) in the space of `cursor_in_space`, the first screen
+/// first, with how many of its units make a point of a page there.
+pub(crate) fn free_screens(window: &tauri::WebviewWindow) -> Vec<(Rect, f64)> {
+    let mut all = window.available_monitors().unwrap_or_default();
+    let first = window.primary_monitor().ok().flatten().map(|m| *m.position());
+    all.sort_by_key(|m| Some(*m.position()) != first);
+    all.iter()
+        .map(|m| {
+            let (area, scale) = (m.work_area(), m.scale_factor().max(0.5));
+            let (unit, point) = if cfg!(target_os = "macos") { (scale, 1.0) } else { (1.0, scale) };
+            let v = |n: f64| n / unit;
+            (Rect { x: v(area.position.x as f64), y: v(area.position.y as f64), w: v(area.size.width as f64), h: v(area.size.height as f64) }, point)
+        })
+        .collect()
+}
+
+/// `side` points wide and high, its corner at x, y in the space of `cursor_in_space`.
+pub(crate) fn show_mascot(app: &AppHandle, window: &tauri::WebviewWindow, side: f64, x: f64, y: f64) -> Result<(), String> {
+    let size = tauri::Size::Logical(tauri::LogicalSize { width: side, height: side });
+    // Placed twice: arriving on a screen with another scale, Windows resizes the window.
+    set_window_pos(window, x, y);
+    window.set_size(size).map_err(|e| e.to_string())?;
+    set_window_pos(window, x, y);
+    if window.is_visible().unwrap_or(false) { Ok(()) } else { appear(app, window, true) }
+}
+
+pub(crate) fn hide_mascot(app: &AppHandle, window: &tauri::WebviewWindow, away: bool) {
+    let _ = if away { disappear(app, window) } else { appear(app, window, true) };
+}
+
+/// Something fills the whole screen: a film, a game, a talk with slides.
+#[cfg_attr(target_os = "linux", allow(unused_variables))]
+pub(crate) fn screen_is_full(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    return on_main(app, || unsafe {
+        use cocoa::base::id;
+        use objc::{class, msg_send, sel, sel_impl};
+        let ns_app: id = msg_send![class!(NSApplication), sharedApplication];
+        // What the app in front asked of the whole system.
+        let now: u64 = msg_send![ns_app, currentSystemPresentationOptions];
+        now & (1 << 10) != 0 // NSApplicationPresentationFullScreen
+    })
+    .unwrap_or(false);
+    #[cfg(target_os = "windows")]
+    return unsafe {
+        use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
+        SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_BUSY || s == QUNS_PRESENTATION_MODE || s == QUNS_RUNNING_D3D_FULL_SCREEN)
+    };
+    #[cfg(target_os = "linux")]
+    false
+}
+
+/// The left button of the mouse, whichever window it went down in. (Which button that is can be swapped in Windows.)
+pub(crate) fn button_is_down() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, sel, sel_impl};
+        let pressed: u64 = msg_send![class!(NSEvent), pressedMouseButtons];
+        pressed & 1 == 1
+    }
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+        GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0
+    }
+    #[cfg(target_os = "linux")]
+    true
+}
+
+/// Opens Settings, brings it to the front, or puts it away when it is there already.
+pub(crate) fn toggle_settings(app: &AppHandle) {
+    let front = app.get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    if front { conceal_settings(app) } else { reveal_settings(app) }
 }
 
 /// The subtitle window (subtitles.rs): over full screen films too, dark glass with round corners.
@@ -3386,7 +3524,7 @@ pub async fn open_microphone_settings() -> Result<(), String> {
         });
     }
     #[cfg(target_os = "windows")]
-    std::process::Command::new("explorer").arg("ms-settings:privacy-microphone").spawn().map_err(|e| e.to_string())?;
+    crate::files::explorer().arg("ms-settings:privacy-microphone").spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
 

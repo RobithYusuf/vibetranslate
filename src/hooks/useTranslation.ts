@@ -143,6 +143,11 @@ async function notify(title: string, body: string) {
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
 const PLATFORM = IS_MAC ? 'macOS' : 'Windows';
 
+/** The app the paste goes to (a Mac knows it by its process). Another shortcut can change it meanwhile. */
+const aimedAt = () => invoke<number | null>('get_captured_target_pid').catch(() => null);
+/** Whether a text meant for an ordinary field would now go somewhere else, or into a terminal. */
+const strayed = async (start: number | null) => (await aimedAt()) !== start || (!IS_MAC && (await isTerminalApp('')));
+
 export function useTranslation() {
   const { read: readClipboard, write: writeClipboard } = useClipboard();
   const { simulateCopy, simulatePaste } = useKeyboard();
@@ -359,8 +364,10 @@ export function useTranslation() {
       // The background tracker should have the correct HWND, but we refresh it here
       console.log('▶️ [Translate] Step 0: Capture foreground HWND...');
       let capturedApp = '';
+      let aim: number | null = null;
       try {
         capturedApp = await captureForegroundHwnd();
+        aim = await aimedAt();
         console.log(`✅ [Translate] Captured foreground: "${capturedApp}"`);
       } catch (e) {
         console.warn('[Translate] Could not capture foreground:', e);
@@ -548,7 +555,7 @@ export function useTranslation() {
           setTranslationStatus('pasting');
           await sleep(150);
           try {
-            landed = await simulatePaste();
+            landed = (await strayed(aim)) ? 'untaken' : await simulatePaste();
             console.log('✅ [Translate] Paste OK');
             // Text on a page that is only for reading: nothing took the translation, so show it.
             if (landed === 'untaken') {
@@ -764,8 +771,10 @@ export function useTranslation() {
       // Step 0: Capture foreground HWND FIRST (this must happen before anything else!)
       console.log('▶️ [Enhance] Step 0: Capture foreground HWND...');
       let capturedApp = '';
+      let aim: number | null = null;
       try {
         capturedApp = await captureForegroundHwnd();
+        aim = await aimedAt();
         console.log(`✅ [Enhance] Captured foreground: "${capturedApp}"`);
       } catch (e) {
         console.warn('[Enhance] Could not capture foreground:', e);
@@ -944,7 +953,7 @@ export function useTranslation() {
         setTranslationStatus('pasting');
         await sleep(150);
         try {
-          landed = await simulatePaste();
+          landed = (await strayed(aim)) ? 'untaken' : await simulatePaste();
           console.log('✅ [Enhance] Paste OK');
           // See translate: nothing took it, so show it.
           if (landed === 'untaken') {

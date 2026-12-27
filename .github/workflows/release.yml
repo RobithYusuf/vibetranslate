@@ -109,15 +109,9 @@ jobs:
         with:
           workspaces: src-tauri
           key: macos-arm
-      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
-      # the note that they were fetched: then it is not found while linking.
-      - name: Fetch the speech library again when the cache left it out
-        shell: bash
-        run: |
-          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
-            rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
-          fi
+      # Linked into the app: only the file whose hash we know, unpacked anew for every build.
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
       # Frozen: a release binary is signed and auto-distributed, so its dependency tree must
       # be exactly the reviewed one.
       - run: pnpm install --frozen-lockfile
@@ -214,15 +208,9 @@ jobs:
         with:
           workspaces: src-tauri
           key: macos-intel
-      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
-      # the note that they were fetched: then it is not found while linking.
-      - name: Fetch the speech library again when the cache left it out
-        shell: bash
-        run: |
-          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
-            rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
-          fi
+      # Linked into the app: only the file whose hash we know, unpacked anew for every build.
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
       - run: pnpm install --frozen-lockfile
       # Stable code signature, so macOS keeps the Accessibility and Microphone grants across
       # updates. Ad-hoc signing makes the app's identity its binary hash, which changes with
@@ -305,15 +293,9 @@ jobs:
         with:
           workspaces: src-tauri
           key: windows
-      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
-      # the note that they were fetched: then it is not found while linking.
-      - name: Fetch the speech library again when the cache left it out
-        shell: bash
-        run: |
-          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
-            rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
-          fi
+      # Linked into the app: only the file whose hash we know, unpacked anew for every build.
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
       - run: pnpm install --frozen-lockfile
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
@@ -379,15 +361,9 @@ jobs:
         with:
           workspaces: src-tauri
           key: linux-22
-      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
-      # the note that they were fetched: then it is not found while linking.
-      - name: Fetch the speech library again when the cache left it out
-        shell: bash
-        run: |
-          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
-            rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
-          fi
+      # Linked into the app: only the file whose hash we know, unpacked anew for every build.
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
       - run: pnpm install --frozen-lockfile
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
@@ -493,6 +469,12 @@ jobs:
           SIG_DEB="$(find artifacts -name '*_amd64.deb.sig' -exec cat {} \; | tr -d '\n')"
           test -n "$SIG_ARM" && test -n "$SIG_INTEL" && test -n "$SIG_WIN" && test -n "$SIG_LINUX" && test -n "$SIG_MSI" && test -n "$SIG_DEB" \
             || { echo "missing a signature — the updater would reject this release" >&2; exit 1; }
+          # From 1.0.134 on the app takes an update only when the version it announces is the one that was signed. A
+          # signature without it would leave everybody where they are, with nobody to tell.
+          for sig in "$SIG_ARM" "$SIG_INTEL" "$SIG_WIN" "$SIG_LINUX" "$SIG_MSI" "$SIG_DEB"; do
+            printf '%s' "$sig" | base64 -d | tr '\t' '\n' | grep -qx "version:$VERSION" \
+              || { echo "a signature is not for version $VERSION" >&2; exit 1; }
+          done
 
           # The manifest must not point at files that never landed: a 404 makes the updater
           # a silent no-op for every user.

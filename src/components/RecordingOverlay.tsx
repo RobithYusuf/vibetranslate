@@ -32,6 +32,7 @@ import { offerText, simulatePasteToApp, textTakenLater } from '@/services/keyboa
 import { cleanupTranscript, editText, withTimeout } from '@/services/openai';
 import { blobToPcm16k, blobToPcm16kBase64, toPcm16 } from '@/utils/pcm';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
+import { noteSpoken } from '@/services/spokenLanguage';
 import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
 import { keepInHistory, waitingFor, type Waiting } from '@/services/waiting';
 import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voiceCorrections';
@@ -43,7 +44,7 @@ import logoMark from '@/assets/logo-mark.png';
 import { translations, useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { clockTime, isLinux, isMac } from '@/utils/helpers';
-import { withoutActingChars } from '@/utils/targetApp';
+import { isTerminalApp, sanitizeForTerminal, withoutActingChars } from '@/utils/targetApp';
 import { step, type Doer, type Step } from '@/utils/made';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
@@ -709,6 +710,8 @@ export default function RecordingOverlay() {
         if (stale()) return;
         const made: Step[] = [step('heard', heardBy, tStt)];
         const helper: Doer = { by: '', at: engineInUse(config.provider, config.apiKeys[config.provider]) === 'server' ? 'free' : 'own' };
+        // Once the words are where they belong: which language was it? Only for live text that follows it.
+        if (config.voiceFollows && (config.voiceLiveMode || instant) && !practiceRef.current) window.setTimeout(() => { void noteSpoken(sttBlob).catch(() => {}); }, 3000);
         diag('stt', `${sttPath} ok ${Math.round(performance.now() - tStt)}ms chars=${rawTranscript.length} sent=${Math.round(sttBlob.size / 1024)}KB ${sttBlob.type.replace('audio/', '').split(';')[0]}`);
         transcriptDebug(`stt ${sttPath}`, rawTranscript);
         // User correction dictionary: deterministic fixes for habitual mis-hearings, applied to
@@ -836,6 +839,10 @@ export default function RecordingOverlay() {
         if (stale()) return; // cancelled during the pipeline -> paste nothing
         if (!editing && !quick) out = applyEndPeriod(out, config.voiceEndPeriod ?? 'asis');
         out = withoutActingChars(out); // again: a translation or an edit is written by a model too
+        // Its line breaks as well: a shell can take each of them for Enter. Those of the user's own
+        // words and quick texts stay.
+        const byModel = !quick && (modeRef.current !== 'original' || config.voiceCleanup);
+        if (byModel && /\n/.test(out) && (await isTerminalApp(targetAppRef.current || ''))) out = sanitizeForTerminal(out);
 
         // Nothing to paste is an outcome, not a success: without this, a silent dictation
         // wrote '' to the clipboard (destroying whatever the user had there), pasted

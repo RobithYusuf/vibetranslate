@@ -1,5 +1,5 @@
 //! Which language is spoken in what the computer plays, so that subtitles that listen for another one
-//! can say so. Only a hint: nothing is ever switched by it.
+//! can say so. There it is only a hint. The live text of a dictation may follow it, when the user wants that.
 //!
 //! A small model of its own (tinylid, by the makers of TinyASR). Measured on public recordings in the
 //! eleven languages of the subtitles, five seconds of speech each: a guess above SURE was never wrong;
@@ -100,9 +100,7 @@ pub struct WhichLanguage {
 impl WhichLanguage {
     /// `vad`: the voice detector of the live model. `from`: the language that is listened to, `ours`: those that can be.
     pub fn load(file: &std::path::Path, vad: &std::path::Path, from: &str, ours: Vec<&'static str>) -> Result<Self, String> {
-        let mut model = Model::from_bytes(&crate::live_small::unzip(file)?).map_err(|e| format!("language model: {e}"))?;
-        model.set_vad(&crate::live_small::unzip(vad)?).map_err(|e| format!("voice detector: {e}"))?;
-        Ok(Self { model, from: from.into(), ours, verdict: Verdict::default(), sound: vec![], enough: SPEECH, rest: 0, hush: 0 })
+        Ok(Self { model: open(file, vad)?, from: from.into(), ours, verdict: Verdict::default(), sound: vec![], enough: SPEECH, rest: 0, hush: 0 })
     }
 
     /// The next piece of sound (16 kHz). Now and then there is news: another language is spoken, or
@@ -160,6 +158,45 @@ impl WhichLanguage {
     }
 }
 
+/// So much speech at least, to say which language a dictation was in, …
+const DICTATED: usize = 5 * SR / 2;
+/// … and so much surer of the one than of the other. Of 102 recordings none was taken for the wrong one, not with
+/// English words in Indonesian either; five were not clear.
+const CLEARLY: f32 = 6.0;
+
+/// Indonesian or English, for the live text that follows what is dictated. None: not clear, or neither.
+fn dictated(model: &Model, sound: &[f32]) -> Option<&'static str> {
+    let speech = model.speech(sound).unwrap_or_default();
+    if speech.len() < DICTATED {
+        return None;
+    }
+    let probs = model.predict(&speech[..speech.len().min(SPEECH)], Mode::Fast);
+    let names = model.languages();
+    let of = |lang: &str| names.iter().position(|l| l == lang).map_or(0.0, |i| probs[i]);
+    // Malay is what it often takes Indonesian for.
+    let (id, en) = (of("id") + of("ms"), of("en"));
+    let (lang, p, other) = if id > en { ("id", id, en) } else { ("en", en, id) };
+    (p >= 0.35 && p >= CLEARLY * other).then_some(lang)
+}
+
+#[tauri::command]
+pub async fn spoken_language(app: tauri::AppHandle, samples_b64: String) -> Result<Option<&'static str>, String> {
+    let (file, vad) = crate::stt::installed_which_language(&app).zip(crate::stt::installed_voice_detector(&app)).ok_or("no model")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let sound = crate::speech_worker::pcm_from_b64(&samples_b64)?;
+        let model = open(&file, &vad)?;
+        Ok(dictated(&model, &sound))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn open(file: &std::path::Path, vad: &std::path::Path) -> Result<Model, String> {
+    let mut model = Model::from_bytes(&crate::live_small::unzip(file)?).map_err(|e| format!("language model: {e}"))?;
+    model.set_vad(&crate::live_small::unzip(vad)?).map_err(|e| format!("voice detector: {e}"))?;
+    Ok(model)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +239,22 @@ mod tests {
         let mut v = Verdict::default();
         let rests: Vec<_> = (0..9).map(|_| v.take(Guess::Unclear).1).collect();
         assert_eq!(rests, [0, 0, 0, 5, 10, 20, 40, CLEAR, CLEAR]);
+    }
+
+    /// How sure it is about recordings as short as a dictation. VT_CLIPS=<folder of 16k mono wav>
+    #[test]
+    #[ignore]
+    fn tells_a_dictation() {
+        let var = |k: &str| std::env::var(k).unwrap();
+        let w = WhichLanguage::load(var("VT_LID").as_ref(), var("VT_VAD").as_ref(), "id", crate::stt::live_languages()).unwrap();
+        let mut files: Vec<_> = std::fs::read_dir(var("VT_CLIPS")).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        for f in &files {
+            let sound = crate::native_audio::wav_samples(f);
+            let t0 = std::time::Instant::now();
+            let told: Vec<_> = [3, 5, 12].iter().map(|s| dictated(&w.model, &sound[..sound.len().min(s * SR)])).collect();
+            println!("clip {:?} of {:.1}s: {told:?} {}ms", f.file_name().unwrap(), sound.len() as f32 / SR as f32, t0.elapsed().as_millis());
+        }
     }
 
     /// With the model and recordings, by hand: `VT_LID=<tinylid.bin.gz> VT_VAD=<silero_vad.onnx.gz>

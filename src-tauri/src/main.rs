@@ -29,6 +29,7 @@ mod stt;
 mod stt_stream;
 mod live_small;
 mod which_language;
+mod mascot;
 mod speech_worker;
 mod mic_level;
 mod native_audio;
@@ -122,10 +123,7 @@ fn main() {
             priority::init(app.handle());
             // Shortcuts (saved from the last run) and the page that runs them, built on demand.
             brain::init(app.handle());
-            {
-                let handle = app.handle().clone();
-                tauri::Listener::listen(app, "tray-subtitles", move |_| subtitles::subtitles_toggle(handle.clone()));
-            }
+            mascot::init(app.handle());
             // Started at login: stay in the menu bar instead of opening Settings over whatever
             // the user is starting their day with (the autostart entry passes --minimized).
             if std::env::args().any(|a| a == "--minimized") {
@@ -278,6 +276,15 @@ fn main() {
             ocr::screenshot_text,
             ocr::screenshot_preview,
             ocr::text_language,
+            mascot::mascot_state,
+            mascot::mascot_set,
+            mascot::mascot_plain_icon,
+            mascot::mascot_place,
+            mascot::mascot_touch,
+            mascot::mascot_grab,
+            mascot::mascot_drop,
+            mascot::mascot_do,
+            which_language::spoken_language,
             brain::retake_screenshot,
             brain::try_feature,
             brain::set_reading_aloud,

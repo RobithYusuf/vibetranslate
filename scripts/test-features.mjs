@@ -473,6 +473,36 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   globalThis.fetch = offline; globalThis.tauri = was; if (!store) delete globalThis.localStorage;
 }
 
+// ---- the bird on the screen: edges, acts, and what was chosen
+{
+  const { bulge, nearestEdge, onEdge } = await load('mascot/edge.ts');
+  const room = { left: 1100, top: 300, right: 60, bottom: 500 }; // from the middle of its window
+  is(nearestEdge(room, 0, 0), ['right', 60], 'the nearest edge');
+  is(nearestEdge(room, -1080, 0), ['left', 20], 'and on the other side');
+  is([onEdge('right', room, 10, 40), onEdge('left', room, 10, 40), onEdge('top', room, 10, 40), onEdge('bottom', room, 10, 40)], [[20, 10], [-1060, 10], [10, -260], [10, 460]], 'a point in each edge');
+  is(bulge('right', room, 171, 0, 30, 0), '', 'an edge at rest has no shape');
+  assert.ok(!/NaN|undefined/.test(bulge('top', room, 171, 0, 30, 60)) && bulge('top', room, 171, 0, 30, 60).endsWith('Z'));
+  const { FREE, DOCKED, LASTS, pose } = await load('mascot/acts.ts');
+  for (const act of Object.keys(LASTS)) {
+    for (const k of [0, 1]) { const p = pose(act, k); assert.ok(Math.abs(p.x) < 0.03 && Math.abs(p.y) < 0.03 && Math.abs(p.out) < 0.01 && Math.abs(p.turn % 360) < 1, `${act} begins and ends where the bird sits: ${JSON.stringify(p)}`); }
+    for (let k = 0; k <= 1; k += 0.01) { const p = pose(act, k); assert.ok([p.x, p.y, p.turn, p.out, ...Object.values(p.mood)].every(Number.isFinite) && Math.abs(p.y) < 1.1 && Math.abs(p.x) < 0.6, `${act} stays in its window at ${k}`); }
+  }
+  assert.ok([...FREE, ...DOCKED].every((a) => LASTS[a] > 0));
+  const { sanitizeLook } = await load('mascot/look.ts');
+  is(sanitizeLook({ size: 'huge', costume: 'pirate', often: 'x', rests: false }), { size: 'medium', costume: 'same', often: 'often', rests: false, quick: true }, 'nonsense becomes the usual');
+}
+
+// ---- live text that follows the language one speaks
+{
+  const { follow, theOther, TURNS } = await load('utils/followLanguage.ts');
+  const say = (...heard) => heard.reduce(follow, { now: 'id', other: 0 });
+  is(say('en', 'en').other, 2, 'not yet');
+  is(say('en', 'en', 'en').other >= TURNS, true, 'three in a row');
+  is(say('en', 'en', 'id', 'en').other, 1, 'one of them was a quotation');
+  is(say('en', null, 'en', null, 'en').other, 3, 'what was not clear says nothing');
+  is(theOther('id') + theOther('en'), 'enid', 'the two of them');
+}
+
 // ---- the numbers under a long list
 {
   const { pagesAround } = await load('utils/pages.ts');

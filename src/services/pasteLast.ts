@@ -33,8 +33,8 @@ export async function pasteLast(): Promise<void> {
       invoke<[number, number] | null>('get_captured_target_pos').catch(() => null),
       invoke<number | null>('get_captured_target_pid').catch(() => null),
     ]);
-    // Dictated line breaks are meant; those of a translation would run a command in a terminal.
-    const dictated = last.kind.startsWith('voice');
+    // Dictated line breaks are meant; those a model wrote would run a command in a terminal.
+    const dictated = last.kind === 'voice-original';
     const text = !dictated && (await isTerminalApp(app)) ? sanitizeForTerminal(last.text) : withoutActingChars(last.text);
     await offerText(text);
     await sleep(50);

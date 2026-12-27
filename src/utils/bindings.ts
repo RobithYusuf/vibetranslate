@@ -35,6 +35,9 @@ export interface BindingsSpec {
     voiceEdit: string;
     subtitles: string;
     voiceEnabled: boolean;
+    screenText: string;
+    /** The language of the menu. */
+    lang: string;
   };
   autoUpdate: boolean;
   skippedUpdate: string;
@@ -58,6 +61,7 @@ export interface BindingsInput {
   screenshotOn: boolean;
   screenshotShortcut: string;
   screenshotOnePress: boolean;
+  uiLanguage: string;
   autoUpdateCheck: boolean;
   skippedUpdateVersion: string | null;
   quietApps: string[];
@@ -122,6 +126,8 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       voiceEdit: s.voiceEditShortcut,
       subtitles: s.subtitlesShortcut,
       voiceEnabled: s.voiceEnabled,
+      screenText: s.screenTextShortcut,
+      lang: s.uiLanguage,
     },
     autoUpdate: s.autoUpdateCheck,
     skippedUpdate: s.skippedUpdateVersion ?? '',

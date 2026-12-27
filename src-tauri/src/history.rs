@@ -329,7 +329,7 @@ mod old {
         if !now_at_once && now_ms().saturating_sub(moved) < OLD_FILE_DAYS * DAY {
             return;
         }
-        for name in [FILE, MOVED] {
+        for name in [FILE, MOVED, "history.json.damaged", "history.db.damaged"] {
             let _ = std::fs::remove_file(dir.join(name));
         }
         if let Ok(rd) = std::fs::read_dir(dir.join(TEXTS)) {
@@ -529,6 +529,20 @@ fn put(db: &Connection, e: NewEntry, created_at: i64, now: i64) -> rusqlite::Res
     Ok(id)
 }
 
+/// The pictures of these entries (`which` as in `wipe`), to be deleted with them. At once: the sweep
+/// spares what is younger than ten minutes.
+fn pictures(db: &Connection, which: &str, value: &dyn rusqlite::ToSql) -> rusqlite::Result<Vec<String>> {
+    let mut q = db.prepare(&format!("SELECT image FROM entries WHERE deleted = 0 AND image <> '' AND ({which})"))?;
+    let all = q.query_map([value], |r| r.get(0))?.collect();
+    all
+}
+
+fn remove_pictures(dir: &Path, names: &[String]) {
+    for name in names.iter().filter(|n| is_image_name(n)) {
+        let _ = std::fs::remove_file(dir.join(IMAGES).join(name));
+    }
+}
+
 /// Wipes what these entries held and marks them deleted (kept as a mark for a later sync). `which` is ours,
 /// never something typed: a condition on the entries, with `?1` for `value`.
 fn wipe(db: &Connection, which: &str, value: &dyn rusqlite::ToSql) -> rusqlite::Result<usize> {
@@ -671,7 +685,9 @@ pub fn history_delete(app: AppHandle, id: String) {
         if let Some(text) = text {
             forget_last(Some(&text));
         }
+        let shown = pictures(db, "id = ?1", &id)?;
         wipe(db, "id = ?1", &id)?;
+        remove_pictures(dir, &shown);
         old::clear_out(db, dir, true);
         sweep_images(db, dir)
     });
@@ -701,7 +717,9 @@ pub fn history_set_pinned(app: AppHandle, id: String, pinned: bool) {
 #[tauri::command(async)]
 pub fn history_clear(app: AppHandle) {
     with(&app, &mut state(), |db, dir| {
+        let shown = pictures(db, "?1", &1)?;
         wipe(db, "?1", &1)?;
+        remove_pictures(dir, &shown);
         old::clear_out(db, dir, true);
         sweep_images(db, dir)
     });

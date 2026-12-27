@@ -51,15 +51,9 @@ jobs:
           workspaces: src-tauri
           # The app is compiled either way: a failed check should not cost the next run ten minutes.
           cache-on-failure: true
-      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
-      # the note that they were fetched: then it is not found while linking.
-      - name: Fetch the speech library again when the cache left it out
-        shell: bash
-        run: |
-          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
-            rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
-          fi
+      # Linked into the app: only the file whose hash we know, unpacked anew for every build.
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
       - run: node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate.exe smoke-out
@@ -67,6 +61,9 @@ jobs:
           SMOKE_MICROPHONE: 1
           SMOKE_BUSY: ${{ inputs.busy && '1' || '' }}
           VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      # The bird on the screen, with a real mouse.
+      - run: node scripts/smoke/mascot.mjs src-tauri/target/debug/vibetranslate.exe smoke-out
+        if: always()
       # Live dictation with the real model: its inner loops are written per processor.
       # One copy for all three systems, checked against the app's own list before use.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -118,15 +115,9 @@ jobs:
           workspaces: src-tauri
           # The app is compiled either way: a failed check should not cost the next run ten minutes.
           cache-on-failure: true
-      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
-      # the note that they were fetched: then it is not found while linking.
-      - name: Fetch the speech library again when the cache left it out
-        shell: bash
-        run: |
-          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
-            rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
-          fi
+      # Linked into the app: only the file whose hash we know, unpacked anew for every build.
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
       - run: node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate smoke-out
@@ -134,6 +125,9 @@ jobs:
         env:
           SMOKE_MICROPHONE: 1
           VT_FAKE_MICROPHONE: 1 # no microphone here: the app hears a test tone (debug builds only)
+      # The bird on the screen, with a real mouse.
+      - run: node scripts/smoke/mascot.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: ${{ always() && !inputs.drag }}
       # The subtitle window, moved and resized with the mouse.
       - run: node scripts/smoke/drag.mjs src-tauri/target/debug/vibetranslate smoke-out
         if: always()
@@ -198,15 +192,9 @@ jobs:
           workspaces: src-tauri
           # The app is compiled either way: a failed check should not cost the next run ten minutes.
           cache-on-failure: true
-      # A cache that fits only in part (a library was added since) comes without the files of this one, but with
-      # the note that they were fetched: then it is not found while linking.
-      - name: Fetch the speech library again when the cache left it out
-        shell: bash
-        run: |
-          if [ -z "$(find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' 2>/dev/null)" ]; then
-            rm -rf src-tauri/target/sherpa-onnx-prebuilt
-            find src-tauri/target -maxdepth 4 -name 'sherpa-onnx-sys*' -prune -exec rm -rf {} + 2>/dev/null || true
-          fi
+      # Linked into the app: only the file whose hash we know, unpacked anew for every build.
+      - name: The speech library, checked
+        run: node scripts/fetch-speech-library.mjs
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
       - name: Use it

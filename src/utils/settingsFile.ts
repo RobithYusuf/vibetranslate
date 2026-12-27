@@ -25,7 +25,9 @@ const PARTS: Record<string, (v: unknown) => boolean> = {
   voicePopupPosition: word, voiceMaxMinutes: number, voiceSilenceSec: number, voiceCorrections: Array.isArray,
   uiFont: word, uiScale: word, soundEnabled: yesNo, loadingEnabled: yesNo, autoUpdateCheck: yesNo,
 };
-const NOT_THESE = ['welcomeDone', 'micDeviceName', 'micBoostDb', 'voiceLiveModel'];
+// How long the history is kept is not taken either: a shorter time deletes what is older at once.
+const NOT_THESE = ['welcomeDone', 'micDeviceName', 'micBoostDb', 'voiceLiveModel', 'historyEnabled', 'historyDays', 'historySubtitles'];
+const fitsPref = ([name, v]: [string, unknown]) => !NOT_THESE.includes(name) && (!name.endsWith('Shortcut') || v === '' || shortcut(v));
 
 type Saved = Record<string, unknown>;
 const isObject = (v: unknown): v is Saved => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -33,7 +35,7 @@ const isObject = (v: unknown): v is Saved => !!v && typeof v === 'object' && !Ar
 function carried(settings: Saved): Saved {
   const out: Saved = {};
   for (const [name, fits] of Object.entries(PARTS)) if (fits(settings[name])) out[name] = settings[name];
-  if (isObject(settings.prefs)) out.prefs = Object.fromEntries(Object.entries(settings.prefs).filter(([name]) => !NOT_THESE.includes(name)));
+  if (isObject(settings.prefs)) out.prefs = Object.fromEntries(Object.entries(settings.prefs).filter(fitsPref));
   return out;
 }
 

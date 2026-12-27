@@ -34,7 +34,8 @@ export interface Book {
 /** Where a file of the bird lies. */
 export type Source = (file: string) => string;
 /** Where the mouse is, seen from the bird: -1 to 1. */
-export interface Mood { x: number; y: number }
+/** Where it looks, and what it does with itself: wings up (0-1), at rest (0-1), eyes shut (0-1), pressed flat (<1), turned round. */
+export interface Mood { x: number; y: number; flap?: number; calm?: number; lid?: number; squash?: number; yaw?: number }
 
 /** Points of the picture between two corners of the net. */
 const STEP = 4;
@@ -249,6 +250,9 @@ export class Relief {
       if (this.jump >= 1) this.jump = -1;
     }
     this.happy = Math.max(0, this.happy - dt);
+    spread = Math.max(spread, mood.flap ?? 0);
+    squash *= mood.squash ?? 1;
+    turned += mood.yaw ?? 0;
 
     const breath = Math.sin(t * 2.2) * 0.011, wide = 1 / Math.sqrt(squash);
     this.root.position.y = Math.sin(t * 1.25) * 15 + lift;
@@ -258,10 +262,10 @@ export class Relief {
     this.turning.rotation.set(-pitch, yaw, -this.look.x * 0.05, 'YXZ');
 
     // Three beats and a glide; the tips come after the shoulders.
-    const beat = 0.4 + 0.6 * smooth(-0.3, 0.5, Math.sin(t * 0.9)) + spread * 0.8, w = t * (6.4 + spread * 6);
+    const beat = 0.4 + 0.6 * smooth(-0.3, 0.5, Math.sin(t * 0.9)) * (1 - 0.8 * (mood.calm ?? 0)) + spread * 0.8, w = t * (6.4 + spread * 6);
     this.blink -= dt;
     if (this.blink < -0.17) this.blink = 1.8 + ((t * 7.3) % 1) * 3.4;
-    const closing = this.blink > 0 ? 0 : 1 - Math.abs(this.blink + 0.085) / 0.085, lid = Math.max(closing, smooth(0, 0.2, this.happy));
+    const closing = this.blink > 0 ? 0 : 1 - Math.abs(this.blink + 0.085) / 0.085, lid = Math.max(closing, smooth(0, 0.2, this.happy), mood.lid ?? 0);
     const away = 1 - Math.cos(yaw), facing = Math.cos(yaw) >= 0;
     for (const { name, part, skins, meshes, side } of this.limbs) {
       const u = skins[0].uniforms;

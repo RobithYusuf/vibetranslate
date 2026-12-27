@@ -1112,6 +1112,18 @@ pub async fn native_audio_cancel() {
     .await;
 }
 
+/// A mono recording of 16 bits or 32 (float), for the tests by hand.
+#[cfg(test)]
+pub(crate) fn wav_samples(p: &std::path::Path) -> Vec<f32> {
+    let b = std::fs::read(p).unwrap();
+    let at = b.windows(4).position(|w| w == b"data").unwrap() + 8;
+    if b[34] == 32 {
+        b[at..].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    } else {
+        b[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Run with a clip: NATIVE_AUDIO_CLIP=<48k mono s16le> NATIVE_AUDIO_OUT=<dir>
@@ -1232,13 +1244,7 @@ mod tests {
         let mut files: Vec<_> = std::fs::read_dir(std::env::var("PAUSE_CLIPS").unwrap()).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
         files.sort();
         let clips: Vec<Vec<f32>> = files.iter().map(|p| {
-            let b = std::fs::read(p).unwrap();
-            let at = b.windows(4).position(|w| w == b"data").unwrap() + 8;
-            let all: Vec<f32> = if b[34] == 32 {
-                b[at..].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
-            } else {
-                b[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
-            };
+            let all = wav_samples(p);
             // Without the quiet at both ends: the pauses are put in below.
             let v = vad(model, 0.25, 0.1).unwrap();
             let (mut a, mut z) = (all.len(), 0);

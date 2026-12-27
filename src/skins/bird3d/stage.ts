@@ -60,6 +60,12 @@ class Stage {
 }
 
 let stage: Stage | null | undefined;
+/** Where the drawing lies on the picture of the bird: it is larger, for the wings. */
+export function placeOf(book: Book): { left: string; top: string; width: string } {
+  const [x0, y0, x1, y1] = book.seen, start = (book.size * (1 - ROOM)) / 2, share = (v: number, of: number) => `${((v / of) * 100).toFixed(2)}%`;
+  return { left: share(start - x0, x1 - x0), top: share(start - y0, y1 - y0), width: share(book.size * ROOM, x1 - x0) };
+}
+
 /** null where this computer cannot do it well: the picture of the bird stays. */
 export function theStage(): Stage | null {
   if (stage === undefined) {

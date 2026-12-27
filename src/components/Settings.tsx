@@ -4,12 +4,14 @@ import { INSTANT_ENGINE } from '@/services/onThisComputer';
 import { currentModel } from '@/utils/currentModels';
 import { modelName } from '@/utils/made';
 import ShortcutStage from './ShortcutStage';
-import { LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
+import { AUTO_LIVE, LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel } from '@/utils/liveModels';
+import { FOLLOWING_KEY, readFollowing, saveFollowing, type Followed } from '@/utils/followLanguage';
+import { fetchQuietly } from '@/services/spokenLanguage';
 import {
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
-  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput,
+  History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput, Ear,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -43,6 +45,7 @@ import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
 import LookPicker from './settings/LookPicker';
+import MascotCard from './settings/MascotCard';
 import TextSize from './settings/TextSize';
 import SilencePause from './settings/SilencePause';
 import SkinPicker, { PopupSkinRow } from '@/skins/SkinPicker';
@@ -219,10 +222,13 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     });
   }, [serverAvailable]);
 
+  const [typingURL, setTypingURL] = useState(false);
+
   // Fetch the live model list from the provider's /models endpoint (debounced).
   // Works for OpenAI/Groq/Gemini/OpenRouter and any custom base URL — no hardcoding.
   useEffect(() => {
     if (provider === 'server') { setFetchedModels([]); setModelsLoading(false); return; }
+    if (provider === 'custom' && typingURL) return; // half an address can be somebody else's, and gets the key
     const baseURL = provider === 'custom' ? customBaseURL : AI_PROVIDERS[provider].baseURL;
     const key = apiKeys[provider] || '';
     if (!baseURL || (!key && provider !== 'openrouter')) { setFetchedModels([]); setModelsLoading(false); return; }
@@ -241,7 +247,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       if (ids && ids.length) { MODEL_CACHE.set(cacheKey, ids); setFetchedModels(ids); }
     }, 600);
     return () => { if (modelsTimeoutRef.current) clearTimeout(modelsTimeoutRef.current); };
-  }, [provider, customBaseURL, apiKeys]);
+  }, [provider, customBaseURL, apiKeys, typingURL]);
 
   // Auto-select server default model when switching to server provider
   useEffect(() => {
@@ -1185,6 +1191,14 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     : sttReady[id] ? <span className="text-accent">{t('sttDownloaded')}</span> : undefined;
   const online = t('sttGroupOnline');
   const offline = t('sttGroupOffline');
+  // "Automatic": the popup may have gone over to the other language since this was drawn.
+  const chosenAuto = prefs.voiceLiveModel === AUTO_LIVE;
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const heard = (e: StorageEvent) => { if (e.key === FOLLOWING_KEY) redraw((n) => n + 1); };
+    window.addEventListener('storage', heard);
+    return () => window.removeEventListener('storage', heard);
+  }, []);
   const liveChosen = liveModelOf(prefs.voiceLiveModel);
   const liveUsed = !prefs.voiceLiveModel && sttReady[liveChosen] === false ? suggestedLiveModel(prefs.voiceFrom || (uiLanguage === 'id' ? 'id' : sourceLang)) : liveChosen;
   const sttOptions = [
@@ -1210,15 +1224,36 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // Live text. The model in use stays in use until another one is on disk, so choosing a language
   // never leaves the user without live text while it downloads.
   const [liveWanted, setLiveWanted] = useState<LiveModel | null>(null);
+  const [followWanted, setFollowWanted] = useState(false); // "Automatic", once that one is here
   const liveShown = liveWanted ?? liveUsed;
+  // Nobody has chosen yet: it follows, beginning with the likely one (in Indonesia, Indonesian).
+  const follows = chosenAuto || (!prefs.voiceLiveModel && liveUsed !== 'streaming-multi');
+  /** What is chosen stays so when live text is switched on or off. */
+  const keepLive = () => { if (chosenAuto) return; if (follows) beginToFollow(liveUsed); else setPref('voiceLiveModel', liveUsed); };
+  const beginToFollow = useCallback((model: LiveModel) => {
+    saveFollowing({ now: model === 'live-en' ? 'en' : 'id', other: 0 });
+    void fetchQuietly('which-language');
+    setPref('voiceLiveModel', AUTO_LIVE);
+  }, [setPref]);
   const switchLive = useCallback((model: LiveModel) => {
     setLiveWanted(null);
-    setPref('voiceLiveModel', model);
+    setFollowWanted(false);
+    if (followWanted) beginToFollow(model);
+    else setPref('voiceLiveModel', model);
     if (voiceLiveMode) void warmLive(model).catch(() => { /* first use will load it */ });
-  }, [setPref, voiceLiveMode]);
+  }, [setPref, voiceLiveMode, followWanted, beginToFollow]);
   useEffect(() => {
     if (liveWanted && sttReady[liveWanted]) switchLive(liveWanted);
   }, [liveWanted, sttReady, switchLive]);
+  /** Follow the language that is spoken, beginning with the one that is here, or that is likely. */
+  const followSpoken = () => {
+    const first = (['id', 'en'] as Followed[]).sort((a) => (`live-${a}` === liveUsed ? -1 : 0)).find((l) => sttReady[`live-${l}`]);
+    const model: LiveModel = `live-${first ?? readFollowing().now}`;
+    if (!first) { setFollowWanted(true); setLiveWanted(model); return; }
+    setLiveWanted(null);
+    beginToFollow(model);
+    if (voiceLiveMode) void warmLive(model).catch(() => { /* first use will load it */ });
+  };
   /** The model that writes the result, where it is one on this computer. */
   const engineModel = voiceSttEngine === INSTANT_ENGINE ? liveUsed : voiceSttEngine;
   /** Its result is the live text: that is switched on with it, and fetched when it is not here yet. */
@@ -1226,10 +1261,10 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     setVoiceSttEngine(engine);
     setPref('voiceEngineMeant', true);
     if (engine !== INSTANT_ENGINE) return;
-    setPref('voiceLiveModel', liveUsed);
+    keepLive();
     setVoiceLiveMode(true);
     if (sttReady[liveUsed]) void warmLive(liveUsed).catch(() => { /* first use will load it */ });
-    else if (!sttDl[liveUsed]) { setLiveWanted(liveUsed); downloadStt(liveUsed); }
+    else if (!sttDl[liveUsed]) { setFollowWanted(follows); setLiveWanted(liveUsed); downloadStt(liveUsed); }
   };
   const liveDownload = (
     sttDl[liveShown] ? (
@@ -1237,12 +1272,13 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         {t('sttDownloading')} {Math.round((sttDl[liveShown].received / Math.max(1, sttDl[liveShown].total)) * 100)}%
       </span>
     ) : (
-      <button type="button" onClick={() => { setLiveWanted(liveShown); downloadStt(liveShown); }} className={btnSecondary}>
+      <button type="button" onClick={() => { if (!liveWanted) setFollowWanted(follows); setLiveWanted(liveShown); downloadStt(liveShown); }} className={btnSecondary}>
         <Download size={14} /> {t('voiceLiveDownload').replace('{size}', LOCAL_STT_MODELS[liveShown].size)}
       </button>
     )
   );
   const liveOptions = [
+    { value: AUTO_LIVE, label: t('voiceLiveAuto'), description: follows ? t('voiceLiveAutoNow').replace('{lang}', languageName(liveUsed === 'live-en' ? 'en' : 'id', uiLanguage)) : t('voiceLiveAutoShort'), icon: <Ear size={14} /> },
     { value: 'live-id', label: languageName('id', uiLanguage), description: t('voiceLiveIdShort'), icon: <Languages size={14} />, aside: localStatus('live-id') },
     { value: 'live-en', label: languageName('en', uiLanguage), description: t('voiceLiveEnShort'), icon: <Languages size={14} />, aside: localStatus('live-en') },
     { value: 'streaming-multi', label: t('voiceLiveMulti'), description: t('voiceLiveMultiShort'), icon: <Languages size={14} />, aside: localStatus('streaming-multi') },
@@ -1446,6 +1482,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               <input
                 type="text"
                 value={customBaseURL}
+                onFocus={() => setTypingURL(true)}
+                onBlur={() => setTypingURL(false)}
                 onChange={(e) => setCustomBaseURL(e.target.value)}
                 placeholder={t('baseUrlPlaceholder')}
                 className={`${fieldClass} w-[240px]`}
@@ -1691,16 +1729,18 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 desc={t('voiceLiveShortDesc')}
                 aside={<>
                   <Select
-                    value={liveShown}
+                    value={followWanted || (follows && !liveWanted) ? AUTO_LIVE : liveShown}
                     ariaLabel={t('voiceLiveLang')}
                     onChange={(v) => {
+                      if (v === AUTO_LIVE) { followSpoken(); return; }
+                      setFollowWanted(false);
                       const model = liveModelOf(v);
                       if (sttReady[model]) switchLive(model);
-                      else setLiveWanted(model === liveUsed ? null : model);
+                      else setLiveWanted(model === liveUsed && !follows ? null : model);
                     }}
                     options={liveOptions}
                     className="w-[165px]"
-                    maxHeight={300}
+                    maxHeight={320}
                     menuWidth={270}
                   />
                   {sttReady[liveUsed] === undefined ? (
@@ -1711,7 +1751,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                       enabled={voiceLiveMode}
                       label={t('voiceLiveShort')}
                       onChange={(on) => {
-                        setPref('voiceLiveModel', liveUsed);
+                        keepLive();
                         setVoiceLiveMode(on);
                         // The engine beside it is meant as it stands: it goes on writing the result.
                         if (on) setPref('voiceEngineMeant', true);
@@ -2151,6 +2191,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         />
         <TextSize value={uiScale} onChange={setUiScale} />
       </Group>
+
+      <MascotCard />
 
       <Section
         title={t('sectionVoicePopup')}

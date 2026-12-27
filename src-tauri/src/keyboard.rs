@@ -2040,7 +2040,8 @@ fn restore_foreground_window() -> Result<(), String> {
 /// the keyboard makes Windows hand it on, and that can come after we have asked for the app: then
 /// our own Settings window was in front, and the text went nowhere (a trial run, 2026-12-24).
 #[cfg(target_os = "windows")]
-fn bring_target_to_front(target: isize) {
+#[must_use]
+fn bring_target_to_front(target: isize) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let process = |hwnd: HWND| {
@@ -2049,6 +2050,10 @@ fn bring_target_to_front(target: isize) {
         pid
     };
     let wanted = if target == 0 { 0 } else { process(HWND(target as *mut std::ffi::c_void)) };
+    if target != 0 && wanted == 0 {
+        crate::diag::log("keys", "the window to paste into is gone");
+        return false;
+    }
     for again in 0..8 {
         if let Err(e) = restore_foreground_window() {
             dlog!("[simulate_paste] Could not restore foreground ({}), proceeding anyway", e);
@@ -2059,10 +2064,11 @@ fn bring_target_to_front(target: isize) {
             if again > 0 {
                 crate::diag::log("keys", &format!("the app to paste into came to the front at try {}", again + 1));
             }
-            return;
+            return true;
         }
     }
     crate::diag::log("keys", "the app to paste into did not come to the front");
+    false
 }
 
 #[cfg(target_os = "windows")]
@@ -2071,7 +2077,7 @@ fn get_frontmost_app_windows() -> Result<String, String> {
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     
     // Simple PowerShell command to get foreground window process name
-    let output = std::process::Command::new("powershell")
+    let output = std::process::Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
         .args([
             "-NoProfile", 
             "-Command",
@@ -3370,7 +3376,10 @@ async fn paste_here() -> Result<(), String> {
         
         dlog!("[simulate_paste] Terminal type: {:?}", terminal_type);
         
-        bring_target_to_front(hwnd_val);
+        // Another window is in front: the text would go there, and a console would run its lines.
+        if !bring_target_to_front(hwnd_val) {
+            return Err("Paste failed: the window is not there any more".to_string());
+        }
         
         let mut enigo = Enigo::new(&Settings::default())
             .map_err(|e| format!("Failed to init keyboard: {}", e))?;

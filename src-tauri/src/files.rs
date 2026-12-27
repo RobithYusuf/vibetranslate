@@ -8,6 +8,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use serde_json::json;
 use tauri::ipc::{InvokeBody, Request};
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::speech_worker::Worker;
@@ -33,6 +34,22 @@ fn plain_name(name: &str) -> String {
     if clean.is_empty() { "file".into() } else { clean }
 }
 
+/// Windows' own Explorer. By its name alone, a program called explorer.exe beside ours would be started.
+#[cfg(target_os = "windows")]
+pub fn explorer() -> std::process::Command {
+    let windows = std::env::var_os("SystemRoot").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| "C:\\Windows".into());
+    std::process::Command::new(windows.join("explorer.exe"))
+}
+
+/// Made out of a file that may come from the internet: marked as such, so that Word opens it protected.
+/// The mark of the original does not reach us.
+#[cfg(target_os = "windows")]
+fn mark_as_foreign(path: &std::path::Path) {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
 /// Asks where, and writes the file. Its name, or nothing when the user changed their mind. The name
 /// that is offered comes in the header `name`, percent-encoded.
 #[tauri::command]
@@ -49,7 +66,15 @@ pub async fn save_file(window: tauri::WebviewWindow, request: Request<'_>) -> Re
     let path = to.into_path().map_err(|e| e.to_string())?;
     let size = bytes.len();
     let at = path.clone();
-    tauri::async_runtime::spawn_blocking(move || std::fs::write(&at, bytes)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let write = move || {
+        std::fs::write(&at, bytes)?;
+        #[cfg(target_os = "windows")]
+        if at.extension().and_then(|e| e.to_str()).is_some_and(|e| ["docx", "pdf", "html", "htm"].contains(&e.to_ascii_lowercase().as_str())) {
+            mark_as_foreign(&at);
+        }
+        Ok::<_, std::io::Error>(())
+    };
+    tauri::async_runtime::spawn_blocking(write).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     crate::diag::log("files", &format!("saved {}KB", size / 1024));
     let saved = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
     *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
@@ -63,18 +88,18 @@ fn is_made_here(name: &str) -> bool {
     std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| MADE.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Opens a file that was made here in the app this computer has for it, from a copy in the system's folder for
-/// passing things: the user has not said yet where it is to stay. Copies of the days before go away.
+/// Opens a file that was made here in the app this computer has for it, from a copy in our own folder for
+/// passing things (the system's is shared with everybody on Linux): the user has not said yet where it is to stay. Copies of the days before go away.
 #[tauri::command]
-pub async fn open_made_file(request: Request<'_>) -> Result<(), String> {
+pub async fn open_made_file(app: tauri::AppHandle, request: Request<'_>) -> Result<(), String> {
     let bytes = body(&request)?;
     let name = request.headers().get("name").and_then(|v| v.to_str().ok()).unwrap_or("file");
     let name = plain_name(&percent_encoding::percent_decode_str(name).decode_utf8_lossy());
     if !is_made_here(&name) {
         return Err("not a kind of file that is made here".into());
     }
+    let all = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("opened");
     tauri::async_runtime::spawn_blocking(move || {
-        let all = std::env::temp_dir().join("vibetranslate-opened");
         let day = Duration::from_secs(24 * 3600);
         for old in std::fs::read_dir(&all).into_iter().flatten().flatten() {
             if old.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|e| e > day)) {
@@ -85,15 +110,27 @@ pub async fn open_made_file(request: Request<'_>) -> Result<(), String> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let folder = all.join(now.to_string());
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&all, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        }
         let path = folder.join(name);
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        mark_as_foreign(&path);
         #[cfg(target_os = "macos")]
         let mut cmd = std::process::Command::new("/usr/bin/open");
         #[cfg(target_os = "windows")]
-        let mut cmd = std::process::Command::new("explorer");
+        let mut cmd = explorer();
         #[cfg(target_os = "linux")]
         let mut cmd = std::process::Command::new("xdg-open");
-        let status = cmd.arg(&path).status().map_err(|e| e.to_string())?;
+        // In quotes: Explorer splits what it is given at a comma.
+        #[cfg(target_os = "windows")]
+        std::os::windows::process::CommandExt::raw_arg(&mut cmd, format!("\"{}\"", path.display()));
+        #[cfg(not(target_os = "windows"))]
+        cmd.arg(&path);
+        let status = cmd.status().map_err(|e| e.to_string())?;
         crate::diag::log("files", "opened in another app");
         // Explorer says 1 also when all went well.
         if status.success() || cfg!(target_os = "windows") { Ok(()) } else { Err("no app for it".into()) }
@@ -115,7 +152,7 @@ pub fn show_saved_file() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
-        let mut c = std::process::Command::new("explorer");
+        let mut c = explorer();
         // Not as an argument of its own: Explorer reads the line itself, quotes and all.
         c.raw_arg(format!("/select,\"{}\"", path.display()));
         c

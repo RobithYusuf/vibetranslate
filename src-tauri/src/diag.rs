@@ -187,7 +187,13 @@ pub fn flag(name: &str) -> bool {
 // only while `transcripts-debug.on` exists in the log folder (created by hand for a test
 // session, deleted afterwards), and never included in a report.
 
+// Only in a build for testing: in a released one, any program could make that file and be handed
+// the user's voice without the microphone permission.
+
 fn transcript_debug_paths() -> Option<(PathBuf, PathBuf)> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
     let dir = folder()?;
     Some((dir.join("transcripts-debug.on"), dir.join("transcripts-debug.log")))
 }
@@ -250,12 +256,12 @@ pub fn diag_clear() {
 pub fn diag_open_folder() -> Result<(), String> {
     let dir = folder().ok_or("log folder unknown")?;
     #[cfg(target_os = "macos")]
-    let cmd = "open";
+    let mut cmd = std::process::Command::new("/usr/bin/open");
     #[cfg(target_os = "windows")]
-    let cmd = "explorer";
+    let mut cmd = crate::files::explorer();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let cmd = "xdg-open";
-    let mut child = std::process::Command::new(cmd).arg(dir).spawn().map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new("xdg-open");
+    let mut child = cmd.arg(dir).spawn().map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

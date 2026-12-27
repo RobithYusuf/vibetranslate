@@ -2,6 +2,7 @@ import { isLook, type Look } from '@/looks/look';
 import { create } from 'zustand';
 import { Translation, TranslationMode, TranslationStatus, VoiceStatus, AIProvider } from '@/types';
 import { VoiceCorrection } from '@/utils/voiceCorrections';
+import { LANGUAGE_MAP } from '@/utils/constants';
 import { sanitizeQuickTexts, type QuickText } from '@/utils/quickTexts';
 import { sanitizeQuietApps, type QuietApp } from '@/utils/quietApps';
 import { Language } from '@/i18n';
@@ -142,6 +143,9 @@ export function sanitizePrefs(raw: unknown): Prefs {
   if (!POPUP_SIZES.includes(out.popupSize)) out.popupSize = DEFAULT_PREFS.popupSize;
   if (!isLook(out.popupLook)) out.popupLook = 'wave';
   if (!['asis', 'add', 'remove'].includes(out.voiceEndPeriod)) out.voiceEndPeriod = 'asis';
+  // They go into the prompt: a language, never a sentence.
+  if (out.voiceFrom !== 'auto' && !Object.keys(LANGUAGE_MAP).includes(out.voiceFrom)) out.voiceFrom = '';
+  if (!Object.keys(LANGUAGE_MAP).includes(out.voiceTo)) out.voiceTo = '';
   if (out.voiceReturn !== 'stay') out.voiceReturn = 'there';
   if (!(out.micBoostDb >= 0 && out.micBoostDb <= 24)) out.micBoostDb = -1;
   if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;

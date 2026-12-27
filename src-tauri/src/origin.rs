@@ -255,7 +255,23 @@ fn orca_cli(pid: i32) -> Option<PathBuf> {
         return None;
     }
     let cli = exe.parent()?.parent()?.join("Resources/bin/orca");
-    cli.is_file().then_some(cli)
+    (cli.is_file() && is_really_orca(pid)).then_some(cli)
+}
+
+/// Signed by Orca's makers. Any app can call itself Orca, and what we start from inside it would
+/// have our permissions: the microphone, the screen, the keyboard. Asked once for each process (~20 ms).
+fn is_really_orca(pid: i32) -> bool {
+    static KNOWN: Mutex<Option<(i32, bool)>> = Mutex::new(None);
+    const MAKERS: &str = "-R=identifier \"com.stablyai.orca\" and anchor apple generic and certificate leaf[subject.OU] = \"6CX3WHS9HZ\"";
+    if let Some((_, answer)) = held(&KNOWN).filter(|(p, _)| *p == pid) {
+        return answer;
+    }
+    let ok = Command::new("/usr/bin/codesign").args(["--verify", MAKERS, &pid.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    if !ok {
+        crate::diag::log("voice", "calls itself Orca, but is not signed by its makers");
+    }
+    *held(&KNOWN) = Some((pid, ok));
+    ok
 }
 
 pub fn is_orca(pid: i32) -> bool {
