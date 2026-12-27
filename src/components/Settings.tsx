@@ -10,7 +10,7 @@ import { fetchQuietly } from '@/services/spokenLanguage';
 import {
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Cloud, Download, SlidersHorizontal,
-  Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Monitor, Sun, Moon, Mouse, Send, FolderOpen,
+  Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Mouse, 
   History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput, Ear,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -19,7 +19,7 @@ import { useSettings } from '@/hooks/useSettings';
 import { useServerNotice } from '@/hooks/useServerNotice';
 import { useServerModels } from '@/hooks/useServerModels';
 import toast from 'react-hot-toast';
-import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, FONT_OPTIONS, scaleValueFor } from '@/utils/constants';
+import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, scaleValueFor } from '@/utils/constants';
 import { CHANGELOG } from '@/utils/changelog';
 import { AIProvider } from '@/types';
 import { invoke } from '@tauri-apps/api/core';
@@ -30,11 +30,9 @@ import { enable as enableAutostart, disable as disableAutostart, isEnabled as is
 import { translateText, fetchModels } from '@/services/openai';
 import { engineInUse } from '@/services/engine';
 import { failureNote } from '@/utils/failure';
-import APP_CONFIG from '@/config';
 import { knownBoost } from '@/services/micMemory';
-import { readPlace, savePlace } from '@/services/popupPlace';
-import { diag, diagReport, diagClear, diagOpenFolder } from '@/services/diag';
-import { getDeviceId } from '@/utils/deviceId';
+import { openShell } from '@/utils/openShell';
+import { diag } from '@/services/diag';
 import Toggle from './Toggle';
 import FilesTab from './settings/FilesTab';
 import HomeTab from './settings/HomeTab';
@@ -44,13 +42,13 @@ import PageGuard from './PageGuard';
 import TutorialTab from './TutorialTab';
 import Select from './Select';
 import { Welcome } from './Welcome';
-import LookPicker from './settings/LookPicker';
-import MascotCard from './settings/MascotCard';
+import AboutTab, { useProblemReport } from './settings/AboutTab';
+import AppearanceTab from './settings/AppearanceTab';
 import Notices from './settings/Notices';
+import { useMicrophones } from './settings/useMicrophones';
+import { useShortcutRecorder, type RecKind } from './settings/useShortcutRecorder';
 import { savedNotice, snapshot, type Snapshot } from '@/utils/savedNotice';
-import TextSize from './settings/TextSize';
 import SilencePause from './settings/SilencePause';
-import SkinPicker, { PopupSkinRow } from '@/skins/SkinPicker';
 import { SkinCorner, SkinHat } from '@/skins/SkinParts';
 import MicBoost from './settings/MicBoost';
 import MicCheck from './settings/MicCheck';
@@ -64,21 +62,13 @@ import {
   Section, Group, Row, PageHeader, Badge, Banner, Segmented, Keys, shortcutKeys,
   btnPrimary, btnSecondary, btnLink, btnGhost, fieldClass, type Tint, type Tone,
 } from './settings/ui';
-import { useThemePref, type ThemePref } from './settings/theme';
 import { useI18n, UI_LANGUAGES, Language } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useSubtitlesWork } from '@/services/subtitleSupport';
 import { isLinux, languageName, readsAloud, readsPictures } from '@/utils/helpers';
-import { formatModifierTap, sideModifierFromCode, withShift } from '@/utils/mouseShortcut';
-import logo from '@/assets/logo.png';
+import { withShift } from '@/utils/mouseShortcut';
 import logoMark from '@/assets/logo-mark.png';
 
-
-/** The shortcuts that can be recorded. The later ones live in the preferences, under `<kind>Shortcut`. */
-const PREF_SHORTCUTS = ['voiceEdit', 'pasteLast', 'subtitles', 'readAloud', 'screenText', 'screenshot'] as const;
-type PrefShortcut = (typeof PREF_SHORTCUTS)[number];
-const isPrefShortcut = (k: string): k is PrefShortcut => (PREF_SHORTCUTS as readonly string[]).includes(k);
-type RecKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | PrefShortcut;
 
 type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
@@ -132,10 +122,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     uiScale,
     soundEnabled,
     loadingEnabled,
-    autoUpdateCheck,
-    setAutoUpdateCheck,
-    setUiFont,
-    setUiScale,
     setAppEnabled,
     setUiLanguage,
     setApiKey,
@@ -143,14 +129,10 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     setModel,
     setCustomBaseURL,
     setCustomModel,
-    setShortcut,
     setAutoStart,
-    setEnhanceShortcut,
-    setPopupShortcut,
     setVoiceEnabled,
     setVoiceAutoStop,
     setVoiceHoldToTalk,
-    setVoicePopupPosition,
     setVoiceSoundEnabled,
     setMicAutoGain,
     voiceSttEngine,
@@ -164,11 +146,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     setVoiceSilenceSec,
     setMicDeviceId,
     setVoiceCorrections,
-    setVoiceShortcut,
-    setVoiceOriginalShortcut,
     setSoundEnabled,
     setLoadingEnabled,
-    setRecordingShortcut,
   } = useAppStore();
   
   const { t } = useI18n();
@@ -271,61 +250,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   const panelScrollRef = useRef<HTMLDivElement>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
-  const [isRecording, setIsRecording] = useState<RecKind | null>(null);
-  const [savedShortcut, setSavedShortcut] = useState<{ which: string; shortcut: string } | null>(null);
 
-  // Microphone list for the voice-input device picker. Labels only appear once the app has mic
-  // permission (a granted recording session); before that we fall back to a generic name.
-  const [micList, setMicList] = useState<{ id: string; label: string }[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        if (cancelled) return;
-        setMicList(
-          devices
-            .filter((d) => d.kind === 'audioinput')
-            .map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` }))
-            .filter((d) => d.id && d.id !== 'default')
-        );
-      } catch { /* enumeration unavailable */ }
-    };
-    void refresh();
-    navigator.mediaDevices?.addEventListener?.('devicechange', refresh);
-    return () => {
-      cancelled = true;
-      navigator.mediaDevices?.removeEventListener?.('devicechange', refresh);
-    };
-  }, []);
-
-  // The same microphones as the app itself sees them (native_audio.rs): real names without any
-  // permission, and which one the system records from by default. Polled while Settings is on
-  // screen, because plugging a USB mic in fires no event the app can hear.
-  const [nativeMics, setNativeMics] = useState<{ name: string; builtIn: boolean; isDefault: boolean; virtualInput: boolean }[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = () => {
-      if (document.visibilityState !== 'visible') return;
-      void invoke<typeof nativeMics>('native_audio_devices')
-        .then((list) => {
-          if (cancelled) return;
-          setNativeMics((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
-        })
-        .catch(() => { /* older build or no audio host */ });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 3000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
-  const defaultMicName = nativeMics.find((m) => m.isDefault)?.name ?? '';
-  // The one a dictation records from. (With a loopback device as the system's, another is taken.)
-  const micInUse = prefs.micDeviceName || (nativeMics.find((m) => m.isDefault)?.virtualInput ? lastMicUsed : defaultMicName) || lastMicUsed || '';
+  const { micList, nativeMics, defaultMicName, micInUse, chooseMicByName } = useMicrophones();
   // The recording popup writes down what a microphone needs and where it was dragged to.
   const [, setLooks] = useState(0);
   const lookAgain = useCallback(() => setLooks((n) => n + 1), []);
@@ -337,21 +263,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       window.removeEventListener('storage', lookAgain);
     };
   }, [lookAgain]);
-
-  // Choose a microphone by name (the native engine's key), keeping the web engine's id in step
-  // when the web view knows that device, so switching engines keeps the same microphone.
-  const chooseMicByName = useCallback((name: string) => {
-    setPref('micDeviceName', name);
-    setMicDeviceId(name ? micList.find((m) => m.label === name)?.id ?? '' : '');
-  }, [micList, setMicDeviceId, setPref]);
-
-  // A microphone chosen before 1.0.79 was saved by the web view's id only: carry it over to the
-  // name the native engine selects by.
-  useEffect(() => {
-    if (!micDeviceId || prefs.micDeviceName) return;
-    const label = micList.find((m) => m.id === micDeviceId)?.label;
-    if (label && !/^Microphone \d+$/.test(label)) setPref('micDeviceName', label);
-  }, [micDeviceId, micList, prefs.micDeviceName, setPref]);
 
   // Voice-correction draft row (added to the dictionary on +).
   const [corrFrom, setCorrFrom] = useState('');
@@ -457,7 +368,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   }, []);
   const [corrTo, setCorrTo] = useState('');
   const [dictOpen, setDictOpen] = useState(false);
-  const [recordedKeys, setRecordedKeys] = useState<string[]>([]);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   // Console/log panel hidden by default; toggle via the View → Console menu.
@@ -674,276 +584,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     }
   }, [activeMenu]);
 
-  // Apply a completed shortcut. Takes the keys array DIRECTLY (not from React state) so a
-  // fast/synthetic keystroke — e.g. from a mouse-macro button that fires keydown+keyup in
-  // microseconds — isn't lost to the keydown→keyup state-commit race. Guarded on isRecording
-  // so a fallback call after it already finalized is a harmless no-op.
-  const finalizeShortcut = useCallback((keys: string[]) => {
-    const which = isRecording;
-    if (!which) return;
-    const singleFnKey = keys.length === 1 && /^F([1-9]|1[0-9]|2[0-4])$/i.test(keys[0]);
-    // A mouse shortcut is any combo ENDING in a mouse button (Mouse1/3/4/5), with or without
-    // modifiers — e.g. "Mouse3", "Alt+Mouse3", "CommandOrControl+Shift+Mouse4".
-    const mouseShortcut = keys.length > 0 && /^Mouse\d+$/.test(keys[keys.length - 1]);
-    const modifierTap = keys.length === 2 && (keys[0] === 'DoubleTap' || keys[0] === 'Tap');
-    // One key alone is allowed, with a warning below (it fires every time it is pressed).
-    const singleKey = keys.length === 1 && !MODIFIER_TOKENS.includes(keys[0]) && !mouseShortcut;
-    if (keys.length < 2 && !singleFnKey && !singleKey && !mouseShortcut) return;
-    // ⌘⇧ let go of without a third key: no system can register that, so keep listening.
-    if (keys.every((k) => MODIFIER_TOKENS.includes(k))) { setRecordedKeys([]); return; }
-    const newShortcut = keys.join('+');
-    if (which === 'translate') setShortcut(newShortcut);
-    else if (which === 'popup') setPopupShortcut(newShortcut);
-    else if (which === 'enhance') setEnhanceShortcut(newShortcut);
-    else if (which === 'voice') setVoiceShortcut(newShortcut);
-    else if (which === 'voiceOriginal') setVoiceOriginalShortcut(newShortcut);
-    else if (isPrefShortcut(which)) setPref(`${which}Shortcut`, newShortcut);
-    setSavedShortcut({ which, shortcut: newShortcut });
-    setIsRecording(null);
-    setRecordedKeys([]);
-
-    // Conflict check: warn (but still apply) on a duplicate within the app, an AltGr-risky
-    // Ctrl+Alt+letter on Windows, or a combo the OS usually reserves.
-    const macNow = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    const others = ([
-      ['translate', shortcut], ['popup', popupShortcut],
-      ['enhance', enhanceShortcut], ['voice', voiceShortcut], ['voiceOriginal', voiceOriginalShortcut],
-      ...PREF_SHORTCUTS.map((k) => [k, prefs[`${k}Shortcut`]] as const),
-    ] as const).filter(([k]) => k !== which).map(([, v]) => v);
-    const reserved = macNow
-      ? ['CommandOrControl+Space', 'CommandOrControl+Tab', 'CommandOrControl+Q', 'CommandOrControl+W', 'CommandOrControl+H', 'CommandOrControl+M', 'CommandOrControl+C', 'CommandOrControl+V', 'CommandOrControl+X', 'CommandOrControl+Z', 'CommandOrControl+A']
-      : ['Alt+Tab', 'Alt+F4', 'CommandOrControl+Escape', 'CommandOrControl+Alt+Delete'];
-    let warnKey: 'shortcutDupWarn' | 'shortcutAltGrWarn' | 'shortcutReservedWarn' | 'singleKeyWarn' | null = null;
-    if (others.includes(newShortcut)) warnKey = 'shortcutDupWarn';
-    else if (singleKey && !/^F(1[3-9]|2[0-4])$/i.test(keys[0])) warnKey = 'singleKeyWarn';
-    else if (!macNow && /^CommandOrControl\+Alt\+[A-Za-z0-9]$/.test(newShortcut)) warnKey = 'shortcutAltGrWarn';
-    else if (reserved.includes(newShortcut)) warnKey = 'shortcutReservedWarn';
-
-    if (warnKey) {
-      toast(t(warnKey), { icon: '⚠️', duration: 6000 });
-    } else if (mouseShortcut || modifierTap) {
-      // Mouse shortcuts (and double-tapped modifiers) need the native global hook, which requires Accessibility permission.
-      // If it isn't active, tell the user how to enable it (and retry the hook once granted).
-      // The hook only exists while something needs it, so the FIRST such shortcut starts it:
-      // give the bindings a moment to reach it before asking whether it is running.
-      window.setTimeout(() => {
-        void invoke<boolean>('mouse_hook_active').then((active) => {
-          if (active) {
-            toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut)));
-          } else {
-            void invoke('restart_mouse_hook').catch(() => {});
-            toast(t('mouseHookPermission'), { icon: '🖱️', duration: 9000 });
-          }
-        }).catch(() => toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut))));
-      }, 600);
-    } else {
-      toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut)));
-    }
-  }, [isRecording, setShortcut, setPopupShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs, setPref, t]);
-
-  // Modifier tokens (used to tell whether the combo already has a "real" key).
-  const MODIFIER_TOKENS = ['CommandOrControl', 'Control', 'Super', 'Alt', 'Shift'];
-
-  // Double-tapping a lone modifier records "DoubleTap+RightAlt" (left/right kept apart). Same
-  // timing as the native hook: a press under 350 ms, the second press within 400 ms.
-  // One tap, nothing after it for a moment: "Tap+RightAlt" (pressed once).
-  const modTapRef = useRef<{ code: string; downAt: number; clean: boolean; lastUp: number; lastCode: string }>(
-    { code: '', downAt: 0, clean: false, lastUp: 0, lastCode: '' },
-  );
-  const singleTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelSingleTap = () => {
-    if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
-    singleTapTimer.current = null;
-  };
-  useEffect(() => () => cancelSingleTap(), []);
-  useEffect(() => { if (!isRecording) cancelSingleTap(); }, [isRecording]);
-
-  const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if (!isRecording) return;
-    e.preventDefault();
-    e.stopPropagation();
-    cancelSingleTap(); // any press after a tap: not a single tap
-    const side = sideModifierFromCode(e.code);
-    const tap = modTapRef.current;
-    if (side && !e.repeat) {
-      const lone = [e.metaKey, e.ctrlKey, e.altKey, e.shiftKey].filter(Boolean).length <= 1;
-      const now = performance.now();
-      if (lone && tap.lastCode === e.code && now - tap.lastUp <= 400) {
-        tap.lastCode = '';
-        finalizeShortcut(['DoubleTap', side]);
-        return;
-      }
-      tap.code = lone ? e.code : '';
-      tap.downAt = now;
-      tap.clean = lone;
-      tap.lastCode = '';
-    } else if (!side) {
-      tap.clean = false;
-      tap.lastCode = '';
-    }
-
-    const keys: string[] = [];
-    // Primary modifier is platform-specific: on macOS it's Cmd (metaKey), on Windows/Linux
-    // it's Ctrl (ctrlKey). Map the primary to the portable "CommandOrControl" token so the
-    // recorded shortcut works on both platforms; the physical Win/Super key maps to "Super".
-    const isMacKb = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    if (isMacKb) {
-      if (e.metaKey) keys.push('CommandOrControl');   // Cmd
-      else if (e.ctrlKey) keys.push('Control');
-    } else {
-      if (e.ctrlKey) keys.push('CommandOrControl');   // Ctrl (portable primary)
-      else if (e.metaKey) keys.push('Super');         // Win / Super key
-    }
-    if (e.altKey) keys.push('Alt');
-    if (e.shiftKey) keys.push('Shift');
-
-    // Normalize the key name. e.key is unreliable for Space (' ') and for Option
-    // combos (which produce special chars like '√'), so fall back to e.code.
-    let key = e.key;
-    if (key === ' ' || e.code === 'Space') key = 'Space';
-    else if (key.length === 1) {
-      if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);        // KeyV -> V
-      else if (/^Digit[0-9]$/.test(e.code)) key = e.code.slice(5); // Digit1 -> 1
-      else key = key.toUpperCase();
-    }
-    if (!['Meta', 'Control', 'Alt', 'Shift'].includes(key)) {
-      keys.push(key);
-    }
-    setRecordedKeys(keys); // for the live display
-    // If the combo has a real (non-modifier) key it's complete — finalize NOW, synchronously,
-    // so fast/synthetic input (mouse-macro keystrokes) is captured reliably.
-    const last = keys[keys.length - 1];
-    if (keys.length > 0 && !MODIFIER_TOKENS.includes(last)) finalizeShortcut(keys);
-  }, [isRecording, finalizeShortcut]);
-
-  const handleKeyUp = useCallback((e: KeyboardEvent) => {
-    if (!isRecording) return;
-    e.preventDefault();
-    const tap = modTapRef.current;
-    if (sideModifierFromCode(e.code) && tap.code === e.code) {
-      const now = performance.now();
-      if (tap.clean && now - tap.downAt <= 350 && !isLinux()) {
-        tap.lastCode = e.code;
-        tap.lastUp = now;
-        // No second press within the double-tap window: it was pressed once.
-        const side = sideModifierFromCode(e.code);
-        cancelSingleTap();
-        singleTapTimer.current = setTimeout(() => {
-          singleTapTimer.current = null;
-          if (side && modTapRef.current.lastCode === e.code) {
-            modTapRef.current.lastCode = '';
-            finalizeShortcut(['Tap', side]);
-          }
-        }, 420);
-      }
-      tap.code = '';
-    }
-    // Fallback for slow human input where keydown didn't yet see a real key; no-op if
-    // finalizeShortcut already ran (isRecording is null by then).
-    finalizeShortcut(recordedKeys);
-  }, [isRecording, recordedKeys, finalizeShortcut]);
-
-  // Extract held keyboard modifiers from a mouse event, matching handleKeyDown's naming.
-  const mouseMods = useCallback((e: MouseEvent) => {
-    const mods: string[] = [];
-    const isMacKb = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    if (isMacKb) {
-      if (e.metaKey) mods.push('CommandOrControl');
-      else if (e.ctrlKey) mods.push('Control');
-    } else {
-      if (e.ctrlKey) mods.push('CommandOrControl');
-      else if (e.metaKey) mods.push('Super');
-    }
-    if (e.altKey) mods.push('Alt');
-    if (e.shiftKey) mods.push('Shift');
-    return mods;
-  }, []);
-
-  // Pressing an EXTRA button (middle=1, back=3, forward=4, side=5) starts a "pending hold": if the
-  // user then clicks ANOTHER button it's a chord ("Hold3+Mouse0" = hold Back, left-click); if they
-  // just release it, it's a plain single-button shortcut ("Mouse3"). Modifiers held at press time
-  // are captured for combos like "⌥+Back".
-  const pendingHoldRef = useRef<number | null>(null);
-  const pendingHoldModsRef = useRef<string[]>([]);
-
-  const handleMouseDown = useCallback((e: MouseEvent) => {
-    if (!isRecording || isLinux()) return;
-    // Second press while an extra button is held → chord (hold + this click).
-    if (pendingHoldRef.current !== null && e.button !== pendingHoldRef.current) {
-      e.preventDefault();
-      e.stopPropagation();
-      const hold = pendingHoldRef.current;
-      pendingHoldRef.current = null;
-      finalizeShortcut([...pendingHoldModsRef.current, `Hold${hold}`, `Mouse${e.button}`]);
-      return;
-    }
-    // First press of an extra button → start a pending hold (wait for a second click or release).
-    if (e.button === 1 || e.button >= 3) {
-      e.preventDefault();
-      e.stopPropagation();
-      pendingHoldRef.current = e.button;
-      pendingHoldModsRef.current = mouseMods(e);
-    }
-  }, [isRecording, finalizeShortcut, mouseMods]);
-
-  const handleMouseUp = useCallback((e: MouseEvent) => {
-    if (!isRecording) return;
-    // Released the held extra button without a second click → plain single-button shortcut.
-    if (pendingHoldRef.current !== null && e.button === pendingHoldRef.current) {
-      e.preventDefault();
-      e.stopPropagation();
-      const hold = pendingHoldRef.current;
-      pendingHoldRef.current = null;
-      finalizeShortcut([...pendingHoldModsRef.current, `Mouse${hold}`]);
-    }
-  }, [isRecording, finalizeShortcut]);
-
-  useEffect(() => {
-    if (isRecording) {
-      window.addEventListener('keydown', handleKeyDown, true);
-      window.addEventListener('keyup', handleKeyUp, true);
-      window.addEventListener('mousedown', handleMouseDown, true);
-      window.addEventListener('mouseup', handleMouseUp, true);
-    } else {
-      pendingHoldRef.current = null; // clear any stale pending hold when recording stops
-    }
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('keyup', handleKeyUp, true);
-      window.removeEventListener('mousedown', handleMouseDown, true);
-      window.removeEventListener('mouseup', handleMouseUp, true);
-    };
-  }, [isRecording, handleKeyDown, handleKeyUp, handleMouseDown, handleMouseUp]);
-
-  // While recording, tell the native mouse hook (via the shared flag) to stop swallowing/
-  // triggering mouse buttons, so the button being pressed reaches this recorder and doesn't fire
-  // its bound action. Covers every start/stop path since it just tracks isRecording.
-  useEffect(() => {
-    setRecordingShortcut(isRecording !== null);
-  }, [isRecording, setRecordingShortcut]);
+  const { isRecording, setIsRecording, savedShortcut, setSavedShortcut, recordedKeys, setRecordedKeys } = useShortcutRecorder();
 
   const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-  const formatShortcut = (s: string) => {
-    const tap = formatModifierTap(s, isMac);
-    if (tap) return tap;
-    // Friendly labels for mouse buttons (left/right included for chord triggers).
-    const btnName = (n: string) =>
-      ({ '0': 'Left', '1': 'Middle', '2': 'Right', '3': 'Back', '4': 'Forward', '5': 'Side' }[n] ?? `Btn ${n}`);
-    // Label each token so combos (modifier + mouse, and hold-chords like "Hold3+Mouse0") render.
-    const label = (part: string) => {
-      let m: RegExpExecArray | null;
-      if ((m = /^Hold(\d+)$/.exec(part))) return `🖱 ${btnName(m[1])} (hold)`;
-      if ((m = /^Mouse(\d+)$/.exec(part))) return `🖱 ${btnName(m[1])}`;
-      return part
-        .replace('CommandOrControl', isMac ? 'Cmd' : 'Ctrl')
-        .replace('Command', 'Cmd')
-        .replace('Control', 'Ctrl')
-        .replace('Alt', isMac ? 'Option' : 'Alt')
-        .replace('Super', isMac ? 'Cmd' : 'Win');
-    };
-    return s.split('+').map(label).join(' + ');
-  };
-
   const handleMenuAction = async (action: string) => {
     setActiveMenu(null);
     switch (action) {
@@ -981,55 +624,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   const menuKey = isMac ? 'Cmd' : 'Ctrl';
 
-  // Diagnostics: copy or send the safe event log (see src-tauri/src/diag.rs).
-  const [diagNote, setDiagNote] = useState('');
-  const [diagState, setDiagState] = useState<'idle' | 'sending' | 'copied' | 'failed' | 'limit'>('idle');
-  const [diagRefId, setDiagRefId] = useState('');
-  const diagHeader = () => {
-    const st = useAppStore.getState();
-    return [
-      `provider=${st.provider} engine=${st.voiceSttEngine} live=${st.voiceLiveMode} hold=${st.voiceHoldToTalk} autostop=${st.voiceAutoStop}`,
-      `lang=${st.sourceLang}->${st.targetLang} voice=${st.prefs.voiceFrom || 'same'}->${st.prefs.voiceTo || 'same'} ui=${st.uiLanguage}`,
-      perms ? `accessibility=${perms.accessibility ? 'granted' : 'missing'} mic=${perms.microphone}` : '',
-    ].filter(Boolean).join('\n');
-  };
-  const copyDiagnostics = async () => {
-    try {
-      const report = await diagReport(diagHeader());
-      await navigator.clipboard.writeText(diagNote.trim() ? `Note: ${diagNote.trim()}\n${report}` : report);
-      setDiagState('copied');
-      setTimeout(() => setDiagState('idle'), 2000);
-    } catch {
-      setDiagState('failed');
-    }
-  };
-  const sendDiagnostics = async () => {
-    setDiagState('sending');
-    setDiagRefId('');
-    // Manual timeout: AbortSignal.timeout() is missing from the WebKit on older macOS.
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15000);
-    try {
-      const report = await diagReport(diagHeader());
-      const res = await fetch(`${APP_CONFIG.API_URL}/api/diagnostics`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId() },
-        body: JSON.stringify({ report, note: diagNote.trim() }),
-        signal: ctrl.signal,
-      });
-      if (res.status === 429) { setDiagState('limit'); return; }
-      const data = await res.json().catch(() => ({})) as { id?: string };
-      if (!res.ok || !data.id) throw new Error(`HTTP ${res.status}`);
-      setDiagRefId(data.id);
-      setDiagNote('');
-      setDiagState('idle');
-    } catch (err) {
-      console.warn('[Diagnostics] send failed:', err);
-      setDiagState('failed');
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  const report = useProblemReport(perms);
 
   // Accessibility + Microphone in one card. It sits at the top of General while something is
   // missing (a user who never scrolls down otherwise only found out when shortcuts silently
@@ -1130,7 +725,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   // ---------------------------------------------------------------- shared bits
 
-  const [themePref, setThemePref] = useThemePref();
+
  // Screen Recording, for screenshot translate: asked for when the feature is switched on (not
   // on the first shortcut press), and re-read whenever the window comes back to the front.
   const [screenOk, setScreenOk] = useState<boolean | null>(null);
@@ -1338,11 +933,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     if (activeTab === 'voice' && voiceEnabled) return <Badge tone={sttStatus.tone} dot size="md">{sttStatus.text}</Badge>;
     return undefined;
   })();
-
-  const openShell = async (url: string) => {
-    const { open } = await import('@tauri-apps/plugin-shell');
-    await open(url);
-  };
 
   // ---------------------------------------------------------------- tabs
 
@@ -2157,251 +1747,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     </div>
   );
 
-  const positions = [
-    { value: 'top', label: t('positionTop') },
-    { value: 'center', label: t('positionCenter') },
-    { value: 'bottom', label: t('positionBottom') },
-    // Kept visible while selected even with no notch connected (lid closed): a saved choice
-    // must not vanish from the control that shows it.
-    ...(notchAvailable || voicePopupPosition === 'notch' ? [{ value: 'notch', label: t('positionNotch') }] : []),
-  ];
-
-  const big = prefs.popupSize !== 'compact';
-  // How much of the tiny screens below it covers.
-  const [notchPart, popupPart] = prefs.popupSize === 'big' ? ['w-[62%] h-[30%]', 'w-[62%] h-[28%]'] : prefs.popupSize === 'medium' ? ['w-[55%] h-[21%]', 'w-[52%] h-[20%]'] : ['w-[48%] h-[11%]', 'w-[42%] h-[12%]'];
-  const tinyWave = (place: string) => (
-    <span className={`absolute flex items-center justify-between ${place}`}>
-      {[30, 55, 90, 60, 35, 70, 100, 65, 40, 80, 50, 25, 60, 85, 45, 30].map((tall, i) => (
-        <i key={i} className="w-px rounded-full bg-white" style={{ height: `${tall}%` }} />
-      ))}
-    </span>
-  );
-
-  const appearanceTab = (
-    <div className="space-y-6">
-      <Group>
-        <Row
-          title={t('theme')}
-          desc={t('themeDesc')}
-          aside={
-            <Segmented<ThemePref>
-              className="w-[300px]"
-              value={themePref}
-              onChange={setThemePref}
-              options={[
-                { value: 'system', label: t('themeSystem'), icon: <Monitor size={13} /> },
-                { value: 'light', label: t('themeLight'), icon: <Sun size={13} /> },
-                { value: 'dark', label: t('themeDark'), icon: <Moon size={13} /> },
-              ]}
-            />
-          }
-        />
-        <SkinPicker />
-        <Row
-          title={t('font')}
-          aside={
-            <Select
-              value={uiFont}
-              onChange={setUiFont}
-              options={FONT_OPTIONS.map((f) => ({ value: f.id, label: f.id === 'system' ? t('fontSystem') : f.name }))}
-              className="w-[220px]"
-            />
-          }
-        />
-        <TextSize value={uiScale} onChange={setUiScale} />
-      </Group>
-
-      <MascotCard />
-
-      <Section
-        title={t('sectionVoicePopup')}
-        footnote={voicePopupPosition !== 'notch' ? undefined
-          : big ? t(isMac ? 'positionNotchHintBig' : 'positionNotchHintBigWin')
-          : t(isMac ? 'positionNotchHint' : 'positionNotchHintWin')}
-      >
-        <Group>
-          <Row
-            title={t('voicePopupSize')}
-            desc={t('voicePopupSizeDesc')}
-            aside={
-              <Segmented
-                className="w-[270px]"
-                value={prefs.popupSize}
-                onChange={(v) => setPref('popupSize', v)}
-                options={[{ value: 'compact', label: t('sizeCompact') }, { value: 'medium', label: t('sizeMedium') }, { value: 'big', label: t('sizeBig') }]}
-              />
-            }
-          />
-          {big && (
-            <Row
-              title={t('voicePopupMovable')}
-              desc={t(!prefs.voicePopupMovable ? 'voicePopupMovableDesc' : voicePopupPosition === 'notch' ? 'voicePopupMovableNotch' : 'voicePopupMovableOn')}
-              aside={<>
-                {prefs.voicePopupMovable && readPlace() && (
-                  <button type="button" onClick={() => { savePlace(null); lookAgain(); }} className={btnGhost}>{t('voicePopupPutBack')}</button>
-                )}
-                <Toggle enabled={prefs.voicePopupMovable} onChange={(v) => setPref('voicePopupMovable', v)} label={t('voicePopupMovable')} />
-              </>}
-            />
-          )}
-          <PopupSkinRow />
-          <LookPicker value={prefs.popupLook} onChange={(v) => setPref('popupLook', v)} />
-          {prefs.popupLook !== 'wave' && (
-            <Row
-              title={t('loadingLook')}
-              desc={t('loadingLookDesc')}
-              aside={
-                <Segmented
-                  className="w-[270px]"
-                  value={prefs.loadingRides ? 'same' : 'plain'}
-                  onChange={(v) => setPref('loadingRides', v === 'same')}
-                  options={[{ value: 'plain', label: t('lookWave') }, { value: 'same', label: t('loadingLookSame') }]}
-                />
-              }
-            />
-          )}
-          <div className="p-2.5 grid gap-2" role="radiogroup" aria-label={t('voicePopupPosition')} style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
-            {positions.map((p) => {
-              const on = voicePopupPosition === p.value;
-              const notch = p.value === 'notch';
-              return (
-                <button
-                  key={p.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => { setVoicePopupPosition(p.value); savePlace(null); lookAgain(); }}
-                  className={`vt-press rounded-[9px] border p-1.5 text-left ${
-                    on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-field hover:border-ink-3/60'
-                  }`}
-                >
-                  {/* A tiny screen showing where the pill appears. */}
-                  <div className="relative aspect-[2] rounded-[5px] overflow-hidden bg-gradient-to-b from-[rgb(var(--c-desk-a))] to-[rgb(var(--c-desk-b))]">
-                    {(notch || isMac) && (
-                      <div className={`absolute left-1/2 top-0 -translate-x-1/2 bg-black rounded-b-[4px] ${notch ? notchPart : 'w-[25%] h-[6%]'}`}>
-                        {notch && (big ? tinyWave('inset-x-[8%] bottom-[14%] h-[50%]') : <span className="absolute left-[12%] top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-rec" />)}
-                      </div>
-                    )}
-                    {!notch && (
-                      <div
-                        className={`absolute left-1/2 -translate-x-1/2 bg-[#1c1c1e]/90 ${popupPart} ${big ? 'rounded-[4px]' : 'rounded-full flex items-center pl-[6%]'} ${
-                          p.value === 'top' ? 'top-[11%]' : p.value === 'center' ? 'top-1/2 -translate-y-1/2' : 'bottom-[9%]'
-                        }`}
-                      >
-                        {big ? tinyWave('inset-x-[8%] inset-y-[18%]') : <span className="w-1 h-1 rounded-full bg-rec" />}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-center gap-1.5 pt-1.5 text-[12.5px] text-ink">
-                    {on ? <CheckCircle2 size={14} className="text-accent" /> : <Circle size={14} className="text-line-strong" />}
-                    <span className={on ? 'font-medium' : ''}>{p.label}</span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </Group>
-      </Section>
-
-    </div>
-  );
-
-  // All of it fits the window as it opens: 820 px high, a warning on top included.
-  const aboutTab = (
-    <div className="space-y-6">
-      <Section>
-        <Group>
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-3.5 py-3.5">
-            <img src={logo} alt="" className="h-11 w-11 shrink-0 rounded-[11px]" draggable={false} />
-            <div className="min-w-[180px] flex-1">
-              <div className="font-brand text-[15px] font-bold leading-tight text-ink">VibeTranslate</div>
-              <div className="mt-0.5 text-[12px] text-ink-2">
-                {t('versionLabel').replace('{v}', appVersion)}
-                {(update?.waiting || update?.checkedAt) && ` · ${update.waiting ? t('aboutWaiting').replace('{v}', update.waiting) : t('aboutLatest')}`}
-              </div>
-            </div>
-            <div className="flex shrink-0 gap-2">
-              <button onClick={() => setShowChangelog(true)} className={btnSecondary}>{t('whatsNew')}</button>
-              {update?.waiting ? (
-                <button onClick={update.show} className={btnPrimary}><Download size={13} />{t('updateNow')}</button>
-              ) : (
-                <button onClick={() => { void handleCheckForUpdates(); }} disabled={checkingUpdate || !onCheckForUpdates} className={btnSecondary}>
-                  <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : ''} />
-                  {checkingUpdate ? t('checkingUpdate') : t('checkForUpdates')}
-                </button>
-              )}
-            </div>
-          </div>
-          <p className="px-3.5 py-3 text-[13px] leading-[1.55] text-ink-2 text-pretty">{t('aboutApp')}</p>
-          <Row
-            title={t('autoUpdateLabel')}
-            desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('autoUpdateDesc')}
-            aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />}
-          />
-          <div className="flex flex-wrap gap-2 px-3.5 py-2.5">
-            {([
-              ['aboutSite', 'aboutSiteDesc', 'https://vibetranslate.web.id'],
-              ['aboutCode', 'aboutCodeDesc', 'https://github.com/RobithYusuf/vibetranslate'],
-              ['aboutParts', 'aboutPartsDesc', 'https://github.com/RobithYusuf/vibetranslate/blob/main/src-tauri/resources/THIRD-PARTY-NOTICES.md'],
-            ] as const).map(([title, desc, url]) => (
-              <button key={title} onClick={() => { void openShell(url); }} title={t(desc)} className={btnSecondary}>{t(title)}<ExternalLink size={13} /></button>
-            ))}
-          </div>
-        </Group>
-      </Section>
-
-      <Section title={t('aboutData')}>
-        <Group>
-          <Row title={t('aboutSent')} desc={t('aboutSentDesc')} />
-          <Row title={t('tabHistory')} desc={t('aboutHistoryDesc')} aside={<button onClick={() => setActiveTab('history')} className={btnSecondary}>{t('aboutOpenHistory')}</button>} />
-        </Group>
-      </Section>
-
-      {/* Diagnostics: report a problem with the safe event log. */}
-      <Section title={t('reportProblem')} footnote={t('diagDesc')}>
-        <Group>
-          <div className="p-3.5 space-y-3">
-            <textarea
-              value={diagNote}
-              onChange={(e) => setDiagNote(e.target.value.slice(0, 2000))}
-              placeholder={t('diagNotePlaceholder')}
-              rows={2}
-              className={`${fieldClass} h-auto py-2 resize-none leading-[1.45]`}
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <button onClick={() => { void sendDiagnostics(); }} disabled={diagState === 'sending'} className={btnPrimary}>
-                {diagState === 'sending' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
-                {diagState === 'sending' ? t('diagSending') : t('diagSend')}
-              </button>
-              <button onClick={() => { void copyDiagnostics(); }} className={btnSecondary}>
-                {diagState === 'copied' ? <Check size={13} /> : <Copy size={13} />}
-                {diagState === 'copied' ? t('diagCopied') : t('diagCopy')}
-              </button>
-              <button onClick={() => { void diagOpenFolder().catch(() => {}); }} className={btnSecondary}>
-                <FolderOpen size={13} /> {t('diagOpenFolder')}
-              </button>
-              <button onClick={() => { void diagClear().catch(() => {}); setDiagRefId(''); }} className={btnGhost}>
-                {t('diagClear')}
-              </button>
-            </div>
-            {diagRefId && (
-              <div className="flex items-center gap-2 rounded-[8px] bg-accent-soft px-3 py-2 text-[12.5px] text-accent-ink">
-                <CheckCircle2 size={14} className="shrink-0" />
-                <span>{t('diagSent')}</span>
-                <span className="font-mono font-semibold select-all">{diagRefId}</span>
-              </div>
-            )}
-            {(diagState === 'failed' || diagState === 'limit') && (
-              <div className="flex items-center gap-2 rounded-[8px] bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
-                <AlertTriangle size={14} className="shrink-0" /> {t(diagState === 'limit' ? 'diagSendLimit' : 'diagSendFailed')}
-              </div>
-            )}
-          </div>
-        </Group>
-      </Section>
-    </div>
-  );
-
   // ---------------------------------------------------------------- overflow menu (was the File/Edit/View/Help bar)
 
   const [moreOpen, setMoreOpen] = useState(false);
@@ -2792,8 +2137,18 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           {activeTab === 'voice' && voiceTab}
           {activeTab === 'shortcuts' && shortcutsTab}
           {activeTab === 'history' && <HistoryTab />}
-          {activeTab === 'appearance' && appearanceTab}
-          {activeTab === 'about' && aboutTab}
+          {activeTab === 'appearance' && <AppearanceTab notchAvailable={notchAvailable} lookAgain={lookAgain} />}
+          {activeTab === 'about' && (
+            <AboutTab
+              appVersion={appVersion}
+              update={update}
+              checkingUpdate={checkingUpdate}
+              onCheck={onCheckForUpdates && (() => { void handleCheckForUpdates(); })}
+              onWhatsNew={() => setShowChangelog(true)}
+              onHistory={() => setActiveTab('history')}
+              report={report}
+            />
+          )}
           {activeTab === 'tutorial' && (
             <TutorialTab
               permissions={[

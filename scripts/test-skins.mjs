@@ -34,7 +34,7 @@ for (const night of [false, true]) { const v = good(night); assert.ok(ratio(v['o
   assert.ok(endless.length >= 8);
   for (const s of endless) assert.ok(away.includes(s.replace('.is-moving', '')), `${s} moves without an end and does not rest`);
 }
-const words = readFileSync(new URL('i18n/translations.ts', src), 'utf8'), picker = readFileSync(new URL('skins/SkinPicker.tsx', src), 'utf8');
+const words = ['en', 'id'].map((l) => readFileSync(new URL(`i18n/${l}.ts`, src), 'utf8')).join('\n'), picker = readFileSync(new URL('skins/SkinPicker.tsx', src), 'utf8');
 for (const skin of SKINS) {
   for (const night of [false, true]) {
     const head = `${night ? "[data-theme='dark']" : ''}[data-skin='${skin}'] {`;
@@ -47,7 +47,7 @@ for (const skin of SKINS) {
   const bird = new URL(`skins/birds/${skin}.webp`, src);
   assert.ok(existsSync(bird) && statSync(bird).size < 60_000, `${skin} has its bird, and a light one`);
   const name = picker.match(new RegExp(`${skin}: '(\\w+)'`))?.[1];
-  assert.equal(words.split(`    ${name}:`).length - 1, 2, `${skin} has a name in both languages`);
+  assert.equal(words.split(`\n  ${name}:`).length - 1, 2, `${skin} has a name in both languages`);
 }
 
 // The popups wear what the app wears until somebody says otherwise, and only they.

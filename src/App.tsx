@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from './stores/appStore';
+import { restFrames } from '@/utils/restFrames';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
 import { configureHistory } from './services/history';
@@ -78,7 +79,8 @@ function App() {
   // Nothing moves in the settings while another app is in front: it used a third of a processor for nobody.
   useEffect(() => {
     if (!isMainWindow) return;
-    const set = () => document.documentElement.classList.toggle('vt-away', !document.hasFocus());
+    const away = () => !document.hasFocus(), rest = restFrames(away);
+    const set = () => { document.documentElement.classList.toggle('vt-away', away()); rest(); };
     set();
     window.addEventListener('focus', set);
     window.addEventListener('blur', set);

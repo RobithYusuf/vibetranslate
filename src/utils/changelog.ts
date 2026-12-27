@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.136',
+    date: '2026-12-27',
+    changes: [
+      { en: 'Lighter: Settings rests completely while you work in another app, and the mascot sleeps at the edge of the screen', id: 'Lebih ringan: Pengaturan benar-benar istirahat saat kamu bekerja di aplikasi lain, dan maskot tidur di tepi layar' },
+    ],
+  },
+  {
     version: '1.0.135',
     date: '2026-12-27',
     changes: [

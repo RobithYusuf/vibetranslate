@@ -21,6 +21,10 @@ const IN_EDGE = 0.6;
 /** How much longer the edge is with the buttons in it. */
 const QUICK = 104;
 const REST_AFTER_MS = 4500;
+/** Fast asleep after this long: then it only breathes, and costs next to nothing. */
+const DEEP_AFTER_MS = 16_000;
+/** At an edge it is out of the way: it plays less often there. */
+const LESS_AT_EDGE = 3.5;
 const PLACE_KEY = 'vt-mascot-place';
 
 interface Kept { at: [number, number]; edge: Edge | null; along: number; home: [number, number] }
@@ -61,7 +65,7 @@ export default function Mascot() {
     x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, turn: 0, size: 1,
     edge: null as Edge | null, along: 0, home: [0, 0] as [number, number],
     held: false, down: null as [number, number] | null, grabbed: [0, 0] as [number, number], off: [0, 0] as [number, number], speed: [0, 0] as [number, number], moved: 0,
-    over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, loud: 0, played: false,
+    over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, loud: 0, played: false, playedAt: 0, painted: 0,
     notch: { edge: 'right' as Edge, u: 0, a: 24, d: 0, vu: 0, va: 0, vd: 0 }, quick: null as Edge | null,
     fx: new Effects(), act: null as Act | null, k: 0, was: 0, next: 4, lately: [] as Act[], touch: '',
   }).current;
@@ -198,7 +202,7 @@ export default function Mascot() {
     let frame = 0, timer: ReturnType<typeof setTimeout> | undefined;
     const run = (inMs: number) => {
       cancelAnimationFrame(frame); clearTimeout(timer);
-      if (inMs > 20) timer = setTimeout(() => { frame = requestAnimationFrame(step); }, inMs - 8); else frame = requestAnimationFrame(step);
+      if (inMs > 10) timer = setTimeout(() => { frame = requestAnimationFrame(step); }, inMs - 7); else frame = requestAnimationFrame(step);
     };
     wakeUp.current = () => { if (!s.away) run(0); };
     let sentAt = 0;
@@ -212,7 +216,7 @@ export default function Mascot() {
       const n = s.notch, bw = c.w * IN_EDGE, bh = c.h * IN_EDGE, idle = t - s.touched > REST_AFTER_MS && !s.over && !c.hears && !s.held;
 
       // What it is up to. Nothing while it is held; under the mouse it wakes with a start.
-      const sleeps = !!s.edge && c.look.rests && idle && !s.act;
+      const sleeps = !!s.edge && c.look.rests && idle && !s.act, deep_ = sleeps && t - s.touched > DEEP_AFTER_MS && t - s.playedAt > DEEP_AFTER_MS / 2;
       if (s.act && (s.held || (s.over && s.act === 'nap'))) begin(s.held ? null : 'startle');
       if (!s.act && !s.held && !s.over && !c.hears && !c.still) {
         s.next -= dt;
@@ -289,7 +293,7 @@ export default function Mascot() {
 
       // The body, 30 pictures a second at most.
       const cv = skinned.current, st = stage.current, bg = cv?.getContext('2d');
-      if (cv && bg && st && t - s.drawn > 28) {
+      if (cv && bg && st && t - s.drawn > (deep_ ? 380 : sleeps ? 150 : 28)) {
         const seconds = Math.min(0.1, (t - s.drawn) / 1000), size = Math.round(cv.clientWidth * dpr);
         s.drawn = t; s.time += seconds;
         if (size) {
@@ -298,13 +302,15 @@ export default function Mascot() {
         }
       }
       // What flies about it, and what it plays with.
-      const g = fx.current?.getContext('2d'), busy = !!doing || s.fx.busy || sleeps;
-      if (g && fx.current && busy) {
+      const g = fx.current?.getContext('2d'), busy = !!doing || s.fx.busy || (sleeps && !deep_);
+      if (g && fx.current && busy && t - s.painted < 30) { /* Thirty times a second is enough for these. */ } else if (g && fx.current && busy) {
+        const passed = s.painted && t - s.painted < 300 ? (t - s.painted) / 1000 : dt;
+        s.painted = t;
         const px = Math.round(c.mid * 2 * dpr);
         if (fx.current.width !== px) fx.current.width = fx.current.height = px;
         g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, px, px); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (doing) { s.fx.during(doing, s.k, s.was, c.skin, X, Y, big, dt); s.was = s.k; } else if (sleeps) s.fx.during('nap', 0.5, 0.5, c.skin, X, Y, big, dt);
-        s.fx.draw(g, dt);
+        if (doing) { s.fx.during(doing, s.k, s.was, c.skin, X, Y, big, passed); s.was = s.k; s.playedAt = t; } else if (sleeps) s.fx.during('nap', 0.5, 0.5, c.skin, X, Y, big, passed);
+        s.fx.draw(g, passed);
         if (doing) s.fx.props(g, doing, s.k, c.skin, X, Y, big, turn, s.y + c.mid);
         s.played = true;
       } else if (g && s.played) {
@@ -312,7 +318,7 @@ export default function Mascot() {
         s.played = false;
         g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height);
       }
-      if (doing && s.k >= 1) { s.act = null; s.next = OFTEN[c.look.often] * (0.7 + Math.random() * 0.6); } else if (s.next > OFTEN[c.look.often] * 1.4) s.next = OFTEN[c.look.often];
+      if (doing && s.k >= 1) { s.act = null; s.next = OFTEN[c.look.often] * (s.edge ? LESS_AT_EDGE : 1) * (0.7 + Math.random() * 0.6); } else if (s.next > OFTEN[c.look.often] * (s.edge ? LESS_AT_EDGE : 1) * 1.4) s.next = OFTEN[c.look.often];
 
       // Where it takes the mouse: the bird, and the edge with its buttons.
       if (t - sentAt > 110 || s.over) {
@@ -327,7 +333,7 @@ export default function Mascot() {
 
       const moves = Math.abs(s.vx) + Math.abs(s.vy) + Math.abs(n.vd) + Math.abs(n.va) + Math.abs(n.vu) > 6;
       // As few pictures as will do: it is there all day.
-      run(s.held || doing || moves && s.edge || s.over || c.hears ? 0 : s.fx.busy && !sleeps ? 16 : sleeps ? 110 : c.still ? 400 : 40);
+      run(s.held || s.over ? 0 : doing === 'nap' ? 70 : doing || (moves && s.edge) ? 16 : c.hears || (s.fx.busy && !sleeps) ? 30 : deep_ ? 400 : sleeps ? 110 : c.still ? 400 : 40);
     };
     run(0);
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); wakeUp.current = () => {}; };

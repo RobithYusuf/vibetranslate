@@ -444,46 +444,7 @@ fn build_over_all<T>(build: impl FnOnce() -> T) -> T {
 /// nothing while such a window is being built. Our own code uses the second one, so from macOS 14
 /// on nothing else is held back.
 #[cfg(target_os = "macos")]
-mod stay_behind {
-    use objc::runtime::{class_getInstanceMethod, method_getImplementation, method_setImplementation, Imp, Method, Object, Sel, BOOL};
-    use objc::{class, sel, sel_impl};
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-
-    pub static BUILDS: AtomicUsize = AtomicUsize::new(0);
-    static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-
-    extern "C" fn activate(this: &Object, sel: Sel) {
-        if BUILDS.load(SeqCst) == 0 {
-            let original: extern "C" fn(&Object, Sel) = unsafe { std::mem::transmute(ORIGINAL.load(SeqCst)) };
-            original(this, sel);
-        }
-    }
-
-    extern "C" fn activate_ignoring(this: &Object, sel: Sel, others: BOOL) {
-        if BUILDS.load(SeqCst) == 0 {
-            let original: extern "C" fn(&Object, Sel, BOOL) = unsafe { std::mem::transmute(ORIGINAL.load(SeqCst)) };
-            original(this, sel, others);
-        }
-    }
-
-    pub unsafe fn install() {
-        let app = class!(NSApplication);
-        let newer = class_getInstanceMethod(app, sel!(activate));
-        let (method, ours): (*const Method, Imp) = if !newer.is_null() {
-            (newer, std::mem::transmute(activate as extern "C" fn(&Object, Sel)))
-        } else {
-            (
-                class_getInstanceMethod(app, sel!(activateIgnoringOtherApps:)),
-                std::mem::transmute(activate_ignoring as extern "C" fn(&Object, Sel, BOOL)),
-            )
-        };
-        if method.is_null() {
-            return;
-        }
-        ORIGINAL.store(method_getImplementation(method) as usize, SeqCst);
-        method_setImplementation(method as *mut Method, ours);
-    }
-}
+mod stay_behind;
 
 /// Keep a hidden page of ours at normal priority. About half a minute after a page is hidden
 /// WebKit lets macOS nap its process, which drops it to background priority (4 instead of 47).
@@ -982,6 +943,41 @@ pub(crate) fn cursor_in_space(window: &tauri::WebviewWindow) -> Option<(f64, f64
     }
 }
 
+/// `cursor_in_space` for whoever asks many times a second: on a Mac without a trip to the main thread, which woke all of
+/// the app each time.
+pub(crate) fn mouse_now(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::c_void;
+        #[repr(C)]
+        struct Point {
+            x: f64,
+            y: f64,
+        }
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventCreate(source: *const c_void) -> *mut c_void;
+            fn CGEventGetLocation(event: *const c_void) -> Point;
+        }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn CFRelease(what: *const c_void);
+        }
+        let _ = window;
+        unsafe {
+            let event = CGEventCreate(std::ptr::null());
+            if event.is_null() {
+                return None;
+            }
+            let at = CGEventGetLocation(event);
+            CFRelease(event);
+            Some((at.x, at.y))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    cursor_in_space(window)
+}
+
 /// The upper left corner of a window as the system has it, in the same space.
 pub(crate) fn corner_in_space(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     let at = window.outer_position().ok()?;
@@ -1252,278 +1248,12 @@ fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> T + Send + 's
 }
 
 #[cfg(target_os = "macos")]
-mod notch_native {
-    use cocoa::base::{id, nil, BOOL, NO, YES};
-    use cocoa::foundation::{NSPoint, NSRect, NSSize};
-    use objc::{class, msg_send, sel, sel_impl};
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSEdgeInsets {
-        top: f64,
-        left: f64,
-        bottom: f64,
-        right: f64,
-    }
-
-    /// A display with a camera housing, in the top-left-origin point space window positions
-    /// use, plus the housing's size.
-    pub struct NotchScreen {
-        pub x: f64,
-        pub y: f64,
-        pub w: f64,
-        pub h: f64,
-        pub notch_w: f64,
-        pub notch_h: f64,
-        /// Not a camera housing but a shape of our own.
-        pub drawn: bool,
-    }
-
-    /// Width of the notch drawn on a display that has none, about a MacBook's.
-    const VIRTUAL_NOTCH_W: f64 = 180.0;
-    /// How far a drawn notch reaches below the menu bar.
-    const VIRTUAL_NOTCH_EXTRA: f64 = 8.0;
-
-    /// Every display with its notch (a drawn one where there is no camera notch), and the
-    /// primary display's height (for converting to AppKit's bottom-left coordinates). Main thread.
-    pub unsafe fn notch_screens() -> (Vec<NotchScreen>, f64) {
-        let mut out = Vec::new();
-        let screens: id = msg_send![class!(NSScreen), screens];
-        if screens == nil {
-            return (out, 0.0);
-        }
-        let n: usize = msg_send![screens, count];
-        if n == 0 {
-            return (out, 0.0);
-        }
-        let primary: id = msg_send![screens, objectAtIndex: 0usize];
-        let pf: NSRect = msg_send![primary, frame];
-        for i in 0..n {
-            let s: id = msg_send![screens, objectAtIndex: i];
-            // safeAreaInsets and the auxiliary areas are macOS 12+; this app supports 10.15,
-            // where sending them would raise an exception.
-            let has_insets: BOOL = msg_send![s, respondsToSelector: sel!(safeAreaInsets)];
-            let has_aux: BOOL = msg_send![s, respondsToSelector: sel!(auxiliaryTopLeftArea)];
-            if has_insets != YES || has_aux != YES {
-                continue;
-            }
-            let f: NSRect = msg_send![s, frame];
-            let y = pf.size.height - (f.origin.y + f.size.height);
-            let insets: NSEdgeInsets = msg_send![s, safeAreaInsets];
-            let left: NSRect = msg_send![s, auxiliaryTopLeftArea];
-            let right: NSRect = msg_send![s, auxiliaryTopRightArea];
-            let notch_w = f.size.width - left.size.width - right.size.width;
-            if insets.top > 0.0 && notch_w > 0.0 && notch_w <= f.size.width / 2.0 {
-                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w, notch_h: insets.top, drawn: false });
-            } else {
-                // No camera notch (an external monitor): draw one. Centred in the menu bar
-                // and as tall as it, so "Notch" sits at the very top on every display instead
-                // of falling back to the pill under the menu bar. The menu bar of a display
-                // has nothing in its middle; its menus and icons stay clear on both sides.
-                let vf: NSRect = msg_send![s, visibleFrame];
-                let bar = (f.origin.y + f.size.height) - (vf.origin.y + vf.size.height);
-                // A little deeper than the bar: exactly as tall, the content sat pressed against
-                // the top edge of a large external display. A camera notch hangs below the
-                // menu bar the same way.
-                let bar = if bar >= 22.0 && bar <= 44.0 { bar } else { 24.0 };
-                let notch_h = bar + VIRTUAL_NOTCH_EXTRA;
-                out.push(NotchScreen { x: f.origin.x, y, w: f.size.width, h: f.size.height, notch_w: VIRTUAL_NOTCH_W, notch_h, drawn: true });
-            }
-        }
-        (out, pf.size.height)
-    }
-
-    // Each window's own chrome (style mask, retained background colour), kept while it is in
-    // the notch, by window. Two windows can use the notch: the voice popup and the
-    // translating indicator.
-    static SAVED: std::sync::Mutex<Vec<(usize, u64, usize)>> = std::sync::Mutex::new(Vec::new());
-
-    pub unsafe fn set_frame_tl(ns: id, x: f64, y: f64, w: f64, h: f64, primary_h: f64) {
-        let r = NSRect::new(NSPoint::new(x, primary_h - (y + h)), NSSize::new(w, h));
-        let _: () = msg_send![ns, setFrame: r display: YES];
-    }
-
-    /// Back to its place, at the size it has. True when it was somewhere else.
-    pub unsafe fn hold(ns: id, x: f64, y: f64, primary_h: f64) -> bool {
-        let f: NSRect = msg_send![ns, frame];
-        let top = primary_h - (f.origin.y + f.size.height);
-        let moved = (f.origin.x - x).abs() > 0.5 || (top - y).abs() > 0.5;
-        if moved {
-            set_frame_tl(ns, x, y, f.size.width, f.size.height, primary_h);
-        }
-        moved
-    }
-
-    unsafe fn style_layer(ns: id, radius: f64, bottom_only: bool) {
-        let view: id = msg_send![ns, contentView];
-        if view == nil {
-            return;
-        }
-        let _: () = msg_send![view, setWantsLayer: YES];
-        let layer: id = msg_send![view, layer];
-        if layer == nil {
-            return;
-        }
-        // CACornerMask is in the layer's own geometry: with flipped contents MinY is the top.
-        let flipped: BOOL = msg_send![layer, contentsAreFlipped];
-        let corners: u64 = if !bottom_only {
-            1 | 2 | 4 | 8
-        } else if flipped == YES {
-            4 | 8
-        } else {
-            1 | 2
-        };
-        let _: () = msg_send![layer, setCornerRadius: radius];
-        let _: () = msg_send![layer, setMaskedCorners: corners];
-        let _: () = msg_send![layer, setMasksToBounds: YES];
-    }
-
-    /// Borderless, square top, rounded bottom, no shadow, at the given frame.
-    pub unsafe fn enter(ns: id, x: f64, y: f64, w: f64, h: f64, primary_h: f64) {
-        let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-        if !saved.iter().any(|s| s.0 == ns as usize) {
-            let mask: u64 = msg_send![ns, styleMask];
-            let bg: id = msg_send![ns, backgroundColor];
-            let bg: id = if bg != nil { msg_send![bg, retain] } else { nil };
-            saved.push((ns as usize, mask, bg as usize));
-        }
-        // Borderless, and still a panel that does not bring its app to the front (mac_panel.rs).
-        let mask: u64 = msg_send![ns, styleMask];
-        let _: () = msg_send![ns, setStyleMask: mask & crate::mac_panel::NONACTIVATING];
-        let clear: id = msg_send![class!(NSColor), clearColor];
-        let _: () = msg_send![ns, setBackgroundColor: clear];
-        let _: () = msg_send![ns, setOpaque: NO];
-        let _: () = msg_send![ns, setHasShadow: NO];
-        let _: () = msg_send![ns, setLevel: 26i64];
-        style_layer(ns, 12.0, true);
-        set_frame_tl(ns, x, y, w, h, primary_h);
-    }
-
-    /// Back to the pill's own chrome and size (top-left kept; the caller re-centres it).
-    /// False when it was not in the notch.
-    pub unsafe fn leave(ns: id, pill: (f64, f64)) -> bool {
-        leave_with_radius(ns, pill, 14.0)
-    }
-
-    pub unsafe fn leave_with_radius(ns: id, pill: (f64, f64), radius: f64) -> bool {
-        let found = {
-            let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-            saved.iter().position(|s| s.0 == ns as usize).map(|i| saved.remove(i))
-        };
-        let Some((_, mask, bg)) = found else {
-            return false;
-        };
-        let _: () = msg_send![ns, setStyleMask: mask];
-        if bg != 0 {
-            let _: () = msg_send![ns, setBackgroundColor: bg as id];
-            let _: () = msg_send![bg as id, release];
-        }
-        let _: () = msg_send![ns, setHasShadow: YES];
-        let _: () = msg_send![ns, setLevel: 25i64];
-        style_layer(ns, radius, false);
-        // Synchronously, here: a deferred resize would let the caller centre the pill using
-        // the notch-wide frame it still had.
-        let f: NSRect = msg_send![ns, frame];
-        let top = f.origin.y + f.size.height;
-        let r = NSRect::new(NSPoint::new(f.origin.x, top - pill.1), NSSize::new(pill.0, pill.1));
-        let _: () = msg_send![ns, setFrame: r display: NO];
-        true
-    }
-}
+mod notch_native;
 
 /// The notch on Windows: a black shape that comes down from the top edge of the screen, over
 /// whatever is there. Its window is see-through, so only the shape is seen.
 #[cfg(target_os = "windows")]
-mod win_notch {
-    use super::{active_monitor, tokio_sleep_ms, RecordingLayout};
-    use std::collections::BTreeSet;
-    use std::sync::Mutex;
-    use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
-
-    /// The empty middle between the two wings, and the height: as on a Mac without a camera notch.
-    const MIDDLE: f64 = 180.0;
-    const HEIGHT: f64 = 34.0;
-
-    /// The windows that are (to be) built see-through.
-    static CLEAR: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-
-    pub fn is_clear(label: &str) -> bool {
-        CLEAR.lock().unwrap_or_else(|e| e.into_inner()).contains(label)
-    }
-
-    /// A window is see-through from its creation or never. So the pill keeps the solid window it
-    /// always had, and the window is built again when the position changes to or from the notch.
-    pub async fn fit(app: &AppHandle, label: &'static str, notch: bool) {
-        {
-            let mut clear = CLEAR.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = if notch { clear.insert(label) } else { clear.remove(label) };
-            if !changed {
-                return;
-            }
-        }
-        let Some(old) = app.get_webview_window(label) else { return };
-        let _ = old.destroy();
-        // Its name is free once the main thread has let go of it.
-        for _ in 0..100 {
-            if app.get_webview_window(label).is_none() {
-                return;
-            }
-            tokio_sleep_ms(10).await;
-        }
-        crate::diag::log("ui", &format!("{label} window did not close for the notch"));
-    }
-
-    pub fn shape<'a>(
-        builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
-        label: &str,
-    ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
-        if is_clear(label) { clear(builder) } else { builder }
-    }
-
-    pub fn clear<'a>(builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
-        // The page is see-through from its very first frame: its own background, there before
-        // anything is drawn, showed as a white box for a moment, longer on a busy computer.
-        builder.transparent(true).no_redirection_bitmap(true).shadow(false).initialization_script(
-                "{ const s = new CSSStyleSheet(); s.replaceSync('html, body { background: transparent !important }'); document.adoptedStyleSheets = [s]; }",
-        )
-    }
-
-    /// Nothing of the system's own around it: no round corners, no hairline, no opening animation
-    /// (the shape has its own). Windows 10 knows only the last one and says no to the others.
-    pub fn undress(window: &WebviewWindow) {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-        };
-        const NO_COLOR: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
-        let Ok(h) = window.hwnd() else { return };
-        for (what, value) in [
-            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
-            (DWMWA_BORDER_COLOR, NO_COLOR),
-            (DWMWA_TRANSITIONS_FORCEDISABLED, 1),
-        ] {
-            unsafe {
-                let _ = DwmSetWindowAttribute(HWND(h.0 as *mut std::ffi::c_void), what, &value as *const u32 as *const std::ffi::c_void, 4);
-            }
-        }
-    }
-
-    /// At the top edge of the screen being worked on (under a taskbar that sits up there).
-    /// `panel`: how much it reaches below its bar.
-    pub fn place(window: &WebviewWindow, wing: f64, panel: f64, movable: bool) -> Option<RecordingLayout> {
-        let monitor = active_monitor(window)?;
-        let scale = monitor.scale_factor().max(0.5);
-        let area = monitor.work_area();
-        let w = ((MIDDLE + 2.0 * wing) * scale).round();
-        let x = area.position.x + ((area.size.width as f64 - w) / 2.0).round() as i32;
-        let at = tauri::Position::Physical(tauri::PhysicalPosition { x, y: area.position.y });
-        // Placed twice: arriving on a screen with another scale, Windows resizes the window.
-        let _ = window.set_position(at);
-        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize { width: w as u32, height: ((HEIGHT + panel) * scale).round() as u32 }));
-        let _ = window.set_position(at);
-        Some(RecordingLayout { notch: true, notch_width: MIDDLE, notch_height: HEIGHT, wing, drawn: true, big: panel > 0.0, medium: super::recording_size() == super::PopupSize::Medium, movable, panel })
-    }
-}
+mod win_notch;
 
 /// Shape and place the recording popup for `position`, then tell its webview which layout
 /// it got. "notch" lands in the notch of the display being worked on when it has one, and is
@@ -2081,73 +1811,7 @@ fn restore_hidden_for_overlay(app: &AppHandle) {
 // inside is opaque, so CSS cannot move the window's edges). The notch grows sideways out of
 // the camera housing and shrinks back into it; the pill slides in from its edge and fades.
 #[cfg(target_os = "macos")]
-mod overlay_motion {
-    use cocoa::base::{id, nil, YES};
-    use cocoa::foundation::{NSPoint, NSRect, NSSize};
-    use objc::{class, msg_send, sel, sel_impl};
-
-    pub const IN_SECS: f64 = 0.34;
-    pub const OUT_SECS: f64 = 0.24;
-    /// Arrive: quick to start, long soft landing. Leave: eases at both ends. (It used to speed up
-    /// to the last frame, so most of the fade fell in the final few and it looked cut off.)
-    pub const IN_CURVE: Curve = (0.16, 1.0, 0.3, 1.0);
-    pub const OUT_CURVE: Curve = (0.4, 0.0, 0.4, 1.0);
-    pub const FADE_IN_SECS: f64 = 0.16;
-    pub const FADE_OUT_SECS: f64 = 0.2;
-    pub type Curve = (f32, f32, f32, f32);
-
-    /// Bumped by every show and hide: a hide that waited for its exit animation gives up if
-    /// a newer show or hide came in meanwhile, so it can never hide the NEXT session.
-    pub static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    /// How the current popup came in, so it leaves the same way: (in the notch, at the
-    /// bottom of the screen). The notch is animated by the page itself (its shape opens out
-    /// of the camera housing over a transparent window); only the pill moves natively.
-    pub static SHAPE: std::sync::Mutex<(bool, bool)> = std::sync::Mutex::new((false, false));
-    /// It glides away, or is gone: that movement is not the user's (recording_moved).
-    pub static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-    /// Where the pill starts its entrance / ends its exit: a little toward its screen edge.
-    pub fn offset(frame: NSRect, from_below: bool) -> NSRect {
-        let dy = if from_below { -12.0 } else { 12.0 }; // AppKit's y grows upwards
-        NSRect::new(NSPoint::new(frame.origin.x, frame.origin.y + dy), NSSize::new(frame.size.width, frame.size.height))
-    }
-
-    /// Main thread. Moves the window (the pill keeps its size, so the page inside never has to
-    /// lay out again mid-move) along a cubic-bezier curve.
-    pub unsafe fn animate(ns: id, to: NSRect, alpha: f64, secs: f64, curve: Curve) {
-        begin(secs, curve);
-        let anim: id = msg_send![ns, animator];
-        let _: () = msg_send![anim, setFrame: to display: YES];
-        let _: () = msg_send![anim, setAlphaValue: alpha];
-        let _: () = msg_send![class!(NSAnimationContext), endGrouping];
-    }
-
-    /// Main thread. Fades the window where it is.
-    pub unsafe fn fade(ns: id, alpha: f64, secs: f64) {
-        begin(secs, (0.4, 0.0, 0.6, 1.0));
-        let anim: id = msg_send![ns, animator];
-        let _: () = msg_send![anim, setAlphaValue: alpha];
-        let _: () = msg_send![class!(NSAnimationContext), endGrouping];
-    }
-
-    unsafe fn begin(secs: f64, curve: Curve) {
-        let _: () = msg_send![class!(NSAnimationContext), beginGrouping];
-        let ctx: id = msg_send![class!(NSAnimationContext), currentContext];
-        let _: () = msg_send![ctx, setDuration: secs];
-        let tf: id = match objc::runtime::Class::get("CAMediaTimingFunction") {
-            Some(cls) => objc::Message::send_message(
-                cls,
-                objc::runtime::Sel::register("functionWithControlPoints::::"),
-                (curve.0, curve.1, curve.2, curve.3),
-            )
-            .unwrap_or(nil),
-            None => nil,
-        };
-        if tf != nil {
-            let _: () = msg_send![ctx, setTimingFunction: tf];
-        }
-    }
-}
+mod overlay_motion;
 
 /// The live text and the "Translating" indicator fade in and out, on the window itself: a page
 /// cannot fade its own edge and shadow. Both used to be there, or gone, from one frame to the
@@ -2445,6 +2109,13 @@ pub fn ensure_recording_window(app: &AppHandle) {
         .accept_first_mouse(true)
         .skip_taskbar(true)
         .visible(false);
+    // The machines of the smoke test ask for less movement, and then nobody falls out of the popup. Debug builds only.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("VT_MOVES").is_some() {
+        builder = builder.initialization_script(
+            "{ const was = window.matchMedia.bind(window); window.matchMedia = (q) => { const m = was(q); if (/reduced-motion/.test(q)) Object.defineProperty(m, 'matches', { value: false }); return m; }; }",
+        );
+    }
 
     #[cfg(target_os = "macos")]
     {

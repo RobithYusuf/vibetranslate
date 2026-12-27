@@ -158,9 +158,11 @@ function Along({ skin }: { skin: Skin }) {
 
 function Card({ id, on, onPick }: { id: Skin; on: boolean; onPick: () => void }) {
   const { t } = useI18n();
+  // A bird with a body takes some 10 MB: only the one that is chosen or pointed at has one.
+  const [near, setNear] = useState(false);
   const c = (name: string, alpha = 1): CSSProperties['background'] => `rgb(var(--c-${name}) / ${alpha})`;
   return (
-    <button type="button" role="radio" aria-checked={on} onClick={onPick}
+    <button type="button" role="radio" aria-checked={on} onClick={onPick} onPointerEnter={() => setNear(true)} onPointerLeave={() => setNear(false)}
       className={`vt-press group min-w-0 rounded-[11px] border p-1.5 text-left ${on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-group hover:border-ink-3/60'}`}>
       {/* The dark colours of that skin, whatever the app wears now. */}
       <div data-theme="dark" data-skin={id} className="vt-stage relative isolate h-[146px] overflow-hidden rounded-[7px]">
@@ -180,7 +182,7 @@ function Card({ id, on, onPick }: { id: Skin; on: boolean; onPick: () => void })
             <i className="block h-[10px] w-[38%] rounded-[3px]" style={{ background: c('accent') }} />
           </div>
         </div>
-        <Bird skin={id} body className="absolute bottom-[14px] right-[2px] w-[128px]" />
+        <Bird skin={id} body={on || near} className="absolute bottom-[14px] right-[2px] w-[128px]" />
       </div>
       <div className="flex items-center gap-1.5 px-1 pb-0.5 pt-2 text-[12.5px] text-ink">
         {on ? <CheckCircle2 size={14} className="text-accent" /> : <Circle size={14} className="text-line-strong" />}

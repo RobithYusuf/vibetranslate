@@ -313,7 +313,7 @@ fn watch(app: &AppHandle, window: &WebviewWindow, turn: u64) {
         if SHOWN_ANEW.swap(false, SeqCst) {
             through = None;
         }
-        let Some((cx, cy)) = cursor_in_space(window) else { continue };
+        let Some((cx, cy)) = crate::commands::mouse_now(window) else { continue };
         if held {
             let since = *carried_since.get_or_insert_with(Instant::now);
             // The page did not hear that it was let go.

@@ -8,7 +8,7 @@ contributions are small, clearly scoped, and easy to review.
 Issues labelled **`good first issue`** are chosen so you can finish them without
 understanding the whole app. Perennially useful:
 
-- **UI translations** into another language (`src/i18n/translations.ts`)
+- **UI translations** into another language (`src/i18n/`, one file for each)
 - **App/terminal detection patterns** for programs that need special handling when pasting
 - **Bug fixes** with clear reproduction steps
 
