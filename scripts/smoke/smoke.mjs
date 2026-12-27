@@ -127,7 +127,7 @@ const copies = () => (win
 
 // ---- the app
 // VT_FAKE_ORCA: the Orca further down is a pretended one, and only a debug build believes it (origin.rs).
-const env = { ...process.env, VT_FAKE_ORCA: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests --force-prefers-no-reduced-motion' }; // a Windows without a user asks for less movement
+const env = { ...process.env, VT_FAKE_ORCA: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests' };
 let gone = null;
 let child;
 const start = (more = {}, args = []) => {
@@ -137,6 +137,7 @@ const start = (more = {}, args = []) => {
 };
 const data = mac ? path.join(os.homedir(), 'Library/Application Support/id.vibetranslate.desktop') : win ? path.join(process.env.APPDATA, 'id.vibetranslate.desktop') : path.join(os.homedir(), '.local/share/id.vibetranslate.desktop');
 asBefore(data);
+if (win) console.log(`     animations: ${run(tool, ['animations']).stdout.trim()}`);
 start();
 const logs = mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
 // Starts a dictation and waits until the app says that it hears. A fixed time was not enough: the

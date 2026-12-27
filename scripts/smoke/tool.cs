@@ -14,6 +14,7 @@ using System.Windows.Automation.Text;
 using System.Windows.Forms;
 
 static class Tool {
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint a, IntPtr on, uint tell);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -93,6 +94,8 @@ static class Tool {
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
       case "inner": return Inner();
       // The window with this title, if it is on the screen: "x y width height".
+      // A Windows Server asks its programs for less movement: here they are to move as on a computer of somebody.
+      case "animations": Console.WriteLine(SystemParametersInfo(0x1043, 0, (IntPtr)1, 2) ? "on" : "no"); return 0;
       case "window": {
         IntPtr there = FindWindow(null, a[1]); Rect box;
         if (there != IntPtr.Zero && IsWindowVisible(there) && GetWindowRect(there, out box)) Console.Out.Write(box.L + " " + box.T + " " + (box.R - box.L) + " " + (box.B - box.T));
