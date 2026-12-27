@@ -13,6 +13,8 @@ export const BIRD: Record<Skin, string> = { emerald, ocean, sunset, rose, gold, 
 
 /** Thirty pictures a second, as the scenery behind it. */
 const FRAME_MS = 32;
+/** So long it is drawn in any case: the first picture is made before its canvas has got its size (seen in Chrome). */
+const SETTLED_S = 1.5;
 let birds = 0;
 
 /**
@@ -60,12 +62,14 @@ export default function Bird({ skin, className = '', alive = false, body = alive
       setPlace(placeOf(book));
       jump.current = () => stage.tumble(key);
       let last = 0, time = 0, seen = true, shown = false;
+      // Not in front: it still comes in as a whole, and only then rests.
+      const rests = () => alive && time > SETTLED_S && !document.hasFocus();
       const look = new IntersectionObserver(([e]) => { seen = e.isIntersecting; });
       look.observe(el);
       leave = () => { look.disconnect(); jump.current = null; stage.leave(key); };
       frame = requestAnimationFrame(function next(ms) {
         frame = requestAnimationFrame(next);
-        if (ms - last < FRAME_MS || !seen || (shown && alive && !document.hasFocus())) return;
+        if (ms - last < FRAME_MS || !seen || rests()) return;
         const dt = last ? Math.min(0.1, (ms - last) / 1000) : 0.016, size = Math.round(el.clientWidth * Math.min(2, window.devicePixelRatio || 1));
         last = ms;
         if (!size) return;

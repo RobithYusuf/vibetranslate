@@ -170,8 +170,12 @@ html, body, #root { height: 100%; }
 
 @keyframes vt-spin { to { transform: rotate(360deg); } }
 .vt-spin { animation: vt-spin 0.9s linear infinite; }
-/* Another app is in front (App.tsx). What turns while something is being done goes on turning. */
-.vt-away *:not(.vt-spin):not(.animate-spin), .vt-away *::before, .vt-away *::after { animation-play-state: paused !important; }
+/* Another app is in front (App.tsx): what moves without an end stands still. Only that: whatever comes in while
+   nobody has clicked here yet (a page, a message, an update) comes in from nothing, and stayed nothing when it was
+   held as well. scripts/test-skins.mjs looks that each endless one is in this list. */
+.vt-away :is(.vt-breathe, .vt-bloom-ring, .vt-bloom-spin, .vt-demo-caret, .vt-demo-bars i, .vt-bird img) { animation-play-state: paused !important; }
+.vt-away .vt-bird { animation-play-state: paused, running !important; }
+.vt-away :is(.vt-shimmer, .vt-bird img.vt-bird-round) { animation-play-state: running, paused !important; }
 
 /* ---- Motion -------------------------------------------------------------------------------
    One curve, three durations, one entrance (a short rise + fade). Quick and settled, never

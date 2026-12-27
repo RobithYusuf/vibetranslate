@@ -25,6 +25,15 @@ const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q -
 const READ = [['text', 'group', 7], ['text', 'window', 7], ['text', 'accent-soft', 7], ['text-2', 'group', 4.5], ['text-2', 'window', 4.2], ['text-3', 'group', 4], ['on-accent', 'accent', 4.5], ['accent-ink', 'accent-soft', 4.5], ['accent-ink', 'group', 4.5]];
 const good = (night) => Object.fromEntries([...readFileSync(new URL('styles.css', src), 'utf8').split(night ? "[data-theme='dark'] {" : ':root {')[1].matchAll(/--c-(ok[\w-]*): (\d+ \d+ \d+)/g)].slice(0, 3).map((x) => [x[1], x[2].split(' ').map(Number)]));
 for (const night of [false, true]) { const v = good(night); assert.ok(ratio(v['ok-ink'], v['ok-soft']) >= 4.5 && v.ok[1] > v.ok[0], 'good news is green and can be read'); }
+// While another app is in front the endless movements rest, and nothing else does: what comes in must be seen.
+{
+  const all = ['styles.css', 'skins/skins.css'].map((f) => readFileSync(new URL(f, src), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const away = [...all.matchAll(/^\.vt-away[^{]*\{[^}]*\}/gm)].map((m) => m[0]).join('\n');
+  assert.ok(away && !/\*/.test(away), 'not everything stands still');
+  const endless = [...all.matchAll(/([^{}]+)\{[^{}]*\binfinite\b/g)].map((m) => m[1].trim()).filter((s) => !/vt-spin$/.test(s));
+  assert.ok(endless.length >= 8);
+  for (const s of endless) assert.ok(away.includes(s.replace('.is-moving', '')), `${s} moves without an end and does not rest`);
+}
 const words = readFileSync(new URL('i18n/translations.ts', src), 'utf8'), picker = readFileSync(new URL('skins/SkinPicker.tsx', src), 'utf8');
 for (const skin of SKINS) {
   for (const night of [false, true]) {
