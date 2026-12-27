@@ -489,7 +489,7 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   }
   assert.ok([...FREE, ...DOCKED].every((a) => LASTS[a] > 0));
   const { sanitizeLook } = await load('mascot/look.ts');
-  is(sanitizeLook({ size: 'huge', costume: 'pirate', often: 'x', rests: false }), { size: 'medium', costume: 'same', often: 'often', rests: false, quick: true }, 'nonsense becomes the usual');
+  is(sanitizeLook({ size: 'huge', costume: 'pirate', often: 'x', rests: false }), { size: 'medium', costume: 'same', often: 'often', rests: false, quick: true, follows: true }, 'nonsense becomes the usual');
 }
 
 // ---- live text that follows the language one speaks
