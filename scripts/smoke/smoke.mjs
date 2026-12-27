@@ -216,7 +216,7 @@ const tryIt = async (press) => {
 // Pointing at it brings the whole one back, with its buttons.
 const smallNotch = async (combo) => {
   const middle = Number(run(tool, ['size']).stdout);
-  const reaches = () => run(tool, ['probe', String(middle - 150), '12']).stdout.trim();
+  const reaches = () => { const r = run(tool, ['probe', String(middle - 150), '12']), hit = r.stdout.trim(); console.log(`     ${hit}: ${r.stderr.trim()}`); return hit; };
   const point = (y) => run(tool, ['point', String(middle), String(y)]);
   const spoken = () => read(text).toLowerCase().split('this was spoken').length;
   const speech = () => asked.filter((a) => a.kind === 'speech').length;

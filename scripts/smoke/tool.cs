@@ -26,6 +26,22 @@ static class Tool {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string title);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] struct Spot { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint which);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int what);
+  // What lies at this place, and what has the keyboard: said beside the answer, for when it is not the one expected.
+  static string Under(int x, int y) {
+    Spot p = new Spot(); p.X = x; p.Y = y;
+    IntPtr h = WindowFromPoint(p);
+    return "under " + Which(h) + ", in " + Which(GetAncestor(h, 2)) + ", front " + Which(GetForegroundWindow());
+  }
+  // A window in words: what it is, and its extended style.
+  static string Which(IntPtr h) {
+    StringBuilder c = new StringBuilder(200); GetClassName(h, c, 200);
+    return "'" + Title(h) + "' " + c + " " + GetWindowLongPtr(h, -20).ToInt64().ToString("x");
+  }
   struct Rect { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Rect r, int size);
@@ -84,7 +100,9 @@ static class Tool {
       case "probe": {
         Probe spot = new Probe(int.Parse(a[1]), int.Parse(a[2]));
         new Thread(delegate() {
-          Thread.Sleep(500); Main(new string[] { "click", a[1], a[2] }); Thread.Sleep(400);
+          Thread.Sleep(500);
+          Console.Error.Write(Under(int.Parse(a[1]), int.Parse(a[2])));
+          Main(new string[] { "click", a[1], a[2] }); Thread.Sleep(400);
           Console.Out.Write(spot.Hit ? "yes" : "no"); Console.Out.Flush(); Environment.Exit(0);
         }).Start();
         Application.Run(spot); return 0;
