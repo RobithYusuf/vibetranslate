@@ -22,7 +22,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-27',
     changes: [
       { en: 'A mascot for your screen, off until you want it: it flies, does tricks, melts into an edge like a notch, and a click opens the app (Mac and Windows, Settings › Appearance)', id: 'Maskot melayang di layar, mati sampai kamu nyalakan: bisa terbang, beratraksi, menyatu di tepi seperti notch, dan sekali klik membuka aplikasi (Mac dan Windows, Pengaturan › Tampilan)' },
-      { en: 'Live text can follow the language you speak, and the menu of the tray has icons and speaks your language', id: 'Teks selagi bicara bisa ikut bahasa yang kamu ucapkan, dan menu tray kini punya ikon dan berbahasa Indonesia' },
+      { en: 'Live text can follow the language you speak, the translating popup can wear the animation of the voice popup, and the menu of the tray has icons', id: 'Teks selagi bicara bisa ikut bahasa yang kamu ucapkan, popup menerjemahkan bisa ikut animasi bicara, dan menu tray kini bergambar dan berbahasa Indonesia' },
       { en: 'Safer: text from an AI cannot run a command in a terminal, and an update must carry the version it was signed for', id: 'Lebih aman: teks dari AI tidak bisa menjalankan perintah di terminal, dan update wajib sesuai versi yang ditandatangani' },
     ],
   },

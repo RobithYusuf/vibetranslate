@@ -9,12 +9,16 @@ const FRAME_MS = 15;
 
 const rgbOf = (color: string): Rgb => (color.match(/[\d.]+/g) ?? ['245', '245', '247']).slice(0, 3).map(Number) as Rgb;
 
+/** A text is translated: nobody speaks, but there has to be a wave to ride on. */
+const quietly = (t: number): number => Math.max(0, 0.42 + 0.3 * Math.sin(t / 130) * Math.sin(t / 410) + 0.22 * Math.sin(t / 67 + 1));
+
 /** The recording popup with one of the looks of Settings › Appearance (looks/look.ts), in the place of the
- *  wave (VoiceWave) or, `small`, of the few bars in the notch. It takes its ink from the text around it. */
+ *  wave (VoiceWave) or, `small`, of the few bars in the notch. It takes its ink from the text around it.
+ *  Without a `level` it is the popup of a text that is being translated, and on its way already when that opens. */
 export default function PopupLook({ look, level, act, small = false, className = '' }: {
   look: Added;
   /** The sound now, 0 to 1, the noise of the room included. */
-  level: RefObject<number>;
+  level?: RefObject<number>;
   act: Act;
   small?: boolean;
   className?: string;
@@ -43,7 +47,8 @@ export default function PopupLook({ look, level, act, small = false, className =
         el.height = Math.round(h * dpr);
       }
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      run.draw(g, w, h, now.current, level.current ?? 0, t - last, ink);
+      if (!level && !drawn) for (let i = 0; i < 150; i++) run.draw(g, w, h, 'hears', quietly(i * 16.7), 16.7, ink);
+      run.draw(g, w, h, now.current, level ? level.current ?? 0 : now.current === 'done' ? 0 : quietly(t), t - last, ink);
       last = t;
       drawn++;
     });

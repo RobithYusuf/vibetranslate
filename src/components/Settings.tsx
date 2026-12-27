@@ -2227,6 +2227,20 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           )}
           <PopupSkinRow />
           <LookPicker value={prefs.popupLook} onChange={(v) => setPref('popupLook', v)} />
+          {prefs.popupLook !== 'wave' && (
+            <Row
+              title={t('loadingLook')}
+              desc={t('loadingLookDesc')}
+              aside={
+                <Segmented
+                  className="w-[270px]"
+                  value={prefs.loadingRides ? 'same' : 'plain'}
+                  onChange={(v) => setPref('loadingRides', v === 'same')}
+                  options={[{ value: 'plain', label: t('lookWave') }, { value: 'same', label: t('loadingLookSame') }]}
+                />
+              }
+            />
+          )}
           <div className="p-2.5 grid gap-2" role="radiogroup" aria-label={t('voicePopupPosition')} style={{ gridTemplateColumns: `repeat(${positions.length}, minmax(0, 1fr))` }}>
             {positions.map((p) => {
               const on = voicePopupPosition === p.value;

@@ -73,7 +73,14 @@ pub fn reveal_settings<R: tauri::Runtime>(app: &AppHandle<R>) {
             if !SETTINGS_OPENED.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 builder = builder.initialization_script("window.__VT_FIRST_OPEN__ = true;");
             }
-            let _ = builder.build();
+            let built = builder.build();
+            // Windows lays a new window of an app that is not in front on top of the others, but leaves the
+            // keyboard where it was: the window looked open, and was dead to the first key.
+            #[cfg(target_os = "windows")]
+            if let Ok(w) = &built {
+                let _ = w.set_focus();
+            }
+            let _ = built;
         }
     });
 }
@@ -2593,8 +2600,52 @@ pub(crate) fn button_is_down() -> bool {
 
 /// Opens Settings, brings it to the front, or puts it away when it is there already.
 pub(crate) fn toggle_settings(app: &AppHandle) {
-    let front = app.get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    let front = app.get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && (w.is_focused().unwrap_or(false) || lies_on_top(&w)));
     if front { conceal_settings(app) } else { reveal_settings(app) }
+}
+
+/// Nothing of another app covers it. Windows does not always give the keyboard to a window that it lays on top, and
+/// then a second click on the bird opened what was open.
+#[cfg(target_os = "windows")]
+fn lies_on_top(window: &tauri::WebviewWindow) -> bool {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, GW_HWNDPREV, WS_EX_TOPMOST};
+    let Ok(h) = window.hwnd() else { return false };
+    let ours = HWND(h.0 as *mut std::ffi::c_void);
+    let place = |h: HWND| {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(h, &mut r) }.is_ok().then_some(r)
+    };
+    let Some(r) = place(ours) else { return false };
+    let mut above = ours;
+    // From this one up. (An end, in case the order changes meanwhile.)
+    for _ in 0..500 {
+        let Ok(next) = (unsafe { GetWindow(above, GW_HWNDPREV) }) else { return true };
+        if next.is_invalid() {
+            return true;
+        }
+        above = next;
+        let mut process = 0;
+        let mut hidden = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(above, Some(&mut process));
+            let _ = DwmGetWindowAttribute(above, DWMWA_CLOAKED, &mut hidden as *mut u32 as *mut std::ffi::c_void, 4);
+        }
+        // The taskbar and the like lie over everything, always.
+        let always = unsafe { GetWindowLongPtrW(above, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize != 0;
+        if process == std::process::id() || hidden != 0 || always || !unsafe { IsWindowVisible(above) }.as_bool() {
+            continue;
+        }
+        if place(above).is_some_and(|o| o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top) {
+            return false;
+        }
+    }
+    false
+}
+#[cfg(not(target_os = "windows"))]
+fn lies_on_top(_window: &tauri::WebviewWindow) -> bool {
+    false
 }
 
 /// The subtitle window (subtitles.rs): over full screen films too, dark glass with round corners.

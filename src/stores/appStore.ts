@@ -78,6 +78,8 @@ export interface Prefs {
   popupSize: PopupSize;
   /** What moves in that popup: 'wave' as it always was, or with something added to it (looks/look.ts). */
   popupLook: Look;
+  /** The popup of a text that is translated moves like the one of the voice (`popupLook`), not as it always did. */
+  loadingRides: boolean;
   /** The big one can be dragged, and comes back where it was left. */
   voicePopupMovable: boolean;
   /** How much louder the microphone is made, in dB; -1 = as much as it needs (services/micMemory.ts). */
@@ -120,6 +122,7 @@ export const DEFAULT_PREFS: Prefs = {
   voiceTo: '',
   popupSize: 'medium',
   popupLook: 'wave',
+  loadingRides: false,
   voicePopupMovable: false,
   micBoostDb: -1,
   voiceLiveModel: '',

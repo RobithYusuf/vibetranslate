@@ -7,11 +7,14 @@ import { useHandCursor } from '@/hooks/useHandCursor';
 import PopupScene, { night } from '@/skins/PopupScene';
 import { useSkin } from '@/skins/useSkin';
 import { useAppStore } from '@/stores/appStore';
+import PopupLook from '@/components/PopupLook';
 import { VoiceBloom } from '@/components/VoiceBloom';
 import { NotchShape, NO_NOTCH, type NotchLayout } from '@/components/NotchShape';
 import type { LoadingState } from '@/services/loading';
 import { isMac, languageName } from '@/utils/helpers';
 
+/** The animation begins softly beside the words. */
+const BESIDE = 'linear-gradient(90deg, transparent, #000 22%)';
 const AT_WORK: LoadingState = { status: 'loading' };
 
 /**
@@ -26,6 +29,7 @@ export default function LoadingOverlay() {
   const [skin] = useSkin();
   const { t, language } = useI18n();
   const targetLang = useAppStore((st) => st.targetLang);
+  const look = useAppStore((st) => (st.prefs.loadingRides ? st.prefs.popupLook : 'wave'));
   const [state, setState] = useState<LoadingState>(AT_WORK);
   const { status, what = 'translate' } = state;
   const [elapsed, setElapsed] = useState(0);
@@ -135,6 +139,11 @@ export default function LoadingOverlay() {
     if (layout?.notch) void invoke('set_loading_expanded', { expanded: notchRow }).catch(() => { /* cosmetic */ });
   }, [layout?.notch, notchRow]);
 
+  // When the user wants it: somebody who rides over the wave, as in the voice popup (Settings › Appearance). Not beside a hint or a failure:
+  // those need the room, and are to be read.
+  const rides = look !== 'wave' && !isError && !note ? look : null;
+  const act = status === 'done' ? 'done' : 'turns';
+
   if (!layout) return null;
   if (layout.notch) {
     // The mark and what it is doing on the left wing; its time and cancel on the right.
@@ -162,6 +171,7 @@ export default function LoadingOverlay() {
           </span>
         </>}
         right={<>
+          {rides && <PopupLook key={showKey} look={rides} act={act} small className="h-[26px] w-[84px] shrink-0 text-[#F5F5F7]" />}
           {secs && <span className="shrink-0 text-[11.5px] tabular-nums text-[#A3A3A9]">{secs}</span>}
           {/* Cancel makes its own room when it comes (and gives it back), so the time sits at the
               edge for the usual short translation and never jumps. */}
@@ -185,9 +195,14 @@ export default function LoadingOverlay() {
 
   return (
     <div {...night(skin)} className={`relative h-screen w-screen select-none overflow-hidden bg-hud-solid text-hud-ink ${isMac() ? 'rounded-[20px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
-      <PopupScene fade="side" sky className="opacity-60" />
+      <PopupScene fade="side" sky className={rides ? 'opacity-35' : 'opacity-60'} />
+      {rides && (
+        <span key={`look-${showKey}`} className="absolute inset-y-0 right-0 w-[166px]" style={{ WebkitMaskImage: BESIDE, maskImage: BESIDE }}>
+          <PopupLook look={rides} act={act} className="h-full w-full" />
+        </span>
+      )}
       <div key={showKey} className="vt-hud-in relative flex h-full w-full items-center gap-3.5 pl-4 pr-3">
-        <span className="relative grid h-10 w-10 shrink-0 place-items-center">
+        {!rides && <span className="relative grid h-10 w-10 shrink-0 place-items-center">
           {isError ? (
             <span className={`vt-badge grid h-9 w-9 place-items-center rounded-full ${nothing ? 'bg-hud-ink/[0.08] text-hud-ink' : 'bg-danger text-white'}`}>
               {nothing ? <TextCursor size={18} strokeWidth={2} /> : <X size={18} strokeWidth={2.75} />}
@@ -195,11 +210,11 @@ export default function LoadingOverlay() {
           ) : (
             <VoiceBloom done={status === 'done'} size={40} checkClassName="text-hud-ink" />
           )}
-        </span>
+        </span>}
 
-        <span className="flex min-w-0 flex-1 flex-col leading-tight">
+        <span className={`flex min-w-0 flex-col leading-tight ${rides ? 'w-[164px]' : 'flex-1'}`}>
           <span key={status} className={`vt-swap truncate text-[15px] font-semibold tracking-[-0.01em] ${isError && !nothing ? 'text-danger' : ''}`}>
-            {title}
+            {rides && isLoading && what === 'translate' ? t('loadingTranslating') : title}
           </span>
           {(detail || secs) && (
             <span className="mt-1 flex gap-2 text-[12.5px] text-hud-2" title={note || undefined}>
@@ -214,7 +229,7 @@ export default function LoadingOverlay() {
             onClick={handleCancel}
             title={`${t('cancel')} (Esc)`}
             aria-label={t('cancel')}
-            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-hud-2 transition-[opacity,background-color,color] duration-200 hover:bg-hud-ink/[0.08] hover:text-hud-ink ${
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-hud-2 transition-[opacity,background-color,color] duration-200 hover:text-hud-ink ${rides ? 'ml-auto bg-hud-solid/80 hover:bg-hud-solid' : 'hover:bg-hud-ink/[0.08]'} ${
               elapsed >= 1.5 ? 'opacity-100' : 'pointer-events-none opacity-0'
             }`}
           >

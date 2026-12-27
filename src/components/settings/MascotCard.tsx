@@ -25,7 +25,7 @@ export default function MascotCard() {
     return () => { void un.then((f) => f()); };
   }, []);
   if (!state?.supported) return null;
-  const change = (part: Partial<MascotLook>) => { const next = { ...look, ...part }; setLook(next); saveLook(next); };
+  const change = (part: Partial<MascotLook>) => { const next = { ...readLook(), ...part }; setLook(next); saveLook(next); };
 
   return (
     <Section title={t('mascotTitle')}>

@@ -128,7 +128,7 @@ export function prewarmTranscription(): void {
   void fetch(`${APP_CONFIG.API_URL}/api/transcribe/status`, { cache: 'no-store' }).catch(() => {});
 }
 
-// --- Whisper hallucination defenses (mirror of server/src/routes/transcribe.ts) ---
+// --- Whisper hallucination defenses (mirror of worker/src/routes/transcribe.ts) ---
 interface WhisperSegment { text?: string; no_speech_prob?: number; avg_logprob?: number; compression_ratio?: number }
 
 function keepSegment(s: WhisperSegment): boolean {

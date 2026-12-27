@@ -69,7 +69,7 @@ def resize_hd(img, size, sharpen=True):
 # Paths
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
-SOURCE_ICON = os.path.join(PROJECT_ROOT, "server/public/assets/logo-rounded.png")
+SOURCE_ICON = os.path.join(PROJECT_ROOT, "src-tauri/icons/source/logo-rounded.png")
 ICONS_DIR = os.path.join(PROJECT_ROOT, "src-tauri/icons")
 
 # Icon sizes needed for Tauri
