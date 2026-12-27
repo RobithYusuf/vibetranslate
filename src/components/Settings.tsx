@@ -44,6 +44,7 @@ import Select from './Select';
 import { Welcome } from './Welcome';
 import LookPicker from './settings/LookPicker';
 import TextSize from './settings/TextSize';
+import SilencePause from './settings/SilencePause';
 import SkinPicker, { PopupSkinRow } from '@/skins/SkinPicker';
 import { SkinCorner, SkinHat } from '@/skins/SkinParts';
 import MicBoost from './settings/MicBoost';
@@ -1177,8 +1178,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         ? { tone: 'accent', text: t('voiceSttActiveByok').replace('{provider}', apiKeys.groq ? 'Groq' : 'OpenAI') }
         : { tone: 'accent', text: t('voiceSttActiveServer') };
 
-  // Grouped online / offline, a line for each: the name, a few words, and on the right whether it is here. What
-  // there is to say about the chosen one stands under the title.
+  // Grouped online / offline: the name and on the right whether it is here, a few words under it. More about the
+  // chosen one stands under the title of the row.
   const localStatus = (id: string) => sttReady[id] === false
     ? LOCAL_STT_MODELS[id]?.size
     : sttReady[id] ? <span className="text-accent">{t('sttDownloaded')}</span> : undefined;
@@ -1191,7 +1192,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     { value: 'groq', group: online, label: 'Groq', note: t('sttNoteOwn'), description: t('sttEngineGroqDesc'), icon: <KeyRound size={14} /> },
     { value: 'openai', group: online, label: 'OpenAI', note: t('sttNoteOwnPaid'), description: t('sttEngineOpenaiDesc'), icon: <KeyRound size={14} /> },
     ...([
-      [INSTANT_ENGINE, t('sttEngineLive').replace('{model}', modelName(liveUsed).split(' ')[0]), 'sttNoteFastest', t('sttEngineLiveDesc').replace('{model}', modelName(liveUsed)), liveUsed],
+      [INSTANT_ENGINE, t('sttEngineLive').replace('{model}', modelName(liveUsed).split(' ')[0]), liveUsed === 'streaming-multi' ? 'voiceLiveMultiShort' : 'sttNoteFastest', t('sttEngineLiveDesc').replace('{model}', modelName(liveUsed)), liveUsed],
       ['whisper-turbo', 'Whisper Turbo', 'sttNoteTurbo', t('sttEngineTurboDesc'), 'whisper-turbo'],
       ['omnilingual-300m', 'Omnilingual 300M', 'sttNoteOmni', t('sttEngineOmniDesc'), 'omnilingual-300m'],
       ['parakeet-v3', 'Parakeet v3', 'sttNoteEnglish', t('sttEngineParakeetDesc'), 'parakeet-v3'],
@@ -1242,9 +1243,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     )
   );
   const liveOptions = [
-    { value: 'live-id', label: languageName('id', uiLanguage), icon: <Languages size={14} />, aside: localStatus('live-id') },
-    { value: 'live-en', label: languageName('en', uiLanguage), icon: <Languages size={14} />, aside: localStatus('live-en') },
-    { value: 'streaming-multi', label: t('voiceLiveMulti'), note: t('voiceLiveMultiShort'), icon: <Languages size={14} />, aside: localStatus('streaming-multi') },
+    { value: 'live-id', label: languageName('id', uiLanguage), description: t('voiceLiveIdShort'), icon: <Languages size={14} />, aside: localStatus('live-id') },
+    { value: 'live-en', label: languageName('en', uiLanguage), description: t('voiceLiveEnShort'), icon: <Languages size={14} />, aside: localStatus('live-en') },
+    { value: 'streaming-multi', label: t('voiceLiveMulti'), description: t('voiceLiveMultiShort'), icon: <Languages size={14} />, aside: localStatus('streaming-multi') },
   ];
 
   const dimmed = appEnabled ? '' : 'opacity-45 saturate-50 pointer-events-none';
@@ -1648,7 +1649,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             <Row
               title={t('sttEngine')}
               desc={sttOptions.find((o) => o.value === voiceSttEngine)?.description}
-              aside={<Select value={voiceSttEngine} onChange={chooseEngine} options={sttOptions.map(({ description: _, ...o }) => o)} className="w-[220px]" maxHeight={360} menuWidth="fit" />}
+              aside={<Select value={voiceSttEngine} onChange={chooseEngine} options={sttOptions.map(({ note, description: _, ...o }) => ({ ...o, description: note }))} className="w-[220px]" maxHeight={420} menuWidth={300} />}
             >
               {/* Offline model chosen but not installed -> inline download */}
               {engineModel in LOCAL_STT_MODELS && sttReady[engineModel] === false && (
@@ -1700,7 +1701,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                     options={liveOptions}
                     className="w-[165px]"
                     maxHeight={300}
-                    menuWidth="fit"
+                    menuWidth={270}
                   />
                   {sttReady[liveUsed] === undefined ? (
                     // Status check still in flight: a Toggle here would arm live mode with no model.
@@ -1754,7 +1755,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               />
               <Row
                 title={t('voiceStopMode')}
-                desc={voiceAutoStop ? `${t('voiceAutoHint')} · Beta` : t('voiceManualHint')}
+                badge={voiceAutoStop ? <Badge>Beta</Badge> : undefined}
+                desc={t(voiceAutoStop ? 'voiceAutoHint' : 'voiceManualHint')}
                 aside={
                   <Segmented
                     className="w-[300px]"
@@ -1768,22 +1770,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 }
               />
               {voiceAutoStop && (
-              <Row
-                title={t('voiceSilenceLabel')}
-                desc={t('voiceSilenceHint')}
-                aside={
-                  <div title={t('voiceAutoStopDesc')}>
-                    <Select
-                      value={String(voiceSilenceSec)}
-                      onChange={(v) => setVoiceSilenceSec(parseFloat(v))}
-                      options={[1, 1.5, 2, 3, 4, 5].map((sec) => ({ value: String(sec), label: `${sec} ${t('voiceSilenceSeconds')}` }))}
-                      className="w-[120px]"
-                      minWidth={120}
-                      maxHeight={200}
-                    />
-                  </div>
-                }
-              />
+              <SilencePause value={voiceSilenceSec} onChange={setVoiceSilenceSec} />
               )}
               <Row
                 title={t('voiceMaxLabel')}
@@ -1818,19 +1805,19 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                         value={prefs.micDeviceName}
                         onChange={chooseMicByName}
                         options={[
-                          { value: '', label: defaultMicName ? `${t('micDeviceDefault')} (${defaultMicName})` : t('micDeviceDefault'), icon: <Mic size={14} /> },
+                          { value: '', label: t('micDeviceDefault'), description: defaultMicName || undefined, icon: <Mic size={14} /> },
                           ...nativeMics.map((m) => ({
                             value: m.name,
                             label: m.name,
-                            note: m.builtIn ? t('micBuiltIn') : m.virtualInput ? t('micLoopback') : undefined,
+                            description: t(m.builtIn ? 'micBuiltIn' : m.virtualInput ? 'micLoopback' : 'micOutside'),
                             icon: <Mic size={14} />,
                           })),
                           ...(prefs.micDeviceName && !nativeMics.some((m) => m.name === prefs.micDeviceName)
-                            ? [{ value: prefs.micDeviceName, label: prefs.micDeviceName, note: t('micDeviceMissing'), icon: <Mic size={14} /> }]
+                            ? [{ value: prefs.micDeviceName, label: prefs.micDeviceName, description: t('micDeviceMissing'), icon: <Mic size={14} /> }]
                             : []),
                         ]}
-                        className="w-[340px] max-[940px]:w-[230px]"
-                        maxHeight={260}
+                        className="w-[260px] max-[940px]:w-[220px]"
+                        maxHeight={300}
                         menuWidth="fit"
                       />
                     ) : (
@@ -1838,14 +1825,14 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                       value={micDeviceId}
                       onChange={setMicDeviceId}
                       options={[
-                        { value: '', label: defaultMicName ? `${t('micDeviceDefault')} (${defaultMicName})` : t('micDeviceDefault'), icon: <Mic size={14} /> },
+                        { value: '', label: t('micDeviceDefault'), description: defaultMicName || undefined, icon: <Mic size={14} /> },
                         ...micList.map((m) => ({ value: m.id, label: m.label, icon: <Mic size={14} /> })),
                         ...(micDeviceId && !micList.some((m) => m.id === micDeviceId)
                           ? [{ value: micDeviceId, label: t('micDeviceMissing'), icon: <Mic size={14} /> }]
                           : []),
                       ]}
-                      className="w-[340px] max-[940px]:w-[230px]"
-                      maxHeight={260}
+                      className="w-[260px] max-[940px]:w-[220px]"
+                      maxHeight={300}
                       menuWidth="fit"
                     />
                     )}

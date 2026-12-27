@@ -9,7 +9,7 @@ import { sanitizeCorrections } from '@/utils/voiceCorrections';
 import { isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
 import { isValidShortcut } from '@/utils/validShortcut';
 import { emit, listen } from '@tauri-apps/api/event';
-import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT } from '@/utils/constants';
+import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT, VOICE_SILENCE } from '@/utils/constants';
 import { SETTINGS_REPLACED } from '@/utils/settingsFile';
 import { currentModel } from '@/utils/currentModels';
 import { engineAsBefore } from '@/utils/engineMeant';
@@ -214,7 +214,7 @@ export function useSettings() {
           }
           {
             const vs = (settings as { voiceSilenceSec?: number }).voiceSilenceSec;
-            if (typeof vs === 'number' && vs >= 0.5 && vs <= 5) {
+            if (typeof vs === 'number' && vs >= VOICE_SILENCE.min && vs <= VOICE_SILENCE.max) {
               setVoiceSilenceSec(vs);
             }
           }

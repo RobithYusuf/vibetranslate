@@ -473,6 +473,15 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   globalThis.fetch = offline; globalThis.tauri = was; if (!store) delete globalThis.localStorage;
 }
 
+// ---- the numbers under a long list
+{
+  const { pagesAround } = await load('utils/pages.ts');
+  is(pagesAround(1, 1), [1], 'one page');
+  is(pagesAround(3, 7), [1, 2, 3, 4, 5, 6, 7], 'all of them where they fit');
+  is([pagesAround(1, 20), pagesAround(4, 20), pagesAround(9, 20), pagesAround(17, 20), pagesAround(20, 20)], [[1, 2, 3, 4, 5, 0, 20], [1, 2, 3, 4, 5, 0, 20], [1, 0, 8, 9, 10, 0, 20], [1, 0, 16, 17, 18, 19, 20], [1, 0, 16, 17, 18, 19, 20]], 'a gap where they do not');
+  for (let last = 8; last < 40; last++) for (let p = 1; p <= last; p++) { const l = pagesAround(p, last); assert.ok(l.length === 7 && l.includes(p) && l[0] === 1 && l[6] === last, `${p} of ${last}: ${l}`); }
+}
+
 // ---- how a result came about, in the words people use
 {
   const { modelName, seconds, step } = await load('utils/made.ts');

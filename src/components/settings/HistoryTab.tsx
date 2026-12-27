@@ -13,6 +13,7 @@ import FixWords from './FixWords';
 import { Listen, ListenIcon } from './Listen';
 import Made, { PLACE, doerName } from './Made';
 import FilmText from './FilmText';
+import Pages from './Pages';
 import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -24,7 +25,7 @@ import {
   type HistoryEntry, type HistoryKind,
 } from '@/services/history';
 
-const PAGE = 40;
+const PAGE = 25;
 
 type Filter = 'all' | 'translate' | 'voice' | 'screenshot' | 'subtitle' | 'pinned';
 type T = (key: TranslationKey) => string;
@@ -341,32 +342,34 @@ export default function HistoryTab() {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const shownRef = useRef(PAGE);
+  const [page, setPage] = useState(1);
+  const top = useRef<HTMLDivElement>(null);
   const view = prefs.historyLook;
 
-  const load = useCallback(async (count: number) => {
+  const load = useCallback(async () => {
     try {
       // "Text" covers translate, popup and enhance.
-      const page = await listHistory({ query, kind: filter === 'translate' ? 'text' : filter, limit: count });
-      setItems(page.items);
-      setTotal(page.total);
+      const found = await listHistory({ query, kind: filter === 'translate' ? 'text' : filter, offset: (page - 1) * PAGE, limit: PAGE });
+      setTotal(found.total);
+      // The last one on the last page was deleted, or older ones went away meanwhile.
+      const last = Math.max(1, Math.ceil(found.total / PAGE));
+      if (page > last) setPage(last); else setItems(found.items);
     } catch {
       setItems([]);
       setTotal(0);
     } finally {
       setLoaded(true);
     }
-  }, [query, filter]);
+  }, [query, filter, page]);
 
   // Typing filters as you go, a beat after the last key.
   useEffect(() => {
-    shownRef.current = PAGE;
-    const id = setTimeout(() => { void load(PAGE); }, query ? 160 : 0);
+    const id = setTimeout(() => { void load(); }, query ? 160 : 0);
     return () => clearTimeout(id);
   }, [load, query]);
 
   useEffect(() => {
-    const un = listen('history-changed', () => { void load(shownRef.current); });
+    const un = listen('history-changed', () => { void load(); });
     return () => { un.then((fn) => fn()); };
   }, [load]);
 
@@ -402,7 +405,7 @@ export default function HistoryTab() {
   const empty = loaded && items.length === 0;
 
   return (
-    <div className="space-y-6">
+    <div ref={top} className="space-y-6">
       {showSettings && (
         <Section title={t('histSettings')} footnote={t('histPrivacyNote')}>
           <Group>
@@ -461,7 +464,7 @@ export default function HistoryTab() {
             <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => { setQuery(e.target.value); setPage(1); }}
               placeholder={t('histSearch')}
               className={`${fieldClass} pl-8`}
               aria-label={t('histSearch')}
@@ -489,7 +492,7 @@ export default function HistoryTab() {
         </div>
         <Segmented<Filter>
           value={filter}
-          onChange={setFilter}
+          onChange={(v) => { setFilter(v); setPage(1); }}
           options={[
             { value: 'all', label: t('histFilterAll') },
             { value: 'translate', label: t('histFilterText') },
@@ -532,13 +535,7 @@ export default function HistoryTab() {
           ))
         )}
 
-        {items.length < total && (
-          <div className="flex justify-center pt-1">
-            <button type="button" className={btnSecondary} onClick={() => { shownRef.current += PAGE; void load(shownRef.current); }}>
-              {t('histMore').replace('{n}', String(total - items.length))}
-            </button>
-          </div>
-        )}
+        <Pages page={page} size={PAGE} total={total} onPage={(p) => { setPage(p); top.current?.closest('.overflow-y-auto')?.scrollTo({ top: 0 }); }} />
       </section>
 
       {detail && <Detail e={detail} t={t} when={fullFmt.format(new Date(detail.createdAt))} onClose={() => setDetailId(null)} />}

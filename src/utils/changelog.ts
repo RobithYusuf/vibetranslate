@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.133',
+    date: '2026-12-27',
+    changes: [
+      { en: 'The menus for the AI model, live text and the microphone are easier to read', id: 'Menu model AI, teks selagi bicara, dan mikrofon lebih mudah dibaca' },
+      { en: 'The history has page numbers, so you can go straight to an older page', id: 'Riwayat punya nomor halaman, jadi bisa langsung ke halaman yang lebih lama' },
+      { en: 'A dictation that ends by itself no longer stops while you are still talking, and you can set the pause yourself', id: 'Dikte dengan selesai otomatis tidak lagi berhenti saat kamu masih bicara, dan lama jedanya bisa diatur sendiri' },
+    ],
+  },
+  {
     version: '1.0.132',
     date: '2026-12-27',
     changes: [

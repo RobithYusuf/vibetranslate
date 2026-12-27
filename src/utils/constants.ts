@@ -26,7 +26,9 @@ export const DEFAULT_VOICE_SOUND_ENABLED = true;
 // User-configurable voice caps (Settings > Voice). These are THE defaults — the store and
 // every fallback derive from them, so they can't drift apart.
 export const DEFAULT_VOICE_MAX_MINUTES = 10;   // recording hard cap (1–15)
-export const DEFAULT_VOICE_SILENCE_SEC = 1.5;  // auto-stop: pause length that ends the utterance
+export const DEFAULT_VOICE_SILENCE_SEC = 2;    // auto-stop: pause length that ends the utterance
+export const VOICE_SILENCE_CHOICES = [1, 1.5, 2, 2.5, 3, 4, 5]; // or one's own, within these:
+export const VOICE_SILENCE = { min: 0.5, max: 10 };
 
 // --- Microphone capture tuning ---
 // Single user-facing mic knob ("Boost quiet mic"): ON = apply a real software gain

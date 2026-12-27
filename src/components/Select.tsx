@@ -9,7 +9,6 @@ interface Option {
   icon?: ReactNode;     // optional small leading icon (SVG), shown in rows and the trigger
   group?: string;       // a heading is drawn above the first option of each group
   badge?: ReactNode;    // small tag after the label, in the menu only
-  note?: string;        // a few dim words after the label, on the same line, in the menu only
   aside?: ReactNode;    // right-aligned status in the menu row (size, "Downloaded")
 }
 
@@ -31,6 +30,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [openDirection, setOpenDirection] = useState<'up' | 'down'>('down');
+  const [room, setRoom] = useState(Infinity); // a low window: the menu scrolls instead of being cut off
   const [query, setQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -68,11 +68,9 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
       const spaceBelow = window.innerHeight - rect.bottom;
       const spaceAbove = rect.top;
       
-      if (dropUp || (spaceBelow < maxHeight && spaceAbove > spaceBelow)) {
-        setOpenDirection('up');
-      } else {
-        setOpenDirection('down');
-      }
+      const up = dropUp || (spaceBelow < maxHeight && spaceAbove > spaceBelow);
+      setOpenDirection(up ? 'up' : 'down');
+      setRoom(Math.max(120, (up ? spaceAbove : spaceBelow) - 12));
     }
   }, [isOpen, maxHeight, dropUp]);
 
@@ -118,7 +116,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
           className={`absolute z-50 bg-field rounded-[10px] border border-line shadow-pop overflow-hidden flex flex-col p-1 ${
             menuWidth ? 'right-0' : 'left-0 right-0'
           } ${openDirection === 'up' ? 'bottom-full mb-1 vt-pop-up' : 'top-full mt-1 vt-pop-down'}`}
-          style={{ maxHeight, ...(menuWidth === 'fit' ? { width: 'max-content', minWidth: '100%', maxWidth: 460 } : { width: menuWidth }) }}
+          style={{ maxHeight: Math.min(maxHeight, room), ...(menuWidth === 'fit' ? { width: 'max-content', minWidth: '100%', maxWidth: 460 } : { width: menuWidth }) }}
         >
           {showSearch && (
             <div className="flex items-center gap-1.5 px-2 py-1.5 mb-1 border-b border-line shrink-0">
@@ -159,7 +157,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
                     aria-selected={selected}
                     // The chosen row is a soft tint with a check; hover is neutral. Two green rows
                     // (chosen + hovered) read as two selections, and white on green was hard to read.
-                    className={`w-full pl-2.5 pr-2 py-1.5 rounded-[6px] text-left transition-colors ${
+                    className={`w-full pl-2.5 pr-2 ${option.description ? 'py-[5px]' : 'py-1.5'} rounded-[6px] text-left transition-colors ${
                       selected ? 'bg-accent/[0.13]' : 'hover:bg-ink/[0.07]'
                     }`}
                   >
@@ -167,13 +165,12 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
                       {option.icon && <span className={`shrink-0 inline-flex ${selected ? 'text-accent' : 'text-ink-2'}`}>{option.icon}</span>}
                       <span className={`truncate ${selected ? 'font-medium text-ink' : 'text-ink'}`}>{option.label}</span>
                       {option.badge && <span className="shrink-0">{option.badge}</span>}
-                      {option.note && <span className="shrink-0 text-[11.5px] text-ink-3">{option.note}</span>}
                       <span className="flex-1" />
                       {option.aside && <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{option.aside}</span>}
                       {selected ? <Check size={14} className="shrink-0 text-accent" /> : <span className="w-[14px] shrink-0" />}
                     </span>
                     {option.description && (
-                      <span className={`block text-[11.5px] leading-[1.4] text-ink-3 mt-0.5 ${option.icon ? 'pl-[22px]' : ''} ${menuWidth ? '' : 'truncate'}`}>
+                      <span className={`block text-[11.5px] leading-[1.35] text-ink-3 ${option.icon ? 'pl-[22px]' : ''} ${menuWidth ? '' : 'truncate'}`}>
                         {option.description}
                       </span>
                     )}

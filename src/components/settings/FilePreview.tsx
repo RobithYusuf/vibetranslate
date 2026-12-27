@@ -59,7 +59,8 @@ function Pdf({ file }: { file: Shown }) {
     return () => URL.revokeObjectURL(made);
   }, [file]);
   if (isLinux()) return <Note>{t('filesNoPreview')}</Note>;
-  return url ? <iframe src={url} title={file.name} className="h-full w-full border-0" /> : null;
+  // On Windows the reader shows its small pages beside the large one, unless it is told not to.
+  return url ? <iframe src={`${url}#navpanes=0&view=FitH`} title={file.name} className="h-full w-full border-0" /> : null;
 }
 
 /** A web page from a file, with nothing in it allowed to run or to be fetched. */
