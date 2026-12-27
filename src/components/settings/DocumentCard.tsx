@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, ExternalLink } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
 import { useI18n, type TranslationKey } from '@/i18n';
 import Select from '@/components/Select';
 import { diag, errorKind } from '@/services/diag';
@@ -11,8 +12,9 @@ import { useAppStore } from '@/stores/appStore';
 import { AI_PROVIDERS, LANGUAGES } from '@/utils/constants';
 import { languageName } from '@/utils/helpers';
 import { guessLanguage } from '@/utils/language';
+import FilePreview from './FilePreview';
 import { Work, useSaving, type Doing } from './FilesTab';
-import { Row, Segmented, btnPrimary } from './ui';
+import { Row, Segmented, btnPrimary, btnSecondary } from './ui';
 
 type Stage =
   | { is: 'reading' } | { is: 'ready' } | { is: 'downloading'; part: number } | { is: 'translating'; part: number }
@@ -109,6 +111,15 @@ export default function DocumentCard({ file, into, onDoing }: { file: File; into
     work.current?.abort();
     setStage({ is: 'ready' });
   };
+  // In the app that opens such files on this computer. A copy: the file is still to be saved.
+  const [notOpened, setNotOpened] = useState(false);
+  const open = (made: TranslatedDocument) => {
+    setNotOpened(false);
+    void invoke('open_made_file', made.bytes, { headers: { name: encodeURIComponent(made.name) } }).catch((e) => {
+      diag('files', `not opened: ${errorKind(String(e))}`);
+      setNotOpened(true);
+    });
+  };
 
   const mb = need.reduce((n, m) => n + m.mb, 0);
   const languages = LANGUAGES.filter((l) => l.code !== 'auto').map((l) => ({ value: l.code as string, label: languageName(l.code, language) }));
@@ -157,14 +168,17 @@ export default function DocumentCard({ file, into, onDoing }: { file: File; into
               <div className="text-[13px] font-medium text-ink">{t('filesReady')}</div>
               <div className="mt-0.5 truncate text-[12px] text-ink-2" title={stage.made.name}>{stage.made.name}</div>
             </div>
+            <button type="button" onClick={() => open(stage.made)} className={btnSecondary}><ExternalLink size={13} />{t('filesOpenIn')}</button>
             <button type="button" onClick={() => void save(stage.made.name, stage.made.bytes)} className={btnPrimary}>{t('filesSave')}</button>
           </div>
+          {notOpened && <p className="text-[12px] text-warn">{t('filesNotOpened')}</p>}
           {note}
           {stage.made.warnings.length > 0 && (
             <ul className="space-y-1 text-[12px] leading-[1.45] text-ink-2">
               {stage.made.warnings.filter((w) => w in NOTES).map((w) => <li key={w}>{t(NOTES[w])}</li>)}
             </ul>
           )}
+          {info && doc.current && <FilePreview kind={info.kind} made={stage.made} original={doc.current} />}
         </div>
       )}
     </>

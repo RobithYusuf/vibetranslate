@@ -666,7 +666,9 @@ try {
     // The old Windows console takes the first Enter for itself while something is marked.
     const enter = async (file) => { for (let i = 0; i < 3 && !existsSync(file); i++) { keys('enter'); await until(1500, () => existsSync(file)); } await sleep(300); return read(file).trim(); };
     open(...lines);
-    await until(25_000, () => where('anjing')); await sleep(win || mac ? 1500 : 4000);
+    // A rented Windows once never opened the old console at all: asked for a second time, it is there.
+    if (!await until(25_000, () => where('anjing')) && win) { console.log(`     ${kind} did not open, once more`); open(...lines); await until(25_000, () => where('anjing')); }
+    await sleep(win || mac ? 1500 : 4000);
     shot(`13-${kind}-open`);
     setClip('OLD CLIPBOARD'); await sleep(300);
     write('Keep kucing'); await sleep(700);

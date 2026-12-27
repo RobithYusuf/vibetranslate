@@ -35,7 +35,7 @@ export function liveRests(): boolean {
 
 /** A whole recording through the live model, when nothing else could write it down. */
 export async function listenAfterwards(model: LiveModel, pcm: Int16Array): Promise<string> {
-  await startLive(model);
+  await startLive(model, true);
   try {
     for (let i = 0; i < pcm.length; i += 16000) await pushLive(pcm.slice(i, i + 16000));
   } catch (e) {
@@ -55,9 +55,12 @@ export class LiveSession {
   private finished = false;
   private onUnavailable?: (err: unknown) => void;
   private readonly model: LiveModel;
+  private readonly again: boolean;
 
-  constructor(model: LiveModel) {
+  /** `again`: its text is the result (see startLive). */
+  constructor(model: LiveModel, again = false) {
     this.model = model;
+    this.again = again;
   }
 
   /** True once the recogniser is up and consuming audio. */
@@ -69,7 +72,7 @@ export class LiveSession {
   begin(onUnavailable?: (err: unknown) => void): void {
     // Sound may be waiting already: on a busy computer the microphone comes first.
     this.onUnavailable = onUnavailable;
-    void startLive(this.model)
+    void startLive(this.model, this.again)
       .then(() => {
         // The load can outlive the dictation: a session cancelled while its model was
         // still loading must stay dead, not wake up and start consuming.

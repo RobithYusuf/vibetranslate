@@ -448,6 +448,31 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
   is([{ id: 'a' }, { id: 'a', shutdown_date: null, active: true }, { id: 'a', shutdown_date: '2027-01-14' }, { id: 'a', active: false }].map(willStay), [true, true, false, false], 'a list that says so');
 }
 
+// ---- Esc while one waits: nothing is pasted, the words are in the history
+{
+  const { waitingFor, keepInHistory } = await load('services/waiting.ts');
+  const store = globalThis.localStorage, offline = globalThis.fetch, was = globalThis.tauri;
+  globalThis.localStorage ??= { getItem: () => 'test', setItem() {}, removeItem() {} };
+  let kept = [], asked = 0;
+  globalThis.tauri = async (name, args) => { if (name === 'history_add') kept.push(args.entry); if (name === 'foreground_context') return { app: 'Catatan', window: 'Belanja' }; if (name === 'stt_model_status') return false; return null; };
+  globalThis.fetch = async () => { asked += 1; return new Response(JSON.stringify({ text: 'Besok kita rapat.' }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+  const said = (engine) => waitingFor({ blob: new Blob(['x'.repeat(4000)], { type: 'audio/wav' }), seconds: 3, app: 'Orca', context: null, config: { provider: 'groq', apiKeys: { groq: 'k' }, voiceSttEngine: engine, sourceLang: 'id', voiceCorrections: [{ from: 'rapat', to: 'Rapat' }] } });
+  const live = said('live');
+  live.heard('besok kita rapat', { by: 'live-id', at: 'here' }); live.heard('  '); live.over();
+  await keepInHistory(live);
+  is(kept.map(({ kind, result, app, window, made }) => [kind, result, app, window, made[0].by]), [['voice-original', 'besok kita Rapat', 'Orca', 'Belanja', 'live-id']], 'what had been heard is kept');
+  is(asked, 0, 'and nobody is asked again for it');
+  kept = [];
+  const early = said('groq'); early.over();
+  await keepInHistory(early);
+  is([kept[0]?.result, kept[0]?.made[0].by, asked], ['Besok kita Rapat.', 'whisper-large-v3', 1], 'nothing had come yet: written down once more');
+  kept = []; globalThis.fetch = async () => { throw new Error('offline'); };
+  const none = said('groq'); none.over();
+  await keepInHistory(none);
+  is(kept, [], 'no internet: nothing, and no error either');
+  globalThis.fetch = offline; globalThis.tauri = was; if (!store) delete globalThis.localStorage;
+}
+
 // ---- how a result came about, in the words people use
 {
   const { modelName, seconds, step } = await load('utils/made.ts');

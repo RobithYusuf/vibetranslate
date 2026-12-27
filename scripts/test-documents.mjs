@@ -240,6 +240,20 @@ await check('DOCX: a translator that loses or doubles tags cannot break the file
     hasNot(xml, '<script>');
   }
 });
+await check('DOCX: its words for the preview', async () => {
+  const { docxBlocks } = await import('../src/services/documents/docxText.ts');
+  const body = `<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>${r('Fish &amp; chips')}</w:p><w:p>${r('At ')}${r('nine', '<w:b/>')}<w:hyperlink>${r(' here', '<w:i w:val="0"/>')}</w:hyperlink></w:p>`
+    + `<w:p><w:pPr><w:numPr/></w:pPr>${r('First')}</w:p><w:p></w:p><w:tbl><w:tr><w:tc><w:p>${r('A')}</w:p><w:p>${r('B')}</w:p></w:tc><w:tc><w:p>${r('C')}</w:p></w:tc></w:tr></w:tbl><w:p><w:del>${r('gone')}</w:del></w:p>`;
+  const plain = (text) => ({ text, bold: false, italic: false });
+  is(JSON.stringify(docxBlocks(docx(body))), JSON.stringify([
+    { is: 'heading', level: 2, runs: [plain('Fish & chips')] },
+    { is: 'text', runs: [plain('At '), { text: 'nine', bold: true, italic: false }, plain(' here')] },
+    { is: 'item', runs: [plain('First')] },
+    { is: 'table', rows: [['A\nB', 'C']] },
+  ]));
+  is(docxBlocks(docx(`<w:p>${r('x')}</w:p>`.repeat(5000))).length, 1500, 'only a look at it');
+});
+
 await check('DOCX: zip bombs, wrong XML, other zips, old Word files', async () => {
   const big = new Uint8Array(70 * 1024 * 1024).fill(32);
   await failsWith('doc-too-big', run(file('a.docx', docx('', { 'word/document.xml': big }))));

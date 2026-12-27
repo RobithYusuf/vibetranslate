@@ -33,6 +33,7 @@ import { cleanupTranscript, editText, withTimeout } from '@/services/openai';
 import { blobToPcm16k, blobToPcm16kBase64, toPcm16 } from '@/utils/pcm';
 import type { VoiceStartPayload } from '@/hooks/useVoiceInput';
 import { foregroundContext, recordHistory, type ForegroundContext } from '@/services/history';
+import { keepInHistory, waitingFor, type Waiting } from '@/services/waiting';
 import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voiceCorrections';
 import { quickTextFor } from '@/utils/quickTexts';
 import { notify } from '@/services/notify';
@@ -277,6 +278,7 @@ export default function RecordingOverlay() {
   const keysRef = useRef(false);                  // a Mac: Enter, Esc and Backspace come here although another app has the keyboard
   const processingRef = useRef(false);            // re-entrancy guard for process()
   const cancelledRef = useRef(false);             // set by cancel() during the pipeline
+  const waitingRef = useRef<Waiting | null>(null); // what was said, while it is written down
   const abortRef = useRef<AbortController | null>(null); // aborts in-flight transcribe/translate
   const startedRef = useRef(false);               // true between begin() and a terminal state (idempotency)
   const sessionIdRef = useRef<number>(-1);         // id of the run we (last) began; blocks re-emit resurrection
@@ -452,6 +454,7 @@ export default function RecordingOverlay() {
       cancelledRef.current = false;
       const controller = new AbortController();
       abortRef.current = controller;
+      let waiting: Waiting | null = null;
       try {
         announce('transcribing');
         // An online engine gets the audio losslessly compressed: the same samples in about a
@@ -515,6 +518,11 @@ export default function RecordingOverlay() {
         // Opt-in accuracy testing only (transcripts-debug.on): keep the exact audio.
         void transcriptDebugAudio('original', blob);
         if (sttBlob !== blob) void transcriptDebugAudio('trimmed', sttBlob);
+        // An instruction for a text is nothing by itself, and what is tried in Settings is nobody's.
+        if (modeRef.current !== 'edit' && !practiceRef.current) {
+          waiting = waitingFor({ blob: sttBlob, seconds: recMs / 1000, config, app: targetAppRef.current, context: contextRef.current });
+          waitingRef.current = waiting;
+        }
 
         // Spoken language for Whisper = the translation source ("From"). 'auto' = detect;
         // transcribe() guards a wrong (JP/CN) auto-detect by retrying with the fallback.
@@ -557,6 +565,7 @@ export default function RecordingOverlay() {
           rawTranscript = liveFinal;
           sttPath = 'live';
           heardBy = live;
+          waiting?.heard(liveFinal, live);
           // Hybrid: the on-device model is instant but has no punctuation and mishears more
           // than Whisper. When the user's engine is an online one anyway (so uploading the audio
           // is what they already chose) and they made no edits, re-transcribe the whole
@@ -696,6 +705,7 @@ export default function RecordingOverlay() {
             }
           }
         }
+        waiting?.heard(rawTranscript, heardBy);
         if (stale()) return;
         const made: Step[] = [step('heard', heardBy, tStt)];
         const helper: Doer = { by: '', at: engineInUse(config.provider, config.apiKeys[config.provider]) === 'server' ? 'free' : 'own' };
@@ -849,6 +859,7 @@ export default function RecordingOverlay() {
           return;
         }
 
+        waitingRef.current = null; // from here on it is in the history anyway
         announce('pasting');
         // The live transcript panel has done its job: drop it before the paste so the text
         // lands in the target with nothing of ours sitting over it.
@@ -947,7 +958,9 @@ export default function RecordingOverlay() {
           finishSession('error');
         }
       } finally {
+        waiting?.over();
         if (sessionIdRef.current === runId) {
+          waitingRef.current = null;
           processingRef.current = false;
           abortRef.current = null;
         }
@@ -958,6 +971,9 @@ export default function RecordingOverlay() {
     const cancel = () => {
       if (startedRef.current && !finishedRef.current) diag('voice', 'cancelled');
       cancelledRef.current = true;
+      // Tired of waiting is not the same as never having said it: nothing is pasted, but the history keeps it.
+      if (waitingRef.current) void keepInHistory(waitingRef.current);
+      waitingRef.current = null;
       abortRef.current?.abort();
       cancelRecording();
       processingRef.current = false;
@@ -1098,7 +1114,9 @@ export default function RecordingOverlay() {
       livePartialsRef.current = 0;
       setLiveText('');
       if (wantLive) {
-        const session = new LiveSession(payload.config.voiceLiveModel);
+        // Read twice where this text will be the result: chosen, or because the free server is used up.
+        const { voiceSttEngine: engine, apiKeys } = payload.config;
+        const session = new LiveSession(payload.config.voiceLiveModel, engine === INSTANT_ENGINE || (!OFFLINE_ENGINES.includes(engine) && serverRests(!!(apiKeys.groq || apiKeys.openai))));
         liveRef.current = session;
         beginLive = () => session.begin((e) => {
           if (import.meta.env.DEV) void invoke('dev_log', { msg: `live unavailable: ${e}` }).catch(() => {});

@@ -33,6 +33,21 @@ const VOICE_FROM: f32 = 0.2;
 const SURE_FROM: f32 = 0.5;
 const SURE_PIECES: usize = 8;
 
+/// Every sentence is read once more when it is whole: the model then hears it from its beginning to its end and
+/// weighs more than one reading. A third fewer mistakes: 4.9 to 5.2 words in a hundred instead of 7.7 (48
+/// Indonesian recordings). It happens while the next sentence is spoken, so that only the last one is left when
+/// the speaker is done. Nobody is to notice it: not begun when it would take longer than this (seconds), while
+/// somebody speaks and at the end, and given up after the last of these.
+const AGAIN_MEANWHILE: f32 = 0.5;
+const AGAIN_AT_THE_END: f32 = 0.9;
+const AGAIN_AT_MOST: f32 = 1.4;
+/// A computer that has not done it yet: so many seconds for one second of speech. An M1 Max takes 0.011.
+const AGAIN_GUESS: f32 = 0.03;
+/// So much is gathered first (samples: eight seconds): the model needs what stands around a word.
+const AGAIN_FROM: u64 = 8 * 16_000;
+/// A sentence without an end is kept for it no longer than this (samples: three minutes, 12 MB).
+const AGAIN_KEEPS: usize = 180 * 16_000;
+
 /// The files of a small model's folder.
 pub const VAD_FILE: &str = "silero_vad.onnx.gz";
 
@@ -45,6 +60,23 @@ pub struct SmallLive {
     calm: Calm,
     voice: Voice,
     samples: u64,
+    second: Option<Second>,
+    /// How long a second reading of one second of speech takes on this computer.
+    pace: f32,
+}
+
+/// The second reading of a dictation, as far as it has come.
+#[derive(Default)]
+struct Second {
+    /// The sound that has not been read again yet, and which sample of the dictation it begins with.
+    sound: Vec<f32>,
+    from: u64,
+    /// What stands so far, and for how many of the `done` words.
+    words: Vec<Word>,
+    taken: usize,
+    /// Of so many pieces so many do come from a second reading.
+    pieces: u32,
+    read: u32,
 }
 
 /// Where in the audio somebody speaks.
@@ -170,17 +202,18 @@ impl SmallLive {
         // Kept for as long as this process runs: a worker loads one live model in its life, and
         // its memory goes back to the machine when it exits.
         let models: &'static Models = Box::leak(Box::new(models));
-        Ok(Self { models, lang, session: new_session(models, lang), done: vec![], open: vec![], calm: Calm::default(), voice, samples: 0 })
+        Ok(Self { models, lang, session: new_session(models, lang), done: vec![], open: vec![], calm: Calm::default(), voice, samples: 0, second: None, pace: AGAIN_GUESS })
     }
 
-    /// Start the next dictation, or the next segment of one.
-    pub fn renew(&mut self) {
+    /// Start the next dictation, or the next segment of one. `again`: its text is the result, so it is read twice.
+    pub fn renew(&mut self, again: bool) {
         self.session = new_session(self.models, self.lang);
         self.done.clear();
         self.open.clear();
         self.calm = Calm::default();
         self.voice.renew();
         self.samples = 0;
+        self.second = again.then(Second::default);
     }
 
     fn take(&mut self, events: Vec<Event>) {
@@ -209,6 +242,10 @@ impl SmallLive {
         self.take(events);
         self.voice.push(samples);
         self.samples += samples.len() as u64;
+        if let Some(second) = &mut self.second {
+            second.sound.extend_from_slice(samples);
+        }
+        self.read_on();
         let words = self.spoken(&self.done);
         let done = words.len();
         let words = [words, self.spoken(&self.open)].concat();
@@ -274,6 +311,89 @@ impl SmallLive {
         }
         join(&[self.spoken(&self.done), self.spoken(&self.open)].concat())
     }
+
+    /// Reads the sentences that have ended since the last time once more.
+    fn read_on(&mut self) {
+        let Some(mut second) = self.second.take() else { return };
+        if let Some(last) = self.done.get(second.taken..).and_then(|w| w.last()) {
+            // A short sentence alone is read worse than with the one after it.
+            let to = quiet_after(&self.voice.heard, last.end).map(|to| to.clamp(second.from, self.samples));
+            if let Some(to) = to.filter(|to| to - second.from > AGAIN_FROM) {
+                let words = self.done[second.taken..].to_vec();
+                self.read_again(&mut second, to, words, AGAIN_MEANWHILE);
+                second.taken = self.done.len();
+            }
+        }
+        if second.sound.len() > AGAIN_KEEPS {
+            second.from += second.sound.len() as u64;
+            second.sound.clear();
+        }
+        self.second = Some(second);
+    }
+
+    /// The sound up to `to`, of which `first` was understood while it was spoken: the better of the two readings.
+    fn read_again(&mut self, second: &mut Second, to: u64, first: Vec<Word>, within: f32) {
+        let sound: Vec<f32> = second.sound.drain(..((to - second.from) as usize).min(second.sound.len())).collect();
+        let (from, long) = (second.from as f32 / 16_000.0, sound.len() as f32 / 16_000.0);
+        second.from = to;
+        second.pieces += u32::from(!first.is_empty());
+        let words = if first.is_empty() || long * self.pace > within { None } else { self.hear_again(&sound, from, long) };
+        match words.filter(|w| better(&join(&self.spoken(&first)), &join(&self.spoken(w)))) {
+            Some(words) => {
+                second.read += 1;
+                second.words.extend(words);
+            }
+            None => second.words.extend(first),
+        }
+    }
+
+    fn hear_again(&mut self, sound: &[f32], from: f32, long: f32) -> Option<Vec<Word>> {
+        let t0 = std::time::Instant::now();
+        let mut words = Vec::new();
+        for sentence in Transcription::new(self.models, sound, &[self.lang], DEFAULT_BEAM) {
+            words.extend(parts(sentence));
+            if t0.elapsed().as_secs_f32() > AGAIN_AT_MOST {
+                // Remembered, so that the next one is not even begun.
+                self.pace = self.pace.max(AGAIN_AT_MOST / long);
+                return None;
+            }
+        }
+        for w in &mut words {
+            w.start += from;
+            w.end += from;
+        }
+        // Not from one sentence alone: a busy moment is not a slow computer.
+        self.pace += (t0.elapsed().as_secs_f32() / long.max(1.0) - self.pace) * 0.3;
+        Some(words)
+    }
+
+    /// The whole text after its second reading, to be asked for after `finish`, whose text stays where this has
+    /// nothing better: a slow computer, or a dictation that was not to be read twice.
+    pub fn again(&mut self) -> Option<(String, u32, u32)> {
+        let mut second = self.second.take()?;
+        let rest: Vec<Word> = self.done.get(second.taken..).unwrap_or_default().iter().chain(&self.open).cloned().collect();
+        self.read_again(&mut second, self.samples, rest, AGAIN_AT_THE_END);
+        let text = join(&self.spoken(&second.words));
+        (second.read > 0 && !text.is_empty()).then_some((text, second.read, second.pieces))
+    }
+}
+
+/// The middle of the silence after a word, as a sample: the times of the words say when the model was sure of
+/// them, not when they were over. None where the next sentence follows without a breath: cut there, its first
+/// words would be written twice. `heard`: one per 512 samples.
+fn quiet_after(heard: &[bool], end: f32) -> Option<u64> {
+    let word = ((end * 16_000.0 / 512.0) as usize).min(heard.len());
+    // Half a second for the rest of the word itself, then at least a quarter of one in which nobody speaks.
+    let from = word + heard[word..].iter().take(16).position(|v| !v)?;
+    let long = heard[from..].iter().take_while(|v| !**v).count();
+    // No more than half a second of it: a long pause belongs to nobody.
+    (long >= 8).then_some((from + (long / 2).min(16)) as u64 * 512)
+}
+
+/// Whether a second reading may take the place of the first: not when much of it went missing, or came from nowhere.
+fn better(first: &str, second: &str) -> bool {
+    let (a, b) = (first.chars().count(), second.chars().count());
+    b * 10 >= a * 6 && b * 10 <= a * 13 + 200
 }
 
 /// A letter of a script that is written without spaces: Chinese, and the three of Japanese.
@@ -438,7 +558,7 @@ mod tests {
         for f in files {
             let bytes = std::fs::read(&f).unwrap();
             let pcm: Vec<f32> = bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
-            live.renew();
+            live.renew(false);
             pcm.chunks(3200).for_each(|c| { live.push(c); });
             let _ = live.finish();
             let all = [live.done.clone(), live.open.clone()].concat();
@@ -446,6 +566,29 @@ mod tests {
             let now = [live.spoken(&live.done), live.spoken(&live.open)].concat();
             println!("{:<16} model {} | rule until now {} | new rule {}", f.file_stem().unwrap().to_string_lossy(), thanks(&all.iter().collect::<Vec<_>>()), thanks(&before), thanks(&now));
         }
+    }
+
+    #[test]
+    fn a_sentence_is_cut_in_the_silence_after_it() {
+        // A voice from piece 10 to 40 and from 60 on; the last word is dated a little before it is over.
+        let heard: Vec<bool> = (0..90).map(|i| (10..40).contains(&i) || i >= 60).collect();
+        assert_eq!(quiet_after(&heard, 36.0 * 0.032), Some(50 * 512));
+        assert_eq!(quiet_after(&heard[..50], 36.0 * 0.032), Some(45 * 512));
+        // Too early to say, nothing there, and no breath between two sentences.
+        assert_eq!(quiet_after(&heard[..44], 36.0 * 0.032), None);
+        assert_eq!(quiet_after(&[], 1.0), None);
+        assert_eq!(quiet_after(&heard, 12.0 * 0.032), None);
+        let pause: Vec<bool> = (0..200).map(|i| i < 10).collect();
+        assert_eq!(quiet_after(&pause, 0.2), Some(26 * 512));
+    }
+
+    #[test]
+    fn a_second_reading_must_not_lose_the_first() {
+        assert!(better("besok kita rapat jam sembilan", "Besok kita rapat jam sembilan."));
+        assert!(better("Oke", "Oke, siap."));
+        assert!(!better("besok kita rapat jam sembilan", "Besok."));
+        assert!(!better("besok kita rapat jam sembilan", ""));
+        assert!(!better("besok kita rapat jam sembilan", &"terima kasih ".repeat(5)));
     }
 
     #[test]

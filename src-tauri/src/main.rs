@@ -283,6 +283,7 @@ fn main() {
             brain::set_reading_aloud,
             files::save_file,
             files::show_saved_file,
+            files::open_made_file,
             files::recording_begin,
             files::recording_hear,
             files::recording_end,

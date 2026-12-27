@@ -56,6 +56,52 @@ pub async fn save_file(window: tauri::WebviewWindow, request: Request<'_>) -> Re
     Ok(Some(saved))
 }
 
+/// The kinds of files that are made here. Nothing else is opened, whatever a page asks for.
+const MADE: [&str; 9] = ["pdf", "docx", "txt", "md", "markdown", "srt", "vtt", "html", "htm"];
+
+fn is_made_here(name: &str) -> bool {
+    std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| MADE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Opens a file that was made here in the app this computer has for it, from a copy in the system's folder for
+/// passing things: the user has not said yet where it is to stay. Copies of the days before go away.
+#[tauri::command]
+pub async fn open_made_file(request: Request<'_>) -> Result<(), String> {
+    let bytes = body(&request)?;
+    let name = request.headers().get("name").and_then(|v| v.to_str().ok()).unwrap_or("file");
+    let name = plain_name(&percent_encoding::percent_decode_str(name).decode_utf8_lossy());
+    if !is_made_here(&name) {
+        return Err("not a kind of file that is made here".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let all = std::env::temp_dir().join("vibetranslate-opened");
+        let day = Duration::from_secs(24 * 3600);
+        for old in std::fs::read_dir(&all).into_iter().flatten().flatten() {
+            if old.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|e| e > day)) {
+                let _ = std::fs::remove_dir_all(old.path());
+            }
+        }
+        // A folder for each: the last one may still be open, and Windows would not let it be written over.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let folder = all.join(now.to_string());
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let path = folder.join(name);
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let mut cmd = std::process::Command::new("/usr/bin/open");
+        #[cfg(target_os = "windows")]
+        let mut cmd = std::process::Command::new("explorer");
+        #[cfg(target_os = "linux")]
+        let mut cmd = std::process::Command::new("xdg-open");
+        let status = cmd.arg(&path).status().map_err(|e| e.to_string())?;
+        crate::diag::log("files", "opened in another app");
+        // Explorer says 1 also when all went well.
+        if status.success() || cfg!(target_os = "windows") { Ok(()) } else { Err("no app for it".into()) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Shows the saved file in its folder.
 #[tauri::command]
 pub fn show_saved_file() -> Result<(), String> {
@@ -156,6 +202,12 @@ mod tests {
         assert_eq!(plain_name("Undangan (Indonesia).pdf"), "Undangan (Indonesia).pdf");
         assert_eq!(plain_name("  "), "file");
         assert_eq!(plain_name("請求書.pdf"), "請求書.pdf");
+    }
+
+    #[test]
+    fn only_what_is_made_here_is_opened() {
+        assert!(is_made_here("Undangan.id.pdf") && is_made_here("a.DOCX") && is_made_here("film.srt"));
+        assert!(!is_made_here("a.app") && !is_made_here("a.pdf.exe") && !is_made_here("a.command") && !is_made_here("pdf"));
     }
 
     /// By hand, with the app built beside it (the worker is the app itself):

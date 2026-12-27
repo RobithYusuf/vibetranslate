@@ -13,8 +13,9 @@ export interface PartialTranscript {
   seg: number;
 }
 
-export async function startLive(model: LiveModel): Promise<void> {
-  await invoke('stream_stt_start', { modelId: model });
+/** `again`: this text will be the result, not only shown meanwhile. Then the model reads every sentence twice. */
+export async function startLive(model: LiveModel, again = false): Promise<void> {
+  await invoke('stream_stt_start', { modelId: model, again });
 }
 
 export async function pushLive(pcm: Int16Array): Promise<void> {

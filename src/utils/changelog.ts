@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.132',
+    date: '2026-12-27',
+    changes: [
+      { en: 'Instant dictation makes about a third fewer mistakes: every sentence is read a second time while you go on speaking', id: 'Dikte Langsung salahnya berkurang sekitar sepertiga: tiap kalimat dibaca ulang selagi kamu masih bicara' },
+      { en: 'A translated file is shown at once, beside the original, and can be opened in its own app before you save it', id: 'File terjemahan langsung tampil, bisa dibandingkan dengan aslinya, dan bisa dibuka di aplikasinya sebelum disimpan' },
+      { en: 'Esc while you wait for the text no longer loses your words: they are in the history', id: 'Menekan Esc saat menunggu teks tidak lagi menghilangkan ucapanmu: tersimpan di Riwayat' },
+    ],
+  },
+  {
     version: '1.0.131',
     date: '2026-12-27',
     changes: [

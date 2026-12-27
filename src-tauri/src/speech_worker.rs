@@ -207,7 +207,7 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
             // done, and reusing it handed the next dictation the previous one's text.
             match model.as_mut().ok_or("model not loaded")? {
                 Live::Multi(rec, stream) => *stream = rec.create_stream(),
-                Live::Small(small) => small.renew(),
+                Live::Small(small) => small.renew(req.get("again").and_then(|a| a.as_bool()) == Some(true)),
             }
             Ok(json!({}))
         }
@@ -245,7 +245,14 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
         "finish" => {
             let (rec, stream) = match model.as_mut().ok_or("model not loaded")? {
                 Live::Multi(rec, stream) => (rec, stream),
-                Live::Small(small) => return Ok(json!({ "text": small.finish() })),
+                Live::Small(small) => {
+                    let text = small.finish();
+                    let t0 = std::time::Instant::now();
+                    return Ok(match small.again() {
+                        Some((better, read, of)) => json!({ "text": better, "again": [read, of, t0.elapsed().as_millis() as u64] }),
+                        None => json!({ "text": text }),
+                    });
+                }
             };
             let tail = vec![0f32; 16000 * TAIL_SILENCE_MS / 1000];
             stream.accept_waveform(16000, &tail);

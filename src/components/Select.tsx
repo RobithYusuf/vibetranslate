@@ -9,6 +9,7 @@ interface Option {
   icon?: ReactNode;     // optional small leading icon (SVG), shown in rows and the trigger
   group?: string;       // a heading is drawn above the first option of each group
   badge?: ReactNode;    // small tag after the label, in the menu only
+  note?: string;        // a few dim words after the label, on the same line, in the menu only
   aside?: ReactNode;    // right-aligned status in the menu row (size, "Downloaded")
 }
 
@@ -23,7 +24,7 @@ interface SelectProps {
   searchable?: boolean; // show a filter box when there are many options
   placeholder?: string; // shown while nothing is chosen
   ariaLabel?: string;   // what is chosen here, when no visible label says it
-  menuWidth?: number;   // the menu can be wider than the trigger; it then lines up on the right
+  menuWidth?: number | 'fit'; // the menu can be wider than the trigger, or as wide as its longest name; it then lines up on the right
 }
 
 export function Select({ value, onChange, options, className = '', maxHeight = 200, minWidth, dropUp = false, searchable = false, menuWidth, placeholder, ariaLabel }: SelectProps) {
@@ -117,7 +118,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
           className={`absolute z-50 bg-field rounded-[10px] border border-line shadow-pop overflow-hidden flex flex-col p-1 ${
             menuWidth ? 'right-0' : 'left-0 right-0'
           } ${openDirection === 'up' ? 'bottom-full mb-1 vt-pop-up' : 'top-full mt-1 vt-pop-down'}`}
-          style={{ maxHeight, width: menuWidth }}
+          style={{ maxHeight, ...(menuWidth === 'fit' ? { width: 'max-content', minWidth: '100%', maxWidth: 460 } : { width: menuWidth }) }}
         >
           {showSearch && (
             <div className="flex items-center gap-1.5 px-2 py-1.5 mb-1 border-b border-line shrink-0">
@@ -166,6 +167,7 @@ export function Select({ value, onChange, options, className = '', maxHeight = 2
                       {option.icon && <span className={`shrink-0 inline-flex ${selected ? 'text-accent' : 'text-ink-2'}`}>{option.icon}</span>}
                       <span className={`truncate ${selected ? 'font-medium text-ink' : 'text-ink'}`}>{option.label}</span>
                       {option.badge && <span className="shrink-0">{option.badge}</span>}
+                      {option.note && <span className="shrink-0 text-[11.5px] text-ink-3">{option.note}</span>}
                       <span className="flex-1" />
                       {option.aside && <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{option.aside}</span>}
                       {selected ? <Check size={14} className="shrink-0 text-accent" /> : <span className="w-[14px] shrink-0" />}

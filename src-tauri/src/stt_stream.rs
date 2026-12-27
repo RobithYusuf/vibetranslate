@@ -47,6 +47,8 @@ struct Session {
     accepting: bool,
     /// Segment counter, see PartialTranscript::seg.
     seg: u64,
+    /// The live text of this dictation is its result: the model reads every sentence twice (live_small.rs).
+    again: bool,
 }
 
 impl Session {
@@ -60,7 +62,7 @@ impl Session {
     fn renew(&mut self) {
         self.seg = self.seg.wrapping_add(1);
         // A worker that died is noticed by the next push, which drops the session.
-        let _ = self.worker.call(&json!({ "op": "renew" }), CALL_TIMEOUT);
+        let _ = self.worker.call(&json!({ "op": "renew", "again": self.again }), CALL_TIMEOUT);
         self.last_emitted.clear();
         self.last_emit_at = std::time::Instant::now() - std::time::Duration::from_secs(1);
     }
@@ -215,6 +217,7 @@ fn install_session(worker: Worker, model: String, accepting: bool) {
         last_used: std::time::Instant::now(),
         accepting,
         seg: 0,
+        again: false,
     });
     start_idle_evictor();
 }
@@ -237,13 +240,15 @@ pub async fn stream_stt_warm(app: tauri::AppHandle, model_id: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
+pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String, again: Option<bool>) -> Result<(), String> {
+    let again = again == Some(true);
     dlog!("[LiveSTT] start requested: {model_id}");
     let dir = live_model_dir(&app, &model_id)?;
 
     {
         let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = guard.as_mut().filter(|s| s.model == model_id) {
+            s.again = again;
             s.renew(); // already warm: nothing to load, the shortcut is ready at once
             s.last_used = std::time::Instant::now();
             s.accepting = true;
@@ -255,6 +260,10 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
     // other command on the mutex — pressing Esc during a cold start left stream_stt_cancel
     // blocked for the whole load, so the cancel visibly did nothing.
     if load_if_absent(model_id, dir, true).await? {
+        if let Some(s) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|_| again) {
+            s.again = true;
+            s.renew();
+        }
         return Ok(());
     }
 
@@ -265,6 +274,7 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String) -> Result
         // session: when this load belongs to a run the user cancelled and a newer run is
         // already streaming into the session, renewing wiped everything it had recognised.
         if !s.accepting {
+            s.again = again;
             s.renew();
             s.accepting = true;
         }
@@ -341,8 +351,14 @@ pub async fn stream_stt_finish(app: tauri::AppHandle) -> Result<String, String> 
         return Ok(String::new());
     };
 
-    let text = match s.worker.text(&json!({ "op": "finish" }), CALL_TIMEOUT) {
-        Ok(t) => t,
+    let mut second = String::new();
+    let text = match s.worker.call(&json!({ "op": "finish" }), CALL_TIMEOUT) {
+        Ok(r) => {
+            if s.again {
+                second = r.get("again").and_then(|a| Some((a.get(0)?.as_u64()?, a.get(1)?.as_u64()?, a.get(2)?.as_u64()?))).map_or(" read once".into(), |(read, of, ms)| format!(" read twice {read}/{of}, {ms}ms at the end"));
+            }
+            r.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string()
+        }
         Err(e) => {
             crate::diag::log("live", &format!("worker failed at finish: {}", e.chars().take(80).collect::<String>()));
             *guard = None;
@@ -356,7 +372,7 @@ pub async fn stream_stt_finish(app: tauri::AppHandle) -> Result<String, String> 
     crate::diag::log(
         "live",
         &format!(
-            "finish chars={} chunks accepted={} dropped={}",
+            "finish chars={} chunks accepted={} dropped={}{second}",
             text.chars().count(),
             PUSH_ACCEPTED.swap(0, std::sync::atomic::Ordering::Relaxed),
             PUSH_DROPPED.swap(0, std::sync::atomic::Ordering::Relaxed),
