@@ -678,6 +678,26 @@ pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>,
     with(&app, &mut state(), |db, _| list(db, &query, &kind, offset.unwrap_or(0).max(0), limit.unwrap_or(50).clamp(0, 500))).unwrap_or(Page { items: vec![], total: 0 })
 }
 
+/// One dictation, as it was heard.
+#[derive(Serialize)]
+pub struct Dictation {
+    at: i64,
+    app: String,
+    text: String,
+}
+
+/// The newest dictations, for the map of what is said (utils/wordMap.ts).
+fn dictations(db: &Connection) -> rusqlite::Result<Vec<Dictation>> {
+    let mut all = db.prepare("SELECT created_at, app, substr(CASE source WHEN '' THEN result ELSE source END, 1, 4000) FROM entries WHERE deleted = 0 AND kind IN ('voice', 'voice-original') ORDER BY created_at DESC, rowid DESC LIMIT 3000")?;
+    let found = all.query_map([], |r| Ok(Dictation { at: r.get(0)?, app: r.get(1)?, text: r.get(2)? }))?.collect();
+    found
+}
+
+#[tauri::command(async)]
+pub fn history_dictations(app: AppHandle) -> Vec<Dictation> {
+    with(&app, &mut state(), |db, _| dictations(db)).unwrap_or_default()
+}
+
 #[tauri::command(async)]
 pub fn history_delete(app: AppHandle, id: String) {
     with(&app, &mut state(), |db, dir| {
@@ -896,6 +916,8 @@ mod tests {
         assert_eq!(found(&db, "'; DROP TABLE entries; --", ""), Vec::<String>::new());
         assert_eq!(list(&db, "", "all", 1, 2).unwrap().items.iter().map(|e| e.result.as_str()).collect::<Vec<_>>(), ["lima_", "empat"]);
         assert_eq!(newest(&db).unwrap().unwrap().text, "enam 100%");
+        put(&db, new("voice", "yang terdengar", "what was heard"), 2_000, 1).unwrap();
+        assert_eq!(dictations(&db).unwrap().iter().map(|d| (d.at, d.text.as_str())).collect::<Vec<_>>(), [(2_000, "yang terdengar"), (1_003, "empat"), (1_002, "tiga")], "as it was said, no other kind");
     }
 
     #[test]

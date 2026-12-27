@@ -314,6 +314,13 @@ html:has(.vt-subtitles), body:has(.vt-subtitles) { background: transparent; }
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 
+/* Or one box around all lines, as long as the longest … */
+.vt-sub-box { width: fit-content; max-width: 100%; margin-block: -5px; padding: 5px 14px; border-radius: 10px; background: rgb(10 10 12 / 0.72); }
+/* … or no box: the letters are heavier, and a soft shadow lies around them. */
+.vt-shadowed { font-weight: 700; text-shadow: 0 0 0.1em rgb(0 0 0 / 0.95), 0 0.05em 0.22em rgb(0 0 0 / 0.9), 0 0 0.6em rgb(0 0 0 / 0.65); }
+/* What most subtitles are set in; every Mac and every Windows has it. */
+.vt-subtitle-font { font-family: Arial, 'Helvetica Neue', 'Liberation Sans', var(--app-font), sans-serif; }
+
 /* Live transcript: each new word eases in out of a slight blur. */
 @keyframes vt-word { from { opacity: 0; filter: blur(3px); transform: translateY(2px); } to { opacity: 1; filter: none; transform: none; } }
 .vt-word { display: inline-block; animation: vt-word 280ms var(--vt-ease) both; transition: color 320ms var(--vt-ease); }

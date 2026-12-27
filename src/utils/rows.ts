@@ -7,6 +7,8 @@ export interface Row { of: number; at: number; text: string }
 
 /** So many letters in a line at most, however wide the window is: more is not read at one glance. */
 export const GLANCE = 38;
+/** … but the last word of a sentence does not go alone to the next line for a few letters more. */
+const LAST_WORD = 8;
 
 /** A line this full (parts of it) ends at a comma, … */
 const AT_COMMA = 0.55;
@@ -24,7 +26,7 @@ export class Rows {
   /** Of each sentence the words that were there, and after how many of them its lines end. */
   private known = new Map<number, { words: string[]; ends: number[] }>();
 
-  put(lines: { id: number; text: string }[], room: number): Row[] {
+  put(lines: { id: number; text: string }[], room: number, most = room): Row[] {
     const now: typeof this.known = new Map();
     const rows: Row[] = [];
     for (const { id, text } of lines) {
@@ -33,7 +35,7 @@ export class Rows {
       while (before && same < before.words.length && same < words.length && bare(before.words[same]) === bare(words[same])) same++;
       const ends = before?.ends.filter((e) => e <= same) ?? [];
       for (let from = ends[ends.length - 1] ?? 0; ;) {
-        const end = lineEnd(words, from, Math.max(same, from), room);
+        const end = lineEnd(words, from, Math.max(same, from), room, most);
         if (end === null) break;
         ends.push(end);
         from = end;
@@ -51,14 +53,15 @@ export class Rows {
 
 /** After how many words the line that begins with `from` is over; null: it is not. The first `seen` words
  *  are on the screen. */
-function lineEnd(words: string[], from: number, seen: number, room: number): number | null {
+function lineEnd(words: string[], from: number, seen: number, room: number, most: number): number | null {
   const whole = from === 0 || STOP.test(words[from - 1]);
   let best: number | null = null, least = Infinity;
   for (let i = from + 1; i < words.length; i++) {
     const full = width(together(words.slice(from, i))) / room;
     const ended = STOP.test(words[i - 1]) && (!whole || full * room >= SCRAP);
     // It would not fit any more: the best place so far that moves no word, else here.
-    if (width(together(words.slice(from, i + 1))) > room) return ended ? i : best ?? i;
+    const next = width(together(words.slice(from, i + 1)));
+    if (next > room && !(next <= most && !ended && STOP.test(words[i]))) return ended ? i : best ?? i;
     if (i < seen) continue;
     if (ended) return i;
     const breath = COMMA.test(words[i - 1]) && full >= AT_COMMA ? 1 : joins(bare(words[i])) && full >= AT_JOIN ? 2 : null;
@@ -92,7 +95,7 @@ export class PacedRows {
   }
 
   put(lines: { id: number; text: string }[], room: number): void {
-    this.all = this.rows.put(lines, Math.min(room, GLANCE));
+    this.all = this.rows.put(lines, Math.min(room, GLANCE), Math.min(room, GLANCE + LAST_WORD));
     // What was heard meanwhile is long over: go on at its end.
     if (this.away) [this.low, this.since] = [this.all[this.all.length - 1] ?? null, performance.now()];
     this.away = false;

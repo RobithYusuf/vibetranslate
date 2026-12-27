@@ -39,6 +39,7 @@ mod film_text;
 mod film_lines;
 mod internet;
 mod fall;
+mod overlay;
 mod files;
 mod dub;
 mod say;
@@ -126,6 +127,8 @@ fn main() {
             // Shortcuts (saved from the last run) and the page that runs them, built on demand.
             brain::init(app.handle());
             mascot::init(app.handle());
+            #[cfg(debug_assertions)]
+            overlay::for_a_test(app.handle());
             // Started at login: stay in the menu bar instead of opening Settings over whatever
             // the user is starting their day with (the autostart entry passes --minimized).
             if std::env::args().any(|a| a == "--minimized") {
@@ -185,6 +188,10 @@ fn main() {
             subtitles::subtitles_apps,
             subtitles::computer_plays,
             subtitles::subtitles_listen,
+            overlay::overlay_start,
+            overlay::overlay_stop,
+            overlay::overlay_state,
+            overlay::overlay_show,
             subtitles::subtitles_permission,
             subtitles::translation_file,
             subtitles::subtitles_can_speak,
@@ -272,6 +279,7 @@ fn main() {
             history::last_result,
             history::history_correct,
             history::history_list,
+            history::history_dictations,
             history::history_delete,
             history::history_set_pinned,
             history::history_clear,

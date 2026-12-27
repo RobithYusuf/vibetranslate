@@ -1,0 +1,37 @@
+/* Neon: huruf menyala; warna garis tepi dipakai sebagai warna cahaya. Kata terbaru berkedip. */
+.cap-stage[data-style='neon'] .cap-ink {
+  color: var(--cap-text);
+  text-shadow:
+    0 0 0.03em var(--cap-text),
+    0 0 0.14em var(--cap-stroke),
+    0 0 0.35em var(--cap-stroke),
+    0 0 0.7em var(--cap-stroke);
+}
+
+.cap-stage[data-style='neon'] .cap-word.cap-latest .cap-ink {
+  color: var(--cap-text);
+  text-shadow:
+    0 0 0.03em var(--cap-text),
+    0 0 0.14em var(--cap-accent),
+    0 0 0.35em var(--cap-accent),
+    0 0 0.7em var(--cap-accent);
+}
+
+.cap-stage[data-style='neon']:not([data-anim='none']) .cap-word.cap-latest .cap-ink {
+  animation: cap-neon-flicker 700ms linear;
+}
+
+@keyframes cap-neon-flicker {
+  0%,
+  18%,
+  24%,
+  60%,
+  66%,
+  100% {
+    opacity: 1;
+  }
+  20%,
+  62% {
+    opacity: 0.4;
+  }
+}

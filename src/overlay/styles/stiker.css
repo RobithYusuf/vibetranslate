@@ -1,0 +1,28 @@
+/* Stiker: tiap kata jadi stiker bergaris tebal yang sedikit miring. */
+.cap-stage[data-style='stiker'] .cap-line {
+  column-gap: 0.22em;
+  row-gap: 0.2em;
+}
+
+.cap-stage[data-style='stiker'] .cap-ink {
+  padding: 0.06em 0.26em 0.1em;
+  border: 0.07em solid var(--cap-stroke);
+  border-radius: 0.24em;
+  background-color: var(--cap-box);
+  color: var(--cap-text);
+  box-shadow: 0.07em 0.09em 0 var(--cap-stroke);
+  transform: rotate(-3deg);
+}
+
+.cap-stage[data-style='stiker'] .cap-word:nth-child(2n) .cap-ink {
+  transform: rotate(2.5deg) translateY(0.04em);
+}
+
+.cap-stage[data-style='stiker'] .cap-word:nth-child(3n) .cap-ink {
+  transform: rotate(-1deg);
+}
+
+.cap-stage[data-style='stiker'] .cap-word.cap-latest .cap-ink {
+  background-color: var(--cap-accent);
+  color: var(--cap-stroke);
+}

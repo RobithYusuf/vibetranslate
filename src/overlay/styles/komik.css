@@ -1,0 +1,24 @@
+/* Komik: huruf komik miring, garis tepi tebal, bayangan keras bergeser. */
+.cap-stage[data-style='komik'] {
+  --cap-o: 0.07em;
+  letter-spacing: 0.03em;
+}
+
+.cap-stage[data-style='komik'] .cap-line {
+  column-gap: 0.42em;
+}
+
+.cap-stage[data-style='komik'] .cap-ink {
+  text-shadow:
+    var(--cap-outline),
+    0.1em 0.12em 0 var(--cap-stroke);
+  transform: skewX(-8deg) rotate(-2deg);
+}
+
+.cap-stage[data-style='komik'] .cap-word:nth-child(2n) .cap-ink {
+  transform: skewX(-8deg) rotate(2deg) translateY(-0.04em);
+}
+
+.cap-stage[data-style='komik'] .cap-word.cap-latest .cap-ink {
+  transform: skewX(-8deg) rotate(-3deg) scale(1.1);
+}

@@ -179,6 +179,65 @@ impl HighPass {
     }
 }
 
+/// What the live text hears: the same voice without the rumble. A fan that blows on the microphone, or wind, is far louder
+/// than the voice but lies almost wholly below it. In 213 s of Indonesian with a strong wind added, 40 words in a hundred
+/// were wrong and 12 without it, as in the recording without wind; without wind it changes nothing that can be measured.
+struct Near {
+    low: [HighPass; 2],
+    boost: Option<Boost>,
+    rs: Option<LinearResampler>,
+}
+const NEAR_FROM_HZ: f32 = 300.0;
+impl Near {
+    fn new(rate: usize, boost: Option<Boost>) -> Self {
+        let low = || HighPass::new(rate as f32, NEAR_FROM_HZ, 0.707);
+        Self { low: [low(), low()], boost, rs: if rate == SR { None } else { LinearResampler::create(rate as i32, SR as i32) } }
+    }
+    /// Before the boost, which would otherwise turn the voice down for the wind.
+    fn run(&mut self, raw: &[f32]) -> Vec<f32> {
+        let out: Vec<f32> = raw.iter().map(|&x| {
+            let x = self.low.iter_mut().fold(x, |x, f| f.run(x));
+            match self.boost.as_mut() { Some(b) => b.run(x), None => x }
+        }).collect();
+        match &self.rs { Some(r) => r.resample(&out, false), None => out }
+    }
+}
+
+/// The microphone beside the dictation, for the overlay (overlay.rs): the voice as the live text hears it, at 16 kHz.
+pub(crate) struct Voice {
+    _stream: Option<cpal::Stream>,
+    near: Near,
+    /// Tells the made-up microphone of a test machine to end.
+    over: std::sync::Arc<AtomicBool>,
+}
+impl Drop for Voice {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::SeqCst);
+    }
+}
+impl Voice {
+    pub(crate) fn open(mic: Option<&str>, tx: SyncSender<Msg>) -> Result<Self, String> {
+        let over = std::sync::Arc::new(AtomicBool::new(false));
+        let (stream, rate) = if fake_microphone() {
+            let end = over.clone();
+            std::thread::spawn(move || play_test_tone(&tx, &end));
+            (None, 48_000)
+        } else {
+            let (device, _) = pick_device(mic)?;
+            let (stream, rate) = build_stream(&device, tx)?;
+            (Some(stream), rate)
+        };
+        Ok(Self { _stream: stream, near: Near::new(rate, Some(Boost::new(rate as f32, None))), over })
+    }
+    /// Nothing: the microphone is gone and has to be opened again.
+    pub(crate) fn hear(&mut self, piece: Msg) -> Option<Vec<f32>> {
+        match piece {
+            Msg::Data(raw) => Some(self.near.run(&raw)),
+            Msg::Gone(_) => None,
+        }
+    }
+}
+
 /// In-place radix-2 FFT (N a power of two).
 fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
@@ -348,7 +407,7 @@ pub(crate) fn vad_at(model: &str, min_silence_s: f32, min_speech_s: f32, thresho
 
 // --- one recording ---------------------------------------------------------------------------
 
-enum Msg {
+pub(crate) enum Msg {
     Data(Vec<f32>),
     Gone(String),
 }
@@ -416,6 +475,7 @@ struct Proc {
     ears: Option<Ears>,
     vad_trim: Option<VoiceActivityDetector>,
     pcm: Vec<f32>,
+    near: Option<Near>,
     live_carry: Vec<f32>,
     trim_ranges: Vec<(usize, usize)>,
     pieces: Pieces,
@@ -495,8 +555,8 @@ impl Proc {
             }
         }
 
-        if self.opts.live {
-            self.live_carry.extend_from_slice(&rec16);
+        if let Some(near) = &mut self.near {
+            self.live_carry.extend(near.run(raw));
             // 100ms, not the web recorder's 200ms: the recogniser then sees each word up to
             // 100ms sooner (measured: every word of the test clip appeared 0.1s earlier), for
             // ~7ms of work per chunk.
@@ -956,18 +1016,21 @@ impl Proc {
         ears: Option<Ears>,
         vad_trim: Option<VoiceActivityDetector>,
     ) -> Self {
+    let boost = || opts.auto_gain.then(|| Boost::new(rate as f32, opts.known_boost()));
+    let near = opts.live.then(|| Near::new(rate, boost()));
     let pause = Pause::new(opts.silence_ms.filter(|s| *s >= 500).unwrap_or(DEFAULT_SILENCE_MS));
     Proc {
         sink,
         rate,
         hp: HighPass::new(rate as f32, 200.0, 0.707),
         meter: Meter::new(),
-        boost: opts.auto_gain.then(|| Boost::new(rate as f32, opts.known_boost())),
+        boost: boost(),
         rs_rec: if rate == SR { None } else { LinearResampler::create(rate as i32, SR as i32) },
         rs_ear: if rate == SR || ears.is_none() { None } else { LinearResampler::create(rate as i32, SR as i32) },
         ears,
         vad_trim,
         pcm: Vec::with_capacity(SR * 30),
+        near,
         live_carry: Vec::new(),
         trim_ranges: Vec::new(),
         pieces: Pieces::default(),

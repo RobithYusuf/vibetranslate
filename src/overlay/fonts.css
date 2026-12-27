@@ -1,0 +1,13 @@
+/* With the app (OFL, Permanent Marker: Apache), so that it looks the same everywhere and without the internet. */
+@font-face { font-family: 'Anton'; font-weight: 400; font-display: swap; src: url('./fonts/anton-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Archivo Black'; font-weight: 400; font-display: swap; src: url('./fonts/archivo-black-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Bangers'; font-weight: 400; font-display: swap; src: url('./fonts/bangers-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Bebas Neue'; font-weight: 400; font-display: swap; src: url('./fonts/bebas-neue-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Lilita One'; font-weight: 400; font-display: swap; src: url('./fonts/lilita-one-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Permanent Marker'; font-weight: 400; font-display: swap; src: url('./fonts/permanent-marker-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Press Start 2P'; font-weight: 400; font-display: swap; src: url('./fonts/press-start-2p-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Righteous'; font-weight: 400; font-display: swap; src: url('./fonts/righteous-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Baloo 2 Variable'; font-weight: 400 800; font-display: swap; src: url('./fonts/baloo-2-latin-wght-normal.woff2') format('woff2-variations'); }
+@font-face { font-family: 'Montserrat Variable'; font-weight: 100 900; font-display: swap; src: url('./fonts/montserrat-latin-wght-normal.woff2') format('woff2-variations'); }
+@font-face { font-family: 'Playfair Display Variable'; font-weight: 400 900; font-display: swap; src: url('./fonts/playfair-display-latin-wght-normal.woff2') format('woff2-variations'); }
+@font-face { font-family: 'Plus Jakarta Sans Variable'; font-weight: 200 800; font-display: swap; src: url('./fonts/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2-variations'); }

@@ -11,7 +11,9 @@ html, body, #root { height: 100%; margin: 0; background: transparent; overflow: 
 .m-tools.in { opacity: 1; pointer-events: auto; transition: opacity 180ms 90ms; }
 .m-tools button { all: unset; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: #cfd8d6; cursor: pointer; }
 .m-tools button:hover { background: rgb(255 255 255 / 0.14); color: #fff; }
-.m-tools .wave { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100px; height: 36px; }
-.m-tools:not(.flat) .wave { width: 36px; height: 100px; flex-direction: column; }
-.wave i { width: 4px; height: 26px; border-radius: 2px; background: var(--tint); transform-origin: center; }
-.m-tools:not(.flat) .wave i { width: 26px; height: 4px; }
+/* Without the black behind them they have to be seen on whatever lies there. */
+.m-tools.glass button { color: #fff; filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.75)); }
+.m-tools.none { gap: 5px; height: 110px; }
+.m-tools.none.flat { width: 110px; height: 40px; }
+.m-tools.none button { border-radius: 50%; background: rgb(12 18 17 / 0.78); color: #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 0.3); }
+.m-tools.none button:hover { background: rgb(40 52 49 / 0.95); }

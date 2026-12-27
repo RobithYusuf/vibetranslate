@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+/**
+ * The overlay for streaming programs, whole: the app is started with it on, hears a recording in place of a
+ * microphone (debug builds only), and a real browser opens its address as OBS does. Do the words arrive there,
+ * and does nobody get them who does not know the key?
+ * Run after live.mjs, whose model it uses: node scripts/smoke/overlay.mjs <the built app> <out folder>
+ */
+import { spawn } from 'node:child_process';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const [app, out] = process.argv.slice(2).map((p) => path.resolve(p));
+const win = process.platform === 'win32', mac = process.platform === 'darwin', home = os.homedir();
+const SAID = 'segera setelah permusuhan pecah britania memulai blokade laut jerman'.split(' ');
+const KEY = 'smoke-test-0123456789', PAGE = `http://127.0.0.1:7790/?k=${KEY}`;
+mkdirSync(out, { recursive: true });
+const say = (line) => { console.log(line); appendFileSync(path.join(out, 'overlay.txt'), `${line}\n`); };
+let failed = 0;
+const check = (what, ok, more = '') => { if (!ok) failed++; say(`${ok ? 'ok  ' : 'FAIL'}  ${what}${more ? `  (${more})` : ''}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ms, test) => { const end = Date.now() + ms; for (;;) { const v = await test(); if (v || Date.now() > end) return v; await sleep(300); } };
+/** The status, with a host name of our choice (fetch does not allow that). */
+const status = (where, host = '127.0.0.1:7790') => new Promise((done) => {
+  const r = http.get({ host: '127.0.0.1', port: 7790, path: where, headers: { host } }, (a) => { done(a.statusCode); a.destroy(); });
+  r.on('error', () => done(0));
+  r.setTimeout(4000, () => { done(0); r.destroy(); });
+});
+
+const data = win ? path.join(process.env.APPDATA, 'id.vibetranslate.desktop') : mac ? path.join(home, 'Library/Application Support/id.vibetranslate.desktop') : path.join(home, '.local/share/id.vibetranslate.desktop');
+const models = path.resolve(process.env.SMOKE_MODELS ?? 'smoke-models'), to = path.join(data, 'speech-models/live-id');
+mkdirSync(to, { recursive: true });
+for (const f of readdirSync(models)) copyFileSync(path.join(models, f), path.join(to, f));
+
+// The sentence, three times, with quiet before it: the browser has to be there first.
+const wav = readFileSync(path.join(here, 'live-id.wav')).subarray(44), n = wav.length / 2 | 0;
+const loud = Buffer.alloc(n * 6);
+for (let i = 0; i < n * 3; i++) { const a = wav.readInt16LE((i / 3 | 0) * 2), b = wav.readInt16LE(Math.min(n - 1, (i / 3 | 0) + 1) * 2); loud.writeInt16LE(Math.round(a + ((b - a) * (i % 3)) / 3), i * 2); }
+const quiet = (s) => Buffer.alloc(s * 96_000);
+const clip = path.join(out, 'overlay.pcm');
+writeFileSync(clip, Buffer.concat([quiet(15), loud, quiet(4), loud, quiet(4), loud, quiet(8)]));
+
+const child = spawn(app, ['--minimized'], { env: { ...process.env, VT_OVERLAY: KEY, VT_FAKE_MICROPHONE: clip }, stdio: ['ignore', 'inherit', 'inherit'] });
+const browser = [
+  'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium',
+].find(existsSync);
+const profile = mkdtempSync(path.join(os.tmpdir(), 'vt-overlay-'));
+let chrome;
+try {
+  check('the page is there once the overlay is on', await until(60_000, async () => (await status(`/?k=${KEY}`)) === 200));
+  check('without the key nobody hears anything', (await status('/words?k=wrong')) === 403 && (await status('/words')) === 403);
+  check('nor under another name', (await status(`/words?k=${KEY}`, 'evil.example')) === 403);
+
+  if (!browser) throw new Error('no browser on this machine');
+  chrome = spawn(browser, ['--headless=new', '--remote-debugging-port=9333', `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1280,720', PAGE], { stdio: 'ignore' });
+  const tab = await until(30_000, async () => (await fetch('http://127.0.0.1:9333/json').then((r) => r.json()).catch(() => [])).find((t) => t.type === 'page'));
+  if (!tab) throw new Error('the browser did not open');
+  const ws = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error('no way into the browser')); });
+  const waiting = new Map(); let id = 0;
+  ws.onmessage = ({ data }) => { const m = JSON.parse(data); waiting.get(m.id)?.(m.result); waiting.delete(m.id); };
+  const ask = (method, params = {}) => new Promise((ok) => { waiting.set(++id, ok); ws.send(JSON.stringify({ id, method, params })); });
+  const shown = async () => String((await ask('Runtime.evaluate', { expression: 'document.body.innerText' }))?.result?.value ?? '').toLowerCase();
+  const seen = new Set();
+  let most = 0;
+  await until(90_000, async () => {
+    const now = await shown();
+    for (const w of SAID) if (now.includes(w)) seen.add(w);
+    if (seen.size > most && seen.size >= 5 && most < 5) { await sleep(400); const s = await ask('Page.captureScreenshot', { format: 'png' }); if (s?.data) writeFileSync(path.join(out, 'overlay.png'), Buffer.from(s.data, 'base64')); }
+    most = seen.size;
+    return seen.size >= SAID.length - 1;
+  });
+  check('what is said stands in the page', seen.size >= SAID.length - 1, `${seen.size} of ${SAID.length} words: ${[...seen].join(' ')}`);
+  check('and goes away when nothing more is said', await until(40_000, async () => (await shown()).trim() === ''));
+  ws.close();
+} catch (e) {
+  check('the overlay could be looked at', false, e.message);
+} finally {
+  chrome?.kill();
+  child.kill();
+}
+await sleep(2500);
+check('with the app gone the address is gone', (await status('/')) === 0);
+rmSync(clip, { force: true });
+try { rmSync(profile, { recursive: true, force: true }); } catch { /* still held by the browser */ }
+say(failed ? `${failed} failed` : 'the overlay works here');
+process.exit(failed ? 1 : 0);

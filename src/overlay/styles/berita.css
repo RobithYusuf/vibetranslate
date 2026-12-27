@@ -1,0 +1,40 @@
+/* Pita Berita: pita miring dengan garis aksen di kiri, huruf tegak sempit. */
+.cap-stage[data-style='berita'] .cap-line {
+  position: relative;
+  isolation: isolate;
+  padding: 0.1em 0.55em 0.02em 0.95em;
+  letter-spacing: 0.02em;
+}
+
+.cap-stage[data-style='berita'] .cap-line::before,
+.cap-stage[data-style='berita'] .cap-line::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  transform: skewX(-12deg);
+}
+
+.cap-stage[data-style='berita'] .cap-line::before {
+  inset: 0;
+  background: var(--cap-box);
+  box-shadow: 0.1em 0.1em 0 rgb(0 0 0 / 0.35);
+  transform-origin: left;
+}
+
+.cap-stage[data-style='berita'] .cap-line::after {
+  top: 0;
+  bottom: 0;
+  left: -0.1em;
+  width: 0.32em;
+  background: var(--cap-accent);
+}
+
+.cap-stage[data-style='berita']:not([data-anim='none']) .cap-line::before {
+  animation: cap-ribbon-in 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes cap-ribbon-in {
+  from {
+    transform: skewX(-12deg) scaleX(0);
+  }
+}

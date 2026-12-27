@@ -12,6 +12,7 @@ import {
   Palette, ChevronRight, RefreshCw, X, HardDrive, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Mouse, 
   History as HistoryIcon, FileText, SquareTerminal, Globe, House, Info, ExternalLink, Power, TextCursorInput, Ear,
+  MonitorPlay,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -55,6 +56,7 @@ import MicCheck from './settings/MicCheck';
 import SoundPicker from './settings/SoundPicker';
 import SoundVolume from './settings/SoundVolume';
 import HistoryTab from './settings/HistoryTab';
+import OverlayTab from './settings/OverlayTab';
 import FreeAllowance from './settings/FreeAllowance';
 import QuietApps from './settings/QuietApps';
 import SettingsFile from './settings/SettingsFile';
@@ -70,7 +72,7 @@ import { withShift } from '@/utils/mouseShortcut';
 import logoMark from '@/assets/logo-mark.png';
 
 
-type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
+type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'overlay' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -908,6 +910,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'translate', label: t('tabTranslate'), icon: Languages, tint: 'green' },
     { id: 'voice', label: t('navVoice'), icon: Mic, tint: 'pink' },
+    { id: 'overlay', label: t('navOverlay'), icon: MonitorPlay, tint: 'purple' },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
@@ -1806,7 +1809,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // What is used, how it is set, and help.
   const NAV_GROUPS = ([
     ['main', t('navGroupMain'), ['home', 'history']],
-    ['features', t('navGroupFeatures'), ['translate', 'voice']],
+    ['features', t('navGroupFeatures'), ['translate', 'voice', 'overlay']],
     ['settings', t('navGroupSettings'), ['general', 'shortcuts', 'appearance']],
     ['help', t('navGroupHelp'), ['tutorial', 'about']],
   ] as [string, string, TabType[]][]).map(([id, label, tabs]) => ({ id, label, items: NAV.filter((n) => tabs.includes(n.id)) }));
@@ -2135,6 +2138,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           {activeTab === 'general' && generalTab}
           {activeTab === 'translate' && translateTab}
           {activeTab === 'voice' && voiceTab}
+          {activeTab === 'overlay' && <OverlayTab />}
           {activeTab === 'shortcuts' && shortcutsTab}
           {activeTab === 'history' && <HistoryTab />}
           {activeTab === 'appearance' && <AppearanceTab notchAvailable={notchAvailable} lookAgain={lookAgain} />}

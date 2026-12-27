@@ -488,8 +488,15 @@ is(sanitizeQuietApps([{ id: 'a.b', name: 'A' }, { id: 'a.b', name: 'again' }, { 
     for (let k = 0; k <= 1; k += 0.01) { const p = pose(act, k); assert.ok([p.x, p.y, p.turn, p.out, ...Object.values(p.mood)].every(Number.isFinite) && Math.abs(p.y) < 1.1 && Math.abs(p.x) < 0.6, `${act} stays in its window at ${k}`); }
   }
   assert.ok([...FREE, ...DOCKED].every((a) => LASTS[a] > 0));
+  // Shaken to and fro it gets dizzy; carried somewhere, slowly to and fro, or trembling a little it does not.
+  const { Shaken, Tapped } = await load('mascot/shaken.ts');
+  const shake = (at, ms) => { const s = new Shaken(); s.begin(at(0)); let n = 0; for (let t = 0; t < ms; t += 16) n += Number(s.moved(at(t), t)); return n; };
+  assert.ok(shake((t) => 500 + 90 * Math.sin(t / 45), 1600) >= 1, 'shaken');
+  assert.equal(shake((t) => 500 + t, 1600) + shake((t) => 500 + 300 * Math.sin(t / 400), 6000) + shake((t) => 500 + 9 * Math.sin(t / 30), 3000) + shake((t) => 500 + (t < 700 ? t : 1400 - t), 1400), 0, 'only carried');
+  const tap = new Tapped();
+  is([0, 200, 400, 600, 800, 3000, 9000].map((t) => tap.click(t)), ['opens', 'tickles', 'tickles', 'dizzy', 'dizzy', 'opens', 'opens'], 'clicked again and again');
   const { sanitizeLook } = await load('mascot/look.ts');
-  is(sanitizeLook({ size: 'huge', costume: 'pirate', often: 'x', rests: false }), { size: 'medium', costume: 'same', often: 'often', rests: false, quick: true, follows: true }, 'nonsense becomes the usual');
+  is(sanitizeLook({ size: 'huge', costume: 'pirate', often: 'x', rests: false }), { size: 'medium', costume: 'same', often: 'often', rests: false, quick: true, follows: true, panel: 'black' }, 'nonsense becomes the usual');
 }
 
 // ---- live text that follows the language one speaks

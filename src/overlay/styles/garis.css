@@ -1,0 +1,13 @@
+/* Garis Tepi: huruf berongga; kata terbaru terisi penuh. */
+.cap-stage[data-style='garis'] .cap-ink {
+  color: transparent;
+  -webkit-text-stroke: 0.045em var(--cap-text);
+  filter: drop-shadow(0.025em 0 0 var(--cap-stroke)) drop-shadow(-0.025em 0 0 var(--cap-stroke))
+    drop-shadow(0 0.025em 0 var(--cap-stroke)) drop-shadow(0 -0.025em 0 var(--cap-stroke))
+    drop-shadow(0 0.05em 0.08em var(--cap-stroke-soft));
+}
+
+.cap-stage[data-style='garis'] .cap-word.cap-latest .cap-ink {
+  color: var(--cap-accent);
+  -webkit-text-stroke-color: var(--cap-accent);
+}

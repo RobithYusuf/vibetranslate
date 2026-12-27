@@ -23,7 +23,7 @@ use crate::speech_worker::Worker;
 
 pub const LABEL: &str = "subtitles";
 const SR: usize = 16_000;
-const CHUNK: usize = SR / 10;
+pub(crate) const CHUNK: usize = SR / 10;
 /// Farther behind than this, the older sound is left out: a subtitle for what was said some seconds
 /// ago is of no use to anybody.
 const FAR_BEHIND: usize = 3 * SR;
@@ -32,7 +32,7 @@ const KEEP_WHEN_BEHIND: usize = SR;
 const NOTHING_AFTER: Duration = Duration::from_secs(8);
 /// A sentence in which nothing more is heard for this long is over, full stop or not: the film was
 /// paused in the middle of it, or music goes on where the voice ended.
-const LEFT_OPEN: Duration = Duration::from_secs(4);
+pub(crate) const LEFT_OPEN: Duration = Duration::from_secs(4);
 /// On a Mac the tap brings silence too when nothing plays. Nothing at all for this long: it died, and
 /// while we speak the film with it, which only we play. Windows does send nothing in a pause.
 const DEAD_AFTER: Duration = Duration::from_secs(3);
@@ -63,11 +63,11 @@ enum State {
 }
 
 #[derive(Serialize, Clone)]
-struct Line {
+pub(crate) struct Line {
     /// Sentences that are final now.
-    said: Vec<String>,
+    pub(crate) said: Vec<String>,
     /// The one still being spoken, as far as it is understood.
-    open: String,
+    pub(crate) open: String,
 }
 
 #[tauri::command]
@@ -372,7 +372,7 @@ fn slept(last: &mut SystemTime, now: SystemTime) -> bool {
 
 /// The process with the model. When it does not answer or is gone, for instance because the computer
 /// slept in the middle of a request, a new one takes over: a film should not end with "Try again".
-struct Ears<'a> {
+pub(crate) struct Ears<'a> {
     worker: Worker,
     /// Its id, and the language it listens to.
     model: (&'a str, &'a str),
@@ -383,7 +383,7 @@ struct Ears<'a> {
 }
 
 impl<'a> Ears<'a> {
-    fn start(model: (&'a str, &'a str), dir: &'a std::path::Path, which: Option<&'a std::path::Path>) -> Result<Self, String> {
+    pub(crate) fn start(model: (&'a str, &'a str), dir: &'a std::path::Path, which: Option<&'a std::path::Path>) -> Result<Self, String> {
         Ok(Self { worker: Self::load(model, dir, which)?, model, dir, which, renewed: None })
     }
 
@@ -393,6 +393,21 @@ impl<'a> Ears<'a> {
         let r = worker.call(&json!({ "op": "load", "model": model, "lang": lang, "dir": dir.to_string_lossy(), "which": which.map(|w| w.to_string_lossy()) }), Duration::from_secs(60))?;
         crate::diag::log("subtitles", &format!("listening with {model} to {lang}, tells other languages={}, ready in {}ms", r["which"], t0.elapsed().as_millis()));
         Ok(worker)
+    }
+
+    /// The words in the next piece of sound; nothing when it had to be started again.
+    pub(crate) fn caption(&mut self, chunk: &[f32]) -> Result<Option<Line>, String> {
+        let pcm: Vec<u8> = chunk.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+        let pcm = base64::engine::general_purpose::STANDARD.encode(pcm);
+        Ok(self.ask(&json!({ "op": "caption", "pcm": pcm }))?.map(|r| Line {
+            said: r["said"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(),
+            open: r["open"].as_str().unwrap_or("").to_string(),
+        }))
+    }
+
+    /// The sentence that is open is over.
+    pub(crate) fn renew(&mut self) -> Result<(), String> {
+        self.ask(&json!({ "op": "renew" })).map(|_| ())
     }
 
     /// Its answer; nothing when it had to be started again, and this request is lost.

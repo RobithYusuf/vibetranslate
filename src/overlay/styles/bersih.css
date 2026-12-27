@@ -1,0 +1,11 @@
+/* Bersih: minimalis, tanpa garis tepi, hanya bayangan halus agar tetap terbaca. */
+.cap-stage[data-style='bersih'] {
+  letter-spacing: -0.01em;
+}
+
+.cap-stage[data-style='bersih'] .cap-ink {
+  text-shadow:
+    0 0.02em 0.05em var(--cap-stroke-soft),
+    0 0.05em 0.2em var(--cap-stroke-soft),
+    0 0 0.6em var(--cap-stroke-soft);
+}

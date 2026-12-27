@@ -18,6 +18,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.138',
+    date: '2026-12-28',
+    changes: [
+      { en: 'New page “Overlay”: what you say appears as moving subtitles in OBS, in fourteen styles, translated too if you like', id: 'Halaman baru “Overlay”: ucapanmu tampil sebagai subtitle bergerak di OBS, dengan 14 gaya, bisa sekalian diterjemahkan' },
+      { en: 'History has a map of what you talk about: put misheard words right for good, and make sentences you repeat a quick text', id: 'Riwayat punya peta ucapanmu: betulkan kata yang salah dengar untuk seterusnya, dan simpan kalimat yang sering diulang' },
+      { en: 'Recordings are translated better by an AI and can be saved as a subtitle file (SRT); live subtitles come in three looks, and a fan or wind disturbs the live text far less', id: 'Terjemahan rekaman lebih baik dengan AI dan bisa disimpan sebagai file subtitle (SRT); subtitle langsung punya tiga tampilan, dan kipas atau angin jauh lebih jarang mengganggu teks langsung' },
+    ],
+  },
+  {
+    version: '1.0.137',
+    date: '2026-12-27',
+    changes: [
+      { en: 'Shake the mascot, or click it again and again, and it gets dizzy', id: 'Goyang maskotnya atau klik berkali-kali, dan ia jadi pusing' },
+      { en: 'At the edge of the screen the mascot can sit in black, in a see-through panel or in nothing at all', id: 'Di tepi layar, latar maskot bisa hitam, transparan, atau tanpa latar' },
+      { en: 'The mascot keeps still while you speak: the popup already moves with your voice', id: 'Maskot diam saat kamu bicara, karena popup sudah bergerak mengikuti suaramu' },
+    ],
+  },
+  {
     version: '1.0.136',
     date: '2026-12-27',
     changes: [

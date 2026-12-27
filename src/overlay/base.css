@@ -1,0 +1,123 @@
+/*
+  Dasar caption. Semua ukuran gaya memakai em supaya ikut skala ukuran huruf
+  (overlay 1080p maupun contoh kecil di panel).
+
+  Variabel yang diisi dari pengaturan (look.ts):
+    --cap-size, --cap-font, --cap-font-scale, --cap-weight,
+    --cap-text, --cap-accent, --cap-stroke, --cap-stroke-soft, --cap-box
+*/
+
+.cap-stage {
+  --cap-pad-x: 115px;
+  --cap-pad-y: 97px;
+  /* Garis tepi 8 arah dari text-shadow: lebih rapi daripada -webkit-text-stroke di CEF lama. */
+  --cap-o: 0.055em;
+  --cap-outline: var(--cap-o) 0 0 var(--cap-stroke),
+    calc(var(--cap-o) * -1) 0 0 var(--cap-stroke), 0 var(--cap-o) 0 var(--cap-stroke),
+    0 calc(var(--cap-o) * -1) 0 var(--cap-stroke), var(--cap-o) var(--cap-o) 0 var(--cap-stroke),
+    calc(var(--cap-o) * -1) calc(var(--cap-o) * -1) 0 var(--cap-stroke),
+    var(--cap-o) calc(var(--cap-o) * -1) 0 var(--cap-stroke),
+    calc(var(--cap-o) * -1) var(--cap-o) 0 var(--cap-stroke);
+
+  box-sizing: border-box;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  height: 100%;
+  padding: var(--cap-pad-y) var(--cap-pad-x);
+  pointer-events: none;
+  color: var(--cap-text);
+  font-family: var(--cap-font);
+  font-size: calc(var(--cap-size) * var(--cap-font-scale));
+  font-weight: var(--cap-weight);
+  line-height: 1.15;
+  /* Huruf satu ketebalan jangan ditebalkan palsu oleh browser. */
+  font-synthesis: none;
+}
+
+.cap-stage.cap-thumb {
+  --cap-pad-x: 0px;
+  --cap-pad-y: 0px;
+}
+
+.cap-stage[data-position='top'] {
+  align-items: start;
+}
+
+.cap-stage[data-position='middle'] {
+  align-items: center;
+}
+
+.cap-stage[data-align='left'] {
+  justify-items: start;
+}
+
+.cap-stage[data-align='right'] {
+  justify-items: end;
+}
+
+/* Baris lama (sedang keluar) dan baris baru menempati sel grid yang sama. */
+.cap-line {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  column-gap: 0.3em;
+  row-gap: 0.08em;
+  max-width: 100%;
+}
+
+/* Baris kosong (setelah dihapus) tetap ada di DOM supaya transisi keluar baris lama
+   berjalan, tapi tidak boleh menggambar kotak/pita kosong. */
+.cap-line.cap-empty {
+  display: none;
+}
+
+.cap-stage[data-align='left'] .cap-line {
+  justify-content: flex-start;
+}
+
+.cap-stage[data-align='right'] .cap-line {
+  justify-content: flex-end;
+}
+
+.cap-upper .cap-line {
+  text-transform: uppercase;
+}
+
+.cap-word {
+  display: inline-block;
+}
+
+.cap-ink {
+  display: inline-block;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    transform 150ms ease;
+}
+
+/* Penanda kata terbaru bawaan; gaya tertentu menggantinya. */
+.cap-latest .cap-ink {
+  color: var(--cap-accent);
+}
+
+/* Masuknya kotak/pita/gelembung baris baru. */
+@keyframes cap-box-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+/* The line, and under it the same in the other language. */
+.cap-now { grid-area: 1 / 1; display: grid; gap: 0.12em; max-width: 100%; justify-items: inherit; }
+.cap-under {
+  max-width: 100%; font-family: 'Plus Jakarta Sans Variable', system-ui, sans-serif; font-weight: 700; font-size: 0.42em; line-height: 1.3; text-align: center; text-transform: none; color: #fff;
+  text-shadow: 0 0 0.12em rgba(0, 0, 0, 0.95), 0 0.05em 0.25em rgba(0, 0, 0, 0.9), 0 0 0.6em rgba(0, 0, 0, 0.6);
+}
+.cap-leaves { animation: cap-leaves 200ms ease-in forwards; }
+@keyframes cap-leaves { to { opacity: 0; transform: translateY(-24px); } }
+/* A sample is one line, whatever the width. */
+.cap-thumb .cap-line { flex-wrap: nowrap; white-space: nowrap; }

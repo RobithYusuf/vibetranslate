@@ -533,7 +533,9 @@ export default function SubtitleOverlay() {
 
   const close = useCallback(() => void invoke('subtitles_close'), []);
   // Only the words: what has to be read or pressed keeps its box.
-  const plain = isMac() && prefs.look === 'lines' && text && fixed;
+  const plain = isMac() && text && fixed;
+  const behind = !plain ? '' : { lines: 'vt-over-film', box: '', bare: 'vt-shadowed' }[prefs.look];
+  const boxed = plain && prefs.look === 'box';
   const boxless = isMac() && (bare || plain);
 
   // The buttons, and the edges that can be dragged, come when the mouse does.
@@ -675,7 +677,7 @@ export default function SubtitleOverlay() {
                 <>
                   <span>{t('subLook')}</span>
                   <span className="flex gap-1.5">
-                    {(['lines', 'box'] as const).map((l) => <button key={l} type="button" aria-pressed={prefs.look === l} onClick={() => change({ look: l })} className={chip(prefs.look === l)}>{t(l === 'lines' ? 'subLookPlain' : 'subLookBox')}</button>)}
+                    {([['lines', 'subLookLines'], ['box', 'subLookBox'], ['bare', 'subLookBare']] as const).map(([l, k]) => <button key={l} type="button" aria-pressed={prefs.look === l} onClick={() => change({ look: l })} className={chip(prefs.look === l)}>{t(k)}</button>)}
                   </span>
                 </>
               )}
@@ -683,15 +685,17 @@ export default function SubtitleOverlay() {
           ) : text ? (
             <>
               {otherLanguage && <div className="mb-2">{otherLanguage}</div>}
-              <div ref={textRef} className={`overflow-hidden font-medium ${view.whole ? 'text-center' : ''}`} style={{ fontSize: size.px, lineHeight: LINE, minHeight: both ? Math.ceil(size.px * LINE * LINES) : undefined, maxHeight: Math.ceil(size.px * LINE * LINES) }}>
-                <div>
-                  {shown.map((l) => <p key={l.key} dir="auto"><span className={plain ? 'vt-over-film' : ''}>{l.text}</span></p>)}
+              <div className={`vt-subtitle-font ${boxed ? `vt-sub-box ${view.whole ? '' : '-ml-3.5'}` : ''}`}>
+                <div ref={textRef} className={`overflow-hidden ${plain ? '' : 'font-medium'} ${view.whole ? 'text-center' : ''}`} style={{ fontSize: size.px, lineHeight: LINE, minHeight: both ? Math.ceil(size.px * LINE * LINES) : undefined, maxHeight: Math.ceil(size.px * LINE * LINES) }}>
+                  <div>
+                    {shown.map((l) => <p key={l.key} dir="auto" className={view.whole ? 'text-balance' : ''}><span className={behind}>{l.text}</span></p>)}
+                  </div>
                 </div>
+                {original && said && (
+                  // Its end is what is being said now.
+                  <p dir={from === 'ar' ? 'ltr' : 'rtl'} className={`mt-1.5 truncate ${view.whole ? 'text-center' : from === 'ar' ? 'text-right' : 'text-left'} ${plain ? 'text-white/85' : 'text-white/60'}`} style={{ fontSize: size.px * 0.62, lineHeight: 1.4 }}><bdi dir="auto" className={behind}>{said}</bdi></p>
+                )}
               </div>
-              {original && said && (
-                // Its end is what is being said now.
-                <p dir={from === 'ar' ? 'ltr' : 'rtl'} className={`mt-1.5 truncate ${view.whole ? 'text-center' : from === 'ar' ? 'text-right' : 'text-left'} ${plain ? 'text-white/85' : 'text-white/60'}`} style={{ fontSize: size.px * 0.62, lineHeight: 1.4 }}><bdi dir="auto" className={plain ? 'vt-over-film' : ''}>{said}</bdi></p>
-              )}
             </>
           ) : otherLanguage || (!bare && (
             <div role="status" className="vt-fade flex min-h-[40px] items-center gap-3.5 text-[13.5px] leading-[1.45]">

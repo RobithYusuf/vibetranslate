@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import {
-  Captions, Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, SpellCheck, AppWindow, X,
+  Captions, Network, Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, SpellCheck, AppWindow, X,
   History as HistoryIcon, LayoutGrid, List, Maximize2, PencilLine, Settings2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -14,6 +14,7 @@ import { Listen, ListenIcon } from './Listen';
 import Made, { PLACE, doerName } from './Made';
 import FilmText from './FilmText';
 import Pages from './Pages';
+import WordMap from './WordMap';
 import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -24,6 +25,7 @@ import {
   listHistory, deleteHistory, setHistoryPinned, clearHistory, historyImage, openHistoryImage,
   type HistoryEntry, type HistoryKind,
 } from '@/services/history';
+import { forgetLooked } from '@/services/wordMap';
 
 const PAGE = 25;
 
@@ -343,6 +345,7 @@ export default function HistoryTab() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [page, setPage] = useState(1);
+  const [map, setMap] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const view = prefs.historyLook;
 
@@ -443,7 +446,7 @@ export default function HistoryTab() {
                     <button
                       type="button"
                       className={btnDanger}
-                      onClick={() => { setConfirmClear(false); void clearHistory().then(() => toast.success(t('histCleared'))); }}
+                      onClick={() => { setConfirmClear(false); forgetLooked(); void clearHistory().then(() => toast.success(t('histCleared'))); }}
                     >
                       {t('histClear')}
                     </button>
@@ -479,6 +482,7 @@ export default function HistoryTab() {
               { value: 'cards', label: <LayoutGrid size={14} />, title: t('histViewCards') },
             ]}
           />
+          <button type="button" aria-haspopup="dialog" onClick={() => setMap(true)} className={`${btnSecondary} shrink-0`}><Network size={14} />{t('wmOpen')}</button>
           <button
             type="button"
             onClick={() => setShowSettings((v) => !v)}
@@ -538,6 +542,7 @@ export default function HistoryTab() {
         <Pages page={page} size={PAGE} total={total} onPage={(p) => { setPage(p); top.current?.closest('.overflow-y-auto')?.scrollTo({ top: 0 }); }} />
       </section>
 
+      {map && <WordMap onClose={() => setMap(false)} />}
       {detail && <Detail e={detail} t={t} when={fullFmt.format(new Date(detail.createdAt))} onClose={() => setDetailId(null)} />}
     </div>
   );

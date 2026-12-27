@@ -1,0 +1,6 @@
+/* Tegas: putih tebal, garis tepi hitam, bayangan lembut. Gaya bawaan. */
+.cap-stage[data-style='tegas'] .cap-ink {
+  text-shadow:
+    var(--cap-outline),
+    0 0.1em 0.2em var(--cap-stroke-soft);
+}

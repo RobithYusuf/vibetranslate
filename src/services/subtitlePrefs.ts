@@ -30,6 +30,9 @@ export function dragged(from: { width: number; px: number }, by: number, corner:
   return { width: Math.round(within((from.width * px) / from.px, WIDTHS)), px: Math.round(px * 10) / 10 };
 }
 
+/** Behind the words: a strip per line, one box around them all, or only a shadow. */
+export type SubtitleLook = 'lines' | 'box' | 'bare';
+
 export type SubtitleVoice = 'off' | 'auto' | 'high' | 'low';
 
 /** What the user chose in the subtitle window. Kept by that window itself (every window of the app
@@ -50,9 +53,8 @@ export interface SubtitlePrefs {
   size: SubtitleSize;
   /** The user dragged an edge or a corner: its width and its letters since. Not set: those of `size`. */
   own?: { width: number; px: number };
-  /** Each line on a strip of its own, as long as the line, or all in one box (a Mac, where the
-   *  window can be see-through). */
-  look: 'lines' | 'box';
+  /** What the words stand on (a Mac, where the window can be see-through; elsewhere it is the box). */
+  look: SubtitleLook;
   /** Only what this app plays; not set: everything (a Mac). */
   app?: { id: string; name: string };
   /** Read the subtitle the film itself shows, so that ours is not later than it (services/shownFollower.ts).
@@ -96,7 +98,7 @@ export function readSubtitlePrefs(): SubtitlePrefs {
       spoke: speaks(raw.voice) ?? speaks(raw.spoke),
       size,
       own: own && Number.isFinite(own.width) && Number.isFinite(own.px) ? dragged(own, 0, true) : undefined,
-      look: raw.look === 'box' ? 'box' : 'lines',
+      look: raw.look === 'box' || raw.look === 'bare' ? raw.look : 'lines',
       read: typeof raw.read === 'boolean' ? raw.read : undefined,
       app: typeof app?.id === 'string' && app.id && typeof app.name === 'string' ? { id: app.id, name: app.name } : undefined,
       at: known && [known[0] + aside, known[1]],

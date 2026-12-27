@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, CheckCircle2, Copy, Download, ExternalLink, FolderOpen, Loader2, RefreshCw, Send } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Copy, Download, FolderOpen, Globe, Loader2, RefreshCw, Send } from 'lucide-react';
 import logo from '@/assets/logo.png';
 import APP_CONFIG from '@/config';
 import { useI18n } from '@/i18n';
@@ -84,7 +84,12 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-3.5 py-3.5">
             <img src={logo} alt="" className="h-11 w-11 shrink-0 rounded-[11px]" draggable={false} />
             <div className="min-w-[180px] flex-1">
-              <div className="font-brand text-[15px] font-bold leading-tight text-ink">VibeTranslate</div>
+              <div className="flex items-center gap-1">
+                <span className="font-brand text-[15px] font-bold leading-tight text-ink">VibeTranslate</span>
+                <button type="button" onClick={() => { void openShell('https://vibetranslate.web.id'); }} title={t('aboutSite')} aria-label={t('aboutSite')} className="vt-press -my-1 grid h-6 w-6 place-items-center rounded-[6px] text-ink-3 hover:bg-group-2 hover:text-accent-ink">
+                  <Globe size={14} />
+                </button>
+              </div>
               <div className="mt-0.5 text-[12px] text-ink-2">
                 {t('versionLabel').replace('{v}', appVersion)}
                 {(update?.waiting || update?.checkedAt) && ` · ${update.waiting ? t('aboutWaiting').replace('{v}', update.waiting) : t('aboutLatest')}`}
@@ -108,15 +113,6 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
             desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('autoUpdateDesc')}
             aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />}
           />
-          <div className="flex flex-wrap gap-2 px-3.5 py-2.5">
-            {([
-              ['aboutSite', 'aboutSiteDesc', 'https://vibetranslate.web.id'],
-              ['aboutCode', 'aboutCodeDesc', 'https://github.com/RobithYusuf/vibetranslate'],
-              ['aboutParts', 'aboutPartsDesc', 'https://github.com/RobithYusuf/vibetranslate/blob/main/src-tauri/resources/THIRD-PARTY-NOTICES.md'],
-            ] as const).map(([title, desc, url]) => (
-              <button key={title} onClick={() => { void openShell(url); }} title={t(desc)} className={btnSecondary}>{t(title)}<ExternalLink size={13} /></button>
-            ))}
-          </div>
         </Group>
       </Section>
 

@@ -1,0 +1,19 @@
+/*
+  Gradasi: isi huruf gradasi dari warna teks ke aksen.
+  Garis tepi memakai filter drop-shadow karena text-shadow akan menutupi gradasi.
+*/
+.cap-stage[data-style='gradasi'] .cap-ink {
+  color: transparent;
+  background-image: linear-gradient(180deg, var(--cap-text) 15%, var(--cap-accent) 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0.035em 0 0 var(--cap-stroke)) drop-shadow(-0.035em 0 0 var(--cap-stroke))
+    drop-shadow(0 0.035em 0 var(--cap-stroke)) drop-shadow(0 -0.035em 0 var(--cap-stroke))
+    drop-shadow(0 0.08em 0.1em rgb(0 0 0 / 0.4));
+}
+
+.cap-stage[data-style='gradasi'] .cap-word.cap-latest .cap-ink {
+  color: transparent;
+  background-image: linear-gradient(180deg, #ffffff 10%, var(--cap-accent) 85%);
+  transform: scale(1.06);
+}

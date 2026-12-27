@@ -28,6 +28,7 @@ const settingsCode = () => import('./components/Settings');
 const Settings = lazy(() => settingsCode());
 const UpdateModal = lazy(() => import('./components/UpdateModal'));
 const SubtitleOverlay = lazy(() => import('./components/SubtitleOverlay'));
+const OverlayEngine = lazy(() => import('./components/OverlayEngine'));
 import { useApplyTheme } from './components/settings/theme';
 import BootScreen, { firstOpen } from './components/BootScreen';
 
@@ -62,7 +63,7 @@ function App() {
   // press and closes it after a few idle minutes (brain.rs), so Settings is only a window.
   const hash = window.location.hash;
   const isBrain = hash === '#/brain';
-  const isMainWindow = hash !== '#/popup' && hash !== '#/loading' && hash !== '#/recording' && hash !== '#/transcript' && hash !== '#/subtitles' && !isBrain;
+  const isMainWindow = hash !== '#/popup' && hash !== '#/loading' && hash !== '#/recording' && hash !== '#/transcript' && hash !== '#/subtitles' && hash !== '#/overlay' && !isBrain;
 
   // In-app auto-update (main window only): auto-checks then shows a confirm modal.
   const updater = useUpdater(isMainWindow);
@@ -301,6 +302,10 @@ function App() {
 
   if (hash === '#/recording') {
     return <RecordingOverlay />;
+  }
+
+  if (hash === '#/overlay') {
+    return settingsLoaded ? <Suspense fallback={null}><OverlayEngine /></Suspense> : null;
   }
 
   if (hash === '#/subtitles') {

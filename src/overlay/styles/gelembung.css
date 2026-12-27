@@ -1,0 +1,37 @@
+/* Gelembung: balon percakapan putih dengan ekor. */
+.cap-stage[data-style='gelembung'] .cap-line {
+  position: relative;
+  padding: 0.18em 0.62em 0.24em;
+  border-radius: 0.75em;
+  background: var(--cap-box);
+  color: var(--cap-text);
+  box-shadow: 0 0.18em 0.5em rgb(0 0 0 / 0.25);
+}
+
+.cap-stage[data-style='gelembung'] .cap-line::after {
+  content: '';
+  position: absolute;
+  bottom: -0.3em;
+  left: 1.1em;
+  border-style: solid;
+  border-width: 0.34em 0.34em 0 0;
+  border-color: var(--cap-box) transparent transparent transparent;
+}
+
+.cap-stage[data-style='gelembung'][data-align='right'] .cap-line::after {
+  left: auto;
+  right: 1.1em;
+  border-width: 0.34em 0 0 0.34em;
+}
+
+.cap-stage[data-style='gelembung']:not([data-anim='none']) .cap-line {
+  transform-origin: 1.2em 100%;
+  animation: cap-bubble-in 320ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+}
+
+@keyframes cap-bubble-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}

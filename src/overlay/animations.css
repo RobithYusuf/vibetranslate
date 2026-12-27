@@ -1,0 +1,257 @@
+/*
+  Animasi masuk per kata, dipasang di .cap-word (hiasan gaya ada di .cap-ink).
+  fill-mode "backwards": kata tersembunyi selama jeda stagger, dan setelah selesai
+  tidak ada sisa transform/clip-path yang menempel.
+*/
+
+/* Pop memantul */
+.cap-anim-pop {
+  animation: cap-pop 420ms ease-out backwards;
+}
+
+@keyframes cap-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  80% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Naik dari bawah */
+.cap-anim-rise {
+  animation: cap-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes cap-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.6em);
+  }
+}
+
+/* Muncul dari blur */
+.cap-anim-unblur {
+  animation: cap-unblur 380ms ease-out backwards;
+}
+
+@keyframes cap-unblur {
+  from {
+    opacity: 0;
+    filter: blur(0.25em);
+    transform: scale(1.08);
+  }
+}
+
+/* Jatuh memantul: jatuh dipercepat, lalu dua pantulan yang makin kecil. */
+.cap-anim-drop {
+  animation: cap-drop 640ms linear backwards;
+}
+
+@keyframes cap-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-1.4em);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  12% {
+    opacity: 1;
+  }
+  45% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  65% {
+    transform: translateY(-0.22em);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  82% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  91% {
+    transform: translateY(-0.06em);
+    animation-timing-function: ease-in;
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Hentak: datang dari besar, menghantam, lalu bergetar sedikit. */
+.cap-anim-slam {
+  animation: cap-slam 440ms backwards;
+}
+
+@keyframes cap-slam {
+  0% {
+    opacity: 0;
+    transform: scale(2.4);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.94);
+    animation-timing-function: ease-out;
+  }
+  60% {
+    transform: scale(1.03) translateX(-0.03em);
+  }
+  72% {
+    transform: translateX(0.03em);
+  }
+  84% {
+    transform: translateX(-0.015em);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Kenyal: memipih dan memanjang seperti jeli. */
+.cap-anim-jelly {
+  transform-origin: 50% 90%;
+  animation: cap-jelly 640ms ease-out backwards;
+}
+
+@keyframes cap-jelly {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1.18, 0.82);
+  }
+  45% {
+    transform: scale(0.86, 1.14);
+  }
+  60% {
+    transform: scale(1.06, 0.94);
+  }
+  75% {
+    transform: scale(0.98, 1.02);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Balik 3D: berputar dari bawah pada sumbu X. */
+.cap-anim-flip {
+  transform-origin: 50% 100%;
+  animation: cap-flip 520ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@keyframes cap-flip {
+  0% {
+    opacity: 0;
+    transform: perspective(8em) rotateX(-100deg);
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(8em) rotateX(0deg);
+  }
+}
+
+/* Ayun: berayun dari sudut kiri bawah. */
+.cap-anim-swing {
+  transform-origin: 0% 100%;
+  animation: cap-swing 640ms ease-out backwards;
+}
+
+@keyframes cap-swing {
+  0% {
+    opacity: 0;
+    transform: rotate(-40deg);
+  }
+  40% {
+    opacity: 1;
+    transform: rotate(12deg);
+  }
+  62% {
+    transform: rotate(-6deg);
+  }
+  80% {
+    transform: rotate(2deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Geser dari kiri */
+.cap-anim-slide {
+  animation: cap-slide 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes cap-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-0.9em);
+  }
+}
+
+/* Sapuan: terbuka dari kiri ke kanan. Inset negatif memberi ruang untuk garis tepi/bayangan. */
+.cap-anim-wipe {
+  animation: cap-wipe 380ms cubic-bezier(0.65, 0, 0.35, 1) backwards;
+}
+
+@keyframes cap-wipe {
+  from {
+    clip-path: inset(-0.5em calc(100% + 0.5em) -0.5em -0.5em);
+  }
+  to {
+    clip-path: inset(-0.5em -0.5em -0.5em -0.5em);
+  }
+}
+
+/* Glitch: lompatan posisi, irisan, dan pecahan warna merah/biru. */
+.cap-anim-glitch {
+  animation: cap-glitch 460ms steps(1, end) backwards;
+}
+
+@keyframes cap-glitch {
+  0% {
+    opacity: 0;
+    transform: translate(0.12em, 0) skewX(18deg);
+    clip-path: inset(0 0 60% 0);
+    filter: drop-shadow(0.06em 0 0 #ff2a55) drop-shadow(-0.06em 0 0 #00e5ff);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-0.1em, 0.03em) skewX(-12deg);
+    clip-path: inset(40% 0 0 0);
+  }
+  30% {
+    transform: translate(0.08em, -0.02em);
+    clip-path: inset(0 0 25% 0);
+    filter: drop-shadow(-0.05em 0 0 #ff2a55) drop-shadow(0.05em 0 0 #00e5ff);
+  }
+  45% {
+    transform: translate(-0.05em, 0) skewX(8deg);
+    clip-path: inset(15% 0 35% 0);
+  }
+  60% {
+    transform: translate(0.03em, 0.01em);
+    clip-path: inset(-0.5em);
+    filter: none;
+  }
+  75% {
+    transform: translate(-0.02em, 0);
+  }
+  100% {
+    transform: none;
+    clip-path: inset(-0.5em);
+  }
+}

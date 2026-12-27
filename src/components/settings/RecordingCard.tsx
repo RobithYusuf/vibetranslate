@@ -5,14 +5,18 @@ import ReadableText from '@/components/ReadableText';
 import Select from '@/components/Select';
 import { setClipboardText } from '@/services/clipboard';
 import { diag, errorKind } from '@/services/diag';
-import { startTranslator, translationModels } from '@/services/localTranslator';
+import { startTranslator, translationModels, type LocalTranslator } from '@/services/localTranslator';
 import { downloadModels, missingModels, type ModelNeed } from '@/services/models';
-import { hearRecording, hearWithOther, otherEngine, paragraphs, readRecording } from '@/services/recordings';
+import { hearRecording, hearWithOther, otherEngine, paragraphs, readRecording, type Said } from '@/services/recordings';
+import { translateSentences, type Translated } from '@/services/recordingTranslation';
+import { serverLines } from '@/services/serverLines';
 import { useAppStore } from '@/stores/appStore';
 import { LANGUAGES } from '@/utils/constants';
 import { languageName } from '@/utils/helpers';
 import { guessLanguage } from '@/utils/language';
+import { together } from '@/utils/script';
 import { HEARD, SPOKEN, type Spoken } from '@/utils/spokenLanguages';
+import { srtOf } from '@/utils/srt';
 import { Work, useSaving, type Doing } from './FilesTab';
 import { Row, Segmented, btnPrimary, btnSecondary } from './ui';
 
@@ -32,6 +36,8 @@ export default function RecordingCard({ file, into, onDoing }: { file: File; int
   const [spoken, setSpoken] = useState<Spoken | 'other'>(language === 'id' ? 'id' : 'en');
   const [need, setNeed] = useState<ModelNeed[]>([]);
   const [text, setText] = useState('');
+  /** The same, sentence by sentence with their times. The models for other languages do not tell those. */
+  const [said, setSaid] = useState<Said[] | null>(null);
   const pcm = useRef<Int16Array | null>(null);
   const work = useRef<AbortController | null>(null);
 
@@ -69,6 +75,7 @@ export default function RecordingCard({ file, into, onDoing }: { file: File; int
     work.current = control;
     const t0 = performance.now();
     setText('');
+    setSaid(null);
     let step: 'download' | 'hear' = 'download';
     try {
       if (need.length) {
@@ -85,11 +92,13 @@ export default function RecordingCard({ file, into, onDoing }: { file: File; int
           setStage({ is: 'hearing', part });
         }, control.signal));
       } else {
-        const said = await hearRecording(sound, spoken, (all, part) => {
+        const heard = await hearRecording(sound, spoken, (all, part) => {
           setText(paragraphs(all));
           setStage({ is: 'hearing', part });
         }, control.signal);
-        setText(paragraphs(said));
+        if (control.signal.aborted) return;
+        setText(paragraphs(heard));
+        setSaid(heard);
       }
       if (control.signal.aborted) return;
       diag('files', `${Math.round(sound.length / 16_000)}s of sound to text in ${Math.round((performance.now() - t0) / 1000)}s`);
@@ -134,21 +143,25 @@ export default function RecordingCard({ file, into, onDoing }: { file: File; int
       {stage.is === 'downloading' && <Work key="d" words={t('filesDownloading')} part={stage.part} onCancel={cancel} />}
       {stage.is === 'hearing' && <Work key="h" words={t('filesHearing')} part={stage.part} onCancel={cancel} />}
       {text && (stage.is === 'hearing' || stage.is === 'done') && (
-        <Result text={text} name={file.name} from={spoken === 'other' ? null : spoken} to={into ?? targetLang} done={stage.is === 'done'} onDoing={setWithText} />
+        <Result text={text} said={said} name={file.name} from={spoken === 'other' ? null : spoken} to={into ?? targetLang} done={stage.is === 'done'} onDoing={setWithText} />
       )}
     </>
   );
 }
 
+/** One after the other. */
+const sentences = (text: string, lang: string) => [...new Intl.Segmenter(lang, { granularity: 'sentence' }).segment(text)].map((s) => s.segment.trim()).filter(Boolean);
+
 const lengthOf = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 /** The text, and beside it, once asked for, its translation. */
-function Result({ text, name, from, to, done, onDoing }: { text: string; name: string; from: string | null; to: string; done: boolean; onDoing: (what: Doing) => void }) {
+function Result({ text, said, name, from, to, done, onDoing }: { text: string; said: Said[] | null; name: string; from: string | null; to: string; done: boolean; onDoing: (what: Doing) => void }) {
   const { t, language } = useI18n();
   const source = from ?? (done ? guessLanguage(text) : null);
   const [target, setTarget] = useState(to);
   const [shown, setShown] = useState<'text' | 'translation'>('text');
   const [translated, setTranslated] = useState('');
+  const [result, setResult] = useState<(Translated & { online: boolean }) | null>(null);
   const [state, setState] = useState<'' | 'downloading' | 'translating' | 'filesNoDownload' | 'filesFailed'>('');
   const [part, setPart] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -166,40 +179,52 @@ function Result({ text, name, from, to, done, onDoing }: { text: string; name: s
   const doing: Doing = busy ? 'working' : taken === (translated || text) ? 'idle' : 'holding';
   useEffect(() => { onDoing(doing); }, [doing, onDoing]);
 
-  const translate = async () => {
+  const translate = async (online: boolean) => {
     if (!source) return;
     const { signal } = (run.current = new AbortController());
-    let step: 'filesNoDownload' | 'filesFailed' = 'filesNoDownload';
+    let step: 'filesNoDownload' | 'filesFailed' = 'filesFailed';
+    let own: LocalTranslator | null = null;
+    // The sentences as they were heard; without those, as they stand in the text.
+    const parts = said ? null : text.split('\n\n').map((p) => sentences(p, source));
+    const lines = said ? said.map(([s]) => s) : (parts ?? []).flat();
+    const t0 = performance.now();
+    setState('translating');
+    setPart(online ? 0 : null);
     try {
-      const need = await missingModels(models);
-      if (need.length) {
-        setState('downloading');
-        setPart(0);
-        await downloadModels(need, (p) => { if (!signal.aborted) setPart(p); });
-      }
+      const made = await translateSentences(lines, {
+        online: online ? serverLines(source, goal) : null,
+        here: async () => {
+          step = 'filesNoDownload';
+          const need = await missingModels(models);
+          if (need.length) {
+            setState('downloading');
+            setPart(0);
+            await downloadModels(need, (p) => { if (!signal.aborted) setPart(p); });
+          }
+          if (signal.aborted) throw new DOMException('', 'AbortError');
+          step = 'filesFailed';
+          setState('translating');
+          own = await startTranslator(source, goal);
+          return own.translate;
+        },
+        onPart: (p) => { if (!signal.aborted) setPart(p); },
+        signal,
+      });
       if (signal.aborted) return;
-      step = 'filesFailed';
-      setState('translating');
-      setPart(null);
-      const translator = await startTranslator(source, goal);
-      try {
-        const pieces = text.split('\n\n');
-        const out: string[] = [];
-        for (const piece of pieces) {
-          out.push(await translator.translate(piece));
-          if (signal.aborted) return;
-          setPart(out.length / pieces.length);
-        }
-        setTranslated(out.join('\n\n'));
-        setShown('translation');
-        setState('');
-      } finally {
-        translator.end();
-      }
+      let at = 0;
+      setTranslated(said
+        ? paragraphs(said.map(([, a, b], i): Said => [made.lines[i], a, b]))
+        : (parts ?? []).map((p) => made.lines.slice(at, (at += p.length)).reduce((a, b) => (a ? together([a, b]) : b), '')).join('\n\n'));
+      setResult({ ...made, online });
+      setShown('translation');
+      setState('');
+      diag('files', `${lines.length} sentences translated in ${Math.round((performance.now() - t0) / 1000)}s, ${made.here} of them here${made.why ? `: ${made.why}` : ''}`);
     } catch (e) {
       if (signal.aborted) return;
       diag('files', `text not translated: ${errorKind(String(e))}`);
       setState(step);
+    } finally {
+      (own as LocalTranslator | null)?.end();
     }
   };
   const cancel = () => {
@@ -228,15 +253,30 @@ function Result({ text, name, from, to, done, onDoing }: { text: string; name: s
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => void copy()} className={btnPrimary}>{copied ? <Check size={14} /> : <Copy size={14} />}{t(copied ? 'copied' : 'filesCopy')}</button>
             <button type="button" onClick={() => void save(`${base}${!inOther ? '' : ` (${languageName(goal, language)})`}.txt`, new TextEncoder().encode(now)).then((ok) => { if (ok) setTaken(now); })} className={btnSecondary}>{t('filesSave')}</button>
-            {models.length > 0 && !busy && (
-              <span className="ml-auto flex items-center gap-2">
-                <Select ariaLabel={t('toLang')} value={goal} onChange={(v) => { setTarget(v); setTranslated(''); setShown('text'); }} options={LANGUAGES.filter((l) => l.code !== 'auto' && l.code !== source).map((l) => ({ value: l.code, label: languageName(l.code, language) }))} className="w-[150px]" maxHeight={240} minWidth={140} searchable />
-                {!translated && <button type="button" onClick={() => void translate()} className={btnSecondary}>{t('filesTranslate')}</button>}
-              </span>
+            {said && (
+              // With the times of the sentences: a player opens it beside the video.
+              <button type="button" onClick={() => void save(`${base}.${inOther ? goal : source}.srt`, new TextEncoder().encode(srtOf(said.map(([s, a, b], i) => [(inOther && result?.lines[i]) || s, a, b])))).then((ok) => { if (ok) setTaken(now); })} className={btnSecondary}>{t('filesSubtitle')}</button>
             )}
           </div>
           {note}
+          {inOther && result?.why && result.here > 0 && <p className="text-[12px] text-ink-2">{t(result.why === 'used up' ? 'filesUsedUp' : 'filesNoAnswer').replace('{n}', String(result.here))}</p>}
           {(state === 'filesNoDownload' || state === 'filesFailed') && <p className="text-[12px] text-warn">{t(state)}</p>}
+        </div>
+      )}
+      {done && models.length > 0 && !busy && (
+        <div className="border-t border-line">
+          <Row
+            title={t('filesInto')}
+            desc={t('filesOnlineDesc')}
+            aside={(
+              <>
+                <Select ariaLabel={t('toLang')} value={goal} onChange={(v) => { setTarget(v); setTranslated(''); setResult(null); setShown('text'); }} options={LANGUAGES.filter((l) => l.code !== 'auto' && l.code !== source).map((l) => ({ value: l.code, label: languageName(l.code, language) }))} className="w-[140px]" maxHeight={240} minWidth={140} searchable />
+                {/* No choice made for anybody: what is said leaves the computer only when this is pressed. */}
+                <button type="button" disabled={result?.online === true} onClick={() => void translate(true)} className={btnSecondary}>{t('filesOnline')}</button>
+                <button type="button" disabled={result?.online === false} onClick={() => void translate(false)} className={btnSecondary}>{t('filesByHere')}</button>
+              </>
+            )}
+          />
         </div>
       )}
       {busy && <div className="border-t border-line"><Work key={state} words={t(state === 'downloading' ? 'filesDownloading' : 'filesTranslating')} part={part} onCancel={cancel} /></div>}

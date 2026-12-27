@@ -76,6 +76,11 @@ jobs:
         if: always()
         env:
           SMOKE_MODELS: smoke-models
+      # What is said, as a web page for OBS: the real app hears a recording, a real browser shows the words.
+      - run: node scripts/smoke/overlay.mjs src-tauri/target/debug/vibetranslate.exe smoke-out
+        if: always()
+        env:
+          SMOKE_MODELS: smoke-models
       # Subtitles of what the computer plays: these machines have no sound card, this puts one there.
       # Only here, on a machine that is thrown away, and in a workflow that knows no secrets.
       - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # 2026-12-23
@@ -154,6 +159,11 @@ jobs:
         if: always()
         env:
           SMOKE_MODELS: smoke-models
+      # What is said, as a web page for OBS: the real app hears a recording, a real browser shows the words.
+      - run: node scripts/smoke/overlay.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: always()
+        env:
+          SMOKE_MODELS: smoke-models
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -218,6 +228,11 @@ jobs:
           key: live-id-66eb28e9
           enableCrossOsArchive: true
       - run: node scripts/smoke/live.mjs src-tauri/target/debug/vibetranslate smoke-out
+        if: always()
+        env:
+          SMOKE_MODELS: smoke-models
+      # What is said, as a web page for OBS: the real app hears a recording, a real browser shows the words.
+      - run: xvfb-run -s "-screen 0 1440x900x24" dbus-run-session -- node scripts/smoke/overlay.mjs src-tauri/target/debug/vibetranslate smoke-out
         if: always()
         env:
           SMOKE_MODELS: smoke-models

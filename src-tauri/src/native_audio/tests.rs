@@ -55,6 +55,35 @@ fn run(name: &str, gain: f32, auto_gain: bool) {
 
 /// How quiet a voice may get before the detector misses it, as it is and made louder first.
 /// NATIVE_AUDIO_CLIPS=<48k mono s16le,...>
+/// NEAR_CLIPS=<folder of 48k mono s16le *.raw>: writes beside each what the live text hears (.near) and the recording (.rec).
+#[test]
+#[ignore]
+fn what_the_live_text_hears() {
+    let Ok(dir) = std::env::var("NEAR_CLIPS") else { return };
+    for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "raw")) {
+        let raw: Vec<f32> = std::fs::read(&f).unwrap().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let (heard, h) = { let h: Arc<Mutex<Vec<u8>>> = Arc::default(); (h.clone(), h) };
+        let sink: Sink = Box::new(move |e| if let Event::Pcm(p) = e { h.lock().unwrap().extend(base64::engine::general_purpose::STANDARD.decode(p).unwrap()) });
+        let opts = StartOpts { device: None, auto_gain: true, boost_db: None, boosts: Default::default(), auto_stop: false, silence_ms: None, max_ms: None, live: true };
+        let mut p = Proc::new(sink, 48000, opts, None, None);
+        raw.chunks(480).for_each(|c| p.feed(c));
+        let rec: Vec<u8> = to_i16(&p.finish().pcm).iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(f.with_extension("near"), &*heard.lock().unwrap()).unwrap();
+        std::fs::write(f.with_extension("rec"), rec).unwrap();
+    }
+}
+
+#[test]
+fn the_live_text_does_not_hear_the_wind() {
+    let tone = |hz: f32, loud: f32| (0..48_000).map(|i| (i as f32 * hz * 2.0 * PI / 48_000.0).sin() * loud).collect::<Vec<f32>>();
+    let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+    let heard = |raw: &[f32]| { let mut near = Near::new(48_000, None); let out: Vec<f32> = raw.chunks(480).flat_map(|c| near.run(c)).collect(); rms(&out[4_000..]) };
+    // Sixty swings a second, twenty times as loud as the voice: less is left of them than of the voice.
+    let (wind, voice) = (tone(60.0, 0.8), tone(1_000.0, 0.04));
+    assert!(heard(&voice) > rms(&voice) * 0.9, "{}", heard(&voice));
+    assert!(heard(&wind) < rms(&voice) * 0.1, "{}", heard(&wind));
+}
+
 #[test]
 #[ignore]
 fn native_audio_quiet_voices() {

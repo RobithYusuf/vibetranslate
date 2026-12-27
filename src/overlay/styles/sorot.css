@@ -1,0 +1,27 @@
+/* Sorot Kata: kata yang sedang diucapkan masuk ke kotak warna, lalu pindah ke kata berikutnya. */
+.cap-stage[data-style='sorot'] {
+  --cap-o: 0.045em;
+  letter-spacing: -0.01em;
+}
+
+.cap-stage[data-style='sorot'] .cap-line {
+  column-gap: 0.38em;
+}
+
+/* Padding + margin negatif: kotak muncul tanpa menggeser kata di sekitarnya. */
+.cap-stage[data-style='sorot'] .cap-ink {
+  margin: 0 -0.12em;
+  padding: 0 0.12em;
+  border-radius: 0.16em;
+  text-shadow:
+    var(--cap-outline),
+    0 0.08em 0.16em var(--cap-stroke-soft);
+}
+
+.cap-stage[data-style='sorot'] .cap-word.cap-latest .cap-ink {
+  color: var(--cap-stroke);
+  background-color: var(--cap-accent);
+  text-shadow: none;
+  box-shadow: 0 0.08em 0.2em var(--cap-stroke-soft);
+  transform: rotate(-2deg) scale(1.04);
+}

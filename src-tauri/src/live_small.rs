@@ -61,6 +61,8 @@ pub struct SmallLive {
     voice: Voice,
     samples: u64,
     second: Option<Second>,
+    /// The end of a subtitle that is none ("… Mrs."): it waits for the name.
+    waits: String,
     /// How long a second reading of one second of speech takes on this computer.
     pace: f32,
 }
@@ -202,7 +204,7 @@ impl SmallLive {
         // Kept for as long as this process runs: a worker loads one live model in its life, and
         // its memory goes back to the machine when it exits.
         let models: &'static Models = Box::leak(Box::new(models));
-        Ok(Self { models, lang, session: new_session(models, lang), done: vec![], open: vec![], calm: Calm::default(), voice, samples: 0, second: None, pace: AGAIN_GUESS })
+        Ok(Self { models, lang, session: new_session(models, lang), done: vec![], open: vec![], calm: Calm::default(), voice, samples: 0, second: None, waits: String::new(), pace: AGAIN_GUESS })
     }
 
     /// Start the next dictation, or the next segment of one. `again`: its text is the result, so it is read twice.
@@ -214,6 +216,7 @@ impl SmallLive {
         self.voice.renew();
         self.samples = 0;
         self.second = again.then(Second::default);
+        self.waits.clear();
     }
 
     fn take(&mut self, events: Vec<Event>) {
@@ -265,7 +268,8 @@ impl SmallLive {
                     let words = self.spoken(&words);
                     self.calm.settle(words.len());
                     if !words.is_empty() {
-                        said.push(join(&words));
+                        let text = after(std::mem::take(&mut self.waits), &join(&words));
+                        if wants_a_name(&text) { self.waits = text } else { said.push(text) }
                     }
                     self.open.clear();
                 }
@@ -278,7 +282,7 @@ impl SmallLive {
         }
         let words: Vec<Word> = self.spoken(&self.open).into_iter().cloned().collect();
         let open = self.calm.step(&words.iter().collect::<Vec<_>>(), 0, self.samples / 16);
-        (said, open)
+        (said, after(self.waits.clone(), &open))
     }
 
     /// A piece of a finished recording: its sentences with where they start and end, in seconds. Nothing
@@ -448,6 +452,20 @@ fn join(words: &[&Word]) -> String {
     out
 }
 
+/// What was held back, and what came after it.
+fn after(before: String, text: &str) -> String {
+    match (before.is_empty(), text.is_empty()) {
+        (true, _) => text.into(),
+        (_, true) => before,
+        _ => before + " " + text,
+    }
+}
+
+/// The model takes the full stop of a title for the end of a sentence, and half a sentence translates badly.
+fn wants_a_name(text: &str) -> bool {
+    matches!(text.rsplit(' ').next(), Some("Mr." | "Mrs." | "Ms." | "Dr." | "Prof." | "St." | "Sgt." | "Lt." | "Capt." | "Ir."))
+}
+
 /// The word without case and punctuation: those may change without it being another word.
 fn key(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -518,6 +536,14 @@ mod tests {
     fn step(calm: &mut Calm, text: &str, done: usize, now: u64) -> String {
         let w = words(text);
         calm.step(&w.iter().collect::<Vec<_>>(), done, now)
+    }
+
+    #[test]
+    fn a_title_waits_for_its_name() {
+        assert!(wants_a_name("As I said, Mrs.") && wants_a_name("Dr."));
+        assert!(!wants_a_name("He came home.") && !wants_a_name("") && !wants_a_name("Mrs. Miller."));
+        assert_eq!(after("As I said, Mrs.".into(), "Miller, sit down."), "As I said, Mrs. Miller, sit down.");
+        assert_eq!((after(String::new(), "Yes."), after("Mr.".into(), "")), ("Yes.".into(), "Mr.".into()));
     }
 
     #[test]

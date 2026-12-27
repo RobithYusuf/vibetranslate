@@ -1,0 +1,22 @@
+/* Spidol: tulisan tangan di atas coretan penanda yang tidak rata. */
+.cap-stage[data-style='spidol'] .cap-line {
+  column-gap: 0.16em;
+  row-gap: 0.14em;
+}
+
+.cap-stage[data-style='spidol'] .cap-ink {
+  padding: 0 0.22em 0.04em;
+  border-radius: 0.35em 0.12em 0.4em 0.15em / 0.55em 0.25em 0.5em 0.3em;
+  background-color: var(--cap-box);
+  color: var(--cap-text);
+  transform: rotate(-1.5deg);
+}
+
+.cap-stage[data-style='spidol'] .cap-word:nth-child(2n) .cap-ink {
+  transform: rotate(1deg) translateY(0.03em);
+}
+
+.cap-stage[data-style='spidol'] .cap-word.cap-latest .cap-ink {
+  background-color: var(--cap-accent);
+  color: var(--cap-text);
+}

@@ -27,6 +27,8 @@ remains under its own licence, and nothing below is covered by the AGPL.
 | opus-decoder (libopus) | MIT / BSD-3-Clause | reading voice messages |
 | @cantoo/pdf-lib, fflate, bidi-js, culori, node-html-better-parser, html-entities, tslib | MIT / 0BSD | translating PDF and Word files |
 | Arimo, Tinos, Cousine, Noto Naskh Arabic (@fontsource) | SIL Open Font License 1.1 | letters in translated PDFs |
+| Anton, Archivo Black, Baloo 2, Bangers, Bebas Neue, Lilita One, Montserrat, Playfair Display, Press Start 2P, Righteous (@fontsource) | SIL Open Font License 1.1 | letters of the overlay for streaming programs |
+| Permanent Marker (@fontsource) | Apache-2.0 | letters of the overlay for streaming programs |
 
 ## Downloaded only when you use a feature that needs them
 

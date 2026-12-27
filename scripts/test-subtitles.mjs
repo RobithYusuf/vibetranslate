@@ -170,6 +170,11 @@ const plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, 
   }
   assert.ok(all.every((r) => width(r.text) <= GLANCE), all.map((r) => r.text).join(' | '));
   assert.ok(all.some((r) => r.text.startsWith('Bawa payungnya')), 'a sentence begins in a line of its own');
+  // The last word of a sentence stays with the others when it is only a few letters too long, …
+  const ended = (text, most) => new Rows().put([{ id: 1, text }], GLANCE, most).map((r) => r.text);
+  assert.deepEqual(ended('ditangani seorang wanita muda sendirian.', 46), ['ditangani seorang wanita muda sendirian.']);
+  // … but never runs out of a window that is narrower.
+  assert.ok(ended('ditangani seorang wanita muda sendirian.', GLANCE).every((r) => width(r) <= GLANCE));
   const once = new Rows().put([{ id: 1, text: long }, { id: 2, text: 'Ya.' }], GLANCE);
   assert.ok(once.some((r) => r.text.endsWith('fajar,')), 'known at once, it is cut where one takes a breath');
   assert.deepEqual(once.at(-1), { of: 2, at: 0, text: 'Ya.' });

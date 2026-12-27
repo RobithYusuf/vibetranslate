@@ -1,0 +1,21 @@
+/* Elegan: serif halus dengan bayangan lembut; kata terbaru digaris bawahi. */
+.cap-stage[data-style='elegan'] {
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.cap-stage[data-style='elegan'] .cap-line {
+  column-gap: 0.26em;
+}
+
+.cap-stage[data-style='elegan'] .cap-ink {
+  text-shadow:
+    0 0.02em 0.05em var(--cap-stroke-soft),
+    0 0.04em 0.16em var(--cap-stroke-soft),
+    0 0 0.7em var(--cap-stroke-soft);
+}
+
+.cap-stage[data-style='elegan'] .cap-word.cap-latest .cap-ink {
+  color: var(--cap-text);
+  box-shadow: inset 0 -0.08em 0 var(--cap-accent);
+}
