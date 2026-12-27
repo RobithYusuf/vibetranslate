@@ -127,7 +127,7 @@ const copies = () => (win
 
 // ---- the app
 // VT_FAKE_ORCA: the Orca further down is a pretended one, and only a debug build believes it (origin.rs).
-const env = { ...process.env, VT_FAKE_ORCA: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests' };
+const env = { ...process.env, VT_FAKE_ORCA: '1', VT_MOVES: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests' };
 let gone = null;
 let child;
 const start = (more = {}, args = []) => {

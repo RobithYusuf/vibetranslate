@@ -2445,6 +2445,13 @@ pub fn ensure_recording_window(app: &AppHandle) {
         .accept_first_mouse(true)
         .skip_taskbar(true)
         .visible(false);
+    // The machines of the smoke test ask for less movement, and then nobody falls out of the popup. Debug builds only.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("VT_MOVES").is_some() {
+        builder = builder.initialization_script(
+            "{ const was = window.matchMedia.bind(window); window.matchMedia = (q) => { const m = was(q); if (/reduced-motion/.test(q)) Object.defineProperty(m, 'matches', { value: false }); return m; }; }",
+        );
+    }
 
     #[cfg(target_os = "macos")]
     {
