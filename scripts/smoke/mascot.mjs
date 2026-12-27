@@ -2,7 +2,8 @@
 /**
  * Windows and macOS: the bird on the screen, with a real mouse. Is it there, does a click beside it reach what lies
  * under its window, does it come out of the edge, go with the mouse and stay where it was left, open the app and
- * close it again, and be back at that place the next time? And what does it cost while nobody touches it?
+ * close it again, and be back at that place the next time? Does it come when it is called, and stay at its edge in every
+ * size? And what does it cost while nobody touches it?
  * node scripts/smoke/mascot.mjs <the built app> <out folder>
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -31,8 +32,10 @@ const check = (what, ok, more = '') => { if (!ok) failed++; say(`${ok ? 'ok  ' :
 const run = (...a) => spawnSync(tool, a.map((v) => String(typeof v === 'number' ? Math.round(v) : v)), { encoding: 'utf8', timeout: 20_000 }).stdout.trim();
 const shot = (name) => (win ? run('shot', path.join(out, `${name}.png`)) : spawnSync('screencapture', ['-x', '-C', path.join(out, `${name}.png`)]));
 const box = (text) => { const n = text.split(' ').map(Number); return n.length === 4 && n.every(Number.isFinite) ? n : null; };
-/** Its window: [x, y, width, height]. */
-const bird = () => box(win ? run('wide', 342) : run('window', 342));
+/** Its window: [x, y, width, height]. How wide it is says its size (src/mascot/Mascot.tsx). */
+const WIDE = { Small: 360, Medium: 377, Large: 445 };
+const bird = (size = 'Medium') => box(win ? run('wide', WIDE[size]) : run('window', WIDE[size]));
+const press = (name, nth = 1) => (win ? run('press', `^${name}$`, nth) : run('press', name, path.basename(app), nth));
 const settings = () => box(win ? run('window', 'VibeTranslate') : run('window', 1040)) ?? (win ? null : box(run('window', 1000)));
 const pull = (x, y, tx, ty) => (win ? run('drag', x, y, tx, ty) : run('pull', x, y, tx, ty, 300));
 
@@ -118,6 +121,25 @@ try {
       await sleep(2500);
       const back = bird() ?? again;
       check('the next time it is where it was', back && Math.abs(back[0] - now[0]) < 6 && Math.abs(back[1] - now[1]) < 6, `${now} -> ${back}`);
+
+      // Called from Settings it comes to the edge. Made smaller there its window once let go of the edge: the bird was cut
+      // off, or could not be seen any more.
+      run('click', x, y);
+      await until(12_000, settings);
+      await sleep(1500);
+      const tab = press('Appearance');
+      await sleep(1200);
+      const asked = press('Call it here'), ends = (b) => b && Math.abs(b[0] + b[2] - right) < 4;
+      await sleep(2200);
+      check('it comes when it is called', asked === 'pressed' && ends(bird()), `${tab}, ${asked}: ${bird()}`);
+      for (const size of ['Small', 'Large', 'Small', 'Medium']) {
+        // The popups have a size too.
+        let said = '';
+        for (let n = 1; n <= 3; n++) { said = press(size, n); if (await until(2500, () => bird(size))) break; }
+        await sleep(1500);
+        check(`${size.toLowerCase()}, it is still at the edge`, ends(bird(size)), `${said}: ${bird(size)}, the screen ends at ${right}`);
+        if (size !== 'Medium') shot(`17-mascot-${size.toLowerCase()}`);
+      }
     }
   }
 } finally {

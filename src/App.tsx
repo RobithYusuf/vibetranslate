@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from './stores/appStore';
-import { restFrames } from '@/utils/restFrames';
+import { restWhenLeft } from '@/utils/clock';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
 import { configureHistory } from './services/history';
@@ -76,16 +76,12 @@ function App() {
   useEffect(() => { if (drawn && !intro && !slow) setBoot('gone'); }, [drawn, intro, slow]);
 
   useSettings();
-  // Nothing moves in the settings while another app is in front: it used a third of a processor for nobody.
+  // Nothing moves in the settings while nobody touches them: it used a third of a processor for nobody.
   useEffect(() => {
-    if (!isMainWindow) return;
-    const away = () => !document.hasFocus(), rest = restFrames(away);
-    const set = () => { document.documentElement.classList.toggle('vt-away', away()); rest(); };
-    set();
-    window.addEventListener('focus', set);
-    window.addEventListener('blur', set);
-    return () => { window.removeEventListener('focus', set); window.removeEventListener('blur', set); };
-  }, [isMainWindow]);
+    const isPopup = hash === '#/popup';
+    if (!isMainWindow && !isPopup) return;
+    return restWhenLeft((rests) => { document.documentElement.classList.toggle(isPopup ? 'vt-read' : 'vt-away', rests); }, isPopup);
+  }, [isMainWindow, hash]);
   // Light/dark tokens for every window (settings, popup, overlays) from one stored choice.
   useApplyTheme();
 

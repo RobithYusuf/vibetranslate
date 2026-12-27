@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { RotateCcw } from 'lucide-react';
+import { Hand } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { listen } from '@tauri-apps/api/event';
 import { useI18n } from '@/i18n';
@@ -10,7 +10,7 @@ import { readLook, saveLook, type MascotLook, type MascotSize, type Often } from
 import { SKIN_NAMES } from '@/skins/SkinPicker';
 import { SKINS } from '@/skins/skins';
 import { isMac } from '@/utils/helpers';
-import { btnGhost, Group, Row, Section, Segmented } from './ui';
+import { btnSecondary, Group, Row, Section, Segmented } from './ui';
 
 interface State { supported: boolean; on: boolean; plainIcon: boolean }
 
@@ -36,7 +36,7 @@ export default function MascotCard() {
           title={t('mascotShow')}
           desc={t('mascotShowDesc')}
           aside={<>
-            {state.on && <button type="button" onClick={() => { void invoke('mascot_home').catch(() => {}); }} title={t('mascotHomeDesc')} className={btnGhost}><RotateCcw size={13} />{t('mascotHome')}</button>}
+            {state.on && <button type="button" onClick={() => { void invoke('mascot_call').catch(() => {}); }} title={t('mascotCallDesc')} className={btnSecondary}><Hand size={13} />{t('mascotCall')}</button>}
             <Toggle enabled={state.on} label={t('mascotShow')} onChange={(on) => { setState({ ...state, on }); toast.success(`${t('mascotShow')}: ${t(on ? 'noticeOn' : 'noticeOff')}\n${t('saved')}`, { id: 'saved', duration: 1900 }); void invoke('mascot_set', { on }).catch(() => {}); }} />
           </>}
         />
@@ -61,8 +61,8 @@ export default function MascotCard() {
             aside={<Segmented<Often> className="w-[210px]" value={look.often} onChange={(often) => change({ often })} options={[{ value: 'often', label: t('mascotOften') }, { value: 'sometimes', label: t('mascotSometimes') }, { value: 'never', label: t('mascotNever') }]} />}
           />
           <Row
-            title={t('mascotAtEdge')}
-            aside={([['rests', 'mascotRests', 'mascotRestsDesc'], ['quick', 'mascotQuick', 'mascotQuickDesc']] as const).map(([key, label, desc]) => (
+            title={t('mascotHabits')}
+            aside={([['rests', 'mascotRests', 'mascotRestsDesc'], ['quick', 'mascotQuick', 'mascotQuickDesc'], ['follows', 'mascotFollows', 'mascotFollowsDesc']] as const).map(([key, label, desc]) => (
               <label key={key} title={t(desc)} className="flex items-center gap-2 pl-2 text-[12.5px] text-ink">
                 {t(label)}<Toggle size="sm" enabled={look[key]} label={t(label)} onChange={(on) => change({ [key]: on })} />
               </label>

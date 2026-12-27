@@ -22,7 +22,7 @@ export default function PopupScene({ fade, sky = false, className = '' }: { fade
   if (skin === 'emerald') return null;
   return (
     <span aria-hidden="true" className={`pointer-events-none absolute inset-0 block overflow-hidden ${className}`} style={{ maskImage: FADES[fade], WebkitMaskImage: FADES[fade] }}>
-      <SkinScene skin={skin} lively className={`w-full ${sky ? 'h-[165%]' : 'h-full'}`} />
+      <SkinScene skin={skin} className={`w-full ${sky ? 'h-[165%]' : 'h-full'}`} />
     </span>
   );
 }

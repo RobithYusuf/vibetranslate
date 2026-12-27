@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { everyPicture } from '@/utils/clock';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, ChevronRight, Circle, X } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
@@ -22,22 +23,20 @@ function usePretended(): { act: Act; level: RefObject<number> } {
   const [act, setAct] = useState(0);
   const level = useRef(0);
   useEffect(() => {
-    const timer = setTimeout(() => setAct((a) => (a + 1) % ACTS.length), ACTS[act][1]);
-    return () => clearTimeout(timer);
-  }, [act]);
-  useEffect(() => {
     let said = { at: performance.now(), long: 180, loud: 0.7 };
-    let words = 0;
-    const timer = setInterval(() => {
-      const now = performance.now();
+    let [words, at, left, last] = [0, 0, ACTS[0][1], 0];
+    // By the clock that draws it: it rests when nobody looks.
+    return everyPicture((now) => {
+      left -= last ? Math.min(100, now - last) : 0;
+      last = now;
+      if (left <= 0) { at = (at + 1) % ACTS.length; left = ACTS[at][1]; setAct(at); }
       if (now > said.at + said.long) {
         words++;
         said = { at: now + (words % 9 === 0 ? 560 : words % 3 === 0 ? 120 : 25), long: 120 + Math.random() * 130, loud: 0.4 + Math.random() * 0.6 };
       }
       const k = (now - said.at) / said.long;
       level.current = 0.16 + (k < 0 || k > 1 ? 0 : Math.sin(Math.PI * k ** 0.7) * said.loud * 0.8);
-    }, 22);
-    return () => clearInterval(timer);
+    });
   }, []);
   return { act: ACTS[act][0], level };
 }
@@ -79,7 +78,7 @@ function Sample({ look }: { look: Look }) {
       <span className="absolute left-[4px] top-0 block h-[50px] w-[140px] origin-top-left scale-[0.6]">
         {look === 'wave'
           ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act === 'falls' ? 'waits' : act} className="h-full w-full" />
-          : <PopupLook look={look} level={level} act={act} className="h-full w-full" />}
+          : <PopupLook sample look={look} level={level} act={act} className="h-full w-full" />}
       </span>
     </span>
     </Worn.Provider>
@@ -138,7 +137,7 @@ function Looks({ value, onChange, onClose }: { value: Look; onChange: (look: Loo
                   <PopupWeather level={level} />
                   {look === 'wave'
                     ? <VoiceWave level={level} mode={act === 'turns' ? 'works' : act === 'falls' ? 'waits' : act} className="relative mt-[7px] h-[50px] w-full" />
-                    : <PopupLook look={look} level={level} act={act} className="relative h-full w-full" />}
+                    : <PopupLook sample look={look} level={level} act={act} className="relative h-full w-full" />}
                 </div></Worn.Provider>
                 <div className="flex items-center justify-center gap-1.5 pb-0.5 pt-2 text-[12.5px] text-ink">
                   {on ? <CheckCircle2 size={14} className="text-accent" /> : <Circle size={14} className="text-line-strong" />}

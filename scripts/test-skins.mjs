@@ -17,6 +17,7 @@ registerHooks({
 globalThis.Path2D = class { constructor(path) { this.path = path; } };
 const { SKINS, isSkin } = await import('../src/skins/skins.ts');
 const { sceneOf } = await import('../src/skins/scenes.ts');
+const { TALL } = await import('../src/mascot/look.ts');
 assert.ok(isSkin('christmas') && !isSkin('') && !isSkin('toString') && !isSkin(null));
 
 const css = readFileSync(new URL('skins/skins.css', src), 'utf8') + readFileSync(new URL('styles.css', src), 'utf8').replace(/:root \{/, "[data-skin='emerald'] {");
@@ -46,6 +47,10 @@ for (const skin of SKINS) {
   }
   const bird = new URL(`skins/birds/${skin}.webp`, src);
   assert.ok(existsSync(bird) && statSync(bird).size < 60_000, `${skin} has its bird, and a light one`);
+  // The size stands in the head of the file (VP8X), one less than it is.
+  const head = readFileSync(bird), long = (at) => 1 + head.readUIntLE(at, 3);
+  assert.equal(head.toString('latin1', 12, 16), 'VP8X');
+  assert.ok(Math.abs(TALL[skin] - long(27) / long(24)) < 0.01, `${skin} is ${(long(27) / long(24)).toFixed(3)} high for its width`);
   const name = picker.match(new RegExp(`${skin}: '(\\w+)'`))?.[1];
   assert.equal(words.split(`\n  ${name}:`).length - 1, 2, `${skin} has a name in both languages`);
 }
@@ -76,6 +81,7 @@ function paper() {
       if (k === 'save') open++;
       if (k === 'restore') assert.ok(open-- > 0, 'restored more than was saved');
       if (/Gradient/.test(k)) return { addColorStop: (at, c) => { assert.ok(at >= 0 && at <= 1, `a colour at ${at}`); assert.ok(!/NaN|undefined/.test(c), c); } };
+      if (k === 'getTransform') return { a: 2 };
       if (k === 'getImageData') return { data: new Uint8ClampedArray(a[2] * a[3] * 4).fill(255) };
       return undefined;
     }),

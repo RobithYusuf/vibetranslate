@@ -3,11 +3,11 @@ import { css, mix, type Rgb } from '@/looks/draw';
 import { newest } from '@/looks/look';
 import { tintOf } from '@/looks/tint';
 import { useSkin } from '@/skins/useSkin';
+import { everyPicture } from '@/utils/clock';
 
 const BAR = 3;
 const PITCH = 6;       // a bar and the gap after it
 const STEP_MS = 55;    // a new bar this often: the wave runs at about 110 px a second
-const FRAME_MS = 30;   // thirty pictures a second are enough for it
 const LEAST = 0.07;    // a bar in silence, as a part of the height
 const LOUD = 1;        // as loud as the meter goes
 
@@ -40,11 +40,11 @@ export default function VoiceWave({ level, mode, className = '' }: {
     const ink = (color.match(/[\d.]+/g) ?? ['245', '245', '247']).slice(0, 3).map(Number) as Rgb;
     const tint = tintOf(el, ink[0] > 128);
     const began = performance.now();
-    let [pushed, drawn, smooth, frame] = [began, 0, 0, 0];
+    let [pushed, drawn, smooth] = [began, 0, 0];
+    let stop = () => {};
 
     const draw = (now: number) => {
-      frame = requestAnimationFrame(draw);
-      if (now - drawn < FRAME_MS) return;
+      const passed = drawn ? Math.min(100, now - drawn) : 33;
       drawn = now;
       const [w, h, dpr] = [el.clientWidth, el.clientHeight, window.devicePixelRatio || 1];
       if (!w || !h) return;
@@ -59,7 +59,7 @@ export default function VoiceWave({ level, mode, className = '' }: {
         for (; now - pushed >= STEP_MS; pushed += STEP_MS) past.current.push(smooth);
         if (past.current.length > bars) past.current.splice(0, past.current.length - bars);
       }
-      if (mode === 'done') height.current = Math.max(0, height.current - FRAME_MS / 320);
+      if (mode === 'done') height.current = Math.max(0, height.current - passed / 320);
       const run = still || mode === 'works' || mode === 'done' ? 0 : Math.min(1, (now - pushed) / STEP_MS);
       const light = ((now - began) % 1500) / 1500 * 1.5 - 0.25;
 
@@ -85,10 +85,10 @@ export default function VoiceWave({ level, mode, className = '' }: {
         g.lineTo(x + BAR / 2, h / 2 + reach);
         g.stroke();
       }
-      if (mode === 'done' && !height.current) cancelAnimationFrame(frame);
+      if (mode === 'done' && !height.current) stop();
     };
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
+    stop = everyPicture(draw, false);
+    return stop;
   }, [mode, level, skin]);
 
   return <canvas ref={canvas} aria-hidden="true" className={`block ${className}`} />;

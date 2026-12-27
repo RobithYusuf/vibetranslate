@@ -1,6 +1,6 @@
 use tauri::{
     image::Image,
-    menu::{CheckMenuItem, IconMenuItem, Menu, PredefinedMenuItem},
+    menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Listener, Wry,
 };
@@ -115,6 +115,9 @@ fn build_tray_menu(app: &AppHandle, s: &TrayShortcuts) -> tauri::Result<Menu<Wry
     menu.append(&line()?)?;
     if crate::mascot::supported() {
         menu.append(&CheckMenuItem::with_id(app, "mascot", say("Mascot on the screen", "Maskot melayang"), true, crate::mascot::is_on(app), None::<&str>)?)?;
+        if crate::mascot::is_on(app) {
+            menu.append(&MenuItem::with_id(app, "mascot_call", say("Call the mascot here", "Panggil maskot ke sini"), true, None::<&str>)?)?;
+        }
         menu.append(&line()?)?;
     }
     // "Check for updates…", or, once a newer version is known, an offer to install it: the
@@ -211,6 +214,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 let on = !crate::mascot::is_on(app);
                 tauri::async_runtime::spawn(crate::mascot::mascot_set(app.clone(), on));
             }
+            "mascot_call" => crate::mascot::call(app),
             id if id.starts_with("do:") => crate::brain::press(app, &id[3..]),
             "check_updates" => {
                 // Settings runs the check and shows the update dialog (or "up to date").

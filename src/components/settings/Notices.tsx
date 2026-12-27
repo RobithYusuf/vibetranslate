@@ -29,7 +29,7 @@ function Notice({ note }: { note: Toast }) {
       {dressed ? (
         <span className="relative shrink-0" aria-hidden="true">
           <span data-theme="dark" className="relative block h-[38px] w-[58px] overflow-hidden rounded-[8px]">
-            <SkinScene skin={skin} lively className="h-full w-full" />
+            <SkinScene skin={skin} className="h-full w-full" />
             <Bird key={skin} skin={skin} className="absolute left-1/2 top-[5px] w-[44px] -translate-x-1/2" />
           </span>
           <span className={`absolute -bottom-1 -right-1.5 grid h-[17px] w-[17px] place-items-center rounded-full ring-2 ring-group ${colours}`}><Mark size={kind === 'mind' ? 10 : 11} strokeWidth={3} /></span>

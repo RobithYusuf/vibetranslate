@@ -140,7 +140,7 @@ function Along({ skin }: { skin: Skin }) {
   return (
     <div className="overflow-y-auto p-4">
       <div className="relative isolate mb-4 h-[132px] overflow-hidden rounded-[10px]" data-theme="dark" data-skin={skin}>
-        <SkinScene skin={skin} lively className="absolute inset-0 -z-10 h-full w-full" />
+        <SkinScene skin={skin} className="absolute inset-0 -z-10 h-full w-full" />
         <Bird skin={skin} body alive className="absolute bottom-[10px] right-[24px] w-[150px]" />
         <div className="flex h-full max-w-[58%] flex-col justify-center pl-5 text-white [text-shadow:0_1px_6px_rgb(0_0_0/0.55)]">
           <span className="text-[17px] font-semibold">{t('alongTitle').replace('{skin}', t(SKIN_NAMES[skin]))}</span>
@@ -166,7 +166,7 @@ function Card({ id, on, onPick }: { id: Skin; on: boolean; onPick: () => void })
       className={`vt-press group min-w-0 rounded-[11px] border p-1.5 text-left ${on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-group hover:border-ink-3/60'}`}>
       {/* The dark colours of that skin, whatever the app wears now. */}
       <div data-theme="dark" data-skin={id} className="vt-stage relative isolate h-[146px] overflow-hidden rounded-[7px]">
-        <SkinScene skin={id} lively className="absolute inset-0 -z-10 h-full w-full transition-transform duration-500 ease-out group-hover:scale-[1.05]" />
+        <SkinScene skin={id} className="absolute inset-0 -z-10 h-full w-full transition-transform duration-500 ease-out group-hover:scale-[1.05]" />
         <div className="vt-stage-window absolute bottom-[-12px] left-[14px] flex h-[92px] w-[60%] overflow-hidden rounded-[7px]" style={{ background: c('content') }}>
           <div className="flex w-[29%] flex-col gap-[5px] p-[7px]" style={{ background: c('sidebar') }}>
             {[1, 0.4, 0.4, 0.4].map((a, n) => <i key={n} className="h-[4px] rounded-full" style={{ background: n ? c('text-3', a) : c('accent'), width: `${88 - n * 12}%` }} />)}

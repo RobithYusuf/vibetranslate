@@ -25,6 +25,23 @@ function glow(g: G, x: number, y: number, r: number, rgb: string, alpha: number)
   g.fillStyle = s;
   g.fillRect(x - r, y - r, r * 2, r * 2);
 }
+/** The same light, for what is lit anew in every picture: made once for each colour, and laid down in its size. */
+const lights = new Map<string, HTMLCanvasElement>();
+const LIGHT = 128;
+function shine(g: G, x: number, y: number, r: number, rgb: string, alpha: number): void {
+  let light = lights.get(rgb);
+  if (!light) {
+    light = document.createElement('canvas');
+    light.width = light.height = LIGHT;
+    const on = light.getContext('2d');
+    if (on) glow(on, LIGHT / 2, LIGHT / 2, LIGHT / 2, rgb, 1);
+    lights.set(rgb, light);
+  }
+  const before = g.globalAlpha;
+  g.globalAlpha = before * clamp(alpha);
+  g.drawImage(light, x - r, y - r, r * 2, r * 2);
+  g.globalAlpha = before;
+}
 function disc(g: G, x: number, y: number, r: number): void {
   g.beginPath();
   g.arc(x, y, Math.max(0, r), 0, TAU);
@@ -52,20 +69,57 @@ abstract class Scene {
   /** A picture 220 high is 1; what is drawn grows and shrinks with it. */
   protected u = 1;
 
-  draw(g: G, w: number, h: number, ms: number): void {
+  /** `blind`: only to let the time go by, nobody sees it. */
+  draw(g: G, w: number, h: number, ms: number, blind = false): void {
+    // Once, twice as many points as the page counts.
+    const fine = blind ? 0 : g.getTransform().a;
     if (w !== this.w || h !== this.h) {
       [this.w, this.h, this.u] = [w, h, clamp(h / 220, 0.42, 1.4)];
+      this.sheets.clear();
       this.sized();
     }
+    if (fine && fine !== this.fine) this.sheets.clear();
+    this.fine = fine;
     this.t += Math.min(60, ms);
     g.globalAlpha = 1;
     this.paint(g, w, h, Math.min(60, ms));
     g.globalAlpha = 1;
   }
 
+  private sheets = new Map<string, { paper: HTMLCanvasElement; at: number }>();
+  private fine = 0;
+
+  /** What stands still is painted once, on a sheet of its own, and laid down from there: a sky and its hills were most of
+   *  the work of every picture. `again`: what moves so slowly that nobody sees it step is painted that often (in ms).
+   *  `from`: nothing of it lies higher than this. */
+  protected sheet(g: G, name: string, paint: (g: G) => void, again = Infinity, from = 0): void {
+    const { w, h, t, fine } = this, top = Math.max(0, Math.floor(from)), tall = h - top;
+    if (!fine || tall <= 0) return;
+    let s = this.sheets.get(name);
+    if (!s || t - s.at >= again) {
+      s ??= { paper: document.createElement('canvas'), at: 0 };
+      s.at = t;
+      const [across, down] = [Math.ceil(w * fine), Math.ceil(tall * fine)];
+      if (s.paper.width !== across || s.paper.height !== down) { s.paper.width = across; s.paper.height = down; }
+      const on = s.paper.getContext('2d');
+      if (!on) return;
+      on.setTransform(1, 0, 0, 1, 0, 0);
+      on.globalAlpha = 1;
+      on.globalCompositeOperation = 'source-over';
+      on.clearRect(0, 0, across, down);
+      on.setTransform(fine, 0, 0, fine, 0, -top * fine);
+      paint(on);
+      this.sheets.set(name, s);
+    }
+    g.drawImage(s.paper, 0, top, s.paper.width / fine, s.paper.height / fine);
+  }
+
   protected sized(): void { /* nothing to lay out */ }
   protected abstract paint(g: G, w: number, h: number, ms: number): void;
 }
+
+/** What moves less than a pixel in this time is painted only so often. */
+const SLOW_MS = 60;
 
 /** What drifts through a picture: snow, petals, motes. */
 interface Flake { x: number; y: number; z: number; a: number; s: number }
@@ -92,26 +146,34 @@ class Christmas extends Scene {
 
   protected paint(g: G, w: number, h: number, ms: number): void {
     const { u } = this;
-    sky(g, w, h, '#071A22', '#0F3634', '#235B4E');
-    const moon: P = [w * 0.8, h * 0.24];
-    glow(g, ...moon, 78 * u, '255,244,214', 0.42);
-    g.fillStyle = '#FFF6DD';
-    disc(g, ...moon, 16 * u);
-    g.fillStyle = 'rgba(214,196,150,0.35)';
-    disc(g, moon[0] - 5 * u, moon[1] - 3 * u, 3.2 * u);
-    disc(g, moon[0] + 4 * u, moon[1] + 5 * u, 2.2 * u);
+    this.sheet(g, 'far', (g) => {
+      sky(g, w, h, '#071A22', '#0F3634', '#235B4E');
+      const moon: P = [w * 0.8, h * 0.24];
+      glow(g, ...moon, 78 * u, '255,244,214', 0.42);
+      g.fillStyle = '#FFF6DD';
+      disc(g, ...moon, 16 * u);
+      g.fillStyle = 'rgba(214,196,150,0.35)';
+      disc(g, moon[0] - 5 * u, moon[1] - 3 * u, 3.2 * u);
+      disc(g, moon[0] + 4 * u, moon[1] + 5 * u, 2.2 * u);
 
-    g.fillStyle = '#5F8F8B';
-    land(g, w, h, this.hill(0));
-    for (const p of this.pines) if (p.back) this.pine(g, p.x, this.hill(0)(p.x) + 6 * u, p.tall * 0.72, true);
+      g.fillStyle = '#5F8F8B';
+      land(g, w, h, this.hill(0));
+      for (const p of this.pines) if (p.back) this.pine(g, p.x, this.hill(0)(p.x) + 6 * u, p.tall * 0.72, true);
+    });
     this.sleigh(g, ms);
-    this.cabin(g, w * 0.17, this.hill(1)(w * 0.17) + 5 * u);
-    const near = g.createLinearGradient(0, h - 46 * u, 0, h);
-    near.addColorStop(0, '#E9F4F5');
-    near.addColorStop(1, '#A9CCD0');
-    g.fillStyle = near;
-    land(g, w, h, this.hill(1));
-    for (const p of this.pines) if (!p.back && Math.abs(p.x - w * 0.17) > 34 * u) this.pine(g, p.x, this.hill(1)(p.x) + 5 * u, p.tall, false);
+    const home: P = [w * 0.17, this.hill(1)(w * 0.17) + 5 * u];
+    this.smoke(g, ...home);
+    const close = this.pines.filter((p) => !p.back && Math.abs(p.x - w * 0.17) > 34 * u);
+    this.sheet(g, 'near', (g) => {
+      this.cabin(g, ...home);
+      const near = g.createLinearGradient(0, h - 46 * u, 0, h);
+      near.addColorStop(0, '#E9F4F5');
+      near.addColorStop(1, '#A9CCD0');
+      g.fillStyle = near;
+      land(g, w, h, this.hill(1));
+      for (const p of close) this.pine(g, p.x, this.hill(1)(p.x) + 5 * u, p.tall, false);
+    }, Infinity, h - 130 * u);
+    for (const p of close) this.lamps(g, p.x, this.hill(1)(p.x) + 5 * u, p.tall);
 
     g.fillStyle = '#FFFFFF';
     for (const f of this.snow) {
@@ -147,24 +209,34 @@ class Christmas extends Scene {
       g.quadraticCurveTo(x + half * 0.44, base - tall * 0.04, x + half * 0.2, base - tall * 0.13);
       g.quadraticCurveTo(x + half * 0.16, base - tall * 0.24, x, top);
       g.fill();
+    }
+  }
+
+  private lamps(g: G, x: number, y: number, tall: number): void {
+    for (let i = 0; i < 3; i++) {
+      const base = y - tall * (0.1 + i * 0.25), half = tall * 0.28 * (1 - i * 0.24);
       for (let k = 0; k < 3 - i; k++) {
         const at = (k + 0.5) / (3 - i), on = 0.45 + 0.55 * Math.sin(this.t / 420 + x + i * 2 + k * 1.7), lx = x - half * 0.78 + half * 1.35 * at, ly = base - tall * 0.02 + Math.sin(at * Math.PI) * tall * 0.045;
         const c = ['255,94,84', '255,206,110', '120,220,255'][(i + k) % 3];
-        glow(g, lx, ly, tall * 0.13, c, 0.55 * on);
+        shine(g, lx, ly, tall * 0.13, c, 0.55 * on);
         g.fillStyle = `rgba(${c},${0.5 + 0.5 * on})`;
         disc(g, lx, ly, Math.max(0.8, tall * 0.021));
       }
     }
   }
 
-  private cabin(g: G, x: number, y: number): void {
+  private smoke(g: G, x: number, y: number): void {
     const s = this.u;
     for (let i = 0; i < 4; i++) {
       const k = (this.t / 3800 + i / 4) % 1;
       g.fillStyle = `rgba(214,232,232,${0.26 * (1 - k)})`;
       disc(g, x + (11 + k * 16 + Math.sin(k * 7 + i) * 2) * s, y - (30 + k * 34) * s, (2.4 + k * 6) * s);
     }
-    glow(g, x, y - 9 * s, 34 * s, '255,190,96', 0.42 + 0.05 * Math.sin(this.t / 260));
+    shine(g, x, y - 9 * s, 34 * s, '255,190,96', 0.42 + 0.05 * Math.sin(this.t / 260));
+  }
+
+  private cabin(g: G, x: number, y: number): void {
+    const s = this.u;
     g.fillStyle = '#5A3A2A';
     g.fillRect(x - 15 * s, y - 16 * s, 30 * s, 18 * s);
     g.fillStyle = '#7A3B32';
@@ -314,7 +386,7 @@ class Christmas extends Scene {
       g.lineTo(x + 9.6 + side, y - 13);
     }
     g.stroke();
-    if (first) glow(g, x + 13.6, y - 6.6, 8, '255,70,60', 0.75 + 0.2 * Math.sin(this.t / 200));
+    if (first) shine(g, x + 13.6, y - 6.6, 8, '255,70,60', 0.75 + 0.2 * Math.sin(this.t / 200));
     g.fillStyle = first ? '#FF4B42' : '#3A2417';
     disc(g, x + 13.5, y - 6.6, first ? 1.3 : 0.8);
   }
@@ -346,7 +418,7 @@ class NewYear extends Scene {
 
   protected paint(g: G, w: number, h: number, ms: number): void {
     const { u, t } = this, dt = ms / 1000;
-    sky(g, w, h, '#060A1E', '#141548', '#3C2A6B', '#7A3F74');
+    this.sheet(g, 'sky', (g) => sky(g, w, h, '#060A1E', '#141548', '#3C2A6B', '#7A3F74'));
     const r = dice(91);
     for (let i = 0; i < 34; i++) {
       g.fillStyle = `rgba(255,255,255,${0.15 + 0.4 * r() * (0.6 + 0.4 * Math.sin(t / 700 + i))})`;
@@ -356,7 +428,7 @@ class NewYear extends Scene {
 
     g.globalCompositeOperation = 'lighter';
     this.flashes = this.flashes.filter((f) => (f.life -= dt * 2.2) > 0);
-    for (const f of this.flashes) glow(g, f.x, f.y, 90 * u, f.c, 0.4 * f.life);
+    for (const f of this.flashes) shine(g, f.x, f.y, 90 * u, f.c, 0.4 * f.life);
     this.rockets = this.rockets.filter((k) => {
       k.y += k.vy * dt;
       k.vy *= 1 - 0.5 * dt;
@@ -400,7 +472,8 @@ class NewYear extends Scene {
       return true;
     });
     g.globalCompositeOperation = 'source-over';
-    for (const b of this.houses) this.house(g, b, h);
+    // Their windows glimmer, but slowly.
+    this.sheet(g, 'houses', (g) => { for (const b of this.houses) this.house(g, b, h); }, 200, h - 112 * u);
   }
 
   private launch(): void {
@@ -468,25 +541,14 @@ class Ramadan extends Scene {
 
   protected paint(g: G, w: number, h: number, ms: number): void {
     const { u, t } = this;
-    sky(g, w, h, '#061B26', '#0D3B45', '#1D6460', '#C08A4B');
+    this.sheet(g, 'far', (g) => this.night(g, w, h));
     const r = dice(55);
     for (let i = 0; i < 30; i++) {
       g.fillStyle = `rgba(255,246,220,${0.12 + 0.45 * r() * (0.6 + 0.4 * Math.sin(t / 800 + i * 2))})`;
-      disc(g, r() * w, r() * h * 0.55, 0.4 + r() * 0.7);
+      const [x, y, size] = [r() * w, r() * h * 0.55, 0.4 + r() * 0.7];
+      // None on the moon.
+      if (Math.hypot(x - w * 0.74, y - h * 0.27) > 22 * u) disc(g, x, y, size);
     }
-    const [mx, my, mr] = [w * 0.74, h * 0.27, 21 * u];
-    glow(g, mx, my, 92 * u, '255,226,158', 0.36);
-    g.fillStyle = '#FFE9B8';
-    // Two circles, cut where they meet.
-    const [cx, cy, cr] = [mr * 0.42, -mr * 0.24, mr * 0.82], far = Math.hypot(cx, cy), to = Math.atan2(cy, cx);
-    const one = Math.acos((mr * mr + far * far - cr * cr) / (2 * mr * far)), two = Math.acos((cr * cr + far * far - mr * mr) / (2 * cr * far));
-    g.beginPath();
-    g.arc(mx, my, mr, to + one, to - one + TAU);
-    g.arc(mx + cx, my + cy, cr, to + Math.PI + two, to + Math.PI - two, true);
-    g.closePath();
-    g.fill();
-    this.town(g, h - 12 * u, 0.86, 'rgba(12,62,66,0.75)', 31);
-    this.town(g, h + 2 * u, 1.16, '#062029', 8);
     for (const f of this.motes) {
       f.a += ms / 1400;
       f.y -= (ms / 1000) * (3 + 8 * f.z);
@@ -500,6 +562,24 @@ class Ramadan extends Scene {
       const x = w * (0.1 + (0.5 * i) / Math.max(1, n - 1)), long = h * (0.2 + 0.13 * ((i * 7) % 3));
       this.lantern(g, x, long, Math.sin(t / (1250 + i * 140) + i * 1.8) * 0.075, 0.8 + 0.24 * ((i * 5) % 3) * 0.5, i);
     }
+  }
+
+  /** All that does not move: the moon, and the town under it. */
+  private night(g: G, w: number, h: number): void {
+    const { u } = this, [mx, my, mr] = [w * 0.74, h * 0.27, 21 * u];
+    sky(g, w, h, '#061B26', '#0D3B45', '#1D6460', '#C08A4B');
+    glow(g, mx, my, 92 * u, '255,226,158', 0.36);
+    g.fillStyle = '#FFE9B8';
+    // Two circles, cut where they meet.
+    const [cx, cy, cr] = [mr * 0.42, -mr * 0.24, mr * 0.82], far = Math.hypot(cx, cy), to = Math.atan2(cy, cx);
+    const one = Math.acos((mr * mr + far * far - cr * cr) / (2 * mr * far)), two = Math.acos((cr * cr + far * far - mr * mr) / (2 * cr * far));
+    g.beginPath();
+    g.arc(mx, my, mr, to + one, to - one + TAU);
+    g.arc(mx + cx, my + cy, cr, to + Math.PI + two, to + Math.PI - two, true);
+    g.closePath();
+    g.fill();
+    this.town(g, h - 12 * u, 0.86, 'rgba(12,62,66,0.75)', 31);
+    this.town(g, h + 2 * u, 1.16, '#062029', 8);
   }
 
   /** Domes and minarets against the last light. */
@@ -543,7 +623,7 @@ class Ramadan extends Scene {
     g.translate(0, long);
     g.scale(s, s);
     const warm = 0.8 + 0.2 * Math.sin(this.t / 230 + i * 3) * Math.sin(this.t / 97 + i);
-    glow(g, 0, 15, 42, '255,186,86', 0.55 * warm);
+    shine(g, 0, 15, 42, '255,186,86', 0.55 * warm);
     g.fillStyle = '#D9A648';
     disc(g, 0, 1, 1.9);
     shape(g, [-6.5, 9], [0, 1.5], [6.5, 9]);
@@ -581,29 +661,16 @@ class Gold extends Scene {
 
   protected paint(g: G, w: number, h: number, ms: number): void {
     const { u, t } = this;
-    sky(g, w, h, '#0B0A08', '#16120B', '#221A0D');
-    glow(g, w * 0.72, h * 0.34, 170 * u, '214,164,82', 0.2);
-    const shine = g.createLinearGradient(0, 0, w, 0), at = (t / 6200) % 1.6 - 0.3;
-    for (const [k, c] of [[0, '104,74,28'], [0.3, '176,130,58'], [0.62, '232,196,124'], [1, '120,86,36']] as [number, string][]) shine.addColorStop(k, `rgb(${c})`);
-    for (const [band, lift, deep, pace] of [[0, 0.42, 30, 5200], [1, 0.6, 38, 6800], [2, 0.78, 26, 4600]]) {
-      for (let i = 0; i < 17; i++) {
-        const k = i / 16;
-        g.beginPath();
-        for (let x = -8; x <= w + 8; x += 8) {
-          const q = x / (118 * u);
-          const y = h * lift + Math.sin(q + t / pace + band * 2.1 + k * 0.9) * deep * u * (0.5 + 0.5 * Math.sin(q * 0.42 + t / 8800 + band)) + (k - 0.5) * 42 * u * Math.sin(q * 0.55 + t / 7600 + band * 1.3);
-          if (x < 0) g.moveTo(x, y); else g.lineTo(x, y);
-        }
-        g.strokeStyle = shine;
-        g.globalAlpha = 0.1 + 0.5 * Math.sin(k * Math.PI) ** 2;
-        g.lineWidth = Math.max(0.5, 0.8 * u);
-        g.stroke();
-      }
-    }
+    const at = (t / 6200) % 1.6 - 0.3;
+    this.sheet(g, 'far', (g) => {
+      sky(g, w, h, '#0B0A08', '#16120B', '#221A0D');
+      glow(g, w * 0.72, h * 0.34, 170 * u, '214,164,82', 0.2);
+    });
+    // Eight pixels a second at the most: every other picture is enough.
+    this.sheet(g, 'silk', (g) => this.silk(g, w, h), SLOW_MS);
     // A light that runs over the silk.
     g.globalCompositeOperation = 'lighter';
-    g.globalAlpha = 1;
-    glow(g, w * at, h * 0.56, 96 * u, '255,220,150', 0.13);
+    shine(g, w * at, h * 0.56, 96 * u, '255,220,150', 0.13);
     for (const f of this.dust) {
       f.a += ms / 1000;
       f.y -= (ms / 1000) * (2 + 5 * f.z);
@@ -615,6 +682,26 @@ class Gold extends Scene {
     }
     g.globalCompositeOperation = 'source-over';
   }
+
+  private silk(g: G, w: number, h: number): void {
+    const { u, t } = this, thread = g.createLinearGradient(0, 0, w, 0);
+    for (const [k, c] of [[0, '104,74,28'], [0.3, '176,130,58'], [0.62, '232,196,124'], [1, '120,86,36']] as [number, string][]) thread.addColorStop(k, `rgb(${c})`);
+    for (const [band, lift, deep, pace] of [[0, 0.42, 30, 5200], [1, 0.6, 38, 6800], [2, 0.78, 26, 4600]]) {
+      for (let i = 0; i < 17; i++) {
+        const k = i / 16;
+        g.beginPath();
+        for (let x = -8; x <= w + 8; x += 8) {
+          const q = x / (118 * u);
+          const y = h * lift + Math.sin(q + t / pace + band * 2.1 + k * 0.9) * deep * u * (0.5 + 0.5 * Math.sin(q * 0.42 + t / 8800 + band)) + (k - 0.5) * 42 * u * Math.sin(q * 0.55 + t / 7600 + band * 1.3);
+          if (x < 0) g.moveTo(x, y); else g.lineTo(x, y);
+        }
+        g.strokeStyle = thread;
+        g.globalAlpha = 0.1 + 0.5 * Math.sin(k * Math.PI) ** 2;
+        g.lineWidth = Math.max(0.5, 0.8 * u);
+        g.stroke();
+      }
+    }
+  }
 }
 
 class Ocean extends Scene {
@@ -622,8 +709,31 @@ class Ocean extends Scene {
   protected sized(): void { this.bubbles = flakes(clamp((this.w * this.h) / 3000, 10, 36), this.w, this.h); }
 
   protected paint(g: G, w: number, h: number, ms: number): void {
+    const { u } = this;
+    this.sheet(g, 'water', (g) => {
+      sky(g, w, h, '#1C78C8', '#0F4C92', '#082B5E', '#051A3D');
+      this.rays(g, w, h);
+    }, SLOW_MS);
+    this.whale(g);
+    this.sheet(g, 'ground', (g) => this.ground(g, w, h), SLOW_MS, h - 48 * u);
+    for (const f of this.bubbles) {
+      f.a += ms / 700;
+      f.y -= (ms / 1000) * (11 + 26 * f.z) * Math.sqrt(u);
+      f.x += Math.sin(f.a) * (ms / 1000) * 9;
+      if (f.y < -6) { f.y = h + 6; f.x = Math.random() * w; }
+      const size = f.z * f.s * 2.5 * Math.max(0.7, u);
+      g.strokeStyle = `rgba(200,236,255,${0.2 + 0.4 * f.z})`;
+      g.lineWidth = 0.8;
+      g.beginPath();
+      g.arc(f.x, f.y, size, 0, TAU);
+      g.stroke();
+      g.fillStyle = `rgba(255,255,255,${0.5 * f.z})`;
+      disc(g, f.x - size * 0.35, f.y - size * 0.35, size * 0.24);
+    }
+  }
+
+  private rays(g: G, w: number, h: number): void {
     const { u, t } = this;
-    sky(g, w, h, '#1C78C8', '#0F4C92', '#082B5E', '#051A3D');
     g.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 6; i++) {
       const x = w * (0.06 + i * 0.18) + Math.sin(t / 3400 + i * 1.7) * 22 * u, wide = (13 + 10 * Math.sin(t / 2600 + i * 2.3)) * u;
@@ -634,7 +744,10 @@ class Ocean extends Scene {
       shape(g, [x, -4], [x + wide * 1.6, -4], [x + wide * 4.4 + 34 * u, h], [x + wide * 0.4 + 14 * u, h]);
     }
     g.globalCompositeOperation = 'source-over';
-    this.whale(g);
+  }
+
+  private ground(g: G, w: number, h: number): void {
+    const { u, t } = this;
     for (const [far, color] of [[0, 'rgba(9,58,112,0.75)'], [1, 'rgba(5,32,72,0.92)']] as [number, string][]) {
       g.fillStyle = color;
       land(g, w, h, (x) => h - (far ? 17 : 32) * u - Math.sin(x / (46 * u) + far * 2) * 7 * u - Math.sin(x / (19 * u) + far) * 3 * u);
@@ -650,20 +763,6 @@ class Ocean extends Scene {
       g.moveTo(x, h + 2);
       g.quadraticCurveTo(x - sway * 0.5, h - tall * 0.55, x + sway, h - tall);
       g.stroke();
-    }
-    for (const f of this.bubbles) {
-      f.a += ms / 700;
-      f.y -= (ms / 1000) * (11 + 26 * f.z) * Math.sqrt(u);
-      f.x += Math.sin(f.a) * (ms / 1000) * 9;
-      if (f.y < -6) { f.y = h + 6; f.x = Math.random() * w; }
-      const size = f.z * f.s * 2.5 * Math.max(0.7, u);
-      g.strokeStyle = `rgba(200,236,255,${0.2 + 0.4 * f.z})`;
-      g.lineWidth = 0.8;
-      g.beginPath();
-      g.arc(f.x, f.y, size, 0, TAU);
-      g.stroke();
-      g.fillStyle = `rgba(255,255,255,${0.5 * f.z})`;
-      disc(g, f.x - size * 0.35, f.y - size * 0.35, size * 0.24);
     }
   }
 
@@ -738,14 +837,8 @@ class Ocean extends Scene {
 class Sunset extends Scene {
   protected paint(g: G, w: number, h: number): void {
     const { u, t } = this;
-    sky(g, w, h, '#2A1440', '#7A2A5C', '#D4553F', '#FBA14E');
-    const sun: P = [w * 0.68, h * 0.55], size = 34 * u;
-    glow(g, ...sun, 150 * u, '255,196,110', 0.55);
-    const disk = g.createLinearGradient(0, sun[1] - size, 0, sun[1] + size);
-    disk.addColorStop(0, '#FFF0BE');
-    disk.addColorStop(1, '#FF8A4A');
-    g.fillStyle = disk;
-    disc(g, ...sun, size);
+    const sun: P = [w * 0.68, h * 0.55], size = 34 * u, sea = h * 0.76;
+    this.sheet(g, 'far', (g) => this.evening(g, w, h, sun, size, sea));
     for (let i = 0; i < 5; i++) {
       const y = h * (0.16 + i * 0.1), x = ((t / (190 - i * 22) + i * 137 * u) % (w + 220 * u)) - 110 * u, wide = (46 + i * 13) * u;
       g.fillStyle = `rgba(255,${150 + i * 16},${132 - i * 8},${0.2 + i * 0.035})`;
@@ -766,18 +859,28 @@ class Sunset extends Scene {
       g.quadraticCurveTo(x + 1.6 * u, y - 1.4 * u, x + 4.4 * u, y - up);
       g.stroke();
     }
-    const sea = h * 0.76;
-    const water = g.createLinearGradient(0, sea, 0, h);
-    water.addColorStop(0, '#C9543F');
-    water.addColorStop(1, '#3A1640');
-    g.fillStyle = water;
-    g.fillRect(0, sea, w, h - sea);
     // The way of the sun on the water.
     for (let i = 0; i < 11; i++) {
       const y = sea + 2 + (i * (h - sea)) / 11, wide = (size * (1.1 - i * 0.045)) * (0.6 + 0.4 * Math.sin(t / 420 + i * 1.9));
       g.fillStyle = `rgba(255,214,140,${0.62 - i * 0.045})`;
       g.fillRect(sun[0] - wide + Math.sin(t / 700 + i) * 4 * u, y, wide * 2, Math.max(1, 1.5 * u));
     }
+  }
+
+  private evening(g: G, w: number, h: number, sun: P, size: number, sea: number): void {
+    const { u } = this;
+    sky(g, w, h, '#2A1440', '#7A2A5C', '#D4553F', '#FBA14E');
+    glow(g, ...sun, 150 * u, '255,196,110', 0.55);
+    const disk = g.createLinearGradient(0, sun[1] - size, 0, sun[1] + size);
+    disk.addColorStop(0, '#FFF0BE');
+    disk.addColorStop(1, '#FF8A4A');
+    g.fillStyle = disk;
+    disc(g, ...sun, size);
+    const water = g.createLinearGradient(0, sea, 0, h);
+    water.addColorStop(0, '#C9543F');
+    water.addColorStop(1, '#3A1640');
+    g.fillStyle = water;
+    g.fillRect(0, sea, w, h - sea);
     // Two headlands that run out into the water.
     for (const [near, long, floor, high, color] of [[0, 0.58, sea + 1, 44, '#6E2450'], [1, 0.5, h + 2, 74, '#2A0F2E']] as [number, number, number, number, string][]) {
       const end = w * long;
@@ -807,34 +910,17 @@ class Rose extends Scene {
 
   protected paint(g: G, w: number, h: number, ms: number): void {
     const { u, t } = this;
-    sky(g, w, h, '#2B1230', '#6E2A52', '#C25C7E', '#F3A9AE');
-    glow(g, w * 0.3, h * 0.42, 130 * u, '255,220,214', 0.42);
-    g.fillStyle = '#FFE8E0';
-    disc(g, w * 0.3, h * 0.42, 24 * u);
-    for (const [k, color, lift] of [[0, 'rgba(140,58,98,0.55)', 58], [1, 'rgba(92,34,74,0.8)', 36], [2, '#3A1538', 16]] as [number, string, number][]) {
-      g.fillStyle = color;
-      land(g, w, h, (x) => h - lift * u - (0.5 + 0.5 * Math.sin(x / ((46 - k * 9) * u) + k * 1.9)) * (30 - k * 8) * u);
-    }
-    const sway = Math.sin(t / 2300) * 2.4 * u;
-    g.strokeStyle = '#2A1020';
-    g.lineCap = 'round';
-    for (const [dx, dy, wide] of [[-164, 52, 4.2], [-120, 22, 2.8], [-86, 74, 2.4]]) {
-      g.lineWidth = wide * u;
-      g.beginPath();
-      g.moveTo(w + 6, 6 * u);
-      g.quadraticCurveTo(w + dx * 0.42 * u, (dy * 0.2 + 8) * u, w + dx * u + sway, dy * u + sway);
-      g.stroke();
-    }
-    for (const b of this.blossom) {
-      const x = b.x + sway * clamp((w - b.x) / (120 * u)), y = b.y + sway * 0.7;
-      for (let i = 0; i < 5; i++) {
-        g.fillStyle = i % 2 ? '#FFC2D4' : '#FFD9E4';
-        const a = b.a + (i * TAU) / 5;
-        disc(g, x + Math.cos(a) * b.r * 0.62, y + Math.sin(a) * b.r * 0.62, b.r * 0.6);
+    this.sheet(g, 'far', (g) => {
+      sky(g, w, h, '#2B1230', '#6E2A52', '#C25C7E', '#F3A9AE');
+      glow(g, w * 0.3, h * 0.42, 130 * u, '255,220,214', 0.42);
+      g.fillStyle = '#FFE8E0';
+      disc(g, w * 0.3, h * 0.42, 24 * u);
+      for (const [k, color, lift] of [[0, 'rgba(140,58,98,0.55)', 58], [1, 'rgba(92,34,74,0.8)', 36], [2, '#3A1538', 16]] as [number, string, number][]) {
+        g.fillStyle = color;
+        land(g, w, h, (x) => h - lift * u - (0.5 + 0.5 * Math.sin(x / ((46 - k * 9) * u) + k * 1.9)) * (30 - k * 8) * u);
       }
-      g.fillStyle = '#E0587F';
-      disc(g, x, y, b.r * 0.26);
-    }
+    });
+    this.sheet(g, 'branch', (g) => this.branch(g, w, Math.sin(t / 2300) * 2.4 * u), SLOW_MS);
     for (const f of this.petals) {
       f.a += (ms / 1000) * (1.1 + f.z);
       f.y += (ms / 1000) * (9 + 17 * f.z);
@@ -856,6 +942,29 @@ class Rose extends Scene {
     }
     g.globalAlpha = 1;
   }
+
+  private branch(g: G, w: number, sway: number): void {
+    const { u } = this;
+    g.strokeStyle = '#2A1020';
+    g.lineCap = 'round';
+    for (const [dx, dy, wide] of [[-164, 52, 4.2], [-120, 22, 2.8], [-86, 74, 2.4]]) {
+      g.lineWidth = wide * u;
+      g.beginPath();
+      g.moveTo(w + 6, 6 * u);
+      g.quadraticCurveTo(w + dx * 0.42 * u, (dy * 0.2 + 8) * u, w + dx * u + sway, dy * u + sway);
+      g.stroke();
+    }
+    for (const b of this.blossom) {
+      const x = b.x + sway * clamp((w - b.x) / (120 * u)), y = b.y + sway * 0.7;
+      for (let i = 0; i < 5; i++) {
+        g.fillStyle = i % 2 ? '#FFC2D4' : '#FFD9E4';
+        const a = b.a + (i * TAU) / 5;
+        disc(g, x + Math.cos(a) * b.r * 0.62, y + Math.sin(a) * b.r * 0.62, b.r * 0.6);
+      }
+      g.fillStyle = '#E0587F';
+      disc(g, x, y, b.r * 0.26);
+    }
+  }
 }
 
 /** The usual green, on its card only: the northern lights, and birds of the logo far away under them. */
@@ -863,6 +972,22 @@ class Emerald extends Scene {
   private wings: Path2D[] = [];
 
   protected paint(g: G, w: number, h: number): void {
+    const { u, t } = this;
+    this.sheet(g, 'lights', (g) => this.lightsOfTheNorth(g, w, h), SLOW_MS);
+    if (!this.wings.length) this.wings = WINGS.map((path) => new Path2D(path));
+    for (let i = 0; i < 5; i++) {
+      const s = (0.026 + 0.012 * ((i * 3) % 4)) * u, x = ((t / (34 + i * 6) + i * 83 * u) % (w + 60)) - 30, y = h * (0.2 + 0.075 * i) + Math.sin(t / 900 + i * 2) * 4 * u;
+      g.save();
+      g.translate(x, y);
+      g.scale(s, s * (0.72 + 0.34 * Math.sin(t / 130 + i * 1.3)));
+      g.translate(-256, -256);
+      g.fillStyle = `rgba(214,255,238,${0.5 + 0.1 * i})`;
+      for (const wing of this.wings) g.fill(wing);
+      g.restore();
+    }
+  }
+
+  private lightsOfTheNorth(g: G, w: number, h: number): void {
     const { u, t } = this;
     sky(g, w, h, '#04140F', '#0A2E24', '#14523F');
     const r = dice(37);
@@ -887,17 +1012,6 @@ class Emerald extends Scene {
     for (const [lift, color] of [[34, '#0C3A2C'], [19, '#06211A']] as [number, string][]) {
       g.fillStyle = color;
       land(g, w, h, (x) => h - (lift + 9 * Math.sin(x / (44 * u) + lift) + 5 * Math.sin(x / (17 * u) + lift * 2)) * u);
-    }
-    if (!this.wings.length) this.wings = WINGS.map((path) => new Path2D(path));
-    for (let i = 0; i < 5; i++) {
-      const s = (0.026 + 0.012 * ((i * 3) % 4)) * u, x = ((t / (34 + i * 6) + i * 83 * u) % (w + 60)) - 30, y = h * (0.2 + 0.075 * i) + Math.sin(t / 900 + i * 2) * 4 * u;
-      g.save();
-      g.translate(x, y);
-      g.scale(s, s * (0.72 + 0.34 * Math.sin(t / 130 + i * 1.3)));
-      g.translate(-256, -256);
-      g.fillStyle = `rgba(214,255,238,${0.5 + 0.1 * i})`;
-      for (const wing of this.wings) g.fill(wing);
-      g.restore();
     }
   }
 }

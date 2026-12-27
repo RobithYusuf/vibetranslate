@@ -77,7 +77,7 @@ export default function UpdateModal({ phase, info, progress, stalled, error, onI
         {/* Header, with the picture of the theme and its bird above it */}
         {dressed && (
           <div className="relative h-[116px] overflow-hidden" aria-hidden="true" data-theme="dark" data-skin={skin}>
-            <SkinScene skin={skin} lively className="h-full w-full" />
+            <SkinScene skin={skin} className="h-full w-full" />
             <Bird skin={skin} body alive className="absolute bottom-[2px] left-1/2 w-[118px] -translate-x-1/2" />
           </div>
         )}

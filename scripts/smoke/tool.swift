@@ -190,13 +190,13 @@ case "orca":
 case "player":
   let app = NSApplication.shared, d = Player()
   app.setActivationPolicy(.regular); app.delegate = d; app.run()
-// texts <program>, press <name> <program>: as in tool.cs, but the name whole.
+// texts <program>, press <name> <program> [the how manieth]: as in tool.cs, but the name whole.
 case "texts": print(parts(of: a[2], kAXStaticTextRole, small: true).map(\.1).joined(separator: " | "), terminator: "")
 case "press":
   var seen: [String] = []
   for _ in 0..<20 {
-    let all = parts(of: a[3], kAXButtonRole)
-    if let b = all.first(where: { $0.1 == a[2] }) { print(AXUIElementPerformAction(b.0, kAXPressAction as CFString) == .success ? "pressed" : "cannot be pressed", terminator: ""); exit(0) }
+    let all = parts(of: a[3], kAXButtonRole) + parts(of: a[3], kAXRadioButtonRole), those = all.filter { $0.1 == a[2] }, nth = a.count > 4 ? Int(a[4])! : 1
+    if those.count >= nth { let b = those[nth - 1]; print(AXUIElementPerformAction(b.0, kAXPressAction as CFString) == .success ? "pressed" : "cannot be pressed", terminator: ""); exit(0) }
     seen = all.map(\.1); usleep(400_000)
   }
   print("not there, but: \(seen.joined(separator: "|"))", terminator: ""); exit(1)

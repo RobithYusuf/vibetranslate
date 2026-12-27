@@ -4,6 +4,7 @@ import type { Rgb } from '@/looks/draw';
 import { tintOf } from '@/looks/tint';
 import { throwOut } from '@/services/fall';
 import { useSkin } from '@/skins/useSkin';
+import { everyPicture } from '@/utils/clock';
 
 /** Sixty pictures a second at most: somebody who rides moves too fast for thirty. */
 const FRAME_MS = 15;
@@ -16,12 +17,14 @@ const quietly = (t: number): number => Math.max(0, 0.42 + 0.3 * Math.sin(t / 130
 /** The recording popup with one of the looks of Settings › Appearance (looks/look.ts), in the place of the
  *  wave (VoiceWave) or, `small`, of the few bars in the notch. It takes its ink from the text around it.
  *  Without a `level` it is the popup of a text that is being translated, and on its way already when that opens. */
-export default function PopupLook({ look, level, act, small = false, className = '', onFallen }: {
+export default function PopupLook({ look, level, act, small = false, sample = false, className = '', onFallen }: {
   look: Added;
   /** The sound now, 0 to 1, the noise of the room included. */
   level?: RefObject<number>;
   act: Act;
   small?: boolean;
+  /** Only shown to be chosen, in Settings: with everything else there, and it rests with it. */
+  sample?: boolean;
   className?: string;
   /** `act` is 'falls', and it is gone. */
   onFallen?: () => void;
@@ -40,11 +43,7 @@ export default function PopupLook({ look, level, act, small = false, className =
     const ink = rgbOf(getComputedStyle(el).color);
     const run = new LookRun(look, small, tintOf(el, ink[0] > 128));
     let last = performance.now(), drawn = 0, falling = false, told = false;
-    let frame = requestAnimationFrame(function draw(t) {
-      frame = requestAnimationFrame(draw);
-      if (t - last < FRAME_MS) return;
-      // With another app in front it stands still, but never empty: a few seconds of it are drawn in any case.
-      if (drawn > 120 && document.documentElement.classList.contains('vt-away')) return;
+    const draw = (t: number) => {
       const [w, h, dpr] = [el.clientWidth, el.clientHeight, window.devicePixelRatio || 1];
       if (!w || !h) return;
       if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
@@ -64,9 +63,14 @@ export default function PopupLook({ look, level, act, small = false, className =
       last = t;
       drawn++;
       if (run.fallen && !told) { told = true; gone.current?.(); }
+    };
+    if (sample) return everyPicture(draw);
+    let frame = requestAnimationFrame(function next(t) {
+      frame = requestAnimationFrame(next);
+      if (t - last >= FRAME_MS) draw(t);
     });
     return () => cancelAnimationFrame(frame);
-  }, [look, small, level, skin]);
+  }, [look, small, sample, level, skin]);
 
   return <canvas ref={canvas} aria-hidden="true" className={`block ${className}`} />;
 }

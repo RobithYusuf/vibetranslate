@@ -1,18 +1,11 @@
 import { useEffect, useRef } from 'react';
+import { everyPicture } from '@/utils/clock';
 import { sceneOf } from './scenes';
 import type { Skin } from './skins';
 
-/** Thirty pictures a second: it is scenery, and it must not cost what the app's work needs. */
-const FRAME_MS = 32;
-
-/** The moving picture of a skin, as large as its place. It stands still while the window is not in front,
- *  is out of sight, or the system asks for less movement. */
-export default function SkinScene({ skin, className = '', lively = false }: {
-  skin: Skin;
-  className?: string;
-  /** Also while the window is not in front (the cards one chooses from). */
-  lively?: boolean;
-}) {
+/** The moving picture of a skin, as large as its place. It stands still while it is out of sight, the window rests
+ *  (utils/clock.ts), or the system asks for less movement. */
+export default function SkinScene({ skin, className = '' }: { skin: Skin; className?: string }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const el = canvas.current;
@@ -20,7 +13,7 @@ export default function SkinScene({ skin, className = '', lively = false }: {
     if (!el || !g) return;
     const scene = sceneOf(skin);
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let last = 0, frame = 0, seen = true, size = '';
+    let last = 0, size = '', stop = () => {};
     const draw = (ms: number) => {
       const [w, h, dpr] = [el.clientWidth, el.clientHeight, Math.min(2, window.devicePixelRatio || 1)];
       if (!w || !h) return;
@@ -36,18 +29,21 @@ export default function SkinScene({ skin, className = '', lively = false }: {
     const paper = document.createElement('canvas');
     paper.width = paper.height = 1;
     const ahead = paper.getContext('2d');
-    if (ahead && el.clientWidth) for (let i = 0; i < 55; i++) scene.draw(ahead, el.clientWidth, el.clientHeight, 60);
+    if (ahead && el.clientWidth) for (let i = 0; i < 55; i++) scene.draw(ahead, el.clientWidth, el.clientHeight, 60, true);
     draw(16);
     if (still) return;
-    const look = new IntersectionObserver(([e]) => { seen = e.isIntersecting; });
+    const go = () => {
+      stop();
+      last = 0;
+      stop = everyPicture((t, speed) => {
+        draw((last ? t - last : 16) * speed);
+        last = t;
+      });
+    };
+    const look = new IntersectionObserver((all) => { if (all[all.length - 1].isIntersecting) go(); else stop(); });
     look.observe(el);
-    frame = requestAnimationFrame(function next(t) {
-      frame = requestAnimationFrame(next);
-      if (t - last < FRAME_MS || !seen || !(lively || document.hasFocus())) return;
-      draw(last ? t - last : 16);
-      last = t;
-    });
-    return () => { cancelAnimationFrame(frame); look.disconnect(); };
-  }, [skin, lively]);
+    go();
+    return () => { stop(); look.disconnect(); };
+  }, [skin]);
   return <canvas ref={canvas} aria-hidden="true" className={`block ${className}`} />;
 }

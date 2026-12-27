@@ -198,8 +198,9 @@ fn screen_of(screens: &[(Rect, f64, Rect)], (x, y): (f64, f64)) -> Option<(Rect,
 /// The page is drawn, or its bird has another size: a window of `side` points around `at`, or as near to it as it lies on
 /// one screen. Without a place, or with
 /// one that is on no screen any more, at the right edge of the first screen: `None` in the answer's second part says so.
+/// `here`: without a place, on the screen the mouse is on.
 #[tauri::command]
-pub async fn mascot_place(app: AppHandle, side: f64, at: Option<(f64, f64)>) -> Result<(Spot, bool), String> {
+pub async fn mascot_place(app: AppHandle, side: f64, at: Option<(f64, f64)>, here: Option<bool>) -> Result<(Spot, bool), String> {
     let w = app.get_webview_window(LABEL).ok_or("closed")?;
     let side = side.clamp(160.0, 640.0);
     let screens = crate::commands::free_screens(&w);
@@ -207,7 +208,8 @@ pub async fn mascot_place(app: AppHandle, side: f64, at: Option<(f64, f64)>) -> 
     let ((cx, cy), (free, scale)) = match on {
         Some(found) => found,
         None => {
-            let first = screens.first().map(|s| (s.0, s.1)).ok_or("no screen")?;
+            let mouse = if here == Some(true) { cursor_in_space(&w) } else { None };
+            let first = mouse.and_then(|m| screen_of(&screens, m)).or_else(|| screens.first().map(|s| (s.0, s.1))).ok_or("no screen")?;
             let f = first.0;
             ((f.x + f.w - 60.0 * first.1, f.y + f.h * 0.62), first)
         }
@@ -258,10 +260,29 @@ pub fn mascot_settle() {
 }
 static SETTLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Back to where it was the first time, wherever it has got to (Settings › Appearance).
+/// Where are you? It comes to the edge of the screen the mouse is on, wherever it was (Settings › Appearance, and the
+/// menu of the tray). Its window is made anew if something is wrong with it.
 #[tauri::command]
-pub fn mascot_home(app: AppHandle) {
-    let _ = app.emit_to(LABEL, "mascot-home", ());
+pub async fn mascot_call(app: AppHandle) {
+    call(&app);
+}
+
+pub fn call(app: &AppHandle) {
+    let well = app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) && lock(&PLACE).is_some();
+    if well {
+        let _ = app.emit_to(LABEL, "mascot-home", ());
+    } else {
+        close(app);
+        CALLED.store(true, SeqCst);
+        open(app);
+    }
+}
+
+/// The page that is being made asks whether it was called.
+static CALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[tauri::command]
+pub fn mascot_called() -> bool {
+    CALLED.swap(false, SeqCst)
 }
 
 /// What its buttons and its menu do.

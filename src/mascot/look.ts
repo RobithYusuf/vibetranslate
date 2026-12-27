@@ -3,6 +3,8 @@ import { isSkin, readSkin, type Skin } from '@/skins/skins';
 // What was chosen for the bird on the screen (Settings › Appearance). Every window of the app shares this storage.
 export const SIZES = { small: 84, medium: 112, big: 146 } as const;
 export type MascotSize = keyof typeof SIZES;
+/** How high each of them is for its width: a hat makes it taller (scripts/test-skins.mjs compares it with the pictures). */
+export const TALL: Record<Skin, number> = { emerald: 0.614, ocean: 0.75, sunset: 0.588, rose: 0.617, gold: 0.745, christmas: 0.886, newyear: 0.769, ramadan: 0.619 };
 /** Seconds between two acts, about. */
 export const OFTEN = { often: 6, sometimes: 28, never: Infinity } as const;
 export type Often = keyof typeof OFTEN;
@@ -16,10 +18,12 @@ export interface MascotLook {
   rests: boolean;
   /** Its buttons come out when the mouse is on it. */
   quick: boolean;
+  /** It looks after the mouse. Without, it looks about as it likes. */
+  follows: boolean;
 }
 
 export const LOOK_KEY = 'vt-mascot-look';
-const USUAL: MascotLook = { size: 'medium', costume: 'same', often: 'often', rests: true, quick: true };
+const USUAL: MascotLook = { size: 'medium', costume: 'same', often: 'often', rests: true, quick: true, follows: true };
 
 export function sanitizeLook(raw: unknown): MascotLook {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<MascotLook>;
@@ -29,6 +33,7 @@ export function sanitizeLook(raw: unknown): MascotLook {
     often: v.often && v.often in OFTEN ? v.often : USUAL.often,
     rests: v.rests !== false,
     quick: v.quick !== false,
+    follows: v.follows !== false,
   };
 }
 

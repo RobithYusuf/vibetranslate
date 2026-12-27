@@ -8,6 +8,7 @@ import { diag, errorKind } from '@/services/diag';
 import { enhanceText, translateText } from '@/services/openai';
 import ReadableText from '@/components/ReadableText';
 import { VoiceBloom } from '@/components/VoiceBloom';
+import { awake } from '@/utils/clock';
 import ReplyBox from '@/components/ReplyBox';
 import { currentEngine } from '@/services/currentEngine';
 import { readAloud, stopReading } from '@/services/readAloud';
@@ -178,6 +179,7 @@ export default function TranslationPopup() {
 
   // A new text is read from its beginning, not from where the last one was left.
   useEffect(() => { pageRef.current?.scrollTo(0, 0); }, [data?.translated, data?.original]);
+  useEffect(awake, [data]);
 
   // Each picture's object URL is released when the next one (or none) replaces it.
   useEffect(() => () => { if (shotUrl) URL.revokeObjectURL(shotUrl); }, [shotUrl]);

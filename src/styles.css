@@ -176,6 +176,8 @@ html, body, #root { height: 100%; }
 .vt-away :is(.vt-breathe, .vt-bloom-ring, .vt-bloom-spin, .vt-demo-caret, .vt-demo-bars i, .vt-bird img) { animation-play-state: paused !important; }
 .vt-away .vt-bird { animation-play-state: paused, running !important; }
 .vt-away :is(.vt-shimmer, .vt-bird img.vt-bird-round) { animation-play-state: running, paused !important; }
+/* The popup of a translation that has been read: only its bird sits down, for something may still be going on. */
+.vt-read :is(.vt-bird, .vt-bird img) { animation-play-state: paused; }
 
 /* ---- Motion -------------------------------------------------------------------------------
    One curve, three durations, one entrance (a short rise + fade). Quick and settled, never

@@ -9,7 +9,7 @@ import type { Mood } from '@/skins/bird3d/relief';
 import type { Stage } from '@/skins/bird3d/stage';
 import { DOCKED, Effects, FREE, LASTS, pose, tintOf, type Act } from './acts';
 import { bulge, isSide, nearestEdge, onEdge, type Edge, type Room } from './edge';
-import { costumeOf, LOOK_KEY, OFTEN, readLook, SIZES } from './look';
+import { costumeOf, LOOK_KEY, OFTEN, readLook, SIZES, TALL } from './look';
 
 /** Where its window stands (src-tauri/src/mascot.rs). */
 interface Spot extends Room { at: [number, number]; grab: [number, number] | null; scale: number }
@@ -18,8 +18,8 @@ interface Spot extends Room { at: [number, number]; grab: [number, number] | nul
 const WINDOW = 3.05, REACH = 1.16, CATCH = 0.66;
 /** In an edge it is smaller. */
 const IN_EDGE = 0.6;
-/** How much longer the edge is with the buttons in it. */
-const QUICK = 104;
+/** How much longer the edge is with the buttons in it, and how far from the bird they begin. */
+const QUICK = 116, GAP = 14;
 const REST_AFTER_MS = 4500;
 /** Fast asleep after this long: then it only breathes, and costs next to nothing. */
 const DEEP_AFTER_MS = 16_000;
@@ -51,7 +51,9 @@ export default function Mascot() {
   const [quick, setQuick] = useState<Edge | null>(null);
   const [body, setBody] = useState<CSSProperties | null>(null);
   const [still] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const w = SIZES[look.size], h = Math.round(w * 0.64), side = Math.round(w * WINDOW), mid = side / 2;
+  const w = SIZES[look.size], h = Math.round(w * TALL[skin]);
+  // The small one needs a larger window than its own size says: the buttons are as large as ever.
+  const side = Math.round(Math.max(w * WINDOW, w * IN_EDGE + 2 * (13 + QUICK + 26))), mid = side / 2;
 
   const bird = useRef<HTMLDivElement>(null), skinned = useRef<HTMLCanvasElement>(null), fx = useRef<HTMLCanvasElement>(null);
   const edgePath = useRef<SVGPathElement>(null), tools = useRef<HTMLDivElement>(null), wave = useRef<HTMLSpanElement>(null);
@@ -61,7 +63,7 @@ export default function Mascot() {
 
   // Everything below is counted from the middle of the window.
   const s = useRef({
-    room: null as Room | null, at: [0, 0] as [number, number],
+    room: null as Spot | null, asked: 0, at: [0, 0] as [number, number],
     x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, turn: 0, size: 1,
     edge: null as Edge | null, along: 0, home: [0, 0] as [number, number],
     held: false, down: null as [number, number] | null, grabbed: [0, 0] as [number, number], off: [0, 0] as [number, number], speed: [0, 0] as [number, number], moved: 0,
@@ -106,16 +108,23 @@ export default function Mascot() {
 
   // Its window, where it was the last time.
   useEffect(() => {
-    const was = s.room ? null : readPlace();
-    void invoke<[Spot, boolean]>('mascot_place', { side, at: s.room ? s.at : was?.at ?? null }).then(([spot, known]) => {
+    void (async () => {
+      // Called, it does not go back to where nobody saw it.
+      const called = !s.room && await invoke<boolean>('mascot_called').catch(() => false);
+      const was = s.room || called ? null : readPlace();
+      // Around the bird, not around the window it had: a smaller one would not reach to the edge it sits in.
+      const at = s.room ? [s.at[0] + s.x * s.room.scale, s.at[1] + s.y * s.room.scale] : was?.at ?? null;
+      const [spot, known] = await invoke<[Spot, boolean]>('mascot_place', { side, at, here: called });
       if (s.room) slid(spot);
       else {
         if (known && was) { s.edge = was.edge; s.along = was.along; s.home = was.home; s.at = was.at; slid(spot); } else { s.edge = 'right'; s.along = 0; }
         s.room = spot; s.at = spot.at;
         s.touched = performance.now();
+        if (called) begin('cheer');
       }
+      keep();
       wakeUp.current();
-    }).catch(() => {});
+    })().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [side, s]);
 
@@ -159,7 +168,7 @@ export default function Mascot() {
     let heardAt = 0, movedAt = 0, leaving: ReturnType<typeof setTimeout> | undefined;
     offs.push(listen<[number, number, boolean]>('mascot-mouse', ({ payload: [x, y, on] }) => {
       const m = now.current.mid;
-      s.mouse = { x: clamp((x - m - s.x) / 420, -1, 1), y: clamp((y - m - s.y) / 420, -1, 1) };
+      s.mouse = now.current.look.follows ? { x: clamp((x - m - s.x) / 420, -1, 1), y: clamp((y - m - s.y) / 420, -1, 1) } : { x: 0, y: 0 };
       if (on === s.over && !leaving) return;
       clearTimeout(leaving); leaving = undefined;
       if (on) { if (!s.over) { s.over = true; touched(); } } else if (s.over) leaving = setTimeout(() => { leaving = undefined; s.over = false; touched(); }, 260);
@@ -179,11 +188,12 @@ export default function Mascot() {
       clearTimeout(keeps); keeps = setTimeout(keep, 300);
       wakeUp.current();
     }));
-    // Back to the beginning, wherever it is.
+    // Somebody calls it: to the screen they are at.
     offs.push(listen('mascot-home', () => {
-      void invoke<[Spot, boolean]>('mascot_place', { side: Math.round(now.current.w * WINDOW), at: null }).then(([spot]) => {
+      void invoke<[Spot, boolean]>('mascot_place', { side: now.current.mid * 2, at: null, here: true }).then(([spot]) => {
         Object.assign(s, { room: spot, at: spot.at, held: false, down: null, edge: 'right', along: 0, home: [0, 0], speed: [0, 0], x: 0, y: 0, vx: 0, vy: 0 });
-        begin(null); touched(); keep();
+        touched(); keep();
+        begin(now.current.still ? null : 'cheer');
       }).catch(() => {});
     }));
     offs.push(listen<boolean>('mascot-away', ({ payload }) => { s.away = payload; if (!payload) touched(); }));
@@ -261,7 +271,7 @@ export default function Mascot() {
         if (sleeps) want = edge === 'left' ? 10 : edge === 'right' ? -10 : 0;
         if (wide) {
           shows = edge;
-          const [qx, qy] = onEdge(edge, room, mine + way * (half + QUICK / 2 - 8), deep / 2);
+          const [qx, qy] = onEdge(edge, room, mine + way * (half - 13 + GAP + 50), deep / 2);
           if (tools.current) tools.current.style.transform = `translate(${(qx + c.mid).toFixed(1)}px,${(qy + c.mid).toFixed(1)}px) translate(-50%,-50%)`;
         }
       } else {
@@ -272,6 +282,13 @@ export default function Mascot() {
         want = Math.cos(t / 1500) * 5 * calm;
       }
       if (shows !== s.quick) { s.quick = shows; setQuick(shows); }
+      // In an edge its window has to reach that edge, and wherever it belongs has to be in its window: when it was made
+      // smaller, or the screen has changed, the window follows. Without that it was cut off, or not to be seen at all.
+      const reach = c.mid - bw * 0.2, short = !!s.edge && room[s.edge] > c.mid + 1.5;
+      if (!s.held && (short || Math.abs(s.tx) > reach || Math.abs(s.ty) > reach) && t - s.asked > 700) {
+        s.asked = t;
+        void invoke<[Spot, boolean]>('mascot_place', { side: c.mid * 2, at: [s.at[0] + s.tx * room.scale, s.at[1] + s.ty * room.scale], here: false }).then(([spot]) => { if (!s.held) { slid(spot); keep(); } }).catch(() => {});
+      }
 
       // Everything hangs on springs. In small steps, so that it is as fast on a computer that draws only a few pictures.
       if (edge !== n.edge) { d = 0; if (n.d < 1) Object.assign(n, { edge, u, a: 20, d: 0, vd: 0, vu: 0 }); }

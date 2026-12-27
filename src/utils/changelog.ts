@@ -21,7 +21,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: '1.0.136',
     date: '2026-12-27',
     changes: [
-      { en: 'Lighter: Settings rests completely while you work in another app, and the mascot sleeps at the edge of the screen', id: 'Lebih ringan: Pengaturan benar-benar istirahat saat kamu bekerja di aplikasi lain, dan maskot tidur di tepi layar' },
+      { en: 'The mascot no longer gets lost or cut off when you change its size, and “Call it here” brings it to the screen you are at', id: 'Maskot tidak lagi hilang atau terpotong saat ukurannya diubah, dan “Panggil ke sini” membawanya ke layar tempat kamu berada' },
+      { en: 'Its buttons keep their distance from every costume, and it can look about freely instead of watching the mouse', id: 'Tombolnya tidak lagi menempel di burungnya, dan ia bisa melihat ke mana saja tanpa mengikuti kursor' },
+      { en: 'Themes are much lighter: Settings rests when you leave it alone or work in another app', id: 'Tema jauh lebih ringan: Pengaturan istirahat saat ditinggal atau saat kamu bekerja di aplikasi lain' },
     ],
   },
   {
