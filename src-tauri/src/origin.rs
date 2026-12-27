@@ -261,6 +261,10 @@ fn orca_cli(pid: i32) -> Option<PathBuf> {
 /// Signed by Orca's makers. Any app can call itself Orca, and what we start from inside it would
 /// have our permissions: the microphone, the screen, the keyboard. Asked once for each process (~20 ms).
 fn is_really_orca(pid: i32) -> bool {
+    // The smoke test brings an Orca of its own, which nobody signed. Not in the app that people get.
+    if cfg!(debug_assertions) && std::env::var_os("VT_FAKE_ORCA").is_some() {
+        return true;
+    }
     static KNOWN: Mutex<Option<(i32, bool)>> = Mutex::new(None);
     const MAKERS: &str = "-R=identifier \"com.stablyai.orca\" and anchor apple generic and certificate leaf[subject.OU] = \"6CX3WHS9HZ\"";
     if let Some((_, answer)) = held(&KNOWN).filter(|(p, _)| *p == pid) {

@@ -125,7 +125,8 @@ const copies = () => (win
   : run('pgrep', ['-xc', path.basename(app).slice(0, 15)]).stdout.trim() | 0);
 
 // ---- the app
-const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests' };
+// VT_FAKE_ORCA: the Orca further down is a pretended one, and only a debug build believes it (origin.rs).
+const env = { ...process.env, VT_FAKE_ORCA: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests' };
 let gone = null;
 let child;
 const start = (more = {}, args = []) => {

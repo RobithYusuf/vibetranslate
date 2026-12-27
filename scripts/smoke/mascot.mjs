@@ -76,7 +76,8 @@ try {
     check('at the right edge, the first time', Math.abs(at[0] + at[2] / 2 - (right - 60)) < 8, `${at}, the screen ends at ${right}`);
     check('Settings is not open', !settings(), settings());
     check('a click beside it reaches what lies under its window', run('probe', at[0] + 30, at[1] + 40) === 'yes');
-    await sleep(6000);
+    // Until the app itself has started: that is not what the bird costs.
+    await sleep(win ? 6000 : 20_000);
     shot('17-mascot-rests');
     say(`     left alone at the edge: ${await cost()}`);
 
