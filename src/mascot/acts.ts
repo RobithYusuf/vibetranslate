@@ -6,7 +6,7 @@ import type { Mood } from '@/skins/bird3d/relief';
 /** One moment of an act: where the bird is beside its place, how far it comes out of an edge, and how it holds itself. */
 export interface Pose { x: number; y: number; turn: number; out: number; mood: Partial<Mood> }
 export type Act = 'loop' | 'spin' | 'skate' | 'juggle' | 'gum' | 'dance' | 'nap' | 'cheer' | 'peek' | 'bounce' | 'dizzy' | 'startle';
-export const LASTS: Record<Act, number> = { loop: 1.5, spin: 1.9, skate: 3.6, juggle: 4, gum: 3.6, dance: 3.8, nap: 7, cheer: 1.9, peek: 2.6, bounce: 2, dizzy: 1.5, startle: 0.6 };
+export const LASTS: Record<Act, number> = { loop: 1.5, spin: 1.9, skate: 3.6, juggle: 4, gum: 3.6, dance: 3.8, nap: 7, cheer: 1.9, peek: 2.6, bounce: 2, dizzy: 3.4, startle: 0.6 };
 export const FREE: Act[] = ['loop', 'skate', 'juggle', 'gum', 'dance', 'spin', 'nap', 'cheer'];
 export const DOCKED: Act[] = ['peek', 'dance', 'bounce', 'gum'];
 
@@ -31,7 +31,8 @@ export function pose(act: Act, k: number): Pose {
     case 'cheer': { const a = throwUp(0.02, 0.32, k), b = throwUp(0.36, 0.66, k); p.y = -a * 0.3 - b * 0.42; p.mood = { flap: fade(k, 0.08), lid: 0.8 * fade(k), squash: 1 - throwUp(0.3, 0.38, k) * 0.16 - throwUp(0.64, 0.74, k) * 0.14, yaw: smooth(0.38, 0.66, k) * 2 * PI }; break; }
     case 'peek': { const hid = smooth(0.06, 0.24, k) * smooth(0.6, 0.52, k), pop = throwUp(0.52, 0.76, k); p.out = -hid * 0.66 + pop * 0.34; p.mood = { lid: smooth(0.6, 0.66, k) * smooth(0.95, 0.88, k), flap: pop }; break; }
     case 'bounce': { const a = throwUp(0.06, 0.4, k), b = throwUp(0.46, 0.84, k); p.out = a * 0.4 + b * 0.62; p.mood = { flap: max(a, b), squash: 1 - throwUp(0.38, 0.48, k) * 0.18 - throwUp(0.82, 0.94, k) * 0.14, yaw: smooth(0.48, 0.82, k) * 2 * PI }; break; }
-    case 'dizzy': { const on = smooth(1, 0.6, k); p.turn = sin(s * 12) * 15 * on; p.x = sin(s * 6) * 0.08 * on; p.mood = { lid: 0.5 * on, x: sin(s * 9) * on, y: cos(s * 9) * on }; break; }
+    // It sways with its eyes going round, shakes its head at the end, and is itself again.
+    case 'dizzy': { const on = smooth(0.84, 0.5, k) * smooth(0, 0.04, k), clear = throwUp(0.8, 0.98, k); p.turn = sin(s * 5.2) * 17 * on + sin(s * 38) * 7 * clear; p.x = sin(s * 2.6) * 0.09 * on; p.y = abs(cos(s * 5.2)) * 0.035 * on; p.mood = { lid: 0.42 * on, x: sin(s * 8) * on, y: cos(s * 8) * on, squash: 1 + sin(s * 5.2) * 0.04 * on, flap: clear * 0.6 }; break; }
     case 'startle': p.y = -throwUp(0, 1, k) * 0.2; p.mood = { flap: throwUp(0, 1, k), squash: 1 + throwUp(0, 0.5, k) * 0.1 }; break;
   }
   return p;
@@ -87,6 +88,21 @@ export class Effects {
       g.lineCap = 'round'; g.lineWidth = H; g.strokeStyle = colour[0]; g.beginPath(); g.moveTo(-L, -H * 1.1); g.quadraticCurveTo(-L * 0.8, 0, -L * 0.6, 0); g.lineTo(L * 0.6, 0); g.quadraticCurveTo(L * 0.8, 0, L, -H * 1.1); g.stroke();
       for (const at of [-0.5, 0.5]) { g.fillStyle = '#f5f5f4'; g.beginPath(); g.arc(at * L, H * 1.15, H * 0.72, 0, 2 * PI); g.fill(); g.fillStyle = '#44403c'; g.beginPath(); g.arc(at * L, H * 1.15, H * 0.28, 0, 2 * PI); g.fill(); }
       g.restore();
+    }
+    if (act === 'dizzy') {
+      // Stars go round its head; those behind it are smaller and fainter.
+      const on = smooth(0, 0.08, k) * smooth(0.88, 0.72, k), lean = (turn * PI) / 180, top = w * 0.33;
+      for (let i = 0; i < 5; i++) {
+        const a = s * 4.4 + (i / 5) * 2 * PI, front = (sin(a) + 1) / 2, R = w * (0.034 + 0.026 * front) * on;
+        if (R < 0.4) continue;
+        const ox = cos(a) * w * 0.33, oy = sin(a) * w * 0.085 - top;
+        g.save();
+        g.globalAlpha = on * (0.45 + 0.55 * front);
+        g.translate(x + ox * cos(lean) - oy * sin(lean), y + ox * sin(lean) + oy * cos(lean)); g.rotate(s * 3 + i);
+        g.fillStyle = i % 2 ? '#fef3c7' : '#fbbf24'; g.strokeStyle = 'rgb(120 72 0 / .35)'; g.lineWidth = R * 0.16; g.lineJoin = 'round';
+        g.beginPath(); for (let q = 0; q < 10; q++) { const b = (q * PI) / 5 - PI / 2, far = q % 2 ? R * 0.46 : R; g.lineTo(cos(b) * far, sin(b) * far); } g.closePath(); g.fill(); g.stroke();
+        g.restore();
+      }
     }
     if (act === 'juggle') {
       const on = fade(k, 0.1);

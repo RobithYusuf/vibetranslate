@@ -9,6 +9,7 @@ import type { Mood } from '@/skins/bird3d/relief';
 import type { Stage } from '@/skins/bird3d/stage';
 import { DOCKED, Effects, FREE, LASTS, pose, tintOf, type Act } from './acts';
 import { bulge, isSide, nearestEdge, onEdge, type Edge, type Room } from './edge';
+import { Shaken, Tapped } from './shaken';
 import { costumeOf, LOOK_KEY, OFTEN, readLook, SIZES, TALL } from './look';
 
 /** Where its window stands (src-tauri/src/mascot.rs). */
@@ -37,8 +38,8 @@ const readPlace = (): Kept | null => {
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(Math.max(a, b), v));
 const WORDS = {
-  en: { voiceOriginal: 'Voice to text', subtitles: 'Live subtitles', screenText: 'Copy text from the screen', finish: 'Finish' },
-  id: { voiceOriginal: 'Suara ke teks', subtitles: 'Subtitle langsung', screenText: 'Salin teks dari layar', finish: 'Selesai' },
+  en: { voiceOriginal: 'Voice to text', subtitles: 'Live subtitles', screenText: 'Copy text from the screen' },
+  id: { voiceOriginal: 'Suara ke teks', subtitles: 'Subtitle langsung', screenText: 'Salin teks dari layar' },
 };
 
 /** The bird on the screen. In the middle it flies; near an edge the edge reaches out for it, and it sits there as in a notch. */
@@ -47,7 +48,6 @@ export default function Mascot() {
   const [look, setLook] = useState(readLook);
   const [skin, setSkin] = useState<Skin>(() => costumeOf(readLook()));
   const [lang, setLang] = useState<'en' | 'id'>('en');
-  const [hears, setHears] = useState(false);
   const [quick, setQuick] = useState<Edge | null>(null);
   const [body, setBody] = useState<CSSProperties | null>(null);
   const [still] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -56,10 +56,10 @@ export default function Mascot() {
   const side = Math.round(Math.max(w * WINDOW, w * IN_EDGE + 2 * (13 + QUICK + 26))), mid = side / 2;
 
   const bird = useRef<HTMLDivElement>(null), skinned = useRef<HTMLCanvasElement>(null), fx = useRef<HTMLCanvasElement>(null);
-  const edgePath = useRef<SVGPathElement>(null), tools = useRef<HTMLDivElement>(null), wave = useRef<HTMLSpanElement>(null);
+  const edgePath = useRef<SVGPathElement>(null), tools = useRef<HTMLDivElement>(null);
   const stage = useRef<{ it: Stage; key: string } | null>(null);
-  const now = useRef({ w, h, mid, look, skin, hears, still });
-  now.current = { w, h, mid, look, skin, hears, still };
+  const now = useRef({ w, h, mid, look, skin, still });
+  now.current = { w, h, mid, look, skin, still };
 
   // Everything below is counted from the middle of the window.
   const s = useRef({
@@ -67,9 +67,9 @@ export default function Mascot() {
     x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, turn: 0, size: 1,
     edge: null as Edge | null, along: 0, home: [0, 0] as [number, number],
     held: false, down: null as [number, number] | null, grabbed: [0, 0] as [number, number], off: [0, 0] as [number, number], speed: [0, 0] as [number, number], moved: 0,
-    over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, loud: 0, played: false, playedAt: 0, painted: 0,
+    over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, quiet: false, played: false, playedAt: 0, painted: 0,
     notch: { edge: 'right' as Edge, u: 0, a: 24, d: 0, vu: 0, va: 0, vd: 0 }, quick: null as Edge | null,
-    fx: new Effects(), act: null as Act | null, k: 0, was: 0, next: 4, lately: [] as Act[], touch: '',
+    shaken: [new Shaken(), new Shaken()], tapped: new Tapped(), fx: new Effects(), act: null as Act | null, k: 0, was: 0, next: 4, lately: [] as Act[], touch: '',
   }).current;
   const wakeUp = useRef<() => void>(() => {});
 
@@ -155,7 +155,7 @@ export default function Mascot() {
     if (!s.room) return;
     const { w: wide } = now.current, x = s.tx + s.speed[0] * 0.08, y = s.ty + s.speed[1] * 0.08;
     const [edge, far] = nearestEdge(s.room, x, y);
-    if (Math.hypot(...s.speed) > 1500 && !now.current.still) begin('dizzy');
+    if (Math.hypot(...s.speed) > 1500 && !now.current.still && s.act !== 'dizzy') begin('dizzy');
     s.edge = far < wide * CATCH ? edge : null;
     s.along = isSide(edge) ? s.ty : s.tx;
     s.home = [s.tx, s.ty];
@@ -165,7 +165,7 @@ export default function Mascot() {
 
   useEffect(() => {
     const offs: Promise<UnlistenFn>[] = [];
-    let heardAt = 0, movedAt = 0, leaving: ReturnType<typeof setTimeout> | undefined;
+    let movedAt = 0, leaving: ReturnType<typeof setTimeout> | undefined;
     offs.push(listen<[number, number, boolean]>('mascot-mouse', ({ payload: [x, y, on] }) => {
       const m = now.current.mid;
       s.mouse = now.current.look.follows ? { x: clamp((x - m - s.x) / 420, -1, 1), y: clamp((y - m - s.y) / 420, -1, 1) } : { x: 0, y: 0 };
@@ -179,6 +179,9 @@ export default function Mascot() {
       if (s.room && movedAt && dt < 0.2) s.speed = [s.speed[0] * 0.6 + ((spot.left - s.room.left) / dt) * 0.4, s.speed[1] * 0.6 + ((spot.top - s.room.top) / dt) * 0.4];
       movedAt = t; s.room = spot; s.at = spot.at;
       if (spot.grab) s.off = [spot.grab[0], spot.grab[1]];
+      // Where the mouse is on the screen: the window goes with it.
+      const shaken = s.shaken.map((one, i) => one.moved(spot.at[i] / spot.scale + s.off[i], t));
+      if (shaken.some(Boolean) && !now.current.still && s.act !== 'dizzy') begin('dizzy');
     }));
     offs.push(listen<Spot | null>('mascot-dropped', ({ payload }) => land(payload)));
     let keeps: ReturnType<typeof setTimeout> | undefined;
@@ -197,13 +200,9 @@ export default function Mascot() {
       }).catch(() => {});
     }));
     offs.push(listen<boolean>('mascot-away', ({ payload }) => { s.away = payload; if (!payload) touched(); }));
-    offs.push(listen('voice-start', () => { heardAt = performance.now(); setHears(true); begin(null); touched(); }));
-    offs.push(listen('voice-finished', () => {
-      setHears(false); s.loud = 0; touched();
-      if (heardAt && performance.now() - heardAt > 1200 && !now.current.still) begin('cheer');
-      heardAt = 0;
-    }));
-    offs.push(listen<{ loud: number }>('native-audio-level', ({ payload }) => { s.loud = clamp((payload.loud + 54) / 36, 0, 1); }));
+    // Somebody speaks: that has a popup of its own, and two that move with the voice are one too many. It keeps still.
+    offs.push(listen('voice-start', () => { s.quiet = true; begin(null); }));
+    offs.push(listen('voice-finished', () => { s.quiet = false; }));
     return () => { clearTimeout(leaving); clearTimeout(keeps); offs.forEach((o) => void o.then((f) => f())); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -223,12 +222,12 @@ export default function Mascot() {
       if (!room) { run(120); return; }
       const dt = s.last ? Math.min(0.25, (t - s.last) / 1000) : 0.016;
       s.last = t;
-      const n = s.notch, bw = c.w * IN_EDGE, bh = c.h * IN_EDGE, idle = t - s.touched > REST_AFTER_MS && !s.over && !c.hears && !s.held;
+      const n = s.notch, bw = c.w * IN_EDGE, bh = c.h * IN_EDGE, idle = t - s.touched > REST_AFTER_MS && !s.over && !s.held;
 
       // What it is up to. Nothing while it is held; under the mouse it wakes with a start.
       const sleeps = !!s.edge && c.look.rests && idle && !s.act, deep_ = sleeps && t - s.touched > DEEP_AFTER_MS && t - s.playedAt > DEEP_AFTER_MS / 2;
-      if (s.act && (s.held || (s.over && s.act === 'nap'))) begin(s.held ? null : 'startle');
-      if (!s.act && !s.held && !s.over && !c.hears && !c.still) {
+      if (s.act && s.act !== 'dizzy' && (s.held || (s.over && s.act === 'nap'))) begin(s.held ? null : 'startle');
+      if (!s.act && !s.held && !s.over && !s.quiet && !c.still) {
         s.next -= dt;
         if (s.next <= 0) {
           const all = s.edge ? DOCKED : FREE, fresh = all.filter((a) => !s.lately.includes(a));
@@ -236,8 +235,7 @@ export default function Mascot() {
         }
       }
       let dx = 0, dy = 0, tilt = 0, out = 0;
-      let mood: Partial<Mood> = sleeps ? { calm: 1, lid: 1, x: 0.2, y: 0.45, squash: 0.97 + Math.sin(t / 620) * 0.022 }
-        : c.hears ? { flap: 0.12 + s.loud * 0.75, squash: 1 + s.loud * 0.05 * Math.sin(t / 70) } : {};
+      let mood: Partial<Mood> = sleeps ? { calm: 1, lid: 1, x: 0.2, y: 0.45, squash: 0.97 + Math.sin(t / 620) * 0.022 } : {};
       const doing = s.act;
       if (doing) {
         s.k = Math.min(1, s.k + dt / LASTS[doing]);
@@ -261,7 +259,7 @@ export default function Mascot() {
         edge = s.edge; full = IN_EDGE;
         const side_ = isSide(edge), deep = (side_ ? bw : bh) + 14, half = (side_ ? bh : bw) / 2 + 13;
         const [lo, hi] = side_ ? [-room.top, room.bottom] : [-room.left, room.right];
-        const wide = c.hears || (s.over && c.look.quick), mine = clamp(s.along, lo + half + 20, hi - half - 20);
+        const wide = s.over && c.look.quick, mine = clamp(s.along, lo + half + 20, hi - half - 20);
         // The buttons go to the side where there is room for them, on the screen and in the window.
         const fits = (way: number) => { const end = mine + way * (half + QUICK + 12); return end > lo && end < hi && Math.abs(end) < c.mid; };
         const way = fits(1) || !fits(-1) ? 1 : -1;
@@ -306,7 +304,6 @@ export default function Mascot() {
       const X = s.x + dx + c.mid, Y = s.y + dy + c.mid, turn = s.turn + tilt, big = c.w * s.size, dpr = Math.min(2, window.devicePixelRatio || 1);
       if (bird.current) bird.current.style.transform = `translate3d(${(X - c.w / 2).toFixed(1)}px,${(Y - c.h / 2).toFixed(1)}px,0) rotate(${turn.toFixed(2)}deg) scale(${s.size.toFixed(3)})`;
       edgePath.current?.setAttribute('d', bulge(n.edge, room, c.mid, n.u, n.a, n.d));
-      if (c.hears && wave.current) [...wave.current.children].forEach((bar, i) => { const v = 0.16 + s.loud * (0.45 + 0.4 * Math.abs(Math.sin(t / 130 + i * 1.7))); (bar as HTMLElement).style.transform = isSide(n.edge) ? `scaleX(${v})` : `scaleY(${v})`; });
 
       // The body, 30 pictures a second at most.
       const cv = skinned.current, st = stage.current, bg = cv?.getContext('2d');
@@ -350,7 +347,7 @@ export default function Mascot() {
 
       const moves = Math.abs(s.vx) + Math.abs(s.vy) + Math.abs(n.vd) + Math.abs(n.va) + Math.abs(n.vu) > 6;
       // As few pictures as will do: it is there all day.
-      run(s.held || s.over ? 0 : doing === 'nap' ? 70 : doing || (moves && s.edge) ? 16 : c.hears || (s.fx.busy && !sleeps) ? 30 : deep_ ? 400 : sleeps ? 110 : c.still ? 400 : 40);
+      run(s.held || s.over ? 0 : doing === 'nap' ? 70 : doing || (moves && s.edge) ? 16 : (s.fx.busy && !sleeps) ? 30 : deep_ ? 400 : sleeps ? 110 : c.still ? 400 : 40);
     };
     run(0);
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); wakeUp.current = () => {}; };
@@ -369,6 +366,7 @@ export default function Mascot() {
     // It keeps its place under the mouse, while the window slides until the bird is in the middle of it.
     s.grabbed = [s.down[0] - mid - s.x, s.down[1] - mid - s.y];
     s.off = [e.clientX, e.clientY]; s.speed = [0, 0]; s.held = true;
+    s.shaken.forEach((one, i) => one.begin(s.at[i] / (s.room?.scale ?? 1) + s.off[i]));
     begin(null);
     void invoke('mascot_grab', { at: s.off, to: [mid + s.grabbed[0], mid + s.grabbed[1]] }).catch(() => {});
   };
@@ -376,23 +374,21 @@ export default function Mascot() {
     if (!s.down) return;
     s.down = null;
     if (s.held) { void invoke<Spot | null>('mascot_drop').then(land, () => land(null)); return; }
-    begin(null);
-    stage.current?.it.tumble(stage.current.key);
     touched();
-    void invoke('mascot_do', { what: 'open' }).catch(() => {});
+    const tap = s.tapped.click(performance.now());
+    if (tap === 'dizzy' && !still) { if (s.act !== 'dizzy') begin('dizzy'); return; }
+    if (s.act !== 'dizzy') begin(null);
+    stage.current?.it.tumble(stage.current.key);
+    if (tap === 'opens') void invoke('mascot_do', { what: 'open' }).catch(() => {});
   };
   const act = (what: string) => { touched(); void invoke('mascot_do', { what }).catch(() => {}); };
   const words = WORDS[lang], tint = { '--tint': tintOf(skin) } as CSSProperties;
 
   return (
     <div className="m-all" style={tint}>
-      <svg className="m-edge" width={side} height={side}><path ref={edgePath} fill="#000" /></svg>
-      <div ref={tools} className={`m-tools ${quick ? 'in' : ''} ${quick && !isSide(quick) ? 'flat' : ''}`}>
-        {hears ? (
-          <button type="button" aria-label={words.finish} title={words.finish} className="wave-button" style={{ width: 'auto', height: 'auto' }} onClick={() => act('voiceOriginal')}>
-            <span ref={wave} className="wave">{[0, 1, 2, 3, 4, 5, 6].map((i) => <i key={i} />)}</span>
-          </button>
-        ) : ([['voiceOriginal', Mic], ['subtitles', Captions], ['screenText', ScanText]] as const).map(([what, Icon]) => (
+      <svg className="m-edge" width={side} height={side}><path ref={edgePath} fill={look.panel === 'none' ? 'none' : look.panel === 'glass' ? 'rgb(12 18 17 / 0.42)' : '#000'} /></svg>
+      <div ref={tools} className={`m-tools ${quick ? 'in' : ''} ${quick && !isSide(quick) ? 'flat' : ''} ${look.panel}`}>
+        {([['voiceOriginal', Mic], ['subtitles', Captions], ['screenText', ScanText]] as const).map(([what, Icon]) => (
           <button key={what} type="button" aria-label={words[what]} title={words[what]} onClick={() => act(what)}><Icon size={16} /></button>
         ))}
       </div>

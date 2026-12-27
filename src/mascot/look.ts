@@ -9,6 +9,10 @@ export const TALL: Record<Skin, number> = { emerald: 0.614, ocean: 0.75, sunset:
 export const OFTEN = { often: 6, sometimes: 28, never: Infinity } as const;
 export type Often = keyof typeof OFTEN;
 
+/** What it sits in at an edge: the black of a notch, a see-through one, or nothing at all. */
+export const PANELS = ['black', 'glass', 'none'] as const;
+export type Panel = (typeof PANELS)[number];
+
 export interface MascotLook {
   size: MascotSize;
   /** 'same': dressed like the app. */
@@ -20,10 +24,11 @@ export interface MascotLook {
   quick: boolean;
   /** It looks after the mouse. Without, it looks about as it likes. */
   follows: boolean;
+  panel: Panel;
 }
 
 export const LOOK_KEY = 'vt-mascot-look';
-const USUAL: MascotLook = { size: 'medium', costume: 'same', often: 'often', rests: true, quick: true, follows: true };
+const USUAL: MascotLook = { size: 'medium', costume: 'same', often: 'often', rests: true, quick: true, follows: true, panel: 'black' };
 
 export function sanitizeLook(raw: unknown): MascotLook {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<MascotLook>;
@@ -34,6 +39,7 @@ export function sanitizeLook(raw: unknown): MascotLook {
     rests: v.rests !== false,
     quick: v.quick !== false,
     follows: v.follows !== false,
+    panel: v.panel && PANELS.includes(v.panel) ? v.panel : USUAL.panel,
   };
 }
 

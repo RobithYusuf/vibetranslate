@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.137',
+    date: '2026-12-27',
+    changes: [
+      { en: 'Shake the mascot, or click it again and again, and it gets dizzy', id: 'Goyang maskotnya atau klik berkali-kali, dan ia jadi pusing' },
+      { en: 'At the edge of the screen the mascot can sit in black, in a see-through panel or in nothing at all', id: 'Di tepi layar, latar maskot bisa hitam, transparan, atau tanpa latar' },
+      { en: 'The mascot keeps still while you speak: the popup already moves with your voice', id: 'Maskot diam saat kamu bicara, karena popup sudah bergerak mengikuti suaramu' },
+    ],
+  },
+  {
     version: '1.0.136',
     date: '2026-12-27',
     changes: [

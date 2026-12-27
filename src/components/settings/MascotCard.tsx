@@ -6,7 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useI18n } from '@/i18n';
 import Select from '@/components/Select';
 import Toggle from '@/components/Toggle';
-import { readLook, saveLook, type MascotLook, type MascotSize, type Often } from '@/mascot/look';
+import { readLook, saveLook, type MascotLook, type MascotSize, type Often, type Panel } from '@/mascot/look';
 import { SKIN_NAMES } from '@/skins/SkinPicker';
 import { SKINS } from '@/skins/skins';
 import { isMac } from '@/utils/helpers';
@@ -54,6 +54,10 @@ export default function MascotCard() {
                 maxHeight={330}
               />
             </>}
+          />
+          <Row
+            title={t('mascotPanel')}
+            aside={<Segmented<Panel> className="w-[270px]" value={look.panel} onChange={(panel) => change({ panel })} options={[{ value: 'black', label: t('mascotPanelBlack') }, { value: 'glass', label: t('mascotPanelGlass') }, { value: 'none', label: t('mascotPanelNone') }]} />}
           />
           <Row
             title={t('mascotActs')}
