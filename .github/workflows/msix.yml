@@ -75,9 +75,14 @@ jobs:
         run: |
           Get-Process vibetranslate -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 3
+          # What it wrote, and where: only what lies in the folder of the package goes with it.
+          foreach ($root in "$env:LOCALAPPDATA\Packages\$env:SMOKE_PACKAGE\LocalCache", "$env:APPDATA\id.vibetranslate.desktop", "$env:LOCALAPPDATA\id.vibetranslate.desktop") {
+            "== $root" | Out-File -Append -Encoding utf8 smoke-out\its-files.txt
+            Get-ChildItem $root -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 40 -ExpandProperty FullName | Out-File -Append -Encoding utf8 smoke-out\its-files.txt
+          }
           Get-AppxPackage | Where-Object { $_.PackageFamilyName -eq $env:SMOKE_PACKAGE } | Remove-AppxPackage
           foreach ($left in "$env:LOCALAPPDATA\Packages\$env:SMOKE_PACKAGE", "$env:APPDATA\id.vibetranslate.desktop", "$env:LOCALAPPDATA\id.vibetranslate.desktop") {
-            "$left  $(Test-Path $left)" | Tee-Object -Append smoke-out\after-removal.txt
+            "$left  $(Test-Path $left)" | Out-File -Append -Encoding utf8 smoke-out\after-removal.txt
           }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()

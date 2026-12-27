@@ -142,7 +142,10 @@ const data = kept ? path.join(kept, 'Roaming/id.vibetranslate.desktop') : mac ? 
 asBefore(data);
 if (win) console.log(`     animations: ${run(tool, ['animations']).stdout.trim()}`);
 start();
-const logs = kept ? path.join(kept, 'Local/id.vibetranslate.desktop/logs/diagnostics.log') : mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
+// Where Windows really puts what a package writes under AppData depends on what lies there already: look in both places.
+const outside = win && path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log');
+const logs = kept ? (await until(60_000, () => [path.join(kept, 'Local/id.vibetranslate.desktop/logs/diagnostics.log'), outside].find(existsSync))) || outside : mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
+if (kept) console.log(`     its log: ${logs}`);
 // Starts a dictation and waits until the app says that it hears. A fixed time was not enough: the
 // first popup is built on demand, and on a slow machine the microphone opened 3.5 s after the
 // press, so that the second press came too soon and was, as it should be, ignored.
