@@ -89,9 +89,19 @@ jobs:
   build-macos-arm:
     needs: preflight
     if: ${{ !inputs.reuse_run || contains(inputs.build, 'macos-arm') }}
-    runs-on: macos-latest
-    timeout-minutes: 60
+    # An Intel machine as well, which builds for the other processor: on 2026-12-23 and 2026-12-28 GitHub had no Apple
+    # Silicon machine for hours.
+    runs-on: macos-15-intel
+    timeout-minutes: 90
     steps:
+      # Its default Xcode is 16; see the other Mac build.
+      - name: Newest Xcode 26
+        run: |
+          set -euo pipefail
+          X="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # No `version:` input on purpose — package.json's packageManager field is the single
       # source of truth. Specifying both makes the action abort with "Multiple versions of
@@ -108,10 +118,10 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
-          key: macos-arm
+          key: macos-arm-on-intel
       # Linked into the app: only the file whose hash we know, unpacked anew for every build.
       - name: The speech library, checked
-        run: node scripts/fetch-speech-library.mjs
+        run: node scripts/fetch-speech-library.mjs mac-arm64
       # Frozen: a release binary is signed and auto-distributed, so its dependency tree must
       # be exactly the reviewed one.
       - run: pnpm install --frozen-lockfile
@@ -163,6 +173,8 @@ jobs:
       # installed user with no error anywhere. Checked against the built binary, not the repo.
       - name: Verify updater config survived the build
         run: python3 scripts/verify-updater-config.py "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/VibeTranslate.app/Contents/MacOS/vibetranslate" src-tauri/tauri.conf.json
+      - name: It is for Apple Silicon
+        run: test "$(lipo -archs src-tauri/target/aarch64-apple-darwin/release/bundle/macos/VibeTranslate.app/Contents/MacOS/vibetranslate)" = arm64
       - name: Stage artifacts (installer + updater bundle)
         run: |
           set -euo pipefail
