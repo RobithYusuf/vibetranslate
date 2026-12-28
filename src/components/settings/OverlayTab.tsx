@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronRight, Copy, ExternalLink, Maximize2, Mic, Square } from 'lucide-react';
+import { Check, ChevronRight, Copy, ExternalLink, Globe, Maximize2, Mic, Square } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { useI18n, type TranslationKey } from '@/i18n';
@@ -52,6 +52,8 @@ export default function OverlayTab() {
   const [prefs, setPrefs] = useState<OverlayPrefs>(() => readOverlayPrefs(language));
   const [stage, setStage] = useState<Stage>({ is: 'off' });
   const [viewers, setViewers] = useState(0);
+  /** The page in the browser is open and listens. */
+  const [tab, setTab] = useState(false);
   const [copied, setCopied] = useState(false);
   const [big, setBig] = useState(false);
   /** Switched on only to try it here: it ends with the page, unless a program shows it by now. */
@@ -69,7 +71,7 @@ export default function OverlayTab() {
     void emit(OVERLAY_CHANGED);
     if (running && !trial && now.where !== prefs.where) void invoke('overlay_float', { shown: now.where !== 'program' }).catch(() => {});
     // Another language needs another listener, and perhaps a download first. How it looks changes at once.
-    if (running && (now.from !== prefs.from || now.to !== prefs.to || now.shows !== prefs.shows)) void start(now);
+    if (running && (now.from !== prefs.from || now.to !== prefs.to || now.shows !== prefs.shows || now.ears !== prefs.ears)) void start(now);
   };
   const look = (next: Partial<Look>) => change({ look: { ...prefs.look, ...next } });
 
@@ -89,7 +91,8 @@ export default function OverlayTab() {
     if (mine !== round.current) return;
     setStage({ is: 'loading' });
     try {
-      await invoke('overlay_start', { key: p.key, model: HEARD[p.from][0], lang: p.from, mic: mic || null });
+      await invoke('overlay_start', { key: p.key, model: HEARD[p.from][0], lang: p.from, mic: mic || null, browser: p.ears === 'browser' });
+      if (p.ears === 'browser') void openTab(mine);
       void emit(OVERLAY_CHANGED);
       if (p.where !== 'program' && !onlyHere) await invoke('overlay_float', { shown: true });
     } catch (e) {
@@ -98,6 +101,16 @@ export default function OverlayTab() {
       setStage({ is: 'failed', note: String(e) === 'port' ? 'ovPort' : 'ovFailed' });
       void invoke('overlay_stop').catch(() => {});
     }
+  };
+  /** The page that listens. One that is still open from before comes back by itself within two seconds. */
+  const openTab = async (mine: number) => {
+    await new Promise((r) => setTimeout(r, 2600));
+    const there = await invoke<{ on: boolean; browser: boolean | null }>('overlay_state').catch(() => null);
+    if (mine === round.current && there?.on && there.browser === false) await openHere();
+  };
+  const openHere = async () => {
+    const opened = await invoke<boolean>('overlay_browser', { indonesian: language === 'id' }).catch(() => false);
+    if (!opened) await openShell(`http://127.0.0.1:7790/hear?k=${prefs.key}&u=${language === 'id' ? 'id' : 'en'}`).catch(() => {});
   };
   const stop = () => {
     round.current++;
@@ -120,7 +133,7 @@ export default function OverlayTab() {
   }, []);
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(() => void invoke<{ viewers: number }>('overlay_state').then((s) => setViewers(s.viewers)).catch(() => {}), 2000);
+    const timer = setInterval(() => void invoke<{ viewers: number; browser: boolean | null }>('overlay_state').then((s) => { setViewers(s.viewers); setTab(s.browser === true); }).catch(() => {}), 2000);
     return () => clearInterval(timer);
   }, [running]);
 
@@ -163,7 +176,8 @@ export default function OverlayTab() {
   const languages = SPOKEN.map((l) => ({ value: l as string, label: languageName(l, language) }));
   const status = stage.is === 'failed' ? t(stage.note)
     : stage.is === 'getting' ? `${t('filesDownloading')} ${Math.floor(stage.part * 100)}%`
-    : stage.is === 'loading' ? t('ovLoading')
+    : stage.is === 'loading' ? t(prefs.ears === 'browser' ? 'ovTabOpens' : 'ovLoading')
+    : stage.is === 'listening' && prefs.ears === 'browser' && !tab ? t('ovTabGone')
     : stage.is === 'listening' && !trial ? t(prefs.where === 'screen' ? 'ovFloats' : viewers ? 'ovShown' : 'ovNobody') : t('ovDesc');
   const mb = 'px-3.5 py-3';
   const speak = running
@@ -175,8 +189,8 @@ export default function OverlayTab() {
       <Group>
         <div className="relative h-[168px] overflow-hidden bg-[#26282c] [background-image:linear-gradient(120deg,#30343b,#1f2125)]">
           <Caption look={{ ...prefs.look, fontSize: Math.round(20 + prefs.look.fontSize / 5), position: 'middle' }} line={seen.line} words={seen.words} under={seen.under} small />
-          {running && !heard && <p className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13.5px] text-white/75">{t(stage.is === 'loading' ? 'ovLoading' : 'ovSayIt')}</p>}
-          <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">{speak}<button type="button" onClick={() => setBig(true)} aria-label={t('ovEnlarge')} title={t('ovEnlarge')} className="grid h-7 w-7 place-items-center rounded-control bg-black/35 text-white/85 hover:bg-black/55 hover:text-white"><Maximize2 size={13} /></button></div>
+          {running && !heard && <p className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13.5px] text-white/75">{t(stage.is === 'loading' ? (prefs.ears === 'browser' ? 'ovTabOpens' : 'ovLoading') : 'ovSayIt')}</p>}
+          <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">{speak}<button type="button" aria-pressed={prefs.ears === 'browser'} onClick={() => change({ ears: prefs.ears === 'browser' ? 'here' : 'browser' })} aria-label={t('ovEarsBrowser')} title={t(prefs.ears === 'browser' ? 'ovEarsBrowserDesc' : 'ovEarsTry')} className={`grid h-7 w-7 place-items-center rounded-control text-white transition-colors ${prefs.ears === 'browser' ? 'bg-accent' : 'bg-black/35 hover:bg-black/55'}`}><Globe size={14} /></button><button type="button" onClick={() => setBig(true)} aria-label={t('ovEnlarge')} title={t('ovEnlarge')} className="grid h-7 w-7 place-items-center rounded-control bg-black/35 text-white/85 hover:bg-black/55 hover:text-white"><Maximize2 size={13} /></button></div>
         </div>
         <Row
           title={t('ovTitle')}
@@ -193,19 +207,19 @@ export default function OverlayTab() {
       </Group>
       </Section>
 
-      {prefs.where !== 'screen' && <Section title={t('ovObs')} footnote={t('ovObsNote')}>
-      <Group>
-        <div className={`flex items-center gap-2 ${mb}`}>
-          <code className="min-w-0 flex-1 select-text truncate rounded-control bg-field px-2.5 py-1.5 text-[12.5px] text-ink" title={address}>{address}</code>
-          <button type="button" onClick={() => void copy()} className={btnPrimary}>{copied ? <Check size={14} /> : <Copy size={14} />}{t(copied ? 'copied' : 'filesCopy')}</button>
-          <button type="button" disabled={!running} onClick={send} className={btnSecondary}>{t('ovTry')}</button>
-        </div>
-      </Group>
-      </Section>}
-
       <Section title={t('filesLanguages')}>
       <Group>
         <Row title={t('ovSpeak')} aside={<Select ariaLabel={t('ovSpeak')} value={prefs.from} onChange={(v) => change({ from: v as Spoken })} options={languages} className="w-[150px]" maxHeight={260} minWidth={140} searchable />} />
+        <Row
+          title={t('ovEars')}
+          desc={t(prefs.ears === 'browser' ? 'ovEarsBrowserDesc' : 'ovEarsHereDesc')}
+          aside={(
+            <>
+              {prefs.ears === 'browser' && running && !tab && <button type="button" onClick={() => void openHere()} className={btnSecondary}>{t('ovTabOpen')}</button>}
+              <Segmented<OverlayPrefs['ears']> value={prefs.ears} onChange={(ears) => change({ ears })} options={[{ value: 'here', label: t('ovEarsHere') }, { value: 'browser', label: t('ovEarsBrowser') }]} className="w-[230px]" />
+            </>
+          )}
+        />
         <Row
           title={t('subShown')}
           aside={(
@@ -217,6 +231,16 @@ export default function OverlayTab() {
         />
       </Group>
       </Section>
+
+      {prefs.where !== 'screen' && <Section title={t('ovObs')} footnote={t('ovObsNote')}>
+      <Group>
+        <div className={`flex items-center gap-2 ${mb}`}>
+          <code className="min-w-0 flex-1 select-text truncate rounded-control bg-field px-2.5 py-1.5 text-[12.5px] text-ink" title={address}>{address}</code>
+          <button type="button" onClick={() => void copy()} className={btnPrimary}>{copied ? <Check size={14} /> : <Copy size={14} />}{t(copied ? 'copied' : 'filesCopy')}</button>
+          <button type="button" disabled={!running} onClick={send} className={btnSecondary}>{t('ovTry')}</button>
+        </div>
+      </Group>
+      </Section>}
 
       <Section title={t('subLook')}>
       <Group>

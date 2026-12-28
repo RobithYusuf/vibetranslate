@@ -71,6 +71,6 @@ export default defineConfig({
     minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
     sourcemap: !!process.env.TAURI_DEBUG,
     // The bird on the screen has a small page of its own: it is open all day.
-    rollupOptions: { input: { index: path.resolve(__dirname, 'index.html'), mascot: path.resolve(__dirname, 'mascot.html'), fall: path.resolve(__dirname, 'fall.html'), overlay: path.resolve(__dirname, 'overlay.html') } },
+    rollupOptions: { input: { index: path.resolve(__dirname, 'index.html'), mascot: path.resolve(__dirname, 'mascot.html'), fall: path.resolve(__dirname, 'fall.html'), overlay: path.resolve(__dirname, 'overlay.html'), hear: path.resolve(__dirname, 'hear.html') } },
   },
 });

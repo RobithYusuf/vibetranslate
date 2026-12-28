@@ -26,9 +26,13 @@ const MOST_VIEWERS: usize = 12;
 const LONGEST_REQUEST: usize = 8 * 1024;
 /// A page that is gone is noticed by writing to it.
 const BEAT: Duration = Duration::from_secs(10);
+/// The page that listens in the browser says so every few seconds.
+const STILL_THERE: Duration = Duration::from_secs(12);
 
 /// Counts up at each start and stop: whatever belongs to an older one ends by itself.
 static RUN: AtomicU64 = AtomicU64::new(0);
+/// Switched on, off or over the screen: one after the other. Two choices made quickly built the same window twice.
+static TURN: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 static ON: Mutex<Option<Server>> = Mutex::new(None);
 
 struct Server {
@@ -36,6 +40,10 @@ struct Server {
     viewers: Vec<TcpStream>,
     /// How it looks: told again to every page that comes later.
     look: Option<String>,
+    /// The language spoken, for the page in the browser.
+    lang: String,
+    /// The browser listens (src/hear), not we: since when it was last heard from.
+    browser: Option<Option<Instant>>,
 }
 
 fn on() -> std::sync::MutexGuard<'static, Option<Server>> {
@@ -47,20 +55,24 @@ pub struct Overlay {
     on: bool,
     /// Pages that show it now.
     viewers: usize,
+    /// The browser is meant to listen, and does.
+    browser: Option<bool>,
 }
 
 #[tauri::command]
 pub fn overlay_state() -> Overlay {
     let s = on();
-    Overlay { on: s.is_some(), viewers: s.as_ref().map_or(0, |s| s.viewers.len()) }
+    Overlay { on: s.is_some(), viewers: s.as_ref().map_or(0, |s| s.viewers.len()), browser: s.as_ref().and_then(|s| s.browser).map(|b| b.is_some_and(|at| at.elapsed() < STILL_THERE)) }
 }
 
 #[tauri::command]
-pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: String, mic: Option<String>) -> Result<(), String> {
+pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: String, mic: Option<String>, browser: Option<bool>) -> Result<(), String> {
+    let browser = browser == Some(true);
     if key.len() < 16 || key.len() > 64 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err("key".into());
     }
-    let dir = crate::stt::installed_small_live(&app, &model, Some(&lang))?;
+    let dir = if browser { None } else { Some(crate::stt::installed_small_live(&app, &model, Some(&lang))?) };
+    let _turn = TURN.lock().await;
     let run = RUN.fetch_add(1, Ordering::SeqCst) + 1;
     let listening = on().is_some();
     if !listening {
@@ -74,12 +86,17 @@ pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: Str
             door = TcpListener::bind((Ipv4Addr::LOCALHOST, PORT));
         }
         let door = door.map_err(|_| "port".to_string())?;
-        *on() = Some(Server { key: key.clone(), viewers: vec![], look: None });
+        *on() = Some(Server { key: key.clone(), viewers: vec![], look: None, lang: String::new(), browser: None });
         serve(app.clone(), door)?;
     } else if let Some(s) = on().as_mut() {
         s.key = key;
     }
+    if let Some(s) = on().as_mut() {
+        s.lang = lang.clone();
+        s.browser = browser.then(|| s.browser.flatten());
+    }
     engine(&app)?;
+    let Some(dir) = dir else { return Ok(()) };
     std::thread::Builder::new()
         .name("overlay".into())
         .spawn(move || {
@@ -99,18 +116,29 @@ pub fn for_a_test(app: &AppHandle) {
     let Ok(key) = std::env::var("VT_OVERLAY") else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(why) = overlay_start(app.clone(), key, "live-id".into(), "id".into(), None).await {
-            crate::diag::log("overlay", &format!("not started: {why}"));
+        // Off and on again at once, as somebody does who tries the choices: it has to stand afterwards all the same.
+        for last in [false, false, true] {
+            if let Err(why) = overlay_start(app.clone(), key.clone(), "live-id".into(), "id".into(), None, Some(std::env::var_os("VT_OVERLAY_BROWSER").is_some())).await {
+                crate::diag::log("overlay", &format!("not started: {why}"));
+            }
+            let (one, two) = (tauri::async_runtime::spawn(overlay_float(app.clone(), true)), tauri::async_runtime::spawn(overlay_float(app.clone(), true)));
+            for float in [one.await, two.await] {
+                if let Ok(Err(why)) = float {
+                    crate::diag::log("overlay", &format!("not over the screen: {why}"));
+                }
+            }
+            if !last {
+                overlay_stop(app.clone()).await;
+            }
         }
-        if let Err(why) = overlay_float(app, true).await {
-            crate::diag::log("overlay", &format!("not over the screen: {why}"));
-        }
+        crate::diag::log("overlay", "switched on three times");
     });
 }
 
 #[tauri::command]
 pub async fn overlay_stop(app: AppHandle) {
     RUN.fetch_add(1, Ordering::SeqCst);
+    let _turn = TURN.lock().await;
     if let Some(s) = on().take() {
         for v in s.viewers {
             let _ = v.shutdown(Shutdown::Both);
@@ -118,10 +146,8 @@ pub async fn overlay_stop(app: AppHandle) {
         // It waits for a visitor: this one tells it to look whether it is still wanted.
         let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, PORT));
     }
-    land(&app);
-    if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.destroy();
-    }
+    gone(&app, FLOAT);
+    gone(&app, LABEL);
 }
 
 /// To every page that shows it. `keep`: how it looks, for those that come later.
@@ -158,18 +184,26 @@ pub async fn overlay_float(app: AppHandle, shown: bool) -> Result<bool, String> 
     if cfg!(target_os = "linux") {
         return Ok(false);
     }
+    let _turn = TURN.lock().await;
     // Always a new one: it may be wanted on another screen now.
-    land(&app);
+    gone(&app, FLOAT);
     if shown && on().is_some() {
         crate::commands::build_over_screen(&app, FLOAT, "overlay.html", "settings").map_err(|e| e.to_string())?;
     }
     Ok(true)
 }
 
-fn land(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(FLOAT) {
-        let _ = w.destroy();
+/// Closes that window and waits until it is: its name is free only then. Not for the main thread, which closes it.
+fn gone(app: &AppHandle, label: &str) {
+    let Some(w) = app.get_webview_window(label) else { return };
+    let _ = w.destroy();
+    for _ in 0..150 {
+        if app.get_webview_window(label).is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
+    crate::diag::log("overlay", &format!("{label} does not close"));
 }
 
 fn tell(s: &mut Server, what: &str) {
@@ -232,6 +266,9 @@ enum Wanted {
     File(String),
     /// The words, as they come. With the key it was asked with.
     Words(String),
+    /// The page that listens in the browser, and what it heard.
+    Hear,
+    Heard(String),
     /// Our page on the web asks whether the overlay is on, or whether it may ask.
     Alive,
     Nothing,
@@ -249,13 +286,19 @@ fn wanted(request: &str) -> Wanted {
     if ours && target == "/alive" && (method == "GET" || method == "OPTIONS") && header("origin") == SITE {
         return Wanted::Alive;
     }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let key = || query.split('&').find_map(|q| q.strip_prefix("k=")).unwrap_or("").to_string();
+    // Only from our own page: another one may send, but not under this name.
+    if ours && method == "POST" && path == "/heard" && header("origin") == format!("http://{host}") {
+        return Wanted::Heard(key());
+    }
     if method != "GET" || !ours {
         return Wanted::Forbidden;
     }
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
     match path {
+        "/hear" => Wanted::Hear,
         "/" => Wanted::Page,
-        "/words" => Wanted::Words(query.split('&').find_map(|q| q.strip_prefix("k=")).unwrap_or("").to_string()),
+        "/words" => Wanted::Words(key()),
         p if p.starts_with("/assets/") && !p.contains("..") && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)) => Wanted::File(p[1..].to_string()),
         _ => Wanted::Nothing,
     }
@@ -272,12 +315,31 @@ fn answer(app: &AppHandle, mut to: TcpStream) {
             _ => return,
         }
     }
+    let ends = got.windows(4).position(|w| w == b"\r\n\r\n").map_or(got.len(), |i| i + 4);
     let file = |name: &str| app.asset_resolver().get(name.to_string());
     let send = |to: &mut TcpStream, status: &str, kind: &str, more: &str, body: &[u8]| {
         let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\n{more}Connection: close\r\n\r\n", body.len());
         let _ = to.write_all(head.as_bytes()).and_then(|_| to.write_all(body));
     };
-    match wanted(&String::from_utf8_lossy(&got)) {
+    match wanted(&String::from_utf8_lossy(&got[..ends])) {
+        Wanted::Hear => match file("hear.html") {
+            Some(f) => send(&mut to, "200 OK", "text/html; charset=utf-8", "Cache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'\r\n", &f.bytes),
+            None => send(&mut to, "404 Not Found", "text/plain", "", b""),
+        },
+        Wanted::Heard(key) => {
+            let mut body = got[ends..].to_vec();
+            let long = length_of(&String::from_utf8_lossy(&got[..ends])).unwrap_or(0);
+            while body.len() < long.min(4 * LONGEST_REQUEST) {
+                match to.read(&mut part) {
+                    Ok(n) if n > 0 => body.extend_from_slice(&part[..n]),
+                    _ => return,
+                }
+            }
+            match heard(app, &key, &body) {
+                Some(lang) => send(&mut to, "200 OK", "application/json", "Cache-Control: no-store\r\n", serde_json::json!({ "lang": lang }).to_string().as_bytes()),
+                None => send(&mut to, "403 Forbidden", "text/plain", "", b""),
+            }
+        }
         Wanted::Page => match file("overlay.html") {
             Some(f) => send(&mut to, "200 OK", "text/html; charset=utf-8", "Cache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors https://vibetranslate.web.id\r\n", &f.bytes),
             None => send(&mut to, "404 Not Found", "text/plain", "", b""),
@@ -307,6 +369,67 @@ fn answer(app: &AppHandle, mut to: TcpStream) {
         Wanted::Nothing => send(&mut to, "404 Not Found", "text/plain", "", b""),
         Wanted::Forbidden => send(&mut to, "403 Forbidden", "text/plain", "", b""),
     }
+}
+
+// ---- the browser listens
+
+fn length_of(head: &str) -> Option<usize> {
+    head.split("\r\n").find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse().ok()))
+}
+
+#[derive(serde::Deserialize)]
+struct FromBrowser {
+    #[serde(default)]
+    said: Vec<String>,
+    #[serde(default)]
+    open: String,
+    /// It has the microphone.
+    #[serde(default)]
+    works: bool,
+}
+
+/// Words from the page in the browser. The language it shall listen to, or None: it is not wanted (any more).
+fn heard(app: &AppHandle, key: &str, body: &[u8]) -> Option<String> {
+    let new: FromBrowser = serde_json::from_slice(body).ok()?;
+    let (lang, first) = {
+        let mut s = on();
+        let s = s.as_mut().filter(|s| s.key == key)?;
+        let was = s.browser?;
+        s.browser = Some(if new.works { Some(Instant::now()) } else { None });
+        (s.lang.clone(), new.works && was.is_none())
+    };
+    if first {
+        crate::diag::log("overlay", "the browser listens");
+        let _ = app.emit("overlay-state", serde_json::json!({ "state": "listening" }));
+    }
+    // What is dictated into another app is not for those who watch.
+    if new.works && !crate::native_audio::dictating() {
+        let _ = app.emit_to(LABEL, "overlay-heard", crate::subtitles::Line { said: new.said, open: new.open });
+    }
+    Some(lang)
+}
+
+/// Opens that page in Chrome. False: there is none, the browser of the user has to do.
+#[tauri::command]
+pub async fn overlay_browser(indonesian: bool) -> bool {
+    let Some(key) = on().as_ref().map(|s| s.key.clone()) else { return true };
+    let url = format!("http://127.0.0.1:{PORT}/hear?k={key}&u={}", if indonesian { "id" } else { "en" });
+    let mut run = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("/usr/bin/open");
+        c.args(["-b", "com.google.Chrome", &url]);
+        c
+    } else if cfg!(target_os = "windows") {
+        let Some(chrome) = ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"].iter().filter_map(std::env::var_os).map(|d| std::path::Path::new(&d).join("Google/Chrome/Application/chrome.exe")).find(|p| p.exists()) else { return false };
+        let mut c = std::process::Command::new(chrome);
+        c.arg(&url);
+        // It goes on by itself; waiting for it would be waiting for the whole browser.
+        return c.spawn().is_ok();
+    } else {
+        let mut c = std::process::Command::new("google-chrome");
+        c.arg(&url);
+        return c.spawn().is_ok();
+    };
+    run.status().is_ok_and(|s| s.success())
 }
 
 // ---- the microphone
@@ -353,6 +476,16 @@ fn listen(run: u64, app: &AppHandle, model: (&str, &str), dir: &std::path::Path,
                     continue 'open;
                 }
                 Err(_) => {}
+            }
+            // Dictated into another app: that is not for those who watch, and two that listen are twice the work.
+            if crate::native_audio::dictating() {
+                ready.clear();
+                if !last.is_empty() {
+                    ears.renew()?;
+                    last.clear();
+                    let _ = app.emit_to(LABEL, "overlay-heard", crate::subtitles::Line { said: vec![], open: String::new() });
+                }
+                continue;
             }
             // Far behind: what is being said now matters more.
             if ready.len() > 16_000 * 8 {
@@ -412,6 +545,16 @@ mod tests {
     }
 
     #[test]
+    fn only_our_own_page_says_what_was_heard() {
+        let ask = |method: &str, origin: &str, host: &str| wanted(&format!("{method} /heard?k=abc HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nContent-Length: 2\r\n\r\n"));
+        assert_eq!(ask("POST", "http://127.0.0.1:7790", "127.0.0.1:7790"), Wanted::Heard("abc".into()));
+        for (method, origin, host) in [("POST", "https://evil.example", "127.0.0.1:7790"), ("POST", "", "127.0.0.1:7790"), ("POST", "http://evil.example:7790", "evil.example:7790"), ("OPTIONS", "http://127.0.0.1:7790", "127.0.0.1:7790")] {
+            assert_eq!(ask(method, origin, host), Wanted::Forbidden, "{method} {origin} {host}");
+        }
+        assert_eq!(super::length_of("POST / HTTP/1.1\r\ncontent-length: 17\r\n\r\n"), Some(17));
+    }
+
+    #[test]
     fn only_our_own_page_learns_that_it_is_on() {
         let ask = |method: &str, origin: &str, host: &str| wanted(&format!("{method} /alive HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n"));
         for method in ["GET", "OPTIONS"] {
@@ -430,7 +573,7 @@ mod tests {
         let mut page = TcpStream::connect(door.local_addr().unwrap()).unwrap();
         let gone = TcpStream::connect(door.local_addr().unwrap()).unwrap();
         let viewers: Vec<_> = (0..2).map(|_| door.accept().unwrap().0).collect();
-        let mut s = Server { key: "k".into(), viewers, look: None };
+        let mut s = Server { key: "k".into(), viewers, look: None, lang: String::new(), browser: None };
         drop(gone);
         for _ in 0..5 {
             tell(&mut s, "data: {}\n\n");

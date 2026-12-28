@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { AlertTriangle, Check, CheckCircle2, Copy, Download, FolderOpen, Globe, Loader2, RefreshCw, Send } from 'lucide-react';
 import logo from '@/assets/logo.png';
 import APP_CONFIG from '@/config';
@@ -79,9 +80,18 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
   const { t } = useI18n();
   const { uiLanguage, autoUpdateCheck, setAutoUpdateCheck } = useAppStore();
   const packaged = usePackaged();
+  // Looked at while this page is open, and only then.
+  const [weight, setWeight] = useState<{ memory: number; processor: number } | null>(null);
+  useEffect(() => {
+    let over = false;
+    const look = () => void invoke<{ memory: number; processor: number }>('app_weight').then((w) => { if (!over) setWeight(w); }).catch(() => {});
+    look();
+    const timer = setInterval(look, 5000);
+    return () => { over = true; clearInterval(timer); };
+  }, []);
   return (
     <div className="space-y-6">
-      <Section>
+      <Section footnote={weight && t('aboutWeight').replace('{mb}', String(weight.memory)).replace('{cpu}', weight.processor.toLocaleString(uiLanguage))}>
         <Group>
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-3.5 py-3.5">
             <img src={logo} alt="" className="h-11 w-11 shrink-0 rounded-[11px]" draggable={false} />
@@ -94,7 +104,7 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
               </div>
               <div className="mt-0.5 text-[12px] text-ink-2">
                 {t('versionLabel').replace('{v}', appVersion)}
-                {(update?.waiting || update?.checkedAt) && ` · ${update.waiting ? t('aboutWaiting').replace('{v}', update.waiting) : t('aboutLatest')}`}
+                {(update?.waiting || update?.checkedAt) && `, ${update.waiting ? t('aboutWaiting').replace('{v}', update.waiting) : t('aboutLatest')}`}
               </div>
             </div>
             <div className="flex shrink-0 gap-2">

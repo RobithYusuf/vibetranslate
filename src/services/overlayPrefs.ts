@@ -15,6 +15,8 @@ export interface OverlayPrefs {
   shows: OverlayShows;
   where: OverlayWhere;
   look: Look;
+  /** Who listens: the small model here, or the browser (src/hear), which sends the sound to its maker. */
+  ears: 'here' | 'browser';
 }
 
 /** Shared by the Settings and the hidden page that works for the overlay. */
@@ -39,6 +41,7 @@ export function readOverlayPrefs(uiLanguage: string): OverlayPrefs {
     shows: raw.shows === 'translated' || raw.shows === 'both' ? raw.shows : 'said',
     where: raw.where === 'screen' || raw.where === 'both' ? raw.where : 'program',
     look: raw.look ? lookOf(raw.look) : { ...DEFAULT_LOOK },
+    ears: raw.ears === 'browser' ? 'browser' : 'here',
   };
   if (!known) saveOverlayPrefs(p);
   return p;
@@ -48,7 +51,7 @@ export function saveOverlayPrefs(p: OverlayPrefs): void {
   try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* asked again next time */ }
 }
 
-export function overlayModels(p: Pick<OverlayPrefs, 'from' | 'to' | 'shows'>): ModelNeed[] {
+export function overlayModels(p: Pick<OverlayPrefs, 'from' | 'to' | 'shows' | 'ears'>): ModelNeed[] {
   const [id, mb] = HEARD[p.from];
-  return [{ id, mb }, ...(p.shows === 'said' ? [] : translationModels(p.from, p.to))];
+  return [...(p.ears === 'browser' ? [] : [{ id, mb }]), ...(p.shows === 'said' ? [] : translationModels(p.from, p.to))];
 }

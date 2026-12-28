@@ -22,10 +22,14 @@ const IN_EDGE = 0.6;
 /** How much longer the edge is with the buttons in it, and how far from the bird they begin. */
 const QUICK = 116, GAP = 14;
 const REST_AFTER_MS = 4500;
+/** In the middle of the screen it is there to be seen: it stays awake for longer, then sleeps in the air. */
+const REST_IN_AIR_MS = 45_000;
 /** Fast asleep after this long: then it only breathes, and costs next to nothing. */
 const DEEP_AFTER_MS = 16_000;
 /** At an edge it is out of the way: it plays less often there. */
 const LESS_AT_EDGE = 3.5;
+/** … and asleep in the air it wakes for one now and then. */
+const LESS_ASLEEP = 6;
 const PLACE_KEY = 'vt-mascot-place';
 
 interface Kept { at: [number, number]; edge: Edge | null; along: number; home: [number, number] }
@@ -67,7 +71,7 @@ export default function Mascot() {
     x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, turn: 0, size: 1,
     edge: null as Edge | null, along: 0, home: [0, 0] as [number, number],
     held: false, down: null as [number, number] | null, grabbed: [0, 0] as [number, number], off: [0, 0] as [number, number], speed: [0, 0] as [number, number], moved: 0,
-    over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, quiet: false, played: false, playedAt: 0, painted: 0,
+    calm: 1, over: false, mouse: { x: 0, y: 0 }, touched: 0, last: 0, drawn: 0, time: 0, away: false, quiet: false, played: false, playedAt: 0, painted: 0,
     notch: { edge: 'right' as Edge, u: 0, a: 24, d: 0, vu: 0, va: 0, vd: 0 }, quick: null as Edge | null,
     shaken: [new Shaken(), new Shaken()], tapped: new Tapped(), fx: new Effects(), act: null as Act | null, k: 0, was: 0, next: 4, lately: [] as Act[], touch: '',
   }).current;
@@ -222,10 +226,10 @@ export default function Mascot() {
       if (!room) { run(120); return; }
       const dt = s.last ? Math.min(0.25, (t - s.last) / 1000) : 0.016;
       s.last = t;
-      const n = s.notch, bw = c.w * IN_EDGE, bh = c.h * IN_EDGE, idle = t - s.touched > REST_AFTER_MS && !s.over && !s.held;
+      const n = s.notch, bw = c.w * IN_EDGE, bh = c.h * IN_EDGE, idle = t - s.touched > (s.edge ? REST_AFTER_MS : REST_IN_AIR_MS) && !s.over && !s.held;
 
       // What it is up to. Nothing while it is held; under the mouse it wakes with a start.
-      const sleeps = !!s.edge && c.look.rests && idle && !s.act, deep_ = sleeps && t - s.touched > DEEP_AFTER_MS && t - s.playedAt > DEEP_AFTER_MS / 2;
+      const sleeps = c.look.rests && idle && !s.act, deep_ = sleeps && t - s.touched > (s.edge ? 0 : REST_IN_AIR_MS) + DEEP_AFTER_MS && t - s.playedAt > DEEP_AFTER_MS / 2;
       if (s.act && s.act !== 'dizzy' && (s.held || (s.over && s.act === 'nap'))) begin(s.held ? null : 'startle');
       if (!s.act && !s.held && !s.over && !s.quiet && !c.still) {
         s.next -= dt;
@@ -274,7 +278,9 @@ export default function Mascot() {
         }
       } else {
         // Free: it flies on the spot, a little to and fro.
-        const calm = c.still ? 0 : s.over ? 0.25 : 1;
+        // Asleep it hangs almost still, and at last wholly: then hardly any pictures are needed.
+        s.calm += ((c.still || deep_ ? 0 : sleeps ? 0.2 : s.over ? 0.25 : 1) - s.calm) * Math.min(1, dt * 1.5);
+        const calm = s.calm;
         s.tx = clamp(s.home[0], c.w / 2 + 8 - room.left, room.right - c.w / 2 - 8) + (Math.sin(t / 1500) * 13 + Math.sin(t / 3700) * 9) * calm;
         s.ty = clamp(s.home[1], c.h / 2 + 8 - room.top, room.bottom - c.h / 2 - 8) + Math.sin(t / 940) * 8 * calm;
         want = Math.cos(t / 1500) * 5 * calm;
@@ -332,16 +338,16 @@ export default function Mascot() {
         s.played = false;
         g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height);
       }
-      if (doing && s.k >= 1) { s.act = null; s.next = OFTEN[c.look.often] * (s.edge ? LESS_AT_EDGE : 1) * (0.7 + Math.random() * 0.6); } else if (s.next > OFTEN[c.look.often] * (s.edge ? LESS_AT_EDGE : 1) * 1.4) s.next = OFTEN[c.look.often];
+      if (doing && s.k >= 1) { s.act = null; s.next = OFTEN[c.look.often] * (s.edge ? LESS_AT_EDGE : idle && c.look.rests ? LESS_ASLEEP : 1) * (0.7 + Math.random() * 0.6); } else if (s.next > OFTEN[c.look.often] * (s.edge ? LESS_AT_EDGE : idle && c.look.rests ? LESS_ASLEEP : 1) * 1.4) s.next = OFTEN[c.look.often];
 
       // Where it takes the mouse: the bird, and the edge with its buttons.
       if (t - sentAt > 110 || s.over) {
-        const hw = big * 0.46 + 3, hh = c.h * s.size * 0.5 + 3, parts = [[X - hw, Y - hh, hw * 2, hh * 2]];
+        const more = s.edge ? 3 : 7, hw = big * 0.46 + more, hh = c.h * s.size * 0.5 + more, parts = [[X - hw, Y - hh, hw * 2, hh * 2]];
         if (shows) {
           const [x1, y1] = onEdge(n.edge, room, n.u - n.a, 0), [x2, y2] = onEdge(n.edge, room, n.u + n.a, n.d);
           parts.push([Math.min(x1, x2) + c.mid, Math.min(y1, y2) + c.mid, Math.abs(x2 - x1), Math.abs(y2 - y1)]);
         }
-        const rough = parts.flat().map((v) => Math.round(v / 3)).join();
+        const rough = parts.flat().map((v) => Math.round(v / (s.edge ? 3 : 9))).join();
         if (rough !== s.touch) { s.touch = rough; sentAt = t; void invoke('mascot_touch', { parts }).catch(() => {}); }
       }
 

@@ -101,6 +101,10 @@ pub fn subtitles_close(app: AppHandle) {
     subtitles_stop();
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.destroy();
+        // Nobody asks for these any more, and the next ones begin anew.
+        if let Ok(mut q) = WISHES.lock() {
+            q.clear();
+        }
         crate::diag::log("subtitles", "closed");
     }
     let _ = app.emit("subtitles-open", false);

@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.142',
+    date: '2026-12-28',
+    changes: [
+      { en: 'Overlay: Google Chrome can listen instead, if yours comes late or mishears; it stops for as long as you dictate elsewhere', id: 'Overlay: kalau telat atau salah dengar, Google Chrome bisa jadi pendengarnya; saat kamu mendikte di aplikasi lain, overlay berhenti dulu' },
+      { en: 'Lighter: the mascot sleeps when nobody touches it, and About shows how much the app takes', id: 'Lebih ringan: maskot tidur kalau tidak disentuh, dan halaman Tentang menunjukkan pemakaian memori dan prosesor' },
+      { en: 'Overlay: it no longer stops when you change its choices quickly', id: 'Overlay: tidak lagi berhenti saat pilihannya diganti dengan cepat' },
+    ],
+  },
+  {
     version: '1.0.141',
     date: '2026-12-28',
     changes: [

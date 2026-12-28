@@ -44,6 +44,7 @@ mod files;
 mod dub;
 mod say;
 mod strain;
+mod weight;
 mod mt;
 mod diag;
 mod flac;
@@ -121,6 +122,7 @@ fn main() {
             // The voice overlay is built on the first dictation and closed again after a few
             // idle minutes (commands::prepare_recording_window), not kept from startup.
             commands::start_overlay_reaper(app.handle().clone());
+            weight::note_now_and_then();
             // A screenshot left from a popup open when the app last quit.
             ocr::clear_preview(app.handle());
             #[cfg(target_os = "macos")]
@@ -200,6 +202,8 @@ fn main() {
             overlay::overlay_show,
             overlay::overlay_look,
             overlay::overlay_float,
+            overlay::overlay_browser,
+            weight::app_weight,
             subtitles::subtitles_permission,
             subtitles::translation_file,
             subtitles::subtitles_can_speak,

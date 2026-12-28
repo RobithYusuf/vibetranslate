@@ -45,6 +45,9 @@ const quiet = (s) => Buffer.alloc(s * 96_000);
 const clip = path.join(out, 'overlay.pcm');
 writeFileSync(clip, Buffer.concat([quiet(15), loud, quiet(4), loud, quiet(4), loud, quiet(8)]));
 
+const log = win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : mac ? path.join(home, 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : path.join(home, '.local/share/id.vibetranslate.desktop/logs/diagnostics.log');
+const read = () => { try { return readFileSync(log, 'utf8'); } catch { return ''; } };
+const before = read().length, noted = () => read().slice(before).split('\n').filter((l) => / overlay /.test(l)).join('\n');
 const child = spawn(app, ['--minimized'], { env: { ...process.env, VT_OVERLAY: KEY, VT_FAKE_MICROPHONE: clip }, stdio: ['ignore', 'inherit', 'inherit'] });
 const browser = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -53,6 +56,9 @@ const browser = [
 const profile = mkdtempSync(path.join(os.tmpdir(), 'vt-overlay-'));
 let chrome;
 try {
+  // The app switches it on, off and on again by itself (overlay.rs, for_a_test).
+  const three = await until(90_000, () => noted().includes('switched on three times'));
+  check('switched off and on again at once, it stands', three && !/not started|not over the screen|does not close/.test(noted()), noted().split('\n').map((l) => l.slice(20)).join(' / ').slice(0, 400));
   check('the page is there once the overlay is on', await until(60_000, async () => (await status(`/?k=${KEY}`)) === 200));
   check('without the key nobody hears anything', (await status('/words?k=wrong')) === 403 && (await status('/words')) === 403);
   check('nor under another name', (await status(`/words?k=${KEY}`, 'evil.example')) === 403);
@@ -100,6 +106,37 @@ try {
 }
 await sleep(2500);
 check('with the app gone the address is gone', (await status('/')) === 0);
+// Once more, and this time the browser listens (src/hear): we are that browser.
+{
+  const app2 = spawn(app, ['--minimized'], { env: { ...process.env, VT_OVERLAY: KEY, VT_OVERLAY_BROWSER: '1' }, stdio: ['ignore', 'inherit', 'inherit'] });
+  try {
+    const was = noted().length;
+    await until(90_000, () => noted().slice(was).includes('switched on three times'));
+    check('the page that listens is there', (await status(`/hear?k=${KEY}`)) === 200);
+    const give = (body, headers = { origin: 'http://127.0.0.1:7790' }) => new Promise((done) => {
+      const r = http.request({ host: '127.0.0.1', port: 7790, path: `/heard?k=${KEY}`, method: 'POST', headers: { host: '127.0.0.1:7790', ...headers } }, (a) => { let s = ''; a.on('data', (d) => { s += d; }); a.on('end', () => done([a.statusCode, s])); });
+      r.on('error', () => done([0, '']));
+      r.end(JSON.stringify(body));
+    });
+    check('another page may not say what was heard', (await give({ open: 'x', works: true }, { origin: 'https://evil.example' }))[0] === 403);
+    let got = '';
+    const words = http.get({ host: '127.0.0.1', port: 7790, path: `/words?k=${KEY}`, headers: { host: '127.0.0.1:7790' } }, (a) => a.on('data', (d) => { got += d; }));
+    words.on('error', () => {});
+    await sleep(1500);
+    const first = await give({ open: 'halo', works: true });
+    for (const open of ['halo selamat', 'halo selamat siang']) { await sleep(300); await give({ open, works: true }); }
+    await sleep(300);
+    await give({ said: ['halo selamat siang semuanya'], open: '', works: true });
+    check('it is told the language', first[0] === 200 && JSON.parse(first[1]).lang === 'id', first.join(' '));
+    check('and its words stand in the overlay', await until(15_000, () => got.includes('"semuanya"')), got.slice(-300));
+    words.destroy();
+  } catch (e) {
+    check('the browser could listen', false, e.message);
+  } finally {
+    app2.kill();
+    await sleep(1500);
+  }
+}
 rmSync(clip, { force: true });
 try { rmSync(profile, { recursive: true, force: true }); } catch { /* still held by the browser */ }
 say(failed ? `${failed} failed` : 'the overlay works here');
