@@ -189,7 +189,11 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
             let lang = req.get("lang").and_then(|l| l.as_str());
             let t0 = std::time::Instant::now();
             *model = Some(if let Some((file, lang)) = crate::stt::small_live(id, lang) {
-                Live::Small(Box::new(SmallLive::load(dir, file, lang)?))
+                let mut small = SmallLive::load(dir, file, lang)?;
+                if req["eager"] == true {
+                    small.eager();
+                }
+                Live::Small(Box::new(small))
             } else {
                 let cfg = crate::stt_stream::config_from_dir(dir)?;
                 let rec = OnlineRecognizer::create(&cfg).ok_or("gagal memuat model live")?;

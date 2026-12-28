@@ -9,7 +9,7 @@ import PopupScene from '@/skins/PopupScene';
 import { usePopupSkin, Worn } from '@/skins/useSkin';
 import VoiceWave from '@/components/VoiceWave';
 import { LOOKS, type Act, type Look } from '@/looks/look';
-import { Row, btnGhost, btnPrimary, btnSecondary } from './ui';
+import { Row, btnGhost, btnPrimary, btnSecondary, underLights } from './ui';
 
 const NAMES: Record<Look, TranslationKey> = {
   wave: 'lookWave', light: 'lookLight', glide: 'lookGlide', surf: 'lookSurf', skate: 'lookSkate', motor: 'lookMotor',
@@ -107,7 +107,7 @@ function Looks({ value, onChange, onClose }: { value: Look; onChange: (look: Loo
   }, [onClose]);
 
   return (
-    <div className="vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
+    <div className={`vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px] ${underLights()}`} onMouseDown={onClose}>
       <div
         ref={box}
         role="dialog"

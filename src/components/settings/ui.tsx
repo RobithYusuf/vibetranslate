@@ -163,6 +163,11 @@ export function Banner({ tone = 'warn', icon: Icon, children, action }: {
 }
 
 /** Buttons, so actions match across tabs. 28px control height. */
+/** The three round buttons of a Mac lie over the page, in its corner at the top left. A box over the whole page begins under
+ *  them; what fills the page leaves the beginning of its first row to them. */
+export const underLights = () => (isMac() ? 'pt-12' : '');
+export const besideLights = (else_: string) => (isMac() ? 'pl-[92px]' : else_);
+
 export const btnPrimary =
   'inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-control text-[13px] font-medium bg-accent text-accent-on hover:bg-accent-hover active:brightness-95 vt-press disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap';
 export const btnSecondary =

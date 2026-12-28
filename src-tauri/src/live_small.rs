@@ -21,6 +21,15 @@ const LAST_AFTER_MS: u64 = 1200;
 /// A shown word is replaced only once its replacement has stood this long.
 const REPLACE_AFTER_MS: u64 = 900;
 
+/// How long a word waits before it is shown (ADD), as the last one (LAST), and in the place of another (REPLACE).
+#[derive(Clone, Copy)]
+struct Patience(u64, u64, u64);
+const PATIENT: Patience = Patience(ADD_AFTER_MS, LAST_AFTER_MS, REPLACE_AFTER_MS);
+/// For those who watch somebody speak (overlay.rs): a word has to be there with the voice, and may be put right after.
+/// Over 194 s of Indonesian half the words came 0.3 s sooner, 21 of 100 were changed on the screen instead of 12 (58 with
+/// Google in Chrome), and what stood there in the end was the same.
+const EAGER: Patience = Patience(100, 400, 700);
+
 /// How far from a voice a word may be, in seconds. Measured over 3896 words: real ones at most
 /// 0.34 (the detector hears a first word a little late), invented ones at least 0.9.
 const VOICE_WITHIN: f32 = 0.7;
@@ -207,12 +216,17 @@ impl SmallLive {
         Ok(Self { models, lang, session: new_session(models, lang), done: vec![], open: vec![], calm: Calm::default(), voice, samples: 0, second: None, waits: String::new(), pace: AGAIN_GUESS })
     }
 
+    /// Words are shown sooner, and put right more often.
+    pub fn eager(&mut self) {
+        self.calm.patience = EAGER;
+    }
+
     /// Start the next dictation, or the next segment of one. `again`: its text is the result, so it is read twice.
     pub fn renew(&mut self, again: bool) {
         self.session = new_session(self.models, self.lang);
         self.done.clear();
         self.open.clear();
-        self.calm = Calm::default();
+        self.calm = Calm { patience: self.calm.patience, ..Calm::default() };
         self.voice.renew();
         self.samples = 0;
         self.second = again.then(Second::default);
@@ -472,11 +486,17 @@ fn key(text: &str) -> String {
 }
 
 /// Decides which of the words heard so far are shown, so that the text grows instead of flickering.
-#[derive(Default)]
 struct Calm {
+    patience: Patience,
     /// Keys of the words heard last time, with the time each has stood in its place since.
     heard: Vec<(String, u64)>,
     shown: Vec<Word>,
+}
+
+impl Default for Calm {
+    fn default() -> Self {
+        Self { patience: PATIENT, heard: vec![], shown: vec![] }
+    }
 }
 
 impl Calm {
@@ -498,15 +518,15 @@ impl Calm {
             })
             .collect();
         let stood = |i: usize, ms: u64| {
-            let ms = if i + 1 == words.len() { ms.max(LAST_AFTER_MS) } else { ms };
+            let ms = if i + 1 == words.len() { ms.max(self.patience.1) } else { ms };
             i < done || now.saturating_sub(self.heard[i].1) >= ms
         };
         let same = self.shown.iter().zip(&self.heard).take_while(|(s, (k, _))| key(&s.text) == *k).count();
         let upto = |ms: u64| (same..words.len()).take_while(|&i| stood(i, ms)).last().map_or(same, |i| i + 1);
         let keep = if same == self.shown.len() {
-            upto(ADD_AFTER_MS)
+            upto(self.patience.0)
         } else {
-            let n = upto(REPLACE_AFTER_MS);
+            let n = upto(self.patience.2);
             // Not while the new reading is still much shorter than what is on screen, unless
             // all of it has settled.
             if n > same && (n + 1 >= self.shown.len() || n == words.len()) { n } else { 0 }

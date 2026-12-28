@@ -19,6 +19,8 @@ export function runOverlay(uiLanguage: string): () => void {
   let translator: LocalTranslator | null = null;
   let round = 0;
   let over = false;
+  /** The model was not there (yet): it is tried again when something is chosen, or has come. */
+  let without = false;
 
   const begin = async () => {
     const mine = ++round;
@@ -27,12 +29,14 @@ export function runOverlay(uiLanguage: string): () => void {
     flow = translator = null;
     const { from, to, shows } = prefs;
     let own: LocalTranslator | null = null;
+    without = false;
     if (shows !== 'said') {
       try {
         own = await startTranslator(from, to);
       } catch (e) {
         // The words themselves are better than an empty picture.
         diag('overlay', `no translation: ${errorKind(String(e))}`);
+        if (mine === round) without = true;
       }
     }
     if (over || mine !== round) return own?.end();
@@ -53,7 +57,7 @@ export function runOverlay(uiLanguage: string): () => void {
       const was = prefs;
       prefs = readOverlayPrefs(uiLanguage);
       tell({ type: 'look', look: prefs.look }, true);
-      if (was.from !== prefs.from || was.to !== prefs.to || was.shows !== prefs.shows) void begin();
+      if (was.from !== prefs.from || was.to !== prefs.to || was.shows !== prefs.shows || without) void begin();
     }),
   ];
   return () => {

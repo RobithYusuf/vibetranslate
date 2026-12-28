@@ -14,6 +14,7 @@ import { useLine } from '@/overlay/useLine';
 import { setClipboardText } from '@/services/clipboard';
 import { diag, errorKind } from '@/services/diag';
 import { downloadModels, missingModels } from '@/services/models';
+import { knownBoosts } from '@/services/micMemory';
 import { OVERLAY_CHANGED, addressOf, otherLanguage, overlayModels, readOverlayPrefs, saveOverlayPrefs, type OverlayPrefs, type OverlayShows, type OverlayWhere } from '@/services/overlayPrefs';
 import { useAppStore } from '@/stores/appStore';
 import { isLinux, languageName } from '@/utils/helpers';
@@ -48,7 +49,7 @@ function useSample(say: (sentence: string, words: string[], under?: string) => v
 /** Settings › Overlay: what one says, as moving subtitles in a streaming program. It can be tried right here, too. */
 export default function OverlayTab() {
   const { t, language } = useI18n();
-  const mic = useAppStore((s) => s.prefs.micDeviceName);
+  const mic = useAppStore((s) => s.prefs.micDeviceName), autoGain = useAppStore((s) => s.micAutoGain), boostDb = useAppStore((s) => s.prefs.micBoostDb);
   const [prefs, setPrefs] = useState<OverlayPrefs>(() => readOverlayPrefs(language));
   const [stage, setStage] = useState<Stage>({ is: 'off' });
   const [viewers, setViewers] = useState(0);
@@ -91,7 +92,7 @@ export default function OverlayTab() {
     if (mine !== round.current) return;
     setStage({ is: 'loading' });
     try {
-      await invoke('overlay_start', { key: p.key, model: HEARD[p.from][0], lang: p.from, mic: mic || null, browser: p.ears === 'browser' });
+      await invoke('overlay_start', { key: p.key, model: HEARD[p.from][0], lang: p.from, mic: mic || null, loud: { autoGain, boostDb: boostDb >= 0 ? boostDb : null, boosts: knownBoosts() }, browser: p.ears === 'browser' });
       if (p.ears === 'browser') void openTab(mine);
       void emit(OVERLAY_CHANGED);
       if (p.where !== 'program' && !onlyHere) await invoke('overlay_float', { shown: true });

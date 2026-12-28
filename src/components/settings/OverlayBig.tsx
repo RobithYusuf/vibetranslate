@@ -9,7 +9,8 @@ import { ANIMATIONS, FONTS, PALETTES, STYLES, type AnimationId, type FontChoice,
 import { wordsOf } from '@/overlay/lines';
 import { RANGES, type Look } from '@/overlay/look';
 import { Range } from './Range';
-import { Segmented, btnGhost } from './ui';
+import { isMac } from '@/utils/helpers';
+import { Segmented, besideLights, btnGhost } from './ui';
 
 type Shape = 'wide' | 'tall';
 const SIZE: Record<Shape, readonly [number, number]> = { wide: [1920, 1080], tall: [1080, 1920] };
@@ -57,9 +58,9 @@ export default function OverlayBig({ look, line, words, under, children, onLook,
   };
   const drop = () => { pull.current = null; setMiddle({ x: false, y: false }); };
   return createPortal(
-    <div className="vt-fade fixed inset-0 z-[60] flex bg-black/45 p-5 backdrop-blur-[2px]" onMouseDown={onClose}>
-      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('subLook')} className="vt-pop flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] border border-line bg-window shadow-pop outline-none" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+    <div className={`vt-fade fixed inset-0 z-[60] flex bg-black/45 backdrop-blur-[2px] ${isMac() ? '' : 'p-5'}`} onMouseDown={onClose}>
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('subLook')} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-window outline-none ${isMac() ? '' : 'vt-pop rounded-[14px] border border-line shadow-pop'}`} onMouseDown={(e) => e.stopPropagation()}>
+        <div data-tauri-drag-region className={`flex items-center gap-2 border-b border-line py-2.5 pr-4 ${besideLights('pl-4')}`}>
           <span className="mr-auto text-[14px] font-semibold text-ink">{t('subLook')}</span>
           <Segmented<Shape> value={shape} onChange={setShape} options={[{ value: 'wide', label: t('ovWide') }, { value: 'tall', label: t('ovTall') }]} className="w-[210px]" />
           {children}

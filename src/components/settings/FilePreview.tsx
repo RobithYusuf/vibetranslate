@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import type { DocumentKind } from '@/services/documents/types';
 import type { Block, Run } from '@/services/documents/docxText';
 import { isLinux } from '@/utils/helpers';
-import { Segmented, btnGhost } from './ui';
+import { Segmented, besideLights, btnGhost } from './ui';
 
 export interface Shown { name: string; bytes: Uint8Array }
 
@@ -31,7 +31,7 @@ export default function FilePreview({ kind, made, original }: { kind: DocumentKi
   return (
     // One and the same box, small or large: another one would begin at the first page again.
     <section aria-label={t('filesPreview')} className={large ? 'vt-fade fixed inset-0 z-[60] flex flex-col bg-window p-4' : 'flex h-[min(66vh,640px)] flex-col'}>
-      <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
+      <div data-tauri-drag-region={large || undefined} className={`mb-2 flex shrink-0 items-center justify-between gap-3 ${large ? besideLights('') : ''}`}>
         <Segmented<'made' | 'original'>
           value={which}
           onChange={setWhich}

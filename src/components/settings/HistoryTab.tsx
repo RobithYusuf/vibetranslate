@@ -8,7 +8,7 @@ import {
 import toast from 'react-hot-toast';
 import Toggle from '../Toggle';
 import Select from '../Select';
-import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass } from './ui';
+import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass, underLights } from './ui';
 import FixWords from './FixWords';
 import { Listen, ListenIcon } from './Listen';
 import Made, { PLACE, doerName } from './Made';
@@ -235,7 +235,7 @@ function Detail({ e, when, t, onClose }: { e: HistoryEntry; when: string; t: T; 
     </button>
   );
   return (
-    <div className="vt-fade fixed inset-0 z-[60] !mt-0 flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
+    <div className={`vt-fade fixed inset-0 z-[60] !mt-0 flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px] ${underLights()}`} onMouseDown={onClose}>
       <div
         role="dialog"
         aria-modal="true"

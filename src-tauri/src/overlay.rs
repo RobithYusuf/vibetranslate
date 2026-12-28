@@ -66,7 +66,7 @@ pub fn overlay_state() -> Overlay {
 }
 
 #[tauri::command]
-pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: String, mic: Option<String>, browser: Option<bool>) -> Result<(), String> {
+pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: String, mic: Option<String>, loud: Option<crate::native_audio::Loud>, browser: Option<bool>) -> Result<(), String> {
     let browser = browser == Some(true);
     if key.len() < 16 || key.len() > 64 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err("key".into());
@@ -101,7 +101,7 @@ pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: Str
         .name("overlay".into())
         .spawn(move || {
             crate::live_small::first_in_line();
-            if let Err(why) = listen(run, &app, (&model, &lang), &dir, mic.as_deref()) {
+            if let Err(why) = listen(run, &app, (&model, &lang), &dir, mic.as_deref(), &loud.unwrap_or_else(crate::native_audio::Loud::by_itself)) {
                 crate::diag::log("overlay", &format!("stopped: {}", why.chars().take(120).collect::<String>()));
                 let _ = app.emit("overlay-state", serde_json::json!({ "state": "failed", "microphone": why.contains("icrophone") }));
             }
@@ -118,7 +118,7 @@ pub fn for_a_test(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Off and on again at once, as somebody does who tries the choices: it has to stand afterwards all the same.
         for last in [false, false, true] {
-            if let Err(why) = overlay_start(app.clone(), key.clone(), "live-id".into(), "id".into(), None, Some(std::env::var_os("VT_OVERLAY_BROWSER").is_some())).await {
+            if let Err(why) = overlay_start(app.clone(), key.clone(), "live-id".into(), "id".into(), None, None, Some(std::env::var_os("VT_OVERLAY_BROWSER").is_some())).await {
                 crate::diag::log("overlay", &format!("not started: {why}"));
             }
             let (one, two) = (tauri::async_runtime::spawn(overlay_float(app.clone(), true)), tauri::async_runtime::spawn(overlay_float(app.clone(), true)));
@@ -434,17 +434,17 @@ pub async fn overlay_browser(indonesian: bool) -> bool {
 
 // ---- the microphone
 
-fn listen(run: u64, app: &AppHandle, model: (&str, &str), dir: &std::path::Path, mic: Option<&str>) -> Result<(), String> {
+fn listen(run: u64, app: &AppHandle, model: (&str, &str), dir: &std::path::Path, mic: Option<&str>, loud: &crate::native_audio::Loud) -> Result<(), String> {
     let mine = || RUN.load(Ordering::SeqCst) == run;
     let state = |s: &str| { let _ = app.emit("overlay-state", serde_json::json!({ "state": s })); };
     state("loading");
-    let mut ears = crate::subtitles::Ears::start(model, dir, None)?;
+    let mut ears = crate::subtitles::Ears::start(model, dir, None, true)?;
     let (mut last, mut changed) = (String::new(), Instant::now());
     let mut failures = 0;
     let began = Instant::now();
     'open: while mine() {
         let (tx, rx) = mpsc::sync_channel(512);
-        let mut near = match crate::native_audio::Voice::open(mic, tx) {
+        let mut near = match crate::native_audio::Voice::open(mic, loud, tx) {
             Ok(v) => v,
             Err(e) => {
                 // Between two devices there may be none for a moment.

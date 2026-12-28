@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.143',
+    date: '2026-12-28',
+    changes: [
+      { en: 'Overlay: words appear sooner, and the microphone is made as loud as in voice to text', id: 'Overlay: kata-kata tampil lebih cepat, dan mikrofonnya dikuatkan seperti di suara ke teks' },
+      { en: 'Overlay: a translation that was just downloaded is used at once', id: 'Overlay: terjemahan yang baru di-download langsung dipakai' },
+      { en: 'On a Mac the window buttons no longer cover the choice of styles', id: 'Di Mac, tombol jendela tidak lagi menimpa pilihan gaya' },
+    ],
+  },
+  {
     version: '1.0.142',
     date: '2026-12-28',
     changes: [
