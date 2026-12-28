@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.141',
+    date: '2026-12-28',
+    changes: [
+      { en: 'New page “Subtitles”: switch them on for videos and meetings and set them up in one place; the overlay for your own voice is there, too', id: 'Halaman baru “Subtitle”: nyalakan dan atur subtitle untuk video dan rapat di satu tempat; overlay untuk suaramu juga di sana' },
+    ],
+  },
+  {
     version: '1.0.140',
     date: '2026-12-28',
     changes: [

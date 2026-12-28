@@ -8,6 +8,7 @@ import { AUTO_LIVE, LIVE_MODELS, liveModelOf, suggestedLiveModel, type LiveModel
 import { FOLLOWING_KEY, readFollowing, saveFollowing, type Followed } from '@/utils/followLanguage';
 import { fetchQuietly } from '@/services/spokenLanguage';
 import {
+  Captions,
   KeyRound, Keyboard, ScrollText, Copy, Loader2, CheckCircle2, XCircle, BookOpen, MessageSquare, AlertTriangle, Mic,
   Palette, ChevronRight, RefreshCw, X, HardDrive, Cloud, Download, SlidersHorizontal,
   Languages, Check, Circle, MoreHorizontal, Hand, Eye, EyeOff, Pencil, Pointer, Crop, AppWindow, Mouse, 
@@ -57,6 +58,7 @@ import SoundPicker from './settings/SoundPicker';
 import SoundVolume from './settings/SoundVolume';
 import HistoryTab from './settings/HistoryTab';
 import OverlayTab from './settings/OverlayTab';
+import SubtitlesTab from './settings/SubtitlesTab';
 import FreeAllowance from './settings/FreeAllowance';
 import QuietApps from './settings/QuietApps';
 import SettingsFile from './settings/SettingsFile';
@@ -72,7 +74,7 @@ import { withShift } from '@/utils/mouseShortcut';
 import logoMark from '@/assets/logo-mark.png';
 
 
-type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'overlay' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
+type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'subtitles' | 'overlay' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -906,7 +908,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'translate', label: t('tabTranslate'), icon: Languages, tint: 'green' },
     { id: 'voice', label: t('navVoice'), icon: Mic, tint: 'pink' },
-    { id: 'overlay', label: t('navOverlay'), icon: MonitorPlay, tint: 'purple' },
+    { id: subtitles ? 'subtitles' : 'overlay', label: t('navSubtitles'), icon: Captions, tint: 'purple' },
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
@@ -914,7 +916,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     { id: 'about', label: t('tabAbout'), icon: Info, tint: 'green' },
   ];
   /** Files are a part of translating: the same page, its other half. */
-  const pageOf = (tab: TabType): TabType => (tab === 'files' ? 'translate' : tab);
+  const pageOf = (tab: TabType): TabType => (tab === 'files' ? 'translate' : tab === 'overlay' && subtitles ? 'subtitles' : tab);
   const activeLabel = NAV.find((n) => n.id === pageOf(activeTab))?.label ?? '';
 
   const headerStatus = (() => {
@@ -1805,7 +1807,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // What is used, how it is set, and help.
   const NAV_GROUPS = ([
     ['main', t('navGroupMain'), ['home', 'history']],
-    ['features', t('navGroupFeatures'), ['translate', 'voice', 'overlay']],
+    ['features', t('navGroupFeatures'), ['translate', 'voice', 'subtitles', 'overlay']],
     ['settings', t('navGroupSettings'), ['general', 'shortcuts', 'appearance']],
     ['help', t('navGroupHelp'), ['tutorial', 'about']],
   ] as [string, string, TabType[]][]).map(([id, label, tabs]) => ({ id, label, items: NAV.filter((n) => tabs.includes(n.id)) }));
@@ -2116,6 +2118,17 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               ]}
             />
           )}
+          {pageOf(activeTab) === 'subtitles' && (
+            <Segmented
+              className="w-full max-w-[420px]"
+              value={activeTab === 'overlay' ? 'overlay' : 'subtitles'}
+              onChange={(v) => setActiveTab(v)}
+              options={[
+                { value: 'subtitles', label: t('partWatch'), icon: <MonitorPlay size={13} /> },
+                { value: 'overlay', label: t('partMyVoice'), icon: <Mic size={13} /> },
+              ]}
+            />
+          )}
           {(activeTab === 'files' || filesOpened) && <div className={activeTab === 'files' ? 'vt-tab' : 'hidden'}><PageGuard page="files"><FilesTab /></PageGuard></div>}
           {/* Keyed on the tab so each switch replays the entrance (see .vt-tab). */}
           <div key={activeTab} className={`vt-tab ${activeTab === 'home' ? 'space-y-4' : 'space-y-6'}`}>
@@ -2134,6 +2147,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           {activeTab === 'general' && generalTab}
           {activeTab === 'translate' && translateTab}
           {activeTab === 'voice' && voiceTab}
+          {activeTab === 'subtitles' && <SubtitlesTab keys={prefs.subtitlesShortcut} />}
           {activeTab === 'overlay' && <OverlayTab />}
           {activeTab === 'shortcuts' && shortcutsTab}
           {activeTab === 'history' && <HistoryTab />}

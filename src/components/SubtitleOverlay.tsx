@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ArrowRight, Captions, ChevronDown, ChevronLeft, SlidersHorizontal, Volume2, VolumeX, X } from 'lucide-react';
@@ -13,7 +13,7 @@ import { ShownFollower } from '@/services/shownFollower';
 import { startTranslator } from '@/services/localTranslator';
 import { RestingTranslator } from '@/services/restingTranslator';
 import { downloadModels, missingModels, type ModelNeed } from '@/services/models';
-import { BESIDE, SIZES, VOICE, askToRead, changed, dots, dragged, intoLanguage, lettersIn, popularModels, readSubtitlePrefs, rememberFetched, saveSubtitlePrefs, subtitleModels, type SubtitlePrefs } from '@/services/subtitlePrefs';
+import { BESIDE, SIZES, VOICE, askToRead, changed, dots, dragged, intoLanguage, lettersIn, popularModels, readSubtitlePrefs, rememberFetched, SUBTITLES_CHANGED, saveSubtitlePrefs, subtitleModels, type SubtitlePrefs } from '@/services/subtitlePrefs';
 import { SpeechCutter } from '@/utils/speechCutter';
 import { OneYou } from '@/utils/oneYou';
 import { OtherLanguage } from '@/utils/otherLanguage';
@@ -130,7 +130,13 @@ export default function SubtitleOverlay() {
       saveSubtitlePrefs(now);
       return now;
     });
+    setTimeout(() => void emit(SUBTITLES_CHANGED), 0);
   };
+  // Changed in Settings while these are open.
+  useEffect(() => {
+    const off = listen(SUBTITLES_CHANGED, () => setPrefs((p) => ({ ...readSubtitlePrefs(), at: p.at })));
+    return () => { void off.then((f) => f()); };
+  }, []);
 
   const choice = `${from} ${translate && to} ${only} ${read}`;
   const choiceRef = useRef(choice);

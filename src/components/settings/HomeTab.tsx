@@ -65,14 +65,15 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
     { id: 'popup', under: 'homeSelected', icon: PictureInPicture2, chip: GREEN, title: 'translatePopup', desc: 'homePopup', keys: s.popupShortcut, steps: ['homeSelect', 'homeInWindow'] },
     { id: 'improve', under: 'homeSelected', aside: true, icon: SpellCheck, chip: GREEN, title: 'enhanceMode', desc: 'homeImprove', keys: s.enhanceShortcut, steps: ['homeSelect', 'homeTidied'] },
     ...(subtitles ? [{
-      id: 'subtitles' as const, under: 'homeScreen' as const, icon: Captions, chip: BLUE, title: 'subtitlesLabel' as const, desc: 'subtitlesDesc' as const,
+      // Behind the arrow: a help, not the best this app can do. It has a page of its own.
+      id: 'subtitles' as const, under: 'homeScreen' as const, aside: readsPictures(), icon: Captions, chip: BLUE, title: 'subtitlesLabel' as const, desc: 'subtitlesDesc' as const,
       keys: s.prefs.subtitlesShortcut, steps: [null, 'homePlayVideo', 'homeLineShows'] as Item['steps'],
     }] : []),
     ...(readsPictures() ? [{
       id: 'screenshot' as const, under: 'homeScreen' as const, icon: ScanText, chip: BLUE, title: 'screenshotTranslate' as const, desc: 'screenshotTranslateDesc' as const,
       keys: s.prefs.screenshotShortcut, steps: [null, 'homeDrag', 'homeInWindow'] as Item['steps'], off: !s.prefs.screenshotEnabled, turnOn: () => onScreenshots(true),
     }, {
-      id: 'screenText' as const, under: 'homeScreen' as const, aside: true, icon: Copy, chip: BLUE, title: 'screenTextLabel' as const, desc: 'screenTextDesc' as const,
+      id: 'screenText' as const, under: 'homeScreen' as const, icon: Copy, chip: BLUE, title: 'screenTextLabel' as const, desc: 'screenTextDesc' as const,
       keys: s.prefs.screenTextShortcut, steps: [null, 'homeDrag', 'homeCopied'] as Item['steps'],
     }] : []),
     { id: 'files', under: 'homeMore', icon: FileText, chip: PURPLE, title: 'filesLabel', desc: 'filesDesc', keys: '', steps: [null, 'filesStepDrop', 'filesStepLanguage', 'filesStepBack'], page: { name: 'tabFiles', open: onFiles } },

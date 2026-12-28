@@ -65,6 +65,8 @@ export interface SubtitlePrefs {
 }
 
 const KEY = 'vt-subtitles';
+/** Told to the other window that shows these choices. */
+export const SUBTITLES_CHANGED = 'subtitles-changed';
 export const DEFAULTS: SubtitlePrefs = { from: 'en', translate: true, original: false, voice: 'off', size: 'm', look: 'lines' };
 
 /** Until 1.0.114 it was this wide, and its place is that of its left edge. */

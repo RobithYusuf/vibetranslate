@@ -143,6 +143,24 @@ try {
   run('keys', SUBTITLES);
   await sleep(3000);
 
+  // From their page in Settings, as somebody does who does not know the shortcut.
+  if (listening) {
+    const press = (name) => run('press', name, '1', program);
+    const was = noted().length, page = press('^Subtitles$');
+    await sleep(1500);
+    const on = press('^Switch on$');
+    check('Settings has a page that switches them on', on === 'pressed' && await until(60_000, () => noted().slice(was).includes('listening with')), `${page} ${on}`);
+    await sleep(1500);
+    shot('13-subtitles-page');
+    const large = press('^Large$');
+    check('and what is chosen there is seen at once', large === 'pressed' && await until(40_000, () => run('wide', '800')), large);
+    shot('13-subtitles-large');
+    press('^Medium$'); await sleep(1000);
+    const off = press('^Finish$');
+    check('and it switches them off', await until(10_000, () => / ended after/.test(noted().slice(was))), off);
+    await sleep(1500);
+  }
+
   // An app without shortcuts: the editor here.
   child.kill(); await sleep(2000);
   change({ quietApps: [{ id: 'tool.exe', name: 'Smoke editor' }] });

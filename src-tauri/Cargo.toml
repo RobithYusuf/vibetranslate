@@ -1,6 +1,6 @@
 [package]
 name = "vibetranslate"
-version = "1.0.140"
+version = "1.0.141"
 edition = "2021"
 
 [build-dependencies]
