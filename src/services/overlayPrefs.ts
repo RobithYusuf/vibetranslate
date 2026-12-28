@@ -4,6 +4,8 @@ import { translationModels } from './localTranslator';
 import type { ModelNeed } from './models';
 
 export type OverlayShows = 'said' | 'translated' | 'both';
+/** In a streaming program, over the user's own screen, or both. */
+export type OverlayWhere = 'program' | 'screen' | 'both';
 
 export interface OverlayPrefs {
   /** In the address a streaming program opens: who does not know it hears nothing. */
@@ -11,13 +13,15 @@ export interface OverlayPrefs {
   from: Spoken;
   to: Spoken;
   shows: OverlayShows;
+  where: OverlayWhere;
   look: Look;
 }
 
 /** Shared by the Settings and the hidden page that works for the overlay. */
 const KEY = 'vt-overlay';
-/** src-tauri/src/overlay.rs, PORT. */
-export const addressOf = (p: OverlayPrefs) => `http://127.0.0.1:7790/?k=${p.key}`;
+/** One address for every program. Some take only one with https, so it is a page of ours (landing/public/live.html), which
+ *  shows the one the app gives out on this computer (src-tauri/src/overlay.rs): the words themselves never go there. */
+export const addressOf = (p: OverlayPrefs) => `https://vibetranslate.web.id/live?k=${p.key}`;
 /** Told to the hidden page when something was chosen. */
 export const OVERLAY_CHANGED = 'overlay-changed';
 
@@ -33,6 +37,7 @@ export function readOverlayPrefs(uiLanguage: string): OverlayPrefs {
     from,
     to: isSpoken(raw.to) && raw.to !== from ? raw.to : otherLanguage(from),
     shows: raw.shows === 'translated' || raw.shows === 'both' ? raw.shows : 'said',
+    where: raw.where === 'screen' || raw.where === 'both' ? raw.where : 'program',
     look: raw.look ? lookOf(raw.look) : { ...DEFAULT_LOOK },
   };
   if (!known) saveOverlayPrefs(p);

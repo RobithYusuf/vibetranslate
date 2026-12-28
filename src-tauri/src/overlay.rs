@@ -16,6 +16,11 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 /// The address stands in the user's streaming program: it must never change by itself.
 const PORT: u16 = 7790;
 const LABEL: &str = "overlay-engine";
+/// The words over the user's own screen, for whoever shows or records that.
+const FLOAT: &str = "overlay-float";
+/// Some streaming programs (TikTok LIVE Studio) take only an address with https. This page of ours shows the one from
+/// here inside itself (landing/public/live.html): the words still go from the app to the program, on this computer alone.
+const SITE: &str = "https://vibetranslate.web.id";
 /// More pages than this are open at the same time in no streaming program.
 const MOST_VIEWERS: usize = 12;
 const LONGEST_REQUEST: usize = 8 * 1024;
@@ -94,8 +99,11 @@ pub fn for_a_test(app: &AppHandle) {
     let Ok(key) = std::env::var("VT_OVERLAY") else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(why) = overlay_start(app, key, "live-id".into(), "id".into(), None).await {
+        if let Err(why) = overlay_start(app.clone(), key, "live-id".into(), "id".into(), None).await {
             crate::diag::log("overlay", &format!("not started: {why}"));
+        }
+        if let Err(why) = overlay_float(app, true).await {
+            crate::diag::log("overlay", &format!("not over the screen: {why}"));
         }
     });
 }
@@ -110,6 +118,7 @@ pub async fn overlay_stop(app: AppHandle) {
         // It waits for a visitor: this one tells it to look whether it is still wanted.
         let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, PORT));
     }
+    land(&app);
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.destroy();
     }
@@ -117,16 +126,49 @@ pub async fn overlay_stop(app: AppHandle) {
 
 /// To every page that shows it. `keep`: how it looks, for those that come later.
 #[tauri::command]
-pub fn overlay_show(message: String, keep: bool) {
+pub fn overlay_show(app: AppHandle, message: String, keep: bool) {
     // One message is one line of the stream.
     if message.len() > 64 * 1024 || message.contains(['\n', '\r']) {
         return;
+    }
+    if !keep {
+        // For the sample in the settings.
+        let _ = app.emit_to("settings", "overlay-told", &message);
+    }
+    if app.get_webview_window(FLOAT).is_some() {
+        let _ = app.emit_to(FLOAT, "overlay-told", &message);
     }
     if let Some(s) = on().as_mut() {
         tell(s, &format!("data: {message}\n\n"));
         if keep {
             s.look = Some(message);
         }
+    }
+}
+
+/// How it looks, for the window over the screen, which asks when it is ready.
+#[tauri::command]
+pub fn overlay_look() -> Option<String> {
+    on().as_ref()?.look.clone()
+}
+
+/// The words over the screen the settings are on. False: there is no such window here.
+#[tauri::command]
+pub async fn overlay_float(app: AppHandle, shown: bool) -> Result<bool, String> {
+    if cfg!(target_os = "linux") {
+        return Ok(false);
+    }
+    // Always a new one: it may be wanted on another screen now.
+    land(&app);
+    if shown && on().is_some() {
+        crate::commands::build_over_screen(&app, FLOAT, "overlay.html", "settings").map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+fn land(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(FLOAT) {
+        let _ = w.destroy();
     }
 }
 
@@ -190,6 +232,8 @@ enum Wanted {
     File(String),
     /// The words, as they come. With the key it was asked with.
     Words(String),
+    /// Our page on the web asks whether the overlay is on, or whether it may ask.
+    Alive,
     Nothing,
     Forbidden,
 }
@@ -197,11 +241,15 @@ enum Wanted {
 /// What a request asks for. Only GET, and only under the name of this computer itself: a page from
 /// elsewhere can make its own name point here, and would then count as ours.
 fn wanted(request: &str) -> Wanted {
-    let mut lines = request.split("\r\n");
-    let mut first = lines.next().unwrap_or("").split(' ');
+    let mut first = request.split("\r\n").next().unwrap_or("").split(' ');
     let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
-    let host = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("host")).map(|(_, v)| v.trim())).unwrap_or("");
-    if method != "GET" || ![format!("127.0.0.1:{PORT}"), format!("localhost:{PORT}")].iter().any(|h| h == host) {
+    let header = |name: &str| request.split("\r\n").skip(1).find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim())).unwrap_or("");
+    let host = header("host");
+    let ours = [format!("127.0.0.1:{PORT}"), format!("localhost:{PORT}")].iter().any(|h| h == host);
+    if ours && target == "/alive" && (method == "GET" || method == "OPTIONS") && header("origin") == SITE {
+        return Wanted::Alive;
+    }
+    if method != "GET" || !ours {
         return Wanted::Forbidden;
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -231,7 +279,7 @@ fn answer(app: &AppHandle, mut to: TcpStream) {
     };
     match wanted(&String::from_utf8_lossy(&got)) {
         Wanted::Page => match file("overlay.html") {
-            Some(f) => send(&mut to, "200 OK", "text/html; charset=utf-8", "Cache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\n", &f.bytes),
+            Some(f) => send(&mut to, "200 OK", "text/html; charset=utf-8", "Cache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors https://vibetranslate.web.id\r\n", &f.bytes),
             None => send(&mut to, "404 Not Found", "text/plain", "", b""),
         },
         Wanted::File(name) => match file(&name).filter(|f| !f.mime_type.starts_with("text/html")) {
@@ -250,6 +298,11 @@ fn answer(app: &AppHandle, mut to: TcpStream) {
             if to.write_all(head.as_bytes()).is_ok() {
                 s.viewers.push(to);
             }
+        }
+        Wanted::Alive => {
+            // The second line is what a browser asks for before a page from the web may talk to this computer.
+            let head = format!("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: {SITE}\r\nAccess-Control-Allow-Private-Network: true\r\nVary: Origin\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+            let _ = to.write_all(head.as_bytes());
         }
         Wanted::Nothing => send(&mut to, "404 Not Found", "text/plain", "", b""),
         Wanted::Forbidden => send(&mut to, "403 Forbidden", "text/plain", "", b""),
@@ -356,6 +409,19 @@ mod tests {
         assert_eq!(wanted("POST / HTTP/1.1\r\nHost: 127.0.0.1:7790\r\n\r\n"), Wanted::Forbidden);
         assert_eq!(wanted("GET / HTTP/1.1\r\n\r\n"), Wanted::Forbidden);
         assert_eq!(wanted("\r\n\r\n"), Wanted::Forbidden);
+    }
+
+    #[test]
+    fn only_our_own_page_learns_that_it_is_on() {
+        let ask = |method: &str, origin: &str, host: &str| wanted(&format!("{method} /alive HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n"));
+        for method in ["GET", "OPTIONS"] {
+            assert_eq!(ask(method, SITE, "127.0.0.1:7790"), Wanted::Alive);
+            for other in ["https://evil.example", "http://vibetranslate.web.id", "https://vibetranslate.web.id.evil.example", "null", ""] {
+                assert_ne!(ask(method, other, "127.0.0.1:7790"), Wanted::Alive, "{other}");
+            }
+            assert_eq!(ask(method, SITE, "evil.example:7790"), Wanted::Forbidden);
+        }
+        assert_eq!(wanted("OPTIONS /words?k=abc HTTP/1.1\r\nHost: 127.0.0.1:7790\r\nOrigin: https://vibetranslate.web.id\r\n\r\n"), Wanted::Forbidden);
     }
 
     #[test]

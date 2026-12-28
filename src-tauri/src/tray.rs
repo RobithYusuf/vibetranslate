@@ -127,7 +127,9 @@ fn build_tray_menu(app: &AppHandle, s: &TrayShortcuts) -> tauri::Result<Menu<Wry
         None => say("Check for updates…", "Cek update…").to_string(),
     };
     menu.append(&item("settings", say("Open VibeTranslate", "Buka VibeTranslate"), true, "", picture!("open"))?)?;
-    menu.append(&item("check_updates", &update, true, "", picture!("update"))?)?;
+    if !crate::packaged::is_packaged() {
+        menu.append(&item("check_updates", &update, true, "", picture!("update"))?)?;
+    }
     menu.append(&item("quit", say("Quit", "Keluar"), true, "", picture!("quit"))?)?;
     Ok(menu)
 }

@@ -5,7 +5,7 @@
  * and does nobody get them who does not know the key?
  * Run after live.mjs, whose model it uses: node scripts/smoke/overlay.mjs <the built app> <out folder>
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -23,6 +23,8 @@ let failed = 0;
 const check = (what, ok, more = '') => { if (!ok) failed++; say(`${ok ? 'ok  ' : 'FAIL'}  ${what}${more ? `  (${more})` : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ms, test) => { const end = Date.now() + ms; for (;;) { const v = await test(); if (v || Date.now() > end) return v; await sleep(300); } };
+const tool = path.join(out, 'tool.exe'); // built by smoke.mjs
+const run = (...a) => spawnSync(tool, a.map(String), { encoding: 'utf8', timeout: 20_000 }).stdout.trim();
 /** The status, with a host name of our choice (fetch does not allow that). */
 const status = (where, host = '127.0.0.1:7790') => new Promise((done) => {
   const r = http.get({ host: '127.0.0.1', port: 7790, path: where, headers: { host } }, (a) => { done(a.statusCode); a.destroy(); });
@@ -66,16 +68,26 @@ try {
   const ask = (method, params = {}) => new Promise((ok) => { waiting.set(++id, ok); ws.send(JSON.stringify({ id, method, params })); });
   const shown = async () => String((await ask('Runtime.evaluate', { expression: 'document.body.innerText' }))?.result?.value ?? '').toLowerCase();
   const seen = new Set();
-  let most = 0;
+  let most = 0, over = false;
   await until(90_000, async () => {
     const now = await shown();
     for (const w of SAID) if (now.includes(w)) seen.add(w);
     if (seen.size > most && seen.size >= 5 && most < 5) { await sleep(400); const s = await ask('Page.captureScreenshot', { format: 'png' }); if (s?.data) writeFileSync(path.join(out, 'overlay.png'), Buffer.from(s.data, 'base64')); }
+    // The same words over the screen itself.
+    if (seen.size >= 5 && !over && (win || mac)) {
+      over = true;
+      if (win) run('shot', path.join(out, 'overlay-screen.png')); else spawnSync('screencapture', ['-x', path.join(out, 'overlay-screen.png')]);
+      if (existsSync(tool)) check('a click goes through them', run('probe', 300, 300) === 'yes');
+    }
     most = seen.size;
     return seen.size >= SAID.length - 1;
   });
   check('what is said stands in the page', seen.size >= SAID.length - 1, `${seen.size} of ${SAID.length} words: ${[...seen].join(' ')}`);
   check('and goes away when nothing more is said', await until(40_000, async () => (await shown()).trim() === ''));
+  // As TikTok LIVE Studio and others need it: our page on the web shows the one from this computer.
+  await ask('Page.navigate', { url: `https://vibetranslate.web.id/live?k=${KEY}` });
+  const inside = await until(20_000, async () => (await fetch('http://127.0.0.1:9333/json').then((x) => x.json()).catch(() => [])).find((t) => t.url.startsWith('http://127.0.0.1:7790/')) || (await ask('Runtime.evaluate', { expression: "document.querySelector('iframe') !== null" }))?.result?.value);
+  check('the address with https shows it as well', Boolean(inside));
   ws.close();
 } catch (e) {
   check('the overlay could be looked at', false, e.message);

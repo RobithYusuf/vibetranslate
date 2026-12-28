@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.139',
+    date: '2026-12-28',
+    changes: [
+      { en: 'Overlay: try it by speaking right in the app, and choose the style beside a large preview, wide or upright', id: 'Overlay: coba langsung dengan bicara di aplikasi, dan pilih gayanya di samping pratinjau besar, mendatar atau tegak' },
+      { en: 'Overlay: pull the text to any place, or let it float over your own screen', id: 'Overlay: tarik teksnya ke mana saja, atau biarkan melayang di layarmu' },
+      { en: 'Overlay: one address for every streaming program', id: 'Overlay: satu alamat untuk semua aplikasi live' },
+    ],
+  },
+  {
     version: '1.0.138',
     date: '2026-12-28',
     changes: [

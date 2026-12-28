@@ -497,6 +497,9 @@ fn save(app: &AppHandle, b: &Bindings) {
 /// Settings checks for updates when it opens; this covers the days it stays closed, so the
 /// menu-bar menu can offer a new version.
 fn start_update_checks(app: AppHandle) {
+    if crate::packaged::is_packaged() {
+        return; // and the updater is not loaded (main.rs)
+    }
     let _ = std::thread::Builder::new().name("update-check".into()).spawn(move || {
         std::thread::sleep(Duration::from_secs(90));
         loop {

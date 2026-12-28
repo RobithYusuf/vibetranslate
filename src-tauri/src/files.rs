@@ -127,7 +127,7 @@ pub async fn open_made_file(app: tauri::AppHandle, request: Request<'_>) -> Resu
         let mut cmd = std::process::Command::new("xdg-open");
         // In quotes: Explorer splits what it is given at a comma.
         #[cfg(target_os = "windows")]
-        std::os::windows::process::CommandExt::raw_arg(&mut cmd, format!("\"{}\"", path.display()));
+        std::os::windows::process::CommandExt::raw_arg(&mut cmd, format!("\"{}\"", crate::packaged::seen_by_others(&path).display()));
         #[cfg(not(target_os = "windows"))]
         cmd.arg(&path);
         let status = cmd.status().map_err(|e| e.to_string())?;

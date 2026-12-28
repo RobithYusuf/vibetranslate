@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, ChevronRight, Copy, ExternalLink, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronRight, Copy, ExternalLink, Maximize2, Mic, Square } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { useI18n, type TranslationKey } from '@/i18n';
@@ -8,27 +7,30 @@ import Select from '@/components/Select';
 import Toggle from '@/components/Toggle';
 import Caption from '@/overlay/Caption';
 import '@/overlay/caption.css';
-import { ANIMATIONS, FONTS, PALETTES, STYLES, getStyle, type AnimationId, type FontChoice, type Label, type PaletteChoice } from '@/overlay/design';
+import { getStyle, type Label } from '@/overlay/design';
 import { wordsOf, type Told } from '@/overlay/lines';
 import { RANGES, type Look } from '@/overlay/look';
 import { useLine } from '@/overlay/useLine';
 import { setClipboardText } from '@/services/clipboard';
 import { diag, errorKind } from '@/services/diag';
 import { downloadModels, missingModels } from '@/services/models';
-import { OVERLAY_CHANGED, addressOf, otherLanguage, overlayModels, readOverlayPrefs, saveOverlayPrefs, type OverlayPrefs, type OverlayShows } from '@/services/overlayPrefs';
+import { OVERLAY_CHANGED, addressOf, otherLanguage, overlayModels, readOverlayPrefs, saveOverlayPrefs, type OverlayPrefs, type OverlayShows, type OverlayWhere } from '@/services/overlayPrefs';
 import { useAppStore } from '@/stores/appStore';
-import { languageName } from '@/utils/helpers';
+import { isLinux, languageName } from '@/utils/helpers';
 import { openShell } from '@/utils/openShell';
 import { HEARD, SPOKEN, type Spoken } from '@/utils/spokenLanguages';
-import { Group, Row, Section, Segmented, btnGhost, btnPrimary, btnSecondary } from './ui';
+import OverlayBig from './OverlayBig';
+import { Range } from './Range';
+import { Group, Row, Section, Segmented, btnPrimary, btnSecondary } from './ui';
 
 const STUDIO = 'https://overlay.vibetranslate.web.id';
 type Stage = { is: 'off' } | { is: 'getting'; part: number } | { is: 'loading' } | { is: 'listening' } | { is: 'failed'; note: TranslationKey };
 
-/** Says a few sentences over and over, word by word, as somebody would. */
-function useSample(say: (sentence: string, words: string[], under?: string) => void, under: boolean) {
+/** Says a few sentences over and over, word by word, as somebody would. Quiet while somebody really speaks. */
+function useSample(say: (sentence: string, words: string[], under?: string) => void, under: boolean, quiet: boolean) {
   const { t } = useI18n();
   useEffect(() => {
+    if (quiet) return;
     const all = [t('ovSample1'), t('ovSample2')], below = [t('ovSample1Other'), t('ovSample2Other')];
     let n = 0, count = 0, timer: ReturnType<typeof setTimeout>;
     const next = () => {
@@ -40,10 +42,10 @@ function useSample(say: (sentence: string, words: string[], under?: string) => v
     };
     next();
     return () => clearTimeout(timer);
-  }, [say, under, t]);
+  }, [say, under, quiet, t]);
 }
 
-/** Settings › Overlay: what one says, as moving subtitles in OBS and other streaming programs. */
+/** Settings › Overlay: what one says, as moving subtitles in a streaming program. It can be tried right here, too. */
 export default function OverlayTab() {
   const { t, language } = useI18n();
   const mic = useAppStore((s) => s.prefs.micDeviceName);
@@ -51,7 +53,11 @@ export default function OverlayTab() {
   const [stage, setStage] = useState<Stage>({ is: 'off' });
   const [viewers, setViewers] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [choosing, setChoosing] = useState(false);
+  const [big, setBig] = useState(false);
+  /** Switched on only to try it here: it ends with the page, unless a program shows it by now. */
+  const [trial, setTrial] = useState(false);
+  const ends = useRef(false);
+  ends.current = trial && !viewers;
   const running = stage.is === 'loading' || stage.is === 'listening';
   const round = useRef(0);
 
@@ -61,12 +67,13 @@ export default function OverlayTab() {
     setPrefs(now);
     saveOverlayPrefs(now);
     void emit(OVERLAY_CHANGED);
+    if (running && !trial && now.where !== prefs.where) void invoke('overlay_float', { shown: now.where !== 'program' }).catch(() => {});
     // Another language needs another listener, and perhaps a download first. How it looks changes at once.
     if (running && (now.from !== prefs.from || now.to !== prefs.to || now.shows !== prefs.shows)) void start(now);
   };
   const look = (next: Partial<Look>) => change({ look: { ...prefs.look, ...next } });
 
-  const start = async (p = prefs) => {
+  const start = async (p = prefs, onlyHere = trial) => {
     const mine = ++round.current;
     try {
       const need = await missingModels(overlayModels(p));
@@ -84,6 +91,7 @@ export default function OverlayTab() {
     try {
       await invoke('overlay_start', { key: p.key, model: HEARD[p.from][0], lang: p.from, mic: mic || null });
       void emit(OVERLAY_CHANGED);
+      if (p.where !== 'program' && !onlyHere) await invoke('overlay_float', { shown: true });
     } catch (e) {
       diag('overlay', `not started: ${errorKind(String(e))}`);
       if (mine !== round.current) return;
@@ -93,6 +101,7 @@ export default function OverlayTab() {
   };
   const stop = () => {
     round.current++;
+    setTrial(false);
     setStage({ is: 'off' });
     setViewers(0);
     void invoke('overlay_stop').catch(() => {});
@@ -115,11 +124,29 @@ export default function OverlayTab() {
     return () => clearInterval(timer);
   }, [running]);
 
-  const sample = useLine(prefs.look);
-  useSample(sample.say, prefs.shows === 'both');
+  useEffect(() => () => { if (ends.current) void invoke('overlay_stop').catch(() => {}); }, []);
 
+  const sample = useLine(prefs.look), spoken = useLine(prefs.look);
+  useSample(sample.say, prefs.shows === 'both', running);
+  const { say, clear } = spoken;
+  const [heard, setHeard] = useState(false);
+  useEffect(() => {
+    if (!running) return;
+    setHeard(false);
+    clear();
+    // The same words a streaming program gets.
+    const off = listen<string>('overlay-told', ({ payload }) => {
+      const told = JSON.parse(payload) as Told;
+      if (told.type === 'words') { setHeard(true); say(told.sentence, told.words, told.under); }
+      else if (told.type === 'clear') clear();
+    });
+    return () => { void off.then((f) => f()); };
+  }, [running, say, clear]);
+  const seen = running ? spoken : sample;
+
+  const address = addressOf(prefs);
   const copy = async () => {
-    await setClipboardText(addressOf(prefs));
+    await setClipboardText(address);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
@@ -137,32 +164,44 @@ export default function OverlayTab() {
   const status = stage.is === 'failed' ? t(stage.note)
     : stage.is === 'getting' ? `${t('filesDownloading')} ${Math.floor(stage.part * 100)}%`
     : stage.is === 'loading' ? t('ovLoading')
-    : stage.is === 'listening' ? t(viewers ? 'ovShown' : 'ovNobody') : t('ovDesc');
+    : stage.is === 'listening' && !trial ? t(prefs.where === 'screen' ? 'ovFloats' : viewers ? 'ovShown' : 'ovNobody') : t('ovDesc');
   const mb = 'px-3.5 py-3';
+  const speak = running
+    ? <button type="button" onClick={stop} className={btnSecondary}><Square size={11} className="fill-current" />{t('ovEnd')}</button>
+    : <button type="button" disabled={stage.is === 'getting'} onClick={() => { setTrial(true); void start(prefs, true); }} className={btnPrimary}><Mic size={13} />{t('ovSpeakHere')}</button>;
   return (
     <>
       <Section>
       <Group>
-        <div className="relative h-[132px] overflow-hidden bg-[#26282c] [background-image:linear-gradient(120deg,#30343b,#1f2125)]">
-          <Caption look={{ ...prefs.look, fontSize: Math.round(20 + prefs.look.fontSize / 5), position: 'middle' }} line={sample.line} words={sample.words} under={sample.under} small />
+        <div className="relative h-[168px] overflow-hidden bg-[#26282c] [background-image:linear-gradient(120deg,#30343b,#1f2125)]">
+          <Caption look={{ ...prefs.look, fontSize: Math.round(20 + prefs.look.fontSize / 5), position: 'middle' }} line={seen.line} words={seen.words} under={seen.under} small />
+          {running && !heard && <p className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13.5px] text-white/75">{t(stage.is === 'loading' ? 'ovLoading' : 'ovSayIt')}</p>}
+          <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">{speak}<button type="button" onClick={() => setBig(true)} aria-label={t('ovEnlarge')} title={t('ovEnlarge')} className="grid h-7 w-7 place-items-center rounded-control bg-black/35 text-white/85 hover:bg-black/55 hover:text-white"><Maximize2 size={13} /></button></div>
         </div>
         <Row
           title={t('ovTitle')}
           desc={<span role="status" className={stage.is === 'failed' ? 'text-warn' : ''}>{status}</span>}
-          aside={<Toggle enabled={stage.is !== 'off' && stage.is !== 'failed'} onChange={(on) => (on ? void start() : stop())} label={t('ovTitle')} />}
+          aside={<Toggle enabled={stage.is !== 'off' && stage.is !== 'failed' && !trial} onChange={(on) => { if (on) { setTrial(false); void start(prefs, false); } else stop(); }} label={t('ovTitle')} />}
         />
+        {!isLinux() && (
+          <Row
+            title={t('ovWhere')}
+            desc={t(prefs.where === 'program' ? 'ovWhereProgram' : 'ovWhereScreen')}
+            aside={<Segmented<OverlayWhere> value={prefs.where} onChange={(where) => change({ where })} options={[{ value: 'program', label: t('ovInProgram') }, { value: 'screen', label: t('ovOnScreen') }, { value: 'both', label: t('subShowBoth') }]} className="w-[300px]" />}
+          />
+        )}
       </Group>
       </Section>
 
-      <Section title={t('ovObs')} footnote={t('ovObsNote')}>
+      {prefs.where !== 'screen' && <Section title={t('ovObs')} footnote={t('ovObsNote')}>
       <Group>
         <div className={`flex items-center gap-2 ${mb}`}>
-          <code className="min-w-0 flex-1 select-text truncate rounded-control bg-field px-2.5 py-1.5 text-[12.5px] text-ink" title={addressOf(prefs)}>{addressOf(prefs)}</code>
+          <code className="min-w-0 flex-1 select-text truncate rounded-control bg-field px-2.5 py-1.5 text-[12.5px] text-ink" title={address}>{address}</code>
           <button type="button" onClick={() => void copy()} className={btnPrimary}>{copied ? <Check size={14} /> : <Copy size={14} />}{t(copied ? 'copied' : 'filesCopy')}</button>
           <button type="button" disabled={!running} onClick={send} className={btnSecondary}>{t('ovTry')}</button>
         </div>
       </Group>
-      </Section>
+      </Section>}
 
       <Section title={t('filesLanguages')}>
       <Group>
@@ -184,10 +223,10 @@ export default function OverlayTab() {
         <Row
           title={t('ovStyle')}
           desc={t('ovStyleDesc')}
-          aside={<button type="button" aria-haspopup="dialog" onClick={() => setChoosing(true)} className={btnSecondary}>{name(getStyle(prefs.look.style).label)}<ChevronRight size={13} className="-mr-1 text-ink-3" /></button>}
+          aside={<button type="button" aria-haspopup="dialog" onClick={() => setBig(true)} className={`${btnSecondary} !h-auto !py-1 !pl-1`}><span className="block h-[30px] w-[86px] overflow-hidden rounded-[5px] [background-image:linear-gradient(120deg,#5a6270,#343840)]"><Caption look={{ ...prefs.look, animation: 'none', fontSize: 11, position: 'middle', align: 'center' }} line="chosen" words={wordsOf(t('ovWord')).map((text) => ({ text, delay: 0 }))} small /></span>{name(getStyle(prefs.look.style).label)}<ChevronRight size={13} className="-mr-1 text-ink-3" /></button>}
         />
         <Row title={t('subSize')} aside={<Range value={prefs.look.fontSize} of={RANGES.fontSize} step={4} label={t('subSize')} onChange={(fontSize) => look({ fontSize })} />} />
-        <Row title={t('ovPlace')} aside={<Segmented value={prefs.look.position} onChange={(position) => look({ position })} options={[{ value: 'top', label: t('ovTop') }, { value: 'middle', label: t('ovMiddle') }, { value: 'bottom', label: t('ovBottom') }]} className="w-[240px]" />} />
+        <Row title={t('ovPlace')} aside={<Segmented value={prefs.look.position} onChange={(position) => { look({ position }); if (position === 'free') setBig(true); }} options={[{ value: 'top', label: t('ovTop') }, { value: 'middle', label: t('ovMiddle') }, { value: 'bottom', label: t('ovBottom') }, { value: 'free', label: t('ovFree') }]} className="w-[290px]" />} />
         <Row title={t('ovWords')} aside={<Range value={prefs.look.wordsPerLine} of={RANGES.wordsPerLine} step={1} label={t('ovWords')} onChange={(wordsPerLine) => look({ wordsPerLine })} />} />
       </Group>
       </Section>
@@ -197,66 +236,7 @@ export default function OverlayTab() {
         <Row title={t('ovStudio')} desc={t('ovStudioDesc')} aside={<button type="button" onClick={() => void openShell(STUDIO).catch(() => {})} className={btnSecondary}>{t('ovStudioSee')}<ExternalLink size={13} /></button>} />
       </Group>
       </Section>
-      {choosing && createPortal(<Styles look={prefs.look} onChange={look} onClose={() => setChoosing(false)} />, document.body)}
+      {big && <OverlayBig look={prefs.look} line={seen.line} words={seen.words} under={seen.under} onLook={look} onClose={() => setBig(false)}>{speak}</OverlayBig>}
     </>
-  );
-}
-
-function Range({ value, of: [least, most], step, label, onChange }: { value: number; of: readonly [number, number]; step: number; label: string; onChange: (n: number) => void }) {
-  return (
-    <>
-      <input type="range" min={least} max={most} step={step} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))} className="vt-range relative block w-[170px]" style={{ '--at': `calc(8px + (100% - 16px) * ${(value - least) / (most - least)})` } as CSSProperties} />
-      <span className="w-[30px] text-right text-[12.5px] tabular-nums text-ink">{value}</span>
-    </>
-  );
-}
-
-/** Every style with a word or two in it, and what can be changed in it. */
-function Styles({ look, onChange, onClose }: { look: Look; onChange: (l: Partial<Look>) => void; onClose: () => void }) {
-  const { t, language } = useI18n();
-  const box = useRef<HTMLDivElement>(null);
-  const name = useCallback((l: Label) => l[language === 'id' ? 'id' : 'en'], [language]);
-  useEffect(() => {
-    box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [onClose]);
-  const words = wordsOf(t('ovWord')).map((text) => ({ text, delay: 0 }));
-  const usual = { value: 'auto', label: t('ovUsual') };
-  const pick = 'min-w-0 flex-1';
-  return (
-    <div className="vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
-      <div ref={box} role="dialog" aria-modal="true" aria-label={t('ovStyle')} className="vt-pop flex max-h-full w-full max-w-[720px] flex-col overflow-hidden rounded-[14px] border border-line bg-window shadow-pop" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <span className="text-[14px] font-semibold text-ink">{t('ovStyle')}</span>
-          <button type="button" onClick={onClose} className={`${btnGhost} w-7 !px-0`} aria-label={t('updateClose')}><X size={15} /></button>
-        </div>
-        <div role="radiogroup" aria-label={t('ovStyle')} className="grid grid-cols-2 gap-2.5 overflow-y-auto p-4 min-[620px]:grid-cols-4">
-          {STYLES.map((s) => {
-            const on = look.style === s.id;
-            return (
-              <button key={s.id} type="button" role="radio" aria-checked={on} onClick={() => onChange({ style: s.id })} className={`vt-press min-w-0 rounded-[9px] border p-1.5 ${on ? 'border-accent bg-accent-soft shadow-[inset_0_0_0_1px_rgb(var(--c-accent))]' : 'border-line-strong bg-field hover:bg-group-2'}`}>
-                <span className="block h-[62px] overflow-hidden rounded-[6px] [background-image:linear-gradient(120deg,#5a6270,#343840)]">
-                  <Caption look={{ ...look, style: s.id, animation: 'none', fontSize: 19, position: 'middle', align: 'center' }} line={s.id} words={words} small />
-                </span>
-                <span className="mt-1.5 block truncate text-[12.5px] text-ink">{name(s.label)}</span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="space-y-3 border-t border-line px-4 py-3">
-          <div className="flex gap-2.5">
-            <label className={`${pick} text-[12px] text-ink-2`}>{t('ovFont')}<Select ariaLabel={t('ovFont')} value={look.font} onChange={(v) => onChange({ font: v as FontChoice })} options={[usual, ...FONTS.map((f) => ({ value: f.id as string, label: f.label }))]} className="mt-1 w-full" maxHeight={240} minWidth={150} /></label>
-            <label className={`${pick} text-[12px] text-ink-2`}>{t('ovColors')}<Select ariaLabel={t('ovColors')} value={look.palette} onChange={(v) => onChange({ palette: v as PaletteChoice })} options={[usual, ...PALETTES.map((p) => ({ value: p.id as string, label: name(p.label) }))]} className="mt-1 w-full" maxHeight={240} minWidth={150} /></label>
-            <label className={`${pick} text-[12px] text-ink-2`}>{t('ovMoves')}<Select ariaLabel={t('ovMoves')} value={look.animation} onChange={(v) => onChange({ animation: v as AnimationId })} options={ANIMATIONS.map((a) => ({ value: a.id as string, label: name(a.label) }))} className="mt-1 w-full" maxHeight={240} minWidth={150} /></label>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-ink">
-            <span className="flex items-center gap-2"><Toggle size="sm" enabled={look.marks} onChange={(marks) => onChange({ marks })} label={t('ovMarks')} />{t('ovMarks')}</span>
-            <span className="flex items-center gap-2"><Toggle size="sm" enabled={look.uppercase} onChange={(uppercase) => onChange({ uppercase })} label={t('ovUpper')} />{t('ovUpper')}</span>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }

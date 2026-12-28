@@ -148,8 +148,15 @@ mod tests {
         let (busy, all) = system::ticks().unwrap();
         assert!(busy > 0 && busy < all);
         assert!(system::memory_is_short().is_some());
-        std::thread::sleep(Duration::from_millis(300));
-        let (busier, more) = system::ticks().unwrap();
+        // macOS answers with the same numbers for a while when it is asked often.
+        let (mut busier, mut more) = (busy, all);
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(200));
+            (busier, more) = system::ticks().unwrap();
+            if more > all {
+                break;
+            }
+        }
         assert!(more > all && busier - busy <= more - all, "{busy}/{all} then {busier}/{more}");
     }
 

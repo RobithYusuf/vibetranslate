@@ -5,6 +5,7 @@ Requires: pip3 install Pillow
 """
 
 import os
+import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
 
 
@@ -93,6 +94,10 @@ ICON_SIZES = {
     "Square310x310Logo.png": 310,
     "StoreLogo.png": 50,
 }
+
+# The package for the Microsoft Store (scripts/msix/pack.mjs gives them the names Windows looks for).
+# 100 and 200: the Store's own picture twice and four times as large; 88 and 176: the small one; 300: the tile.
+MSIX_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 88, 96, 100, 176, 200, 256, 300]
 
 # iOS sizes
 IOS_SIZES = {
@@ -195,7 +200,17 @@ def create_icns(source_img, output_path, padding_percent=12):
         print(f"  WARNING: iconutil failed for {output_path}")
 
 
+def create_msix(source):
+    folder = os.path.join(ICONS_DIR, "msix")
+    os.makedirs(folder, exist_ok=True)
+    for size in MSIX_SIZES:
+        resize_hd(source.copy(), size, sharpen=True).save(os.path.join(folder, f"{size}.png"), "PNG", optimize=True)
+    print(f"  Created: msix/ ({MSIX_SIZES})")
+
+
 def main():
+    if "--msix" in sys.argv:  # only these
+        return create_msix(Image.open(SOURCE_ICON).convert("RGBA"))
     print(f"Loading source icon: {SOURCE_ICON}")
     
     if not os.path.exists(SOURCE_ICON):
@@ -216,6 +231,9 @@ def main():
         resized.save(output_path, "PNG", optimize=True)
         print(f"  Created: {filename} ({size}x{size})")
     
+    print("\nGenerating the icons of the Store package...")
+    create_msix(source)
+
     print("\nGenerating iOS icons (HD quality)...")
     ios_dir = os.path.join(ICONS_DIR, "ios")
     os.makedirs(ios_dir, exist_ok=True)

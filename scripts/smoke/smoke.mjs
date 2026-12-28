@@ -135,11 +135,17 @@ const start = (more = {}, args = []) => {
   const c = child = spawn(app, args, { env: { ...env, ...more }, stdio: ['ignore', 'inherit', 'inherit'] });
   c.on('exit', (code) => { if (c === child) gone = code ?? 'signal'; });
 };
-const data = mac ? path.join(os.homedir(), 'Library/Application Support/id.vibetranslate.desktop') : win ? path.join(process.env.APPDATA, 'id.vibetranslate.desktop') : path.join(os.homedir(), '.local/share/id.vibetranslate.desktop');
+// Installed as a package (scripts/msix), the app keeps its files in the folder of the package.
+const pkg = process.env.SMOKE_PACKAGE; // its family name
+const kept = pkg && path.join(process.env.LOCALAPPDATA, 'Packages', pkg, 'LocalCache');
+const data = kept ? path.join(kept, 'Roaming/id.vibetranslate.desktop') : mac ? path.join(os.homedir(), 'Library/Application Support/id.vibetranslate.desktop') : win ? path.join(process.env.APPDATA, 'id.vibetranslate.desktop') : path.join(os.homedir(), '.local/share/id.vibetranslate.desktop');
 asBefore(data);
 if (win) console.log(`     animations: ${run(tool, ['animations']).stdout.trim()}`);
 start();
-const logs = mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
+// Where Windows really puts what a package writes under AppData depends on what lies there already: look in both places.
+const outside = win && path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log');
+const logs = kept ? (await until(60_000, () => [path.join(kept, 'Local/id.vibetranslate.desktop/logs/diagnostics.log'), outside].find(existsSync))) || outside : mac ? path.join(os.homedir(), 'Library/Logs/id.vibetranslate.desktop/diagnostics.log') : win ? path.join(process.env.LOCALAPPDATA, 'id.vibetranslate.desktop/logs/diagnostics.log') : path.join(data, 'logs/diagnostics.log');
+if (kept) console.log(`     its log: ${logs}`);
 // Starts a dictation and waits until the app says that it hears. A fixed time was not enough: the
 // first popup is built on demand, and on a slow machine the microphone opened 3.5 s after the
 // press, so that the second press came too soon and was, as it should be, ignored.
@@ -210,7 +216,7 @@ const tryIt = async (press) => {
 // Pointing at it brings the whole one back, with its buttons.
 const smallNotch = async (combo) => {
   const middle = Number(run(tool, ['size']).stdout);
-  const reaches = () => run(tool, ['probe', String(middle - 150), '12']).stdout.trim();
+  const reaches = () => { const r = run(tool, ['probe', String(middle - 150), '12']), hit = r.stdout.trim(); console.log(`     ${hit}: ${r.stderr.trim()}`); return hit; };
   const point = (y) => run(tool, ['point', String(middle), String(y)]);
   const spoken = () => read(text).toLowerCase().split('this was spoken').length;
   const speech = () => asked.filter((a) => a.kind === 'speech').length;
@@ -240,6 +246,7 @@ try {
   await sleep(3000);
   shot('1-first-start');
   await movedIn(data, until, check);
+  if (pkg) check('the app knows that it is a package', /start v[\d.]+ \(package\)/.test(read(logs)));
 
   // Only this: how long until the popup is there while every core is taken several times over, with
   // the app stepping in front (priority.rs) and without.
@@ -522,6 +529,17 @@ try {
     const speech = () => asked.filter((a) => a.kind === 'speech').length;
     const DICTATE = 'ctrl+alt+shift+v';
 
+    // In a package Windows starts it at login by a task, not by the registry.
+    if (pkg) {
+      const page = press('^(General|Umum)$'); await sleep(1200);
+      for (const on of [true, false]) {
+        const there = press('^(Start at login|Jalankan saat login)$'); await sleep(2500);
+        check(`starting at login can be switched ${on ? 'on' : 'off'}`, read(logs).includes(`start at login: asked ${on}, is ${on}`), `${page}, ${there}`);
+      }
+      shot('9-package-general');
+      press('^(About|Tentang)$'); await sleep(1200);
+      shot('9-package-about');
+    }
     press('^(Home|Beranda)$'); await sleep(1200);
     await tryIt((name) => press(`^${name}$`));
     press('^(Appearance|Tampilan)$'); await sleep(1200);
@@ -582,6 +600,8 @@ try {
     run('reg', ['add', 'HKCU\\Software\\Microsoft\\Clipboard', '/v', 'EnableClipboardHistory', '/t', 'REG_DWORD', '/d', '1', '/f']);
     setClip('OLD CLIPBOARD');
     spawn('mspaint', [], { detached: true, stdio: 'ignore' }).on('error', () => {});
+    // Beside a package Windows leaves a new program behind the others.
+    if (win) run(tool, ['to-front', 'mspaint'], { timeout: 45_000 });
     // On a busy machine it took longer than five seconds, and the words went into the editor, as they should.
     await until(40_000, () => !/Smoke editor/i.test(run(tool, ['front']).stdout)); await sleep(3000);
     console.log(`     in front: ${run(tool, ['front']).stdout}`);
@@ -798,6 +818,7 @@ try {
       const b = spawn(program, [`--user-data-dir=${path.join(out, `browser-${page}`)}`, '--no-first-run', '--no-default-browser-check', '--window-size=900,500', `--app=http://localhost:3000/${page}`], { stdio: 'ignore' });
       b.on('error', (e) => console.log(`     no browser: ${e.message}`));
       await sleep(win ? 9000 : 7000);
+      if (win) console.log(`     brought to the front: ${run(tool, ['to-front', 'msedge'], { timeout: 45_000 }).stdout}`);
       // On a slow machine the window comes to the front later than that.
       if (!await until(25_000, () => focused)) console.log('     the browser did not come to the front');
       await sleep(1000);
@@ -1029,6 +1050,8 @@ try {
   check('the test itself', false, e.stack);
   shot('error');
 }
+// The Store updates a package. The app of the website asks four seconds after its start.
+if (pkg) check('the package never looks for an update itself', !/ update +(up to date|available|check failed|background)/.test(read(logs)));
 console.log('\n--- diagnostics.log ---\n' + read(logs));
 writeFileSync(path.join(out, 'diagnostics.log'), read(logs));
 child.kill();

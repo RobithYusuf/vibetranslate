@@ -2307,6 +2307,75 @@ pub(crate) fn build_fall(app: &AppHandle, label: &str, popup: &tauri::WebviewWin
     Ok(window)
 }
 
+/// Clear, as large as the screen that `beside` lies on, over the windows of other apps and under our popups, and whatever
+/// is clicked there arrives at what lies under it (overlay.rs).
+#[cfg_attr(target_os = "linux", allow(unused_variables, unused_mut))]
+pub(crate) fn build_over_screen(app: &AppHandle, label: &str, page: &str, beside: &str) -> tauri::Result<()> {
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .title("")
+        .inner_size(960.0, 540.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .skip_taskbar(true)
+        .visible(false);
+    #[cfg(target_os = "windows")]
+    {
+        builder = win_notch::clear(builder);
+    }
+    let window = build_over_all(|| builder.build())?;
+    #[cfg(target_os = "macos")]
+    {
+        round_hud_window(&window, 0.0);
+        let _ = window.set_shadow(false);
+        see_through_page(&window);
+        keep_page_awake(&window);
+        clicks_through(&window, true);
+        let near = app.get_webview_window(beside).and_then(|w| w.ns_window().ok()).map_or(0, |p| p as usize);
+        let _ = window.with_webview(move |wv| unsafe {
+            use cocoa::base::{id, nil, YES};
+            use cocoa::foundation::NSRect;
+            use objc::{class, msg_send, sel, sel_impl};
+            let ns = wv.ns_window() as id;
+            if ns == nil {
+                return;
+            }
+            let mut screen: id = if near == 0 { nil } else { msg_send![near as id, screen] };
+            if screen == nil {
+                screen = msg_send![class!(NSScreen), mainScreen];
+            }
+            if screen == nil {
+                return;
+            }
+            let place: NSRect = msg_send![screen, frame];
+            let _: () = msg_send![ns, setLevel: 24i64]; // one below the popups
+            let behavior: u64 = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8); // allSpaces|stationary|ignoresCycle|fsAux
+            let _: () = msg_send![ns, setCollectionBehavior: behavior];
+            let _: () = msg_send![ns, setFrame: place display: YES];
+            let _: () = msg_send![ns, orderFrontRegardless];
+        });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        no_room_for_a_title(&window);
+        win_notch::undress(&window);
+        let screen = app.get_webview_window(beside).and_then(|w| w.current_monitor().ok().flatten()).or(window.primary_monitor()?);
+        if let Some(m) = screen {
+            // Placed twice: arriving on a screen with another scale, Windows resizes the window.
+            window.set_position(*m.position())?;
+            window.set_size(*m.size())?;
+            window.set_position(*m.position())?;
+        }
+        clicks_through(&window, true);
+        let _ = appear(app, &window, true);
+        clicks_through(&window, true);
+    }
+    Ok(())
+}
+
 /// The free part of every screen (no menu bar, Dock or taskbar) in the space of `cursor_in_space`, the first screen
 /// first, with how many of its units make a point of a page there, and all of the screen.
 pub(crate) fn free_screens(window: &tauri::WebviewWindow) -> Vec<(Rect, f64, Rect)> {

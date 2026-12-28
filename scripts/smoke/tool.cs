@@ -26,6 +26,47 @@ static class Tool {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string title);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] struct Spot { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
+  // Above all ordinary windows and below those that are always on top. Windows puts a new window of a program that is
+  // not in front behind the windows of the one that is, and then a test looks at the wrong one.
+  static void Raise(IntPtr h) {
+    const uint STAY = 1 | 2 | 0x10; // no size, no move, not activated
+    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, STAY); SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, STAY);
+  }
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint which);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int what);
+  // What lies at this place, and what has the keyboard: said beside the answer, for when it is not the one expected.
+  static string Under(int x, int y) {
+    Spot p = new Spot(); p.X = x; p.Y = y;
+    IntPtr h = WindowFromPoint(p);
+    return "under " + Which(h) + ", in " + Which(GetAncestor(h, 2)) + ", front " + Which(GetForegroundWindow());
+  }
+  static int Bring(string program) {
+    IntPtr found = IntPtr.Zero;
+    for (int i = 0; i < 60 && found == IntPtr.Zero; i++) {
+      EnumWindows(delegate(IntPtr h, IntPtr l) {
+        Rect r; uint pid; GetWindowThreadProcessId(h, out pid);
+        if (!IsWindowVisible(h) || Title(h) == "" || !GetWindowRect(h, out r) || r.R - r.L < 200) return true;
+        try { if (Process.GetProcessById((int)pid).ProcessName == program) { found = h; return false; } } catch (ArgumentException) { }
+        return true;
+      }, IntPtr.Zero);
+      if (found == IntPtr.Zero) Thread.Sleep(500);
+    }
+    if (found != IntPtr.Zero && GetForegroundWindow() != found) {
+      Rect at; Raise(found); Thread.Sleep(200); GetWindowRect(found, out at);
+      Main(new string[] { "click", ((at.L + at.R) / 2).ToString(), (at.T + 14).ToString() }); Thread.Sleep(500);
+    }
+    Console.Out.Write(found == IntPtr.Zero ? "no window of " + program : Title(GetForegroundWindow())); return 0;
+  }
+  // A window in words: what it is, and its extended style.
+  static string Which(IntPtr h) {
+    StringBuilder c = new StringBuilder(200); GetClassName(h, c, 200);
+    return "'" + Title(h) + "' " + c + " " + GetWindowLongPtr(h, -20).ToInt64().ToString("x");
+  }
   struct Rect { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Rect r, int size);
@@ -84,7 +125,9 @@ static class Tool {
       case "probe": {
         Probe spot = new Probe(int.Parse(a[1]), int.Parse(a[2]));
         new Thread(delegate() {
-          Thread.Sleep(500); Main(new string[] { "click", a[1], a[2] }); Thread.Sleep(400);
+          Thread.Sleep(500);
+          Console.Error.Write(Under(int.Parse(a[1]), int.Parse(a[2])));
+          Main(new string[] { "click", a[1], a[2] }); Thread.Sleep(400);
           Console.Out.Write(spot.Hit ? "yes" : "no"); Console.Out.Flush(); Environment.Exit(0);
         }).Start();
         Application.Run(spot); return 0;
@@ -93,6 +136,8 @@ static class Tool {
       case "getclip": Console.Out.Write(Clipboard.GetText()); return 0;
       case "front": StringBuilder s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); Console.Out.Write(s); return 0;
       case "inner": return Inner();
+      // to-front <program>: its window to the front, as somebody who clicks on its title. Says what is in front then.
+      case "to-front": return Bring(a[1]);
       // The window with this title, if it is on the screen: "x y width height".
       // A Windows Server asks its programs for less movement: here they are to move as on a computer of somebody.
       case "animations": Console.WriteLine(SystemParametersInfo(0x1043, 0, (IntPtr)1, 2) ? "on" : "no"); return 0;
@@ -198,6 +243,7 @@ static class Tool {
       BackColor = Color.HotPink; Location = new Point(x - 20, y - 6); MinimumSize = Size = new Size(40, 12);
       MouseDown += delegate { Hit = true; };
     }
+    protected override void OnShown(EventArgs e) { base.OnShown(e); Raise(Handle); }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000080; return p; } }
   }
@@ -289,7 +335,10 @@ static class Tool {
       box.TextChanged += delegate { File.WriteAllText(file, box.Text); };
       // Like a menu or an inline edit: leaving the window is noted, so a stolen focus shows up.
       Deactivate += delegate { File.AppendAllText(file + ".blur", "x"); };
-      Shown += delegate { TopMost = true; SetForegroundWindow(Handle); Activate(); TopMost = false; box.Focus(); box.SelectAll(); File.WriteAllText(file, box.Text); };
+      Shown += delegate { TopMost = true; SetForegroundWindow(Handle); Activate(); TopMost = false; box.Focus(); box.SelectAll(); File.WriteAllText(file, box.Text);
+        // Not let to the front: a click on the title is always obeyed, and leaves the selection as it is.
+        if (GetForegroundWindow() != Handle) { Main(new string[] { "click", (Left + 220).ToString(), (Top + 14).ToString() }); }
+      };
     }
   }
 }

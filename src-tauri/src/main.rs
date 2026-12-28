@@ -53,6 +53,7 @@ mod sound;
 mod sound_off;
 mod ocr;
 mod brain;
+mod packaged;
 mod pause;
 mod quiet_apps;
 #[cfg(target_os = "windows")]
@@ -71,6 +72,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(sound_off::GUARD_ARG) {
         sound_off::guard(std::env::args_os().nth(2).unwrap_or_default().into());
     }
+    packaged::keep_inside();
     let builder = tauri::Builder::default();
     // Opening the app again shows the one that runs (macOS does this by itself). A second copy
     // meant two tray icons, shortcuts that only one of them got, and mouse shortcuts firing
@@ -81,6 +83,8 @@ fn main() {
             commands::reveal_settings(app);
         }
     }));
+    // The Store brings the new versions of its package: there our updater is not even loaded.
+    let builder = if packaged::is_packaged() { builder } else { builder.plugin(tauri_plugin_updater::Builder::new().build()) };
     builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -88,7 +92,6 @@ fn main() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
@@ -100,7 +103,7 @@ fn main() {
             if let Ok(dir) = app.path().app_log_dir() {
                 diag::init(dir);
             }
-            diag::log("app", &format!("start v{}", app.package_info().version));
+            diag::log("app", &format!("start v{}{}", app.package_info().version, if packaged::is_packaged() { " (package)" } else { "" }));
             if let Ok(dir) = app.path().app_data_dir() {
                 settings_file::keep_safe(&dir);
                 sound_off::init(dir, native_audio::dictating);
@@ -178,6 +181,9 @@ fn main() {
             commands::show_settings_window,
             commands::settings_busy,
             commands::take_update_check,
+            packaged::is_packaged,
+            packaged::packaged_starts_at_login,
+            packaged::packaged_start_at_login,
             subtitles::subtitles_supported,
             subtitles::subtitles_toggle,
             subtitles::subtitles_close,
@@ -192,6 +198,8 @@ fn main() {
             overlay::overlay_stop,
             overlay::overlay_state,
             overlay::overlay_show,
+            overlay::overlay_look,
+            overlay::overlay_float,
             subtitles::subtitles_permission,
             subtitles::translation_file,
             subtitles::subtitles_can_speak,

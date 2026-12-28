@@ -4,6 +4,7 @@ import logo from '@/assets/logo.png';
 import APP_CONFIG from '@/config';
 import { useI18n } from '@/i18n';
 import { diagClear, diagOpenFolder, diagReport } from '@/services/diag';
+import { usePackaged } from '@/services/packaged';
 import { useAppStore } from '@/stores/appStore';
 import { getDeviceId } from '@/utils/deviceId';
 import { openShell } from '@/utils/openShell';
@@ -77,6 +78,7 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
 }) {
   const { t } = useI18n();
   const { uiLanguage, autoUpdateCheck, setAutoUpdateCheck } = useAppStore();
+  const packaged = usePackaged();
   return (
     <div className="space-y-6">
       <Section>
@@ -97,7 +99,7 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
             </div>
             <div className="flex shrink-0 gap-2">
               <button onClick={onWhatsNew} className={btnSecondary}>{t('whatsNew')}</button>
-              {update?.waiting ? (
+              {packaged !== false ? null : update?.waiting ? (
                 <button onClick={update.show} className={btnPrimary}><Download size={13} />{t('updateNow')}</button>
               ) : (
                 <button onClick={onCheck} disabled={checkingUpdate || !onCheck} className={btnSecondary}>
@@ -108,11 +110,11 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
             </div>
           </div>
           <p className="px-3.5 py-3 text-[13px] leading-[1.55] text-ink-2 text-pretty">{t('aboutApp')}</p>
-          <Row
+          {packaged ? <Row title={t('storeUpdates')} desc={t('storeUpdatesDesc')} /> : <Row
             title={t('autoUpdateLabel')}
             desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('autoUpdateDesc')}
             aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />}
-          />
+          />}
         </Group>
       </Section>
 

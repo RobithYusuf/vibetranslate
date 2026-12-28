@@ -6,7 +6,7 @@ import { apiKeysKnown, loadAllApiKeys, saveAllApiKeys, migratePlaintextKeys } fr
 import { Settings, AIProvider } from '@/types';
 import { Language } from '@/i18n';
 import { sanitizeCorrections } from '@/utils/voiceCorrections';
-import { isEnabled as isAutostartEnabled } from '@tauri-apps/plugin-autostart';
+import { startsAtLogin } from '@/services/packaged';
 import { isValidShortcut } from '@/utils/validShortcut';
 import { emit, listen } from '@tauri-apps/api/event';
 import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT, VOICE_SILENCE } from '@/utils/constants';
@@ -173,7 +173,7 @@ export function useSettings() {
           // The OS login item is the source of truth (the user can remove it in System Settings);
           // the file value is only a fallback when the OS cannot be asked.
           try {
-            setAutoStart(await isAutostartEnabled());
+            setAutoStart(await startsAtLogin());
           } catch {
             if (settings.autoStart !== undefined) setAutoStart(settings.autoStart);
           }
