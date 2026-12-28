@@ -65,9 +65,13 @@ pub struct StartOpts {
     live: bool,
 }
 
+fn known_gain(db: Option<f32>) -> Option<f32> {
+    db.filter(|d| d.is_finite()).map(|d| 10f32.powf(d / 20.0).clamp(1.0, MIC_BOOST_MOST))
+}
+
 impl StartOpts {
     fn known_boost(&self) -> Option<f32> {
-        self.boost_db.filter(|d| d.is_finite()).map(|d| 10f32.powf(d / 20.0).clamp(1.0, MIC_BOOST_MOST))
+        known_gain(self.boost_db)
     }
 }
 
@@ -215,19 +219,38 @@ impl Drop for Voice {
         self.over.store(true, Ordering::SeqCst);
     }
 }
+/// How loud the microphone is made: as in a dictation, so that both hear the same.
+#[derive(Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Loud {
+    auto_gain: bool,
+    boost_db: Option<f32>,
+    boosts: std::collections::HashMap<String, f32>,
+}
+
+impl Loud {
+    pub(crate) fn by_itself() -> Self {
+        Self { auto_gain: true, ..Self::default() }
+    }
+}
+
 impl Voice {
-    pub(crate) fn open(mic: Option<&str>, tx: SyncSender<Msg>) -> Result<Self, String> {
+    pub(crate) fn open(mic: Option<&str>, loud: &Loud, tx: SyncSender<Msg>) -> Result<Self, String> {
         let over = std::sync::Arc::new(AtomicBool::new(false));
-        let (stream, rate) = if fake_microphone() {
+        let (stream, rate, name) = if fake_microphone() {
             let end = over.clone();
             std::thread::spawn(move || play_test_tone(&tx, &end));
-            (None, 48_000)
+            (None, 48_000, String::new())
         } else {
             let (device, _) = pick_device(mic)?;
+            let name = device_name(&device);
             let (stream, rate) = build_stream(&device, tx)?;
-            (Some(stream), rate)
+            (Some(stream), rate, name)
         };
-        Ok(Self { _stream: stream, near: Near::new(rate, Some(Boost::new(rate as f32, None))), over })
+        let db = loud.boost_db.or_else(|| loud.boosts.get(&name).copied());
+        crate::diag::log("overlay", &format!("microphone at {rate}Hz, boost {}", if loud.auto_gain { db.map_or("auto".to_string(), |d| format!("{d:.0} dB")) } else { "off".into() }));
+        let boost = loud.auto_gain.then(|| Boost::new(rate as f32, known_gain(db)));
+        Ok(Self { _stream: stream, near: Near::new(rate, boost), over })
     }
     /// Nothing: the microphone is gone and has to be opened again.
     pub(crate) fn hear(&mut self, piece: Msg) -> Option<Vec<f32>> {
@@ -827,24 +850,22 @@ fn fake_microphone() -> bool {
 /// VT_FAKE_MICROPHONE may also be a recording (48 kHz mono s16le): that is played instead, once.
 fn play_test_tone(tx: &SyncSender<Msg>, stop: &AtomicBool) {
     let clip = std::env::var_os("VT_FAKE_MICROPHONE").and_then(|p| std::fs::read(p).ok());
-    if let Some(clip) = clip {
-        let mut pieces = clip.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0);
-        while !stop.load(Ordering::SeqCst) {
-            let _ = tx.try_send(Msg::Data((0..480).map(|_| pieces.next().unwrap_or(0.0)).collect()));
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        return;
-    }
+    let mut pieces = clip.as_ref().map(|c| c.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0));
     let mut n = 0u32;
+    let mut buzz = || {
+        n += 1;
+        let t = n as f32 / 48_000.0;
+        ((t * 140.0).fract() - 0.5) * 0.6 * (t * 4.0 * std::f32::consts::PI).sin().abs()
+    };
+    // As many as the clock says, like a real one. Ten milliseconds of sleep were fifty on a slow Mac, and the sound came
+    // four times too slowly.
+    let (began, mut sent) = (std::time::Instant::now(), 0u128);
     while !stop.load(Ordering::SeqCst) {
-        let piece = (0..480)
-            .map(|_| {
-                n += 1;
-                let t = n as f32 / 48_000.0;
-                ((t * 140.0).fract() - 0.5) * 0.6 * (t * 4.0 * std::f32::consts::PI).sin().abs()
-            })
-            .collect();
-        let _ = tx.try_send(Msg::Data(piece));
+        while sent <= began.elapsed().as_millis() / 10 {
+            let piece = (0..480).map(|_| match pieces.as_mut() { Some(p) => p.next().unwrap_or(0.0), None => buzz() }).collect();
+            let _ = tx.try_send(Msg::Data(piece));
+            sent += 1;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
 }

@@ -6,7 +6,7 @@ import toast from 'react-hot-toast';
 import { useI18n, type TranslationKey } from '@/i18n';
 import Select from '@/components/Select';
 import Toggle from '@/components/Toggle';
-import { Group, Row, btnGhost, btnPrimary, btnSecondary } from '@/components/settings/ui';
+import { Group, Row, btnGhost, btnPrimary, btnSecondary, underLights } from '@/components/settings/ui';
 import Bird from './Bird';
 import SkinScene from './SkinScene';
 import { readLook, saveLook } from '@/mascot/look';
@@ -90,7 +90,7 @@ function Shop({ onClose }: { onClose: () => void }) {
   useEffect(() => { box.current?.querySelector<HTMLElement>(step === 'theme' ? '[role="radio"][aria-checked="true"]' : '[data-done]')?.focus(); }, [step]);
   const done = () => { toast.success(`${t('skinTitle')}: ${t(SKIN_NAMES[skin])}\n${t('saved')}`, { id: 'saved' }); onClose(); };
   return (
-    <div className="vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-6 backdrop-blur-[3px]" onMouseDown={onClose}>
+    <div className={`vt-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-6 backdrop-blur-[3px] ${underLights()}`} onMouseDown={onClose}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={t('skinTitle')} onMouseDown={(e) => e.stopPropagation()}
         className="vt-pop flex max-h-full w-full max-w-[820px] flex-col overflow-hidden rounded-[14px] border border-line bg-window shadow-pop">
         <div className="flex items-center justify-between border-b border-line px-4 py-3">

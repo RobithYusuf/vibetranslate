@@ -66,7 +66,7 @@ pub fn overlay_state() -> Overlay {
 }
 
 #[tauri::command]
-pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: String, mic: Option<String>, browser: Option<bool>) -> Result<(), String> {
+pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: String, mic: Option<String>, loud: Option<crate::native_audio::Loud>, browser: Option<bool>) -> Result<(), String> {
     let browser = browser == Some(true);
     if key.len() < 16 || key.len() > 64 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err("key".into());
@@ -101,7 +101,7 @@ pub async fn overlay_start(app: AppHandle, key: String, model: String, lang: Str
         .name("overlay".into())
         .spawn(move || {
             crate::live_small::first_in_line();
-            if let Err(why) = listen(run, &app, (&model, &lang), &dir, mic.as_deref()) {
+            if let Err(why) = listen(run, &app, (&model, &lang), &dir, mic.as_deref(), &loud.unwrap_or_else(crate::native_audio::Loud::by_itself)) {
                 crate::diag::log("overlay", &format!("stopped: {}", why.chars().take(120).collect::<String>()));
                 let _ = app.emit("overlay-state", serde_json::json!({ "state": "failed", "microphone": why.contains("icrophone") }));
             }
@@ -118,7 +118,7 @@ pub fn for_a_test(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Off and on again at once, as somebody does who tries the choices: it has to stand afterwards all the same.
         for last in [false, false, true] {
-            if let Err(why) = overlay_start(app.clone(), key.clone(), "live-id".into(), "id".into(), None, Some(std::env::var_os("VT_OVERLAY_BROWSER").is_some())).await {
+            if let Err(why) = overlay_start(app.clone(), key.clone(), "live-id".into(), "id".into(), None, None, Some(std::env::var_os("VT_OVERLAY_BROWSER").is_some())).await {
                 crate::diag::log("overlay", &format!("not started: {why}"));
             }
             let (one, two) = (tauri::async_runtime::spawn(overlay_float(app.clone(), true)), tauri::async_runtime::spawn(overlay_float(app.clone(), true)));
@@ -434,17 +434,21 @@ pub async fn overlay_browser(indonesian: bool) -> bool {
 
 // ---- the microphone
 
-fn listen(run: u64, app: &AppHandle, model: (&str, &str), dir: &std::path::Path, mic: Option<&str>) -> Result<(), String> {
+fn listen(run: u64, app: &AppHandle, model: (&str, &str), dir: &std::path::Path, mic: Option<&str>, loud: &crate::native_audio::Loud) -> Result<(), String> {
     let mine = || RUN.load(Ordering::SeqCst) == run;
     let state = |s: &str| { let _ = app.emit("overlay-state", serde_json::json!({ "state": s })); };
     state("loading");
-    let mut ears = crate::subtitles::Ears::start(model, dir, None)?;
-    let (mut last, mut changed) = (String::new(), Instant::now());
+    let mut ears = crate::subtitles::Ears::start(model, dir, None, !(cfg!(debug_assertions) && std::env::var_os("VT_PATIENT").is_some()))?;
+    // `changed`: when a word was last heard, in samples listened to. Not by the clock: on a slow computer four seconds
+    // of that are only one or two of sound, and sentences were cut in the middle.
+    let (mut last, mut heard, mut changed) = (String::new(), 0u64, 0u64);
     let mut failures = 0;
     let began = Instant::now();
+    // How far it was behind at most, in samples, and how much was left out for that.
+    let (mut behind, mut lost) = (0usize, 0usize);
     'open: while mine() {
         let (tx, rx) = mpsc::sync_channel(512);
-        let mut near = match crate::native_audio::Voice::open(mic, tx) {
+        let mut near = match crate::native_audio::Voice::open(mic, loud, tx) {
             Ok(v) => v,
             Err(e) => {
                 // Between two devices there may be none for a moment.
@@ -488,32 +492,39 @@ fn listen(run: u64, app: &AppHandle, model: (&str, &str), dir: &std::path::Path,
                 continue;
             }
             // Far behind: what is being said now matters more.
+            behind = behind.max(ready.len());
             if ready.len() > 16_000 * 8 {
-                ready.drain(..ready.len() - 16_000 * 2);
+                let out = ready.len() - 16_000 * 2;
+                ready.drain(..out);
+                lost += out;
+                crate::diag::log("overlay", &format!("too slow here: {:.1}s left out", out as f32 / 16_000.0));
             }
-            let said = |line: crate::subtitles::Line, last: &mut String, changed: &mut Instant| {
+            let said = |line: crate::subtitles::Line, last: &mut String, changed: &mut u64, heard: u64| {
                 if !line.said.is_empty() || line.open != *last {
-                    *changed = Instant::now();
+                    #[cfg(debug_assertions)]
+                    crate::diag::log("overlay", &format!("heard {} over, {} open", line.said.iter().map(|s| s.split(' ').count()).sum::<usize>(), line.open.split_whitespace().count()));
+                    *changed = heard;
                     *last = line.open.clone();
                     let _ = app.emit_to(LABEL, "overlay-heard", line);
                 }
             };
             while ready.len() >= crate::subtitles::CHUNK && mine() {
                 let chunk: Vec<f32> = ready.drain(..crate::subtitles::CHUNK).collect();
+                heard += chunk.len() as u64;
                 match ears.caption(&chunk)? {
-                    Some(line) => said(line, &mut last, &mut changed),
+                    Some(line) => said(line, &mut last, &mut changed, heard),
                     None => break,
                 }
             }
             // Nobody ended the sentence, and nothing more comes.
-            if !last.is_empty() && changed.elapsed() > crate::subtitles::LEFT_OPEN {
+            if !last.is_empty() && heard - changed > crate::subtitles::LEFT_OPEN.as_secs() * 16_000 {
                 ears.renew()?;
                 let whole = std::mem::take(&mut last);
-                said(crate::subtitles::Line { said: vec![whole], open: String::new() }, &mut last, &mut changed);
+                said(crate::subtitles::Line { said: vec![whole], open: String::new() }, &mut last, &mut changed, heard);
             }
         }
     }
-    crate::diag::log("overlay", &format!("ended after {}s", began.elapsed().as_secs()));
+    crate::diag::log("overlay", &format!("ended after {}s, at most {:.1}s behind, {:.1}s left out", began.elapsed().as_secs(), behind as f32 / 16_000.0, lost as f32 / 16_000.0));
     Ok(())
 }
 

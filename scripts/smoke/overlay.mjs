@@ -92,6 +92,8 @@ try {
     return seen.size >= SAID.length - 1;
   });
   check('what is said stands in the page', seen.size >= SAID.length - 1, `${seen.size} of ${SAID.length} words: ${[...seen].join(' ')}`);
+  // Our own sentence, so it may be told what came of it.
+  if (seen.size < SAID.length) say(`     ever shown: ${(await ever()).replace(/\s+/g, ' ').slice(0, 1500)}\n     ${noted().split('\n').map((l) => l.slice(11)).slice(-70).join('\n     ')}`);
   check('and goes away when nothing more is said', await until(40_000, async () => (await shown()).trim() === ''));
   // As TikTok LIVE Studio and others need it: our page on the web shows the one from this computer.
   await ask('Page.navigate', { url: `https://vibetranslate.web.id/live?k=${KEY}` });

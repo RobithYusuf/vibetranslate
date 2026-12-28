@@ -383,18 +383,20 @@ pub(crate) struct Ears<'a> {
     dir: &'a std::path::Path,
     /// The model that tells which language is spoken, if it is there.
     which: Option<&'a std::path::Path>,
+    /// Words as soon as they are heard (live_small.rs).
+    eager: bool,
     renewed: Option<Instant>,
 }
 
 impl<'a> Ears<'a> {
-    pub(crate) fn start(model: (&'a str, &'a str), dir: &'a std::path::Path, which: Option<&'a std::path::Path>) -> Result<Self, String> {
-        Ok(Self { worker: Self::load(model, dir, which)?, model, dir, which, renewed: None })
+    pub(crate) fn start(model: (&'a str, &'a str), dir: &'a std::path::Path, which: Option<&'a std::path::Path>, eager: bool) -> Result<Self, String> {
+        Ok(Self { worker: Self::load(model, dir, which, eager)?, model, dir, which, eager, renewed: None })
     }
 
-    fn load((model, lang): (&str, &str), dir: &std::path::Path, which: Option<&std::path::Path>) -> Result<Worker, String> {
+    fn load((model, lang): (&str, &str), dir: &std::path::Path, which: Option<&std::path::Path>, eager: bool) -> Result<Worker, String> {
         let t0 = Instant::now();
         let mut worker = Worker::spawn()?;
-        let r = worker.call(&json!({ "op": "load", "model": model, "lang": lang, "dir": dir.to_string_lossy(), "which": which.map(|w| w.to_string_lossy()) }), Duration::from_secs(60))?;
+        let r = worker.call(&json!({ "op": "load", "model": model, "lang": lang, "dir": dir.to_string_lossy(), "which": which.map(|w| w.to_string_lossy()), "eager": eager }), Duration::from_secs(60))?;
         crate::diag::log("subtitles", &format!("listening with {model} to {lang}, tells other languages={}, ready in {}ms", r["which"], t0.elapsed().as_millis()));
         Ok(worker)
     }
@@ -425,7 +427,7 @@ impl<'a> Ears<'a> {
             return Err(why);
         }
         crate::diag::log("subtitles", &format!("a new listener: {}", why.chars().take(100).collect::<String>()));
-        self.worker = Self::load(self.model, self.dir, self.which)?;
+        self.worker = Self::load(self.model, self.dir, self.which, self.eager)?;
         self.renewed = Some(Instant::now());
         Ok(None)
     }
@@ -435,7 +437,7 @@ fn listen(run: u64, model: (&str, &str), dir: &std::path::Path, which: Option<&s
     let mine = || RUN.load(Ordering::SeqCst) == run;
     tell(State::Loading);
     let t0 = Instant::now();
-    let mut ears = Ears::start(model, dir, which)?;
+    let mut ears = Ears::start(model, dir, which, false)?;
 
     let mut level = Level::default();
     let mut ready: Vec<f32> = Vec::new(); // 16 kHz, not yet given to the model
