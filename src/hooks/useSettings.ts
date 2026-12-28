@@ -10,7 +10,7 @@ import { startsAtLogin } from '@/services/packaged';
 import { isValidShortcut } from '@/utils/validShortcut';
 import { emit, listen } from '@tauri-apps/api/event';
 import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAULT_VOICE_ORIGINAL_SHORTCUT, VOICE_SILENCE } from '@/utils/constants';
-import { SETTINGS_REPLACED } from '@/utils/settingsFile';
+import { SETTINGS_REPLACED, keepingOthers } from '@/utils/settingsFile';
 import { currentModel } from '@/utils/currentModels';
 import { engineAsBefore } from '@/utils/engineMeant';
 
@@ -342,7 +342,7 @@ export function useSettings() {
       prefs,
     };
     console.log('[Settings] Saving settings:', { ...settings, apiKeys: '***' });
-    await saveSettings(settings as unknown as Settings);
+    await saveSettings(keepingOthers(await loadSettings(), settings) as unknown as Settings);
     void emit('settings-changed').catch(() => {});
     console.log('[Settings] Saved successfully');
   }, [appEnabled, uiLanguage, apiKeys, provider, model, customBaseURL, customModel, shortcut, popupShortcut, sourceLang, targetLang, autoStart, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceAutoStop, voiceHoldToTalk, voicePopupPosition, voiceSoundEnabled, micAutoGain, voiceSttEngine, voiceLiveMode, voiceCleanup, voiceMaxMinutes, voiceSilenceSec, micDeviceId, voiceCorrections, uiFont, uiScale, soundEnabled, loadingEnabled, autoUpdateCheck, skippedUpdateVersion, prefs]);

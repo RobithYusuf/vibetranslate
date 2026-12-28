@@ -133,7 +133,17 @@ fn clip(s: &str) -> String {
     }
 }
 
-const SCHEMA: &str = r#"
+/// How the file became what it is, one step after the other. A file remembers how many it has had (`user_version`) and
+/// gets the missing ones when it is opened, each whole or not at all.
+///
+/// For whoever changes something here:
+/// - Never touch a step that is out: files that had it do not get it again. Add one at the end.
+/// - Only add: `ALTER TABLE entries ADD COLUMN x TEXT NOT NULL DEFAULT ''`. With a default, for the app of before must
+///   still be able to write here: people go back a version, and two versions can share the file (website and Store).
+///   So nothing is renamed or taken away, and what is no longer needed stays empty.
+/// - Then COLUMNS, `entry_of` and the INSERT, which name their columns for the same reason.
+/// `a_file_from_every_version_opens_with_all_it_had` holds one file of each kind that was ever out: add one there too.
+const SCHEMA: &[&str] = &[r#"
 CREATE TABLE IF NOT EXISTS entries (
   id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
   kind TEXT NOT NULL, source TEXT NOT NULL, result TEXT NOT NULL, source_lang TEXT NOT NULL, target_lang TEXT NOT NULL,
@@ -142,7 +152,7 @@ CREATE INDEX IF NOT EXISTS entries_by_time ON entries (deleted, created_at);
 CREATE TABLE IF NOT EXISTS lines (entry TEXT NOT NULL, at INTEGER NOT NULL, out TEXT NOT NULL, said TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS lines_of ON lines (entry);
 CREATE TABLE IF NOT EXISTS about (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-"#;
+"#];
 
 const COLUMNS: &str = "id, created_at, updated_at, kind, source, result, source_lang, target_lang, app, title, pinned, image, made";
 
@@ -175,11 +185,29 @@ fn open_file(path: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
     db.busy_timeout(std::time::Duration::from_secs(3))?;
     db.execute_batch("PRAGMA auto_vacuum = FULL; PRAGMA secure_delete = ON;")?;
-    db.execute_batch(SCHEMA)?;
+    bring_up(&db, SCHEMA)?;
     // SQLite's own LIKE only knows the letters of English in both cases.
     let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
     db.create_scalar_function("has", 2, flags, |c| Ok(c.get_raw(0).as_str().unwrap_or("").to_lowercase().contains(c.get_raw(1).as_str().unwrap_or(""))))?;
     Ok(db)
+}
+
+/// The steps this file has not had yet. A file of a newer app has had more than we know, and is left as it is.
+fn bring_up(db: &Connection, all: &[&str]) -> rusqlite::Result<()> {
+    let had = || db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as usize);
+    while had()? < all.len() {
+        // Asked again once nobody else can write: a second copy of the app may have been faster.
+        db.execute_batch("BEGIN IMMEDIATE")?;
+        let step = had().and_then(|n| match all.get(n) {
+            Some(sql) => db.execute_batch(sql).and_then(|_| db.execute_batch(&format!("PRAGMA user_version = {}", n + 1))),
+            None => Ok(()),
+        });
+        if let Err(e) = step.and_then(|_| db.execute_batch("COMMIT")) {
+            let _ = db.execute_batch("ROLLBACK");
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 fn damaged(e: &rusqlite::Error) -> bool {
@@ -298,7 +326,8 @@ mod old {
         for e in &store.entries {
             let made = serde_json::to_string(&e.made).unwrap_or_else(|_| "[]".into());
             all.execute(
-                "INSERT OR IGNORE INTO entries VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                "INSERT OR IGNORE INTO entries (id, created_at, updated_at, deleted, kind, source, result, source_lang, target_lang, app, title, pinned, image, made)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![e.id, e.created_at, e.updated_at, e.deleted, e.kind, e.source, e.result, e.source_lang, e.target_lang, e.app, e.window, e.pinned, e.image, made],
             )
             .map_err(said)?;
@@ -313,7 +342,7 @@ mod old {
             return Err(format!("{there} of {} entries", ids.len())); // dropped here: nothing has changed
         }
         let device = if store.device_id.is_empty() { random_id() } else { store.device_id };
-        all.execute("INSERT OR REPLACE INTO about VALUES ('device', ?1), ('moved', ?2)", params![device, now_ms().to_string()]).map_err(said)?;
+        all.execute("INSERT OR REPLACE INTO about (name, value) VALUES ('device', ?1), ('moved', ?2)", params![device, now_ms().to_string()]).map_err(said)?;
         all.commit().map_err(said)?;
         if from.is_some() {
             crate::diag::log("history", &format!("moved to its new file: {} entries", ids.len()));
@@ -442,7 +471,7 @@ pub struct Line {
 
 fn put_lines(db: &Connection, entry: &str, lines: &[Line]) -> rusqlite::Result<()> {
     let there: i64 = db.query_row("SELECT count(*) FROM lines WHERE entry = ?1", [entry], |r| r.get(0))?;
-    let mut put = db.prepare_cached("INSERT INTO lines VALUES (?1, ?2, ?3, ?4)")?;
+    let mut put = db.prepare_cached("INSERT INTO lines (entry, at, out, said) VALUES (?1, ?2, ?3, ?4)")?;
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     for l in lines.iter().take((MAX_LINES - there).max(0) as usize) {
         put.execute(params![entry, l.at, flat(&l.out), flat(&l.said)])?;
@@ -523,7 +552,8 @@ fn put(db: &Connection, e: NewEntry, created_at: i64, now: i64) -> rusqlite::Res
     let image = if is_image_name(&e.image) { e.image.as_str() } else { "" };
     let made = serde_json::to_string(&steps(e.made)).unwrap_or_else(|_| "[]".into());
     db.execute(
-        "INSERT INTO entries VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)",
+        "INSERT INTO entries (id, created_at, updated_at, deleted, kind, source, result, source_lang, target_lang, app, title, pinned, image, made)
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)",
         params![id, created_at, now, e.kind, clip(&e.source), clip(&e.result), e.source_lang, e.target_lang, short(&e.app, 200), short(&e.window, 300), image, made],
     )?;
     Ok(id)
@@ -855,6 +885,79 @@ mod tests {
         let d = Dir::new("first");
         assert_eq!(list(&open_history(&d.0).unwrap(), "", "", 0, 50).unwrap().total, 0);
         assert!(d.has(FILE) && !d.has(old::MOVED));
+    }
+
+    /// Files as they were made by the versions that are out: never changed, only added to.
+    const MADE_BY: &[(&str, &str)] = &[("1.0.129 to 1.0.139", r#"
+        CREATE TABLE entries (
+          id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+          kind TEXT NOT NULL, source TEXT NOT NULL, result TEXT NOT NULL, source_lang TEXT NOT NULL, target_lang TEXT NOT NULL,
+          app TEXT NOT NULL, title TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, image TEXT NOT NULL, made TEXT NOT NULL);
+        CREATE INDEX entries_by_time ON entries (deleted, created_at);
+        CREATE TABLE lines (entry TEXT NOT NULL, at INTEGER NOT NULL, out TEXT NOT NULL, said TEXT NOT NULL);
+        CREATE INDEX lines_of ON lines (entry);
+        CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO about VALUES ('device', 'd'), ('moved', '1');
+        INSERT INTO entries VALUES ('a1', 5, 6, 0, 'voice', 'kucing', 'a cat', 'id', 'en', 'Mail', 'Inbox', 1, '', '[{"did":"heard","by":"x","at":"here","ms":7}]');
+        INSERT INTO entries VALUES ('a2', 4, 4, 0, 'subtitle', 'Hello.', 'Halo.', 'en', 'id', '', '', 0, '', '[]');
+        INSERT INTO lines VALUES ('a2', 3, 'Halo.', 'Hello.');"#)];
+
+    #[test]
+    fn a_file_from_every_version_opens_with_all_it_had() {
+        for (version, sql) in MADE_BY {
+            let d = Dir::new("versions");
+            Connection::open(d.0.join(FILE)).unwrap().execute_batch(sql).unwrap();
+            for _ in 0..2 {
+                let db = open_history(&d.0).expect(version);
+                let all = list(&db, "", "", 0, 9).unwrap().items;
+                assert_eq!(all.iter().map(|e| (e.id.as_str(), e.result.as_str(), e.pinned)).collect::<Vec<_>>(), [("a1", "a cat", true), ("a2", "Halo.", false)], "{version}");
+                assert_eq!((all[0].window.as_str(), all[0].made[0].ms, lines_of(&db, "a2").unwrap().len()), ("Inbox", 7, 1), "{version}");
+                assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), SCHEMA.len() as i64);
+            }
+            put(&open_history(&d.0).unwrap(), new("voice", "", "baru"), 10, 10).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_of_a_newer_app_can_still_be_used() {
+        let d = Dir::new("newer");
+        put(&open_history(&d.0).unwrap(), new("voice", "", "lama"), 1_000, 1_000).unwrap();
+        Connection::open(d.0.join(FILE)).unwrap().execute_batch(
+            "ALTER TABLE entries ADD COLUMN mood TEXT NOT NULL DEFAULT ''; ALTER TABLE lines ADD COLUMN who TEXT NOT NULL DEFAULT ''; ALTER TABLE about ADD COLUMN x INTEGER;
+             CREATE TABLE later (a TEXT); PRAGMA user_version = 99;").unwrap();
+        let db = open_history(&d.0).unwrap();
+        let id = put(&db, new("subtitle", "", "baru"), 2_000, 2_000).unwrap();
+        put_lines(&db, &id, &[Line { at: 1, out: "Halo.".into(), said: String::new() }]).unwrap();
+        assert_eq!(found(&db, "", ""), ["baru", "lama"]);
+        assert_eq!(lines_of(&db, &id).unwrap().len(), 1);
+        assert_eq!(db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 99, "not turned back");
+    }
+
+    #[test]
+    fn a_step_is_done_whole_or_not_at_all() {
+        let d = Dir::new("step");
+        let db = open_history(&d.0).unwrap();
+        put(&db, new("voice", "", "tetap ada"), 1_000, 1_000).unwrap();
+        let version = || db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap();
+        let had = version();
+        let columns = || db.query_row("SELECT count(*) FROM pragma_table_info('entries')", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = columns();
+        let with = |last: &'static str| { let mut all = SCHEMA.to_vec(); all.push(last); all };
+        assert!(bring_up(&db, &with("ALTER TABLE entries ADD COLUMN mood TEXT NOT NULL DEFAULT ''; UPDATE nowhere SET a = 1;")).is_err());
+        assert_eq!((version(), columns(), found(&db, "", "").len()), (had, before, 1), "as if nothing had been tried");
+        bring_up(&db, &with("ALTER TABLE entries ADD COLUMN mood TEXT NOT NULL DEFAULT 'calm';")).unwrap();
+        bring_up(&db, &with("this is not looked at again")).unwrap();
+        assert_eq!((version(), columns()), (had + 1, before + 1));
+        assert_eq!(db.query_row("SELECT mood FROM entries", [], |r| r.get::<_, String>(0)).unwrap(), "calm");
+        assert_eq!(found(&db, "", ""), ["tetap ada"]);
+        // Something is kept in another way from now on: beside the old one and filled from it. The app of before goes on.
+        let mut all = with("");
+        all.push("ALTER TABLE entries ADD COLUMN words INTEGER NOT NULL DEFAULT 0; UPDATE entries SET words = 1 + length(result) - length(replace(result, ' ', ''));");
+        bring_up(&db, &all).unwrap();
+        let words = |text: &str| db.query_row("SELECT words FROM entries WHERE result = ?1", [text], |r| r.get::<_, i64>(0)).unwrap();
+        put(&db, new("voice", "", "dari versi lama"), 2_000, 2_000).unwrap();
+        assert_eq!((words("tetap ada"), words("dari versi lama")), (2, 0), "filled for what was there, its default for what an older app adds");
+        assert_eq!(found(&db, "", ""), ["dari versi lama", "tetap ada"]);
     }
 
     #[test]

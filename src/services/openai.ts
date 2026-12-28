@@ -8,6 +8,7 @@ import { TranslateResult, AIProvider } from '@/types';
 import { AI_PROVIDERS, LANGUAGE_MAP } from '@/utils/constants';
 import APP_CONFIG from '@/config';
 import { getDeviceId } from '@/utils/deviceId';
+import { appHeader } from '@/services/appTag';
 import { hedgedFetch } from '@/services/hedge';
 import { engineInUse } from '@/services/engine';
 import { asWritten, typed } from '@/utils/asWritten';
@@ -259,7 +260,7 @@ async function askServer(body: { text: string } & Record<string, unknown>, signa
       // The per-install id the free-tier quota keys on: an anonymous random UUID, not hardware.
       // Without it the worker falls back to per-IP, which lumps a whole office behind one NAT
       // into a single allowance. The request id makes both tries count once.
-      headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId(), 'X-Request-Id': crypto.randomUUID() },
+      headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId(), ...appHeader(), 'X-Request-Id': crypto.randomUUID() },
       body: JSON.stringify(body),
     }, { hedgeAfterMs: 5_000 + body.text.length, signal, area: 'translate' });
     diag('translate', `server ${res.status} ${took()}`);

@@ -8,7 +8,11 @@ import type { SubtitleView } from '../utils/subtitleFlow.ts';
 export class OverlayWords {
   private tell: (what: Told) => void;
   private both: boolean;
-  private told: string[] = [];
+  /** Sentences are counted from one again whenever somebody begins anew: with this in front no two have the same name. */
+  private readonly run = Date.now().toString(36);
+  /** The newest sentence that was told, and as what. */
+  private latest = 0;
+  private told = '';
 
   constructor(tell: (what: Told) => void, both: boolean) {
     this.tell = tell;
@@ -25,10 +29,13 @@ export class OverlayWords {
   }
 
   private one(now: { id: number; out: string; said: string }): void {
-    const told: Told = { type: 'words', sentence: String(now.id), words: wordsOf(now.out), under: this.both ? tail(now.said) : '' };
+    // Never an older one again. It was told once more with every second new word, and stood there anew each time.
+    if (now.id < this.latest) return;
+    const told: Told = { type: 'words', sentence: `${this.run}.${now.id}`, words: wordsOf(now.out), under: this.both ? tail(now.said) : '' };
     const text = JSON.stringify(told);
-    if (this.told.includes(text)) return;
-    this.told = [...this.told, text].slice(-2);
+    if (text === this.told) return;
+    this.latest = now.id;
+    this.told = text;
     this.tell(told);
   }
 }

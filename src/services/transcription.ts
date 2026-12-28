@@ -3,6 +3,7 @@
 
 import { AIProvider } from '@/types';
 import { getDeviceId } from '@/utils/deviceId';
+import { appHeader } from '@/services/appTag';
 import { STT_PROVIDERS } from '@/utils/constants';
 import APP_CONFIG from '@/config';
 import type { Allowance } from '@/services/allowance';
@@ -255,7 +256,7 @@ async function transcribeViaServer(
     response = await hedgedFetch(`${APP_CONFIG.API_URL}/api/transcribe`, {
       method: 'POST',
       // Same per-install quota id as the translate calls (see utils/deviceId.ts).
-      headers: { 'X-Device-Id': getDeviceId(), 'X-Request-Id': requestId },
+      headers: { 'X-Device-Id': getDeviceId(), ...appHeader(), 'X-Request-Id': requestId },
       body: form,
     }, { hedgeAfterMs: clientHedgeDelay(blob), signal, area: 'stt' });
   } catch (err) {

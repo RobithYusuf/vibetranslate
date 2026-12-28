@@ -59,3 +59,15 @@ export const withSettings = (now: Saved, file: Saved): Saved => ({
   ...now, ...file,
   prefs: { ...(isObject(now.prefs) ? now.prefs : {}), ...(isObject(file.prefs) ? file.prefs : {}) },
 });
+
+/** Never written into the settings: they live in the password store of the system. An old file may still have them. */
+const SECRET = ['apiKey', 'apiKeys'];
+
+/**
+ * What this app knows, over what the file has besides. A setting of a newer version stays there: somebody who goes back
+ * a version, or has the app from the website and from the Store, finds it again.
+ */
+export function keepingOthers(saved: unknown, now: Saved): Saved {
+  const had = isObject(saved) ? Object.fromEntries(Object.entries(saved).filter(([name]) => !SECRET.includes(name))) : {};
+  return { ...had, ...now, prefs: { ...(isObject(had.prefs) ? had.prefs : {}), ...(isObject(now.prefs) ? now.prefs : {}) } };
+}

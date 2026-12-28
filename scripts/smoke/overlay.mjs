@@ -66,11 +66,14 @@ try {
   const waiting = new Map(); let id = 0;
   ws.onmessage = ({ data }) => { const m = JSON.parse(data); waiting.get(m.id)?.(m.result); waiting.delete(m.id); };
   const ask = (method, params = {}) => new Promise((ok) => { waiting.set(++id, ok); ws.send(JSON.stringify({ id, method, params })); });
+  // Every word that was ever there, noted by the page itself: looked at now and then, a quick one was missed on a slow machine.
+  const watch = 'window.__all ??= (() => { const all = []; new MutationObserver(() => { const t = document.body.innerText.trim(); if (t && all.at(-1) !== t) all.push(t); }).observe(document.body, { subtree: true, childList: true, characterData: true }); return all; })(), window.__all.join(" ")';
+  const ever = async () => String((await ask('Runtime.evaluate', { expression: watch }))?.result?.value ?? '').toLowerCase();
   const shown = async () => String((await ask('Runtime.evaluate', { expression: 'document.body.innerText' }))?.result?.value ?? '').toLowerCase();
   const seen = new Set();
   let most = 0, over = false;
   await until(90_000, async () => {
-    const now = await shown();
+    const now = `${await shown()} ${await ever()}`;
     for (const w of SAID) if (now.includes(w)) seen.add(w);
     if (seen.size > most && seen.size >= 5 && most < 5) { await sleep(400); const s = await ask('Page.captureScreenshot', { format: 'png' }); if (s?.data) writeFileSync(path.join(out, 'overlay.png'), Buffer.from(s.data, 'base64')); }
     // The same words over the screen itself.

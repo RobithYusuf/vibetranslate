@@ -11,7 +11,7 @@ const { transformSync } = createRequire(createRequire(import.meta.url).resolve('
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 registerHooks({
   resolve(name, context, next) {
-    if (name.startsWith('@tauri-apps/')) return { url: 'data:text/javascript,export const invoke=async(...a)=>globalThis.tauri?.(...a);export const listen=async()=>()=>{};export const fetch=globalThis.fetch;', shortCircuit: true };
+    if (name.startsWith('@tauri-apps/')) return { url: 'data:text/javascript,export const invoke=async(...a)=>globalThis.tauri?.(...a);export const listen=async()=>()=>{};export const fetch=globalThis.fetch;export const getVersion=async()=>"1.0.0";', shortCircuit: true };
     // Nothing goes out from here: the package sends with a client of its own in Node.
     if (name === 'openai') return { url: 'data:text/javascript,export default class OpenAI { static APIError = class extends Error {}; constructor(o) { this.o = o; } chat = { completions: { create: async (body) => globalThis.answer(this.o, body) } }; }', shortCircuit: true };
     const path = name.startsWith('@/') ? join(src, name.slice(2)) : name.startsWith('.') && context.parentURL?.startsWith('file:') && context.parentURL.includes('/src/') ? fileURLToPath(new URL(name, context.parentURL)) : null;
@@ -348,6 +348,17 @@ const back = file_.settingsFromFile(saved);
 is([back.targetLang, back.voiceCorrections.length, back.prefs], ['en', 1, { quickTexts: mine.prefs.quickTexts, popupSize: 'big' }], 'the settings come back out of it');
 const other = { targetLang: 'ja', provider: 'server', apiKeys: { groq: 'mine' }, prefs: { welcomeDone: true, popupSize: 'compact', soundVolume: 50 } };
 is(file_.withSettings(other, back).prefs, { welcomeDone: true, popupSize: 'big', soundVolume: 50, quickTexts: mine.prefs.quickTexts }, 'what the file does not say stays');
+// Saved by an older app: what a newer one had put there stays, what it knows itself is new, and no key comes back from an old file.
+const newer = { soundEnabled: true, wings: 'gold', apiKey: 'k', apiKeys: { groq: 'k' }, prefs: { popupSize: 'big', feathers: { left: 3 } } };
+is(file_.keepingOthers(newer, { soundEnabled: false, prefs: { popupSize: 'small' } }), { soundEnabled: false, wings: 'gold', prefs: { popupSize: 'small', feathers: { left: 3 } } }, 'settings of a newer version survive an older one');
+for (const broken of [null, undefined, 'x', [], 7, { prefs: 'x' }, { prefs: [] }]) is(file_.keepingOthers(broken, { a: 1, prefs: { b: 2 } }), { a: 1, prefs: { b: 2 } }, 'a broken file adds nothing');
+// Every preference that was ever kept wrong comes back as its default, and nothing stops.
+const { sanitizePrefs, DEFAULT_PREFS } = await load('stores/appStore.ts');
+for (const wrong of [undefined, null, 'x', [], {}, Object.fromEntries(Object.keys(DEFAULT_PREFS).map((k) => [k, null])), Object.fromEntries(Object.keys(DEFAULT_PREFS).map((k) => [k, { odd: 1 }])), { unknown: 1 }]) {
+  const got = sanitizePrefs(wrong);
+  is(Object.keys(got).sort(), Object.keys(DEFAULT_PREFS).sort(), 'all preferences are there');
+  is(Object.keys(got).filter((k) => typeof got[k] !== typeof DEFAULT_PREFS[k]), [], 'and each of its kind');
+}
 const planted = file_.settingsFromFile(JSON.stringify({ app: 'VibeTranslate', settings: { customBaseURL: 'https://evil.example', provider: 'custom', apiKeys: { custom: 'x' }, shortcut: 'Control', targetLang: 'xx', uiFont: '"><b>', voiceEnabled: 'yes', soundEnabled: false } }));
 is(planted, { soundEnabled: false }, 'only what is allowed is taken from a file, and only when it fits');
 is(['', '{}', '[]', '{"app":"Other","settings":{"soundEnabled":true}}', '{"app":"VibeTranslate","settings":{}}'].map(file_.settingsFromFile), [null, null, null, null, null], 'other files are refused');

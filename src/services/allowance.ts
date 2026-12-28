@@ -1,5 +1,6 @@
 import APP_CONFIG from '@/config';
 import { getDeviceId } from '@/utils/deviceId';
+import { appHeader } from './appTag';
 
 /** One kind of use of the free server, for this install and today. */
 export interface Allowance {
@@ -27,7 +28,7 @@ export async function fetchAllowances(signal?: AbortSignal): Promise<Allowances 
   try {
     const res = await fetch(`${APP_CONFIG.API_URL}/api/quota`, {
       cache: 'no-store',
-      headers: { 'X-Device-Id': getDeviceId() },
+      headers: { 'X-Device-Id': getDeviceId(), ...appHeader() },
       signal,
     });
     if (!res.ok) return null;

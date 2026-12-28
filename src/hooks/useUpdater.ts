@@ -21,7 +21,9 @@ export interface UpdateInfo {
 }
 
 /** Between automatic checks while the app keeps running. */
-const RECHECK_MS = 6 * 60 * 60 * 1000;
+const RECHECK_MS = 3 * 60 * 60 * 1000;
+/** A long timer stands still while the computer sleeps, so the clock is looked at instead, this often. */
+const LOOK_MS = 5 * 60 * 1000;
 
 /** When it last got an answer, for the About page: Settings is closed and built again many times. */
 const CHECKED = 'vt-update-checked';
@@ -111,9 +113,12 @@ export function useUpdater(enabled: boolean) {
   // check never pulls the rug from under the user.
   useEffect(() => {
     if (!enabled || !autoUpdateCheck) return;
+    let last = Date.now();
     const id = setInterval(() => {
+      if (Date.now() - last < RECHECK_MS) return;
+      last = Date.now();
       if (phaseRef.current === 'idle' || phaseRef.current === 'error') void runCheck(false);
-    }, RECHECK_MS);
+    }, LOOK_MS);
     return () => clearInterval(id);
   }, [enabled, autoUpdateCheck, runCheck]);
 

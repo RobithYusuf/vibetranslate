@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { APP_CONFIG } from '@/config';
 import { getDeviceId } from '@/utils/deviceId';
+import { appHeader } from './appTag';
 import { sentencesOf, type Spoken } from '@/utils/wordMap';
 import { withTimeout } from './openai';
 
@@ -62,7 +63,7 @@ export function lately(all: Spoken[]): string[] {
 export async function lookThrough(sentences: string[], words: string[], lang: string): Promise<Pick<Looked, 'topics' | 'wrong'>> {
   const res = await fetch(`${APP_CONFIG.API_URL}/api/words`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId() },
+    headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId(), ...appHeader() },
     body: JSON.stringify({ lang, sentences, words: words.map((w) => w.slice(0, 60)) }),
     signal: withTimeout(undefined, 55_000),
   });

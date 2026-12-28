@@ -1,6 +1,7 @@
 import { APP_CONFIG } from '@/config';
 import { asWritten } from '@/utils/asWritten';
 import { getDeviceId } from '@/utils/deviceId';
+import { appHeader } from './appTag';
 import { UsedUp, type AskForLines } from './recordingTranslation';
 import { withTimeout } from './openai';
 
@@ -11,7 +12,7 @@ const MOST_MS = 50_000;
 export const serverLines = (from: string, to: string): AskForLines => async (lines, signal) => {
   const res = await fetch(`${APP_CONFIG.API_URL}/api/lines`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId() },
+    headers: { 'Content-Type': 'application/json', 'X-Device-Id': getDeviceId(), ...appHeader() },
     body: JSON.stringify({ from, to, lines }),
     signal: withTimeout(signal, MOST_MS),
   });

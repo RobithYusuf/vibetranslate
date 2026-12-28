@@ -30,10 +30,13 @@ export class Lines {
   /** From when on everything in this line has been read, and how many of its words were shown. */
   private readAt = 0;
   private shown = 0;
+  /** Sentences that are over. Whatever is still told of them, they do not come back. */
+  private past: string[] = [];
   /** Sentences that came before this one was read. */
   private queue: { sentence: string; words: readonly string[] }[] = [];
 
   put(sentence: string, words: readonly string[], perLine: number, now: number): LineView {
+    if (this.past.includes(sentence)) return this.view(now);
     this.size = Math.max(1, Math.floor(perLine));
     const waits = this.queue.find((q) => q.sentence === sentence);
     if (waits) waits.words = words;
@@ -53,6 +56,7 @@ export class Lines {
       if ((!more && !then) || now < this.readAt) return { key: `${this.sentence}:${this.from}`, words: this.words.slice(this.from, this.from + this.size), next: more || then ? this.readAt - now : null };
       if (more) this.begin(this.from + this.size);
       else {
+        if (this.sentence !== null) this.past = [...this.past, this.sentence].slice(-30);
         ({ sentence: this.sentence, words: this.words } = then);
         this.queue.shift();
         this.begin(0);

@@ -51,8 +51,25 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   f.hear(['Halo semuanya.'], '');
   f.hear([], 'Apa');
   f.hear(['Apa kabar?'], 'Saya');
-  assert.deepEqual(told.map((t) => `${t.sentence} ${t.words.join(' ')}`), ['1 Halo', '1 Halo semua', '1 Halo semuanya', '1 Halo semuanya.', '2 Apa', '2 Apa kabar?', '3 Saya']);
+  const id = (t) => Number(t.sentence.split('.').pop());
+  assert.deepEqual(told.map((t) => `${id(t)} ${t.words.join(' ')}`), ['1 Halo', '1 Halo semua', '1 Halo semuanya', '1 Halo semuanya.', '2 Apa', '2 Apa kabar?', '3 Saya']);
   assert.ok(told.every((t) => t.type === 'words' && t.under === ''));
+}
+{
+  // A sentence that is over never comes back, however long the next one grows. It did, with every second word, until 1.0.139.
+  const lines = new Lines(), shown = []; let t = 0;
+  const w = new OverlayWords((m) => { let v = lines.put(m.sentence, m.words, 4, t); while (v.next !== null) v = lines.view(t += v.next); if (v.key !== shown.at(-1)) shown.push(v.key); }, false), f = new SubtitleFlow(null, (v) => w.put(v));
+  const talk = [wordsOf('halo selamat siang semuanya'), wordsOf('hari ini kita coba subtitle yang bergerak di atas layar'), wordsOf('dan ini kalimat yang ketiga dengan beberapa kata lagi')];
+  let over = [];
+  for (const s of talk) { for (let n = 1; n <= s.length; n++) { t += 400; f.hear(over, s.slice(0, n).join(' ')); over = []; } over = [`${s.join(' ')}.`]; }
+  t += 400; f.hear(over, '');
+  assert.equal(new Set(shown).size, shown.length, `no line twice: ${shown.join(' ')}`);
+  assert.equal(new Set(shown.map((k) => k.split(':')[0])).size, 3);
+  // Nor when somebody tells it all the same, and after a new beginning the first sentence is a new one.
+  const l = new Lines(); l.put('a', ['one'], 4, 0); l.put('b', ['two'], 4, 1000);
+  assert.deepEqual(l.put('a', ['one', 'more'], 4, 2000).words, ['two']);
+  const names = []; for (let i = 0; i < 2; i++) { const g = new SubtitleFlow(null, (v) => o.put(v)), o = new OverlayWords((m) => names.push(m.sentence), false); g.hear([], 'Halo'); await wait(3); }
+  assert.notEqual(names[0], names[1]);
 }
 {
   // Translated, with the words themselves under it, and never more of those than fit in a line.

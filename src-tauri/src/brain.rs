@@ -502,23 +502,56 @@ fn start_update_checks(app: AppHandle) {
     }
     let _ = std::thread::Builder::new().name("update-check".into()).spawn(move || {
         std::thread::sleep(Duration::from_secs(90));
+        // By the clock on the wall, looked at every few minutes: one long sleep stands still while a MacBook is
+        // closed, so its six hours became days.
+        let mut last: Option<(u64, bool)> = None;
         loop {
-            check_for_update(&app);
-            std::thread::sleep(Duration::from_secs(6 * 60 * 60));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if update_check_due(last, now) {
+                last = Some((now, check_for_update(&app)));
+            }
+            std::thread::sleep(Duration::from_secs(5 * 60));
         }
     });
 }
 
-fn check_for_update(app: &AppHandle) {
+/// `last`: when it was last tried, and whether there was an answer. Without one (the network is not back yet when
+/// the lid opens) it is tried again soon.
+fn update_check_due(last: Option<(u64, bool)>, now: u64) -> bool {
+    last.is_none_or(|(at, answered)| now < at || now - at >= if answered { 3 * 60 * 60 } else { 15 * 60 })
+}
+
+/// Said once for each version, outside the app: nobody opens the menu to look whether there is something new.
+fn tell_of_update(app: &AppHandle, version: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    static TOLD: Mutex<String> = Mutex::new(String::new());
+    {
+        let mut told = lock(&TOLD);
+        if *told == version {
+            return;
+        }
+        *told = version.into();
+    }
+    let (title, body) = if crate::tray::language() == "id" {
+        (format!("VibeTranslate {version} sudah ada"), "Klik ikon VibeTranslate di dekat jam, lalu pilih update.")
+    } else {
+        (format!("VibeTranslate {version} is available"), "Click the VibeTranslate icon near the clock and choose the update.")
+    };
+    let shown = app.notification().builder().title(title).body(body).show();
+    crate::diag::log("update", if shown.is_ok() { "told in a notification" } else { "the notification failed" });
+}
+
+/// Whether there was an answer (or none is wanted).
+fn check_for_update(app: &AppHandle) -> bool {
     use tauri_plugin_updater::UpdaterExt;
     let (auto, skipped) = match lock(&BINDINGS).as_ref() {
         Some(b) => (b.auto_update, b.skipped_update.clone()),
         None => (true, String::new()),
     };
-    // Settings open: its own check runs (and shows the dialog).
-    let settings_open = app.get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false));
-    if !auto || settings_open {
-        return;
+    // Settings in front: its own check runs (and shows the dialog). Open behind other windows it would not be seen.
+    let looking = app.get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    if !auto || looking {
+        return true;
     }
     let found = tauri::async_runtime::block_on(async {
         let updater = app.updater().map_err(|e| e.to_string())?;
@@ -527,16 +560,32 @@ fn check_for_update(app: &AppHandle) {
     match found {
         Ok(Some(u)) if u.version != skipped => {
             crate::diag::log("update", &format!("available {} -> {} (background)", u.current_version, u.version));
-            let _ = crate::tray::set_tray_update(app.clone(), Some(u.version));
+            let _ = crate::tray::set_tray_update(app.clone(), Some(u.version.clone()));
+            tell_of_update(app, &u.version);
+            true
         }
-        Ok(_) => {}
-        Err(_) => crate::diag::log("update", "background check failed"),
+        Ok(_) => true,
+        Err(_) => {
+            crate::diag::log("update", "background check failed");
+            false
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_are_looked_for_by_the_clock_on_the_wall() {
+        let hour = 60 * 60;
+        assert!(update_check_due(None, 5));
+        assert!(!update_check_due(Some((1000, true)), 1000 + 2 * hour));
+        assert!(update_check_due(Some((1000, true)), 1000 + 3 * hour)); // also when the lid was closed all that time
+        assert!(!update_check_due(Some((1000, false)), 1000 + 10 * 60));
+        assert!(update_check_due(Some((1000, false)), 1000 + 15 * 60)); // no network: soon again
+        assert!(update_check_due(Some((1000, true)), 10)); // the clock was put back
+    }
 
     // The shape App.tsx sends (utils/bindings.ts): camelCase, numbers for mouse keys.
     #[test]

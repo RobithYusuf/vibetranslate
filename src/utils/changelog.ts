@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.140',
+    date: '2026-12-28',
+    changes: [
+      { en: 'Overlay: the text no longer flickers, and sentences that are over do not come back', id: 'Overlay: teksnya tidak berkedip lagi, dan kalimat yang sudah selesai tidak muncul ulang' },
+      { en: 'New versions are found on time and announced in a notification, also on a MacBook that is often closed', id: 'Versi baru dicek tepat waktu dan diberitahukan lewat notifikasi, juga di MacBook yang sering ditutup' },
+      { en: 'Your history and settings are kept safer from one version to the next', id: 'Riwayat dan pengaturanmu lebih aman saat pindah versi' },
+    ],
+  },
+  {
     version: '1.0.139',
     date: '2026-12-28',
     changes: [

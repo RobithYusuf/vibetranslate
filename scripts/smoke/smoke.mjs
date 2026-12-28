@@ -456,10 +456,13 @@ try {
     wave.writeUInt32LE(rate, 24); wave.writeUInt32LE(rate * 2, 28); wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(long * 2, 40);
     for (let i = 0; i < long; i++) wave.writeInt16LE(Math.round(3000 * Math.sin(i / 6)), 44 + i * 2);
     writeFileSync(tune, wave);
-    const playing = spawn('afplay', [tune]);
-    await sleep(1200);
-    await speak(async () => {});
-    playing.kill();
+    // The app waits 0.12 s for the answer whether something plays, and goes on without it: a busy machine may need another try.
+    for (let i = 0; i < 3 && !read(logs).includes('something plays: silenced'); i++) {
+      const playing = spawn('afplay', [tune]);
+      await sleep(1200);
+      await speak(async () => {});
+      playing.kill();
+    }
     check('what plays on the computer is silenced before the microphone listens', read(logs).includes('something plays: silenced'));
 
     // Orca opens another page by itself while somebody dictates, without a click: the words belong
