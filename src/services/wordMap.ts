@@ -15,19 +15,33 @@ export interface Looked {
   wrong: Wrong[];
   /** The user said no to these: never asked about again. */
   fine: string[];
+  /** When the AI last looked. */
+  at?: number;
+  /** Forms of one word, by the one they became; words that are not shown; and where the user pulled a word. */
+  same: Record<string, string>;
+  hidden: string[];
+  moved: Record<string, string>;
+  /** Asked about once and left alone: forms that stay apart, words that stay in the map, sentences without a short word. */
+  apart: string[];
+  kept: string[];
+  noQuick: string[];
 }
 
 const KEY = 'vt-word-map';
-export const NOT_LOOKED: Looked = { topics: [], wrong: [], fine: [] };
+export const NOT_LOOKED: Looked = { topics: [], wrong: [], fine: [], same: {}, hidden: [], moved: {}, apart: [], kept: [], noQuick: [] };
 
 export function readLooked(): Looked {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Looked>;
     const list = <T,>(v: T[] | undefined) => (Array.isArray(v) ? v : []);
+    const words = (v: unknown) => (Array.isArray(v) ? v.filter((w): w is string => typeof w === 'string') : []);
+    const pairs = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {});
     return {
       topics: list(raw.topics).filter((t) => typeof t?.name === 'string' && Array.isArray(t.words)),
       wrong: list(raw.wrong).filter((w) => typeof w?.heard === 'string' && typeof w.right === 'string'),
       fine: list(raw.fine).filter((w) => typeof w === 'string'),
+      at: typeof raw.at === 'number' ? raw.at : undefined,
+      same: pairs(raw.same), hidden: words(raw.hidden), moved: pairs(raw.moved), apart: words(raw.apart), kept: words(raw.kept), noQuick: words(raw.noQuick),
     };
   } catch {
     return NOT_LOOKED;
@@ -37,7 +51,9 @@ export function saveLooked(l: Looked): void {
   try { localStorage.setItem(KEY, JSON.stringify(l)); } catch { /* asked again */ }
 }
 /** With the history its words go, too. */
-export const forgetLooked = () => { try { localStorage.removeItem(KEY); } catch { /* nothing there */ } };
+export const forgetLooked = () => { try { localStorage.removeItem(KEY); } catch { /* nothing there */ } forgotten?.(); };
+let forgotten: (() => void) | null = null;
+export const onForgotten = (f: () => void) => { forgotten = f; };
 
 export class NoMoreToday extends Error {}
 

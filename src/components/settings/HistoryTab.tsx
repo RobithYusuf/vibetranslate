@@ -3,7 +3,7 @@ import { count } from '@/services/counts';
 import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import {
-  Captions, Network, Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, SpellCheck, AppWindow, X,
+  Captions, ChevronLeft, Network, Copy, Check, Pin, Trash2, Search, Languages, Mic, ScanText, SpellCheck, AppWindow, X,
   History as HistoryIcon, LayoutGrid, List, Maximize2, PencilLine, Settings2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -15,7 +15,8 @@ import { Listen, ListenIcon } from './Listen';
 import Made, { PLACE, doerName } from './Made';
 import FilmText from './FilmText';
 import Pages from './Pages';
-import WordMap from './WordMap';
+import HistoryMap from './words/HistoryMap';
+import { useLooked } from './words/looked';
 import ReadableText from '@/components/ReadableText';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -346,7 +347,11 @@ export default function HistoryTab() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [page, setPage] = useState(1);
+  const toCheck = useLooked().looked.wrong.length;
+  /** The map in place of the list, the word that is open in it, and the one the list was opened with from there. */
   const [map, setMap] = useState(false);
+  const [pick, setPick] = useState<string | null>(null);
+  const [from, setFrom] = useState<string | null>(null);
   const top = useRef<HTMLDivElement>(null);
   const view = prefs.historyLook;
 
@@ -468,22 +473,26 @@ export default function HistoryTab() {
             <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
             <input
               value={query}
-              onChange={(e) => { setQuery(e.target.value); setPage(1); }}
-              placeholder={t('histSearch')}
+              onChange={(e) => { setQuery(e.target.value); setPage(1); setFrom(null); }}
+              placeholder={t(map ? 'wmFind' : 'histSearch')}
               className={`${fieldClass} pl-8`}
-              aria-label={t('histSearch')}
+              aria-label={t(map ? 'wmFind' : 'histSearch')}
             />
           </div>
-          <Segmented<'cards' | 'list'>
-            value={view}
-            onChange={(v) => setPref('historyLook', v)}
-            className="w-[76px] shrink-0"
+          <Segmented<'cards' | 'list' | 'map'>
+            value={map ? 'map' : view}
+            onChange={(v) => {
+              if ((v === 'map') !== map) { setQuery(''); setPage(1); }
+              if (v === 'map') { if (!map) count('map'); } else setPref('historyLook', v);
+              setMap(v === 'map'); setFrom(null); setPick(null);
+            }}
+            className="w-[112px] shrink-0"
             options={[
               { value: 'list', label: <List size={14} />, title: t('histViewList') },
               { value: 'cards', label: <LayoutGrid size={14} />, title: t('histViewCards') },
+              { value: 'map', label: <span className="relative"><Network size={14} />{toCheck > 0 && !map && <i className="absolute -right-1.5 -top-1 h-1.5 w-1.5 rounded-full bg-warn" />}</span>, title: t('histViewMap') },
             ]}
           />
-          <button type="button" aria-haspopup="dialog" onClick={() => { count('map'); setMap(true); }} className={`${btnSecondary} shrink-0`}><Network size={14} />{t('wmOpen')}</button>
           <button
             type="button"
             onClick={() => setShowSettings((v) => !v)}
@@ -495,6 +504,16 @@ export default function HistoryTab() {
             <Settings2 size={14} className="shrink-0" />
           </button>
         </div>
+        {map ? (
+          <HistoryMap query={query} pick={pick} onPick={setPick} onList={(word) => { setMap(false); setFrom(word); setFilter('all'); setQuery(word); setPage(1); }} />
+        ) : (
+        <>
+        {from && (
+          <div className="flex items-center gap-2 rounded-control bg-accent-soft py-1 pl-1 pr-3 text-[12.5px] text-accent-ink">
+            <button type="button" onClick={() => { setMap(true); setQuery(''); setPage(1); setFrom(null); }} className="flex h-7 items-center gap-1 rounded-control pl-1 pr-2 font-medium hover:underline"><ChevronLeft size={15} />{t('wmBackToMap')}</button>
+            <span className="truncate">{t('wmListOf').replace('{word}', from)}</span>
+          </div>
+        )}
         <Segmented<Filter>
           value={filter}
           onChange={(v) => { setFilter(v); setPage(1); }}
@@ -541,9 +560,10 @@ export default function HistoryTab() {
         )}
 
         <Pages page={page} size={PAGE} total={total} onPage={(p) => { setPage(p); top.current?.closest('.overflow-y-auto')?.scrollTo({ top: 0 }); }} />
+        </>
+        )}
       </section>
 
-      {map && <WordMap onClose={() => setMap(false)} />}
       {detail && <Detail e={detail} t={t} when={fullFmt.format(new Date(detail.createdAt))} onClose={() => setDetailId(null)} />}
     </div>
   );

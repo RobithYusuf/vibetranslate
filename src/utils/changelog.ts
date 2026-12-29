@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.146',
+    date: '2026-12-29',
+    changes: [
+      { en: 'History: the map stands beside list and cards, and a word can be pulled to another topic, corrected or hidden', id: 'Riwayat: peta ada di samping daftar dan kartu, dan kata bisa ditarik ke topik lain, dibetulkan, atau disembunyikan' },
+      { en: 'All words that were probably misheard on one page: correct or ignore them, also all at once', id: 'Semua kata yang mungkin salah dengar di satu halaman: betulkan atau abaikan, bisa sekaligus' },
+      { en: 'New timeline: when you talked about what', id: 'Garis waktu baru: kapan kamu membicarakan apa' },
+    ],
+  },
+  {
     version: '1.0.145',
     date: '2026-12-29',
     changes: [

@@ -556,6 +556,11 @@ try {
       press('^(History|Riwayat)$');
       const today = await until(75_000, () => /"seeHistory":1/.test(read(file)) && read(file));
       check('and today is added up', Boolean(today) && !today.includes(yesterday), read(file));
+      const map = press('^(Map|Peta)$'); await sleep(2500); shot('9-history-map');
+      const time = press('^(Timeline|Garis waktu)$'); await sleep(1500); shot('9-history-time');
+      const back = press('^(Canvas|Kanvas)$'); await sleep(800);
+      check('history shows its map and its timeline', [map, time, back].every((x) => x === 'pressed'), [map, time, back].join(', '));
+      press('^(List|Daftar)$'); await sleep(800);
       press('^(About|Tentang)$'); await sleep(1200);
       press('^(Usage numbers|Hitungan pemakaian)$');
       check('switched off, it is all forgotten', await until(10_000, () => !existsSync(file)));

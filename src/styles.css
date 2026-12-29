@@ -173,7 +173,7 @@ html, body, #root { height: 100%; }
 /* Another app is in front (App.tsx): what moves without an end stands still. Only that: whatever comes in while
    nobody has clicked here yet (a page, a message, an update) comes in from nothing, and stayed nothing when it was
    held as well. scripts/test-skins.mjs looks that each endless one is in this list. */
-.vt-away :is(.vt-breathe, .vt-bloom-ring, .vt-bloom-spin, .vt-demo-caret, .vt-demo-bars i, .vt-bird img) { animation-play-state: paused !important; }
+.vt-away :is(.vt-breathe, .vt-reads, .vt-read-run i, .vt-bloom-ring, .vt-bloom-spin, .vt-demo-caret, .vt-demo-bars i, .vt-bird img) { animation-play-state: paused !important; }
 .vt-away .vt-bird { animation-play-state: paused, running !important; }
 .vt-away :is(.vt-shimmer, .vt-bird img.vt-bird-round) { animation-play-state: running, paused !important; }
 /* The popup of a translation that has been read: only its bird sits down, for something may still be going on. */
@@ -356,6 +356,20 @@ html:has(.vt-subtitles), body:has(.vt-subtitles) { background: transparent; }
   -webkit-mask-size: 300% 100%; mask-size: 300% 100%;
   animation: vt-in var(--vt-std) var(--vt-ease) both, vt-sheen 1.6s linear 0.2s infinite;
 }
+
+/* While the AI reads what was dictated: a light runs over the sentence, and the bird nods along. */
+@keyframes vt-read-line { from { background-size: 0 100%; } to { background-size: 100% 100%; } }
+.vt-read-line { background: linear-gradient(rgb(var(--c-accent) / 0.22), rgb(var(--c-accent) / 0.22)) no-repeat 0 0 / 0 100%; animation: vt-read-line 1.2s cubic-bezier(0.3, 0, 0.5, 1) 0.25s both; }
+@keyframes vt-reads { 0%, 100% { transform: rotate(-3deg); } 50% { transform: translateY(-4px) rotate(4deg); } }
+.vt-reads { animation: vt-reads 1.5s ease-in-out infinite; transform-origin: 50% 90%; }
+@keyframes vt-read-run { from { transform: translateX(-100%); } to { transform: translateX(265%); } }
+.vt-read-run i { position: absolute; inset: 0; width: 38%; border-radius: 9px; background: linear-gradient(90deg, transparent, rgb(var(--c-accent)), transparent); animation: vt-read-run 1.9s ease-in-out infinite; }
+/* The map: what stands somewhere else now goes there, and the lines come once it has arrived. */
+.vt-moves { transition: transform 450ms var(--vt-ease), opacity 150ms, background-color 150ms, border-color 150ms; }
+.vt-lines { animation: vt-fade 200ms 260ms both; }
+@keyframes vt-ridges { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.vt-ridges { animation: vt-ridges 800ms var(--vt-ease) both; }
+@media (prefers-reduced-motion: reduce) { .vt-reads, .vt-read-line, .vt-read-run i, .vt-lines, .vt-ridges { animation: none; } .vt-moves { transition: none; } }
 
 /* Press feedback for buttons and cards: a slight give, colours ease alongside. */
 .vt-press {
