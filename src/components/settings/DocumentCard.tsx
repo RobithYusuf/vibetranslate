@@ -3,6 +3,7 @@ import { ArrowRight, ExternalLink } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useI18n, type TranslationKey } from '@/i18n';
 import Select from '@/components/Select';
+import { count } from '@/services/counts';
 import { diag, errorKind } from '@/services/diag';
 import { documentNeeds, lookInto, translateFile, type OpenDocument } from '@/services/documentTranslation';
 import type { DocumentInfo, TranslatedDocument } from '@/services/documents/types';
@@ -96,6 +97,7 @@ export default function DocumentCard({ file, into, onDoing }: { file: File; into
         setNeed([]);
       }
       step = 'filesFailed';
+      count('filePdf');
       setStage({ is: 'translating', part: 0 });
       const made = await translateFile(doc.current, { from, to, own, signal: control.signal, onPart: (part) => { if (!control.signal.aborted) setStage({ is: 'translating', part }); } });
       if (control.signal.aborted) return;

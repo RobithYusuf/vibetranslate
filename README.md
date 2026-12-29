@@ -118,7 +118,7 @@ Nothing. There is no account, no trial period, no licence key and no feature tha
 |---|---|---|
 | The app with every feature, the offline models | free | none |
 | Your own API key | free on our side — you pay your provider, if it charges at all | your provider's |
-| The built-in server | free | 150 translations and 150 dictations a day, because each one costs us money |
+| The built-in server | free | an allowance for each day (the app shows what is left), because each use costs us money |
 
 Should there ever be a paid plan, it will be for more of that server, never for opening the app.
 

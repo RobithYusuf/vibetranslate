@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.145',
+    date: '2026-12-29',
+    changes: [
+      { en: 'Subtitles: fewer choices over the film, the rest is under More', id: 'Subtitle: pilihan di atas film lebih ringkas, sisanya ada di Lainnya' },
+      { en: 'Overlay: the sample text is marked, can be switched off, and stops when you speak', id: 'Overlay: teks contoh diberi tanda, bisa dimatikan, dan berhenti saat kamu bicara' },
+      { en: 'If you agree, the app tells us how often each feature is used, as numbers only', id: 'Kalau kamu setuju, aplikasi memberi tahu kami seberapa sering tiap fitur dipakai, hanya angkanya' },
+    ],
+  },
+  {
     version: '1.0.144',
     date: '2026-12-28',
     changes: [

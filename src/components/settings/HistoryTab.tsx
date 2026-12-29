@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { count } from '@/services/counts';
 import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import {
@@ -482,7 +483,7 @@ export default function HistoryTab() {
               { value: 'cards', label: <LayoutGrid size={14} />, title: t('histViewCards') },
             ]}
           />
-          <button type="button" aria-haspopup="dialog" onClick={() => setMap(true)} className={`${btnSecondary} shrink-0`}><Network size={14} />{t('wmOpen')}</button>
+          <button type="button" aria-haspopup="dialog" onClick={() => { count('map'); setMap(true); }} className={`${btnSecondary} shrink-0`}><Network size={14} />{t('wmOpen')}</button>
           <button
             type="button"
             onClick={() => setShowSettings((v) => !v)}

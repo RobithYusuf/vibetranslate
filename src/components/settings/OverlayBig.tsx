@@ -17,7 +17,7 @@ const SIZE: Record<Shape, readonly [number, number]> = { wide: [1920, 1080], tal
 
 /** The overlay as large as the window allows, exactly as it stands in a stream, wide or upright. The words can be
  *  pulled to any place in it, and everything about their look is chosen beside it. */
-export default function OverlayBig({ look, line, words, under, children, onLook, onClose }: { look: Look; line: string; words: Word[]; under: string; children: ReactNode; onLook: (l: Partial<Look>) => void; onClose: () => void }) {
+export default function OverlayBig({ look, mark, line, words, under, children, onLook, onClose }: { look: Look; /** Says that these words are only a sample. */ mark: ReactNode; line: string; words: Word[]; under: string; children: ReactNode; onLook: (l: Partial<Look>) => void; onClose: () => void }) {
   const { t } = useI18n();
   const [shape, setShape] = useState<Shape>('wide');
   const [room, setRoom] = useState({ w: 0, h: 0 });
@@ -61,7 +61,8 @@ export default function OverlayBig({ look, line, words, under, children, onLook,
     <div className={`vt-fade fixed inset-0 z-[60] flex bg-black/45 backdrop-blur-[2px] ${isMac() ? '' : 'p-5'}`} onMouseDown={onClose}>
       <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('subLook')} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-window outline-none ${isMac() ? '' : 'vt-pop rounded-[14px] border border-line shadow-pop'}`} onMouseDown={(e) => e.stopPropagation()}>
         <div data-tauri-drag-region className={`flex items-center gap-2 border-b border-line py-2.5 pr-4 ${besideLights('pl-4')}`}>
-          <span className="mr-auto text-[14px] font-semibold text-ink">{t('subLook')}</span>
+          <span className="text-[14px] font-semibold text-ink">{t('subLook')}</span>
+          <span className="mr-auto">{mark}</span>
           <Segmented<Shape> value={shape} onChange={setShape} options={[{ value: 'wide', label: t('ovWide') }, { value: 'tall', label: t('ovTall') }]} className="w-[210px]" />
           {children}
           <button type="button" onClick={onClose} className={`${btnGhost} w-7 !px-0`} aria-label={t('updateClose')}><X size={15} /></button>

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ArrowRight, Captions, ChevronDown, ChevronLeft, SlidersHorizontal, Volume2, VolumeX, X } from 'lucide-react';
+import { ALargeSmall, AppWindow, ArrowRight, Captions, ChevronDown, ChevronLeft, ChevronRight, Film, Languages, RectangleEllipsis, SlidersHorizontal, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { useHandCursor } from '@/hooks/useHandCursor';
 import { useAppStore } from '@/stores/appStore';
@@ -87,7 +87,7 @@ export default function SubtitleOverlay() {
   const [follows, setFollows] = useState<boolean | null>(null);
   const [options, setOptions] = useState(false);
   /** A list is open: of the languages, for this side of the translation, or of the apps. */
-  const [choosing, setChoosing] = useState<'from' | 'to' | 'app' | null>(null);
+  const [choosing, setChoosing] = useState<'from' | 'to' | 'app' | 'more' | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
   /** Another language is spoken than the one that is listened to. */
   const [other, setOther] = useState<Spoken | null>(null);
@@ -502,7 +502,7 @@ export default function SubtitleOverlay() {
   // What each language would still have to download, while they are listed.
   const [sizes, setSizes] = useState<Partial<Record<Spoken, number>>>({});
   useEffect(() => {
-    if (!choosing || choosing === 'app') return;
+    if (choosing !== 'from' && choosing !== 'to') return;
     let over = false;
     setSizes({});
     for (const l of SPOKEN) {
@@ -558,6 +558,13 @@ export default function SubtitleOverlay() {
 
   const button = 'grid h-[26px] w-[26px] place-items-center rounded-[7px] text-white/75 hover:bg-white/15 hover:text-white transition-colors';
   const chip = (on: boolean) => `h-7 rounded-[7px] px-2.5 text-[12.5px] transition-colors ${on ? 'bg-white text-black font-medium' : 'bg-white/10 text-white/80 hover:bg-white/20'}`;
+  const label = (Icon: LucideIcon, k: TranslationKey) => <span className="flex items-center gap-2 pr-1"><Icon size={14} className="shrink-0 text-white/55" aria-hidden="true" />{t(k)}</span>;
+  const back = (name: string, to: 'more' | null = null) => (
+    <div className="flex h-7 items-center gap-1.5">
+      <button type="button" onClick={() => setChoosing(to)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
+      <span className="font-semibold">{name}</span>
+    </div>
+  );
   const action = 'vt-press flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-white px-3.5 text-[13px] font-medium text-black hover:bg-white/90';
   const need = 'need' in stage ? stage.need ?? [] : [];
   const mb = need.reduce((n, m) => n + m.mb, 0);
@@ -596,16 +603,13 @@ export default function SubtitleOverlay() {
         <div ref={boxRef} className={`min-w-0 flex-1 py-[13px] ${fixed ? '' : 'self-center'}`} style={over ? { paddingInline: BESIDE } : options ? { paddingInline: 20 } : { paddingLeft: 20 }}>
           {options && choosing === 'app' ? (
             <div className="text-[12.5px]">
-              <div className="flex h-7 items-center gap-1.5">
-                <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
-                <span className="font-semibold">{t('subFrom')}</span>
-              </div>
+              {back(t('subFrom'), 'more')}
               {/* Its scroll bar is pulled, not the window. */}
               <div onPointerDown={(e) => e.stopPropagation()} className="mt-1.5 grid gap-1.5 overflow-y-auto" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))`, maxHeight: APP_ROWS * 34 - 6 }}>
                 {[null, ...apps].map((p) => {
                   const on = (p?.id ?? null) === only;
                   return (
-                    <button key={p?.id ?? ''} type="button" aria-pressed={on} onClick={() => { change({ app: p ? { id: p.id, name: p.name } : undefined }); setChoosing(null); }} className={`${chip(on)} flex items-center justify-between gap-2`}>
+                    <button key={p?.id ?? ''} type="button" aria-pressed={on} onClick={() => { change({ app: p ? { id: p.id, name: p.name } : undefined }); setChoosing('more'); }} className={`${chip(on)} flex items-center justify-between gap-2`}>
                       <span className="truncate">{p ? p.name : t('subFromAll')}</span>
                       {p?.playing && <Volume2 size={13} aria-label={t('subFromPlaying')} className={`shrink-0 ${on ? 'text-black/60' : 'text-white/70'}`} />}
                     </button>
@@ -614,12 +618,34 @@ export default function SubtitleOverlay() {
               </div>
               <p className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{t('subFromNote')}</p>
             </div>
+          ) : options && choosing === 'more' ? (
+            <div className="text-[12.5px]">
+              {back(t('subMoreOptions'))}
+              <div className="mt-1.5 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12.5px] text-white/70">
+              {isMac() && (
+                <>
+                  {label(AppWindow, 'subFrom')}
+                  <span className="flex"><button type="button" onClick={() => setChoosing('app')} aria-label={`${t('subFrom')}: ${app?.name ?? t('subFromAll')}`} className={`${chip(false)} flex max-w-[260px] items-center gap-1`}><span className="truncate">{app?.name ?? t('subFromAll')}</span><ChevronDown size={13} className="shrink-0 text-white/60" /></button></span>
+                </>
+              )}
+              {label(Film, 'subRead')}
+              <span className="flex gap-1.5">
+                {([[true, 'subReadOn'], [false, 'subReadOff']] as const).map(([v, k]) => <button key={k} type="button" aria-pressed={read === v} onClick={() => void letRead(v)} className={chip(read === v)}>{t(k)}</button>)}
+                <span className="self-center pl-1.5 text-[11.5px] text-white/60">{t(maySee === false ? 'subReadAsk' : 'subReadNote')}</span>
+              </span>
+              {isMac() && (
+                <>
+                  {label(RectangleEllipsis, 'subBehind')}
+                  <span className="flex gap-1.5">
+                    {([['lines', 'subLookLines'], ['box', 'subLookBox'], ['bare', 'subLookBare']] as const).map(([l, k]) => <button key={l} type="button" aria-pressed={prefs.look === l} onClick={() => change({ look: l })} className={chip(prefs.look === l)}>{t(k)}</button>)}
+                  </span>
+                </>
+              )}
+              </div>
+            </div>
           ) : options && choosing ? (
             <div className="text-[12.5px]">
-              <div className="flex h-7 items-center gap-1.5">
-                <button type="button" onClick={() => setChoosing(null)} aria-label={t('subBack')} title={t('subBack')} className="-ml-1.5 grid h-7 w-7 place-items-center rounded-[7px] text-white/75 transition-colors hover:bg-white/15 hover:text-white"><ChevronLeft size={16} /></button>
-                <span className="font-semibold">{t(choosing === 'from' ? 'subHeard' : 'subInto')}</span>
-              </div>
+              {back(t(choosing === 'from' ? 'subHeard' : 'subInto'))}
               <div className="mt-1.5 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
                 {listed.map((l) => {
                   const on = l === (choosing === 'from' ? from : to);
@@ -634,8 +660,9 @@ export default function SubtitleOverlay() {
               <p className="mt-1.5 truncate text-[11.5px] leading-[16px] text-white/60">{choosing === 'from' && `${t('subLanguagesLight')} `}{t('subLanguagesNote')}</p>
             </div>
           ) : options ? (
+            // What is changed while watching. The rest is one step away: eight rows over a film were too many.
             <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12.5px] text-white/70">
-              <span>{t('subLanguages')}</span>
+              {label(Languages, 'subLanguages')}
               <span className="flex items-center gap-1.5">
                 <button type="button" onClick={() => setChoosing('from')} aria-label={`${t('subHeard')}: ${languageName(from, language)}`} className={`${chip(false)} flex items-center gap-1`}>{languageName(from, language)}<ChevronDown size={13} className="text-white/60" /></button>
                 {translate && (
@@ -645,13 +672,7 @@ export default function SubtitleOverlay() {
                   </>
                 )}
               </span>
-              {isMac() && (
-                <>
-                  <span>{t('subFrom')}</span>
-                  <span className="flex"><button type="button" onClick={() => setChoosing('app')} aria-label={`${t('subFrom')}: ${app?.name ?? t('subFromAll')}`} className={`${chip(false)} flex max-w-[260px] items-center gap-1`}><span className="truncate">{app?.name ?? t('subFromAll')}</span><ChevronDown size={13} className="shrink-0 text-white/60" /></button></span>
-                </>
-              )}
-              <span>{t('subShown')}</span>
+              {label(Captions, 'subShown')}
               <span className="flex gap-1.5">
                 {([['subShowTranslation', true, false], ['subShowBoth', true, true], ['subShowSaid', false, false]] as const).map(([k, tr, or]) => {
                   const on = translate === tr && (!tr || prefs.original === or);
@@ -660,7 +681,7 @@ export default function SubtitleOverlay() {
               </span>
               {voices && (
                 <>
-                  <span>{t('subVoice')}</span>
+                  {label(Volume2, 'subVoice')}
                   <span className="flex gap-1.5">
                     {([['off', 'subVoiceOff'], ['auto', 'subVoiceAuto'], ['high', 'subVoiceHigh'], ['low', 'subVoiceLow']] as const).map(([v, k]) => (
                       <button key={v} type="button" aria-pressed={prefs.voice === v} onClick={() => change({ voice: v })} className={chip(prefs.voice === v)}>{t(k)}</button>
@@ -669,24 +690,11 @@ export default function SubtitleOverlay() {
                   {wantsVoice && <span className="col-start-2 -mt-0.5 text-[11.5px] leading-[18px] tabular-nums text-white/60">{voiceComes !== null ? voiceComing : t(noVoice ? 'subNoDownload' : mute ? 'subVoiceMute' : 'subVoiceNote')}</span>}
                 </>
               )}
-              <span>{t('subRead')}</span>
-              <span className="flex gap-1.5">
-                {([[true, 'subReadOn'], [false, 'subReadOff']] as const).map(([v, k]) => <button key={k} type="button" aria-pressed={read === v} onClick={() => void letRead(v)} className={chip(read === v)}>{t(k)}</button>)}
-                <span className="self-center pl-1.5 text-[11.5px] text-white/60">{t(maySee === false ? 'subReadAsk' : 'subReadNote')}</span>
-              </span>
-              <span>{t('subSize')}</span>
-              <span className="flex gap-1.5">
+              {label(ALargeSmall, 'subSize')}
+              <span className="flex gap-1.5" title={t('subSizeDrag')}>
                 {(['s', 'm', 'l'] as const).map((s) => <button key={s} type="button" aria-pressed={!prefs.own && prefs.size === s} onClick={() => change({ size: s, own: undefined })} className={chip(!prefs.own && prefs.size === s)}>{t(s === 's' ? 'subSmall' : s === 'm' ? 'subMedium' : 'subLarge')}</button>)}
-                <span className="self-center pl-1.5 text-[11.5px] text-white/60">{t('subSizeDrag')}</span>
+                <button type="button" onClick={() => setChoosing('more')} className={`${chip(false)} ml-auto flex items-center gap-1`}>{t('subMoreOptions')}<ChevronRight size={13} className="text-white/60" /></button>
               </span>
-              {isMac() && (
-                <>
-                  <span>{t('subLook')}</span>
-                  <span className="flex gap-1.5">
-                    {([['lines', 'subLookLines'], ['box', 'subLookBox'], ['bare', 'subLookBare']] as const).map(([l, k]) => <button key={l} type="button" aria-pressed={prefs.look === l} onClick={() => change({ look: l })} className={chip(prefs.look === l)}>{t(k)}</button>)}
-                  </span>
-                </>
-              )}
             </div>
           ) : text ? (
             <>

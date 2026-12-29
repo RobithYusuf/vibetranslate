@@ -52,6 +52,7 @@ const KINDS: Record<string, Kind> = {
   'prefs.screenshotOnePress': { label: 'screenshotTakes' },
   'prefs.micDeviceName': { label: 'macMicrophone' },
   'prefs.micBoostDb': { label: 'micBoost' },
+  'prefs.counts': { label: 'countsTitle', value: (v, t) => onOff(v === 'yes', t) },
   micAutoGain: { label: 'micBoost' },
   'prefs.popupSize': { label: 'sectionVoicePopup', value: size },
   'prefs.popupLook': { label: 'lookTitle' },

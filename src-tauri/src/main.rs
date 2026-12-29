@@ -34,6 +34,7 @@ mod speech_worker;
 mod mic_level;
 mod native_audio;
 mod computer_sound;
+mod counts;
 mod subtitles;
 mod film_text;
 mod film_lines;
@@ -123,6 +124,7 @@ fn main() {
             // idle minutes (commands::prepare_recording_window), not kept from startup.
             commands::start_overlay_reaper(app.handle().clone());
             weight::note_now_and_then();
+            counts::init(app.handle());
             // A screenshot left from a popup open when the app last quit.
             ocr::clear_preview(app.handle());
             #[cfg(target_os = "macos")]
@@ -204,6 +206,9 @@ fn main() {
             overlay::overlay_float,
             overlay::overlay_browser,
             weight::app_weight,
+            counts::count,
+            counts::counts_due,
+            counts::counts_sent,
             subtitles::subtitles_permission,
             subtitles::translation_file,
             subtitles::subtitles_can_speak,

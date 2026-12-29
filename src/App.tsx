@@ -5,6 +5,7 @@ import { useAppStore } from './stores/appStore';
 import { restWhenLeft } from '@/utils/clock';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
+import { sendCounts } from '@/services/counts';
 import { configureHistory } from './services/history';
 import { pasteLast } from './services/pasteLast';
 import { readSelected, stopReading } from './services/readAloud';
@@ -164,10 +165,17 @@ function App() {
       voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, pasteLastShortcut: prefs.pasteLastShortcut, screenshotOn,
       subtitlesShortcut: subtitles ? prefs.subtitlesShortcut : '', readAloudShortcut: readsAloud() ? prefs.readAloudShortcut : '', screenTextShortcut: readsPictures() ? prefs.screenTextShortcut : '',
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
-      uiLanguage, autoUpdateCheck, skippedUpdateVersion, quietApps: prefs.quietApps.map((a) => a.id),
+      uiLanguage, autoUpdateCheck, skippedUpdateVersion, quietApps: prefs.quietApps.map((a) => a.id), counts: prefs.counts === 'yes',
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, prefs.subtitlesShortcut, subtitles, prefs.readAloudShortcut, prefs.screenTextShortcut, prefs.quietApps, autoUpdateCheck, skippedUpdateVersion, uiLanguage]);
+  }, [isMainWindow, isBrain, settingsLoaded, prefs.counts, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, prefs.subtitlesShortcut, subtitles, prefs.readAloudShortcut, prefs.screenTextShortcut, prefs.quietApps, autoUpdateCheck, skippedUpdateVersion, uiLanguage]);
+
+  // How often each feature was used, once a day is over (only after a yes).
+  useEffect(() => {
+    if (!(isMainWindow || isBrain) || prefs.counts !== 'yes') return;
+    const first = setTimeout(() => void sendCounts(), 20_000), again = setInterval(() => void sendCounts(), 3_600_000);
+    return () => { clearTimeout(first); clearInterval(again); };
+  }, [isMainWindow, isBrain, prefs.counts]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {

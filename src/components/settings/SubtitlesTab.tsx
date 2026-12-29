@@ -47,7 +47,8 @@ export default function SubtitlesTab({ keys }: { keys: string }) {
     <>
       <Section>
         <Group>
-          <div className="vt-subtitle-font relative flex h-[168px] flex-col items-center justify-end overflow-hidden bg-[#1d3a3a] pb-5 text-center font-medium text-white [background-image:linear-gradient(180deg,#e0a878_0%,#7f9a92_38%,#2c5250_58%,#10282b_100%)]" aria-hidden="true">
+          <div className="vt-subtitle-font relative flex h-[168px] flex-col items-center justify-end overflow-hidden rounded-t-group bg-[#1d3a3a] pb-5 text-center font-medium text-white [background-image:linear-gradient(180deg,#e0a878_0%,#7f9a92_38%,#2c5250_58%,#10282b_100%)]" aria-hidden="true">
+            <span className="absolute left-2.5 top-2.5 rounded-control bg-accent-soft px-2.5 py-1 font-sans text-[12.5px] leading-[1.45] text-accent-ink" style={{ fontFamily: 'var(--app-font), sans-serif' }}>{t('ovSample')}</span>
             <div className={prefs.look === 'box' ? 'vt-sub-box' : ''} style={{ fontSize: px, lineHeight: 1.4 }}>
               <p>{sample(t(shows === 'said' ? 'subSampleSaid' : 'subSample'))}</p>
               {both && <p className="mt-1 text-white/80" style={{ fontSize: px * 0.62 }}>{t('subSampleSaid')}</p>}

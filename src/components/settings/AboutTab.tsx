@@ -78,7 +78,7 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
   report: ReturnType<typeof useProblemReport>;
 }) {
   const { t } = useI18n();
-  const { uiLanguage, autoUpdateCheck, setAutoUpdateCheck } = useAppStore();
+  const { uiLanguage, autoUpdateCheck, setAutoUpdateCheck, setPref } = useAppStore(), counts = useAppStore((s) => s.prefs.counts);
   const packaged = usePackaged();
   // Looked at while this page is open, and only then.
   const [weight, setWeight] = useState<{ memory: number; processor: number } | null>(null);
@@ -131,6 +131,7 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
       <Section title={t('aboutData')}>
         <Group>
           <Row title={t('aboutSent')} desc={t('aboutSentDesc')} />
+          <Row title={t('countsTitle')} desc={t('countsDesc')} aside={<Toggle enabled={counts === 'yes'} onChange={(on) => setPref('counts', on ? 'yes' : 'no')} label={t('countsTitle')} />} />
           <Row title={t('tabHistory')} desc={t('aboutHistoryDesc')} aside={<button onClick={onHistory} className={btnSecondary}>{t('aboutOpenHistory')}</button>} />
         </Group>
       </Section>

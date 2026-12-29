@@ -497,6 +497,7 @@ fn listen(run: u64, app: &AppHandle, model: (&str, &str), dir: &std::path::Path,
                 let out = ready.len() - 16_000 * 2;
                 ready.drain(..out);
                 lost += out;
+                crate::counts::one("slow");
                 crate::diag::log("overlay", &format!("too slow here: {:.1}s left out", out as f32 / 16_000.0));
             }
             let said = |line: crate::subtitles::Line, last: &mut String, changed: &mut u64, heard: u64| {

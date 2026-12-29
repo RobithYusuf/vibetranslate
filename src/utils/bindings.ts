@@ -43,6 +43,8 @@ export interface BindingsSpec {
   skippedUpdate: string;
   /** Apps in which no shortcut works. */
   quietApps: string[];
+  /** How often each feature is used may be told (services/counts.ts). */
+  counts: boolean;
 }
 
 export interface BindingsInput {
@@ -65,6 +67,7 @@ export interface BindingsInput {
   autoUpdateCheck: boolean;
   skippedUpdateVersion: string | null;
   quietApps: string[];
+  counts: boolean;
 }
 
 // A standalone function key (F1–F24) is a valid global hotkey on its own.
@@ -132,5 +135,6 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
     autoUpdate: s.autoUpdateCheck,
     skippedUpdate: s.skippedUpdateVersion ?? '',
     quietApps: s.quietApps,
+    counts: s.counts,
   };
 }

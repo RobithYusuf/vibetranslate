@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronRight, Copy, ExternalLink, Globe, Maximize2, Mic, Square } from 'lucide-react';
+import { Check, ChevronRight, Copy, ExternalLink, Globe, Pause, Play, Maximize2, Mic, Square } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { useI18n, type TranslationKey } from '@/i18n';
@@ -12,6 +12,7 @@ import { wordsOf, type Told } from '@/overlay/lines';
 import { RANGES, type Look } from '@/overlay/look';
 import { useLine } from '@/overlay/useLine';
 import { setClipboardText } from '@/services/clipboard';
+import { count } from '@/services/counts';
 import { diag, errorKind } from '@/services/diag';
 import { downloadModels, missingModels } from '@/services/models';
 import { knownBoosts } from '@/services/micMemory';
@@ -28,22 +29,24 @@ const STUDIO = 'https://overlay.vibetranslate.web.id';
 type Stage = { is: 'off' } | { is: 'getting'; part: number } | { is: 'loading' } | { is: 'listening' } | { is: 'failed'; note: TranslationKey };
 
 /** Says a few sentences over and over, word by word, as somebody would. Quiet while somebody really speaks. */
-function useSample(say: (sentence: string, words: string[], under?: string) => void, under: boolean, quiet: boolean) {
+function useSample(say: (sentence: string, words: string[], under?: string) => void, clear: () => void, under: boolean, quiet: boolean) {
   const { t } = useI18n();
+  const told = useRef(0); // no two with the same name: one that is over does not come back (lines.ts)
   useEffect(() => {
     if (quiet) return;
+    told.current++;
     const all = [t('ovSample1'), t('ovSample2')], below = [t('ovSample1Other'), t('ovSample2Other')];
     let n = 0, count = 0, timer: ReturnType<typeof setTimeout>;
     const next = () => {
       const words = wordsOf(all[n % all.length]);
       count++;
-      say(`sample ${n}`, words.slice(0, count), under ? below[n % all.length] : '');
-      if (count >= words.length) { n++; count = 0; }
+      say(`sample ${told.current}`, words.slice(0, count), under ? below[n % all.length] : '');
+      if (count >= words.length) { n++; count = 0; told.current++; }
       timer = setTimeout(next, count ? 260 : 2600);
     };
     next();
-    return () => clearTimeout(timer);
-  }, [say, under, quiet, t]);
+    return () => { clearTimeout(timer); clear(); };
+  }, [say, clear, under, quiet, t]);
 }
 
 /** Settings › Overlay: what one says, as moving subtitles in a streaming program. It can be tried right here, too. */
@@ -62,6 +65,8 @@ export default function OverlayTab() {
   const ends = useRef(false);
   ends.current = trial && !viewers;
   const running = stage.is === 'loading' || stage.is === 'listening';
+  /** From the click on: our sentences must not be taken for what the user said. */
+  const begun = running || stage.is === 'getting';
   const round = useRef(0);
 
   const change = (next: Partial<OverlayPrefs>) => {
@@ -91,6 +96,7 @@ export default function OverlayTab() {
     }
     if (mine !== round.current) return;
     setStage({ is: 'loading' });
+    count(p.ears === 'browser' ? 'overlayChrome' : 'overlay');
     try {
       await invoke('overlay_start', { key: p.key, model: HEARD[p.from][0], lang: p.from, mic: mic || null, loud: { autoGain, boostDb: boostDb >= 0 ? boostDb : null, boosts: knownBoosts() }, browser: p.ears === 'browser' });
       if (p.ears === 'browser') void openTab(mine);
@@ -99,6 +105,7 @@ export default function OverlayTab() {
     } catch (e) {
       diag('overlay', `not started: ${errorKind(String(e))}`);
       if (mine !== round.current) return;
+      count('overlayFailed');
       setStage({ is: 'failed', note: String(e) === 'port' ? 'ovPort' : 'ovFailed' });
       void invoke('overlay_stop').catch(() => {});
     }
@@ -141,7 +148,7 @@ export default function OverlayTab() {
   useEffect(() => () => { if (ends.current) void invoke('overlay_stop').catch(() => {}); }, []);
 
   const sample = useLine(prefs.look), spoken = useLine(prefs.look);
-  useSample(sample.say, prefs.shows === 'both', running);
+  useSample(sample.say, sample.clear, prefs.shows === 'both', begun || !prefs.sample);
   const { say, clear } = spoken;
   const [heard, setHeard] = useState(false);
   useEffect(() => {
@@ -156,7 +163,7 @@ export default function OverlayTab() {
     });
     return () => { void off.then((f) => f()); };
   }, [running, say, clear]);
-  const seen = running ? spoken : sample;
+  const seen = begun ? spoken : sample;
 
   const address = addressOf(prefs);
   const copy = async () => {
@@ -181,6 +188,18 @@ export default function OverlayTab() {
     : stage.is === 'listening' && prefs.ears === 'browser' && !tab ? t('ovTabGone')
     : stage.is === 'listening' && !trial ? t(prefs.where === 'screen' ? 'ovFloats' : viewers ? 'ovShown' : 'ovNobody') : t('ovDesc');
   const mb = 'px-3.5 py-3';
+  const hint = stage.is === 'getting' ? status
+    : running && !heard ? t(stage.is === 'loading' ? (prefs.ears === 'browser' ? 'ovTabOpens' : 'ovLoading') : 'ovSayIt')
+    : !begun && !prefs.sample ? t('ovSampleOff') : '';
+  // Nobody has to wonder where these words come from; and they can be stopped.
+  const Turn = prefs.sample ? Pause : Play;
+  const mark = !begun && (
+    <button type="button" aria-pressed={prefs.sample} onClick={() => change({ sample: !prefs.sample })} title={t(prefs.sample ? 'ovSampleStop' : 'ovSamplePlay')} className="inline-flex h-7 items-center gap-1.5 rounded-control bg-accent-soft px-2.5 text-[12.5px] font-medium text-accent-ink transition hover:brightness-110">
+      <Turn size={11} className="fill-current" />{t('ovSample')}
+    </button>
+  );
+  /** In the large view there has to be something to pull, also without the sentences. */
+  const still = !begun && !prefs.sample ? wordsOf(t('ovWord')).map((text) => ({ text, delay: 0 })) : null;
   const speak = running
     ? <button type="button" onClick={stop} className={btnSecondary}><Square size={11} className="fill-current" />{t('ovEnd')}</button>
     : <button type="button" disabled={stage.is === 'getting'} onClick={() => { setTrial(true); void start(prefs, true); }} className={btnPrimary}><Mic size={13} />{t('ovSpeakHere')}</button>;
@@ -188,9 +207,10 @@ export default function OverlayTab() {
     <>
       <Section>
       <Group>
-        <div className="relative h-[168px] overflow-hidden bg-[#26282c] [background-image:linear-gradient(120deg,#30343b,#1f2125)]">
+        <div className="relative h-[168px] overflow-hidden rounded-t-group bg-[#26282c] [background-image:linear-gradient(120deg,#30343b,#1f2125)]">
           <Caption look={{ ...prefs.look, fontSize: Math.round(20 + prefs.look.fontSize / 5), position: 'middle' }} line={seen.line} words={seen.words} under={seen.under} small />
-          {running && !heard && <p className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13.5px] text-white/75">{t(stage.is === 'loading' ? (prefs.ears === 'browser' ? 'ovTabOpens' : 'ovLoading') : 'ovSayIt')}</p>}
+          {hint && <p className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13.5px] text-white/75">{hint}</p>}
+          <div className="absolute left-2.5 top-2.5">{mark}</div>
           <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">{speak}<button type="button" aria-pressed={prefs.ears === 'browser'} onClick={() => change({ ears: prefs.ears === 'browser' ? 'here' : 'browser' })} aria-label={t('ovEarsBrowser')} title={t(prefs.ears === 'browser' ? 'ovEarsBrowserDesc' : 'ovEarsTry')} className={`grid h-7 w-7 place-items-center rounded-control text-white transition-colors ${prefs.ears === 'browser' ? 'bg-accent' : 'bg-black/35 hover:bg-black/55'}`}><Globe size={14} /></button><button type="button" onClick={() => setBig(true)} aria-label={t('ovEnlarge')} title={t('ovEnlarge')} className="grid h-7 w-7 place-items-center rounded-control bg-black/35 text-white/85 hover:bg-black/55 hover:text-white"><Maximize2 size={13} /></button></div>
         </div>
         <Row
@@ -261,7 +281,7 @@ export default function OverlayTab() {
         <Row title={t('ovStudio')} desc={t('ovStudioDesc')} aside={<button type="button" onClick={() => void openShell(STUDIO).catch(() => {})} className={btnSecondary}>{t('ovStudioSee')}<ExternalLink size={13} /></button>} />
       </Group>
       </Section>
-      {big && <OverlayBig look={prefs.look} line={seen.line} words={seen.words} under={seen.under} onLook={look} onClose={() => setBig(false)}>{speak}</OverlayBig>}
+      {big && <OverlayBig look={prefs.look} mark={mark} line={still ? 'still' : seen.line} words={still ?? seen.words} under={seen.under} onLook={look} onClose={() => setBig(false)}>{speak}</OverlayBig>}
     </>
   );
 }

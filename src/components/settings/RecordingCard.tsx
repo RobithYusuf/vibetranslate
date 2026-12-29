@@ -4,6 +4,7 @@ import { useI18n, type TranslationKey } from '@/i18n';
 import ReadableText from '@/components/ReadableText';
 import Select from '@/components/Select';
 import { setClipboardText } from '@/services/clipboard';
+import { count } from '@/services/counts';
 import { diag, errorKind } from '@/services/diag';
 import { startTranslator, translationModels, type LocalTranslator } from '@/services/localTranslator';
 import { downloadModels, missingModels, type ModelNeed } from '@/services/models';
@@ -71,6 +72,7 @@ export default function RecordingCard({ file, into, onDoing }: { file: File; int
   const start = async () => {
     const sound = pcm.current;
     if (!sound) return;
+    count('recording');
     const control = new AbortController();
     work.current = control;
     const t0 = performance.now();

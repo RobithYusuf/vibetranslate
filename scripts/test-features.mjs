@@ -330,7 +330,7 @@ is(opusPackets(new Uint8Array(page(7, 2, [[1, 118, 111, 114, 98, 105, 115]]))), 
 const { buildBindings } = await load('utils/bindings.ts');
 const keysOf = (over) => Object.fromEntries(buildBindings({
   appEnabled: true, shortcut: 'Alt+T', popupShortcut: 'Alt+P', enhanceShortcut: 'Alt+E', voiceEnabled: true, voiceShortcut: 'Alt+V', voiceOriginalShortcut: 'Alt+O', voiceEditShortcut: 'Alt+B',
-  pasteLastShortcut: 'Alt+L', subtitlesShortcut: 'Alt+U', readAloudShortcut: 'Alt+R', screenTextShortcut: 'Alt+C', screenshotOn: true, screenshotShortcut: 'Alt+S', screenshotOnePress: false, autoUpdateCheck: true, skippedUpdateVersion: null, quietApps: [], ...over,
+  pasteLastShortcut: 'Alt+L', subtitlesShortcut: 'Alt+U', readAloudShortcut: 'Alt+R', screenTextShortcut: 'Alt+C', screenshotOn: true, screenshotShortcut: 'Alt+S', screenshotOnePress: false, autoUpdateCheck: true, skippedUpdateVersion: null, quietApps: [], counts: false, ...over,
 }).keys.map((k) => [k.action, k.shortcut]));
 is(Object.keys(keysOf({})).length, 11, 'every feature has its keys');
 const clash = keysOf({ pasteLastShortcut: 'Alt+U', voiceEditShortcut: 'Alt+R' });

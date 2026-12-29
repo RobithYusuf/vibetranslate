@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
 import { notify } from '@/services/notify';
+import { countFailure } from '@/services/counts';
 import { diag, errorKind } from '@/services/diag';
 import { foregroundContext, recordHistory } from '@/services/history';
 import { endLoading, hideLoading, showLoading, type LoadingState } from '@/services/loading';
@@ -156,6 +157,7 @@ export function useScreenshotTranslate() {
       if (cancel.signal.aborted) return;
       const msg = e instanceof Error ? e.message : String(e);
       diag('screenshot', `failed: ${errorKind(msg)}`);
+      countFailure(msg);
       if (st.soundEnabled) void invoke('play_sound', { soundType: 'error' }).catch(() => {});
       // Read, but not translated: the window has the text, and a button to try once more.
       if (data) await tell({ stage: 'failed', note: failureNote(msg) });

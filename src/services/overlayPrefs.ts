@@ -17,6 +17,8 @@ export interface OverlayPrefs {
   look: Look;
   /** Who listens: the small model here, or the browser (src/hear), which sends the sound to its maker. */
   ears: 'here' | 'browser';
+  /** The sentences that show how it looks go on by themselves while nobody speaks. */
+  sample: boolean;
 }
 
 /** Shared by the Settings and the hidden page that works for the overlay. */
@@ -42,6 +44,7 @@ export function readOverlayPrefs(uiLanguage: string): OverlayPrefs {
     where: raw.where === 'screen' || raw.where === 'both' ? raw.where : 'program',
     look: raw.look ? lookOf(raw.look) : { ...DEFAULT_LOOK },
     ears: raw.ears === 'browser' ? 'browser' : 'here',
+    sample: raw.sample !== false,
   };
   if (!known) saveOverlayPrefs(p);
   return p;

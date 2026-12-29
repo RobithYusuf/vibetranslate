@@ -34,6 +34,7 @@ import { engineInUse } from '@/services/engine';
 import { failureNote } from '@/utils/failure';
 import { knownBoost } from '@/services/micMemory';
 import { openShell } from '@/utils/openShell';
+import { count } from '@/services/counts';
 import { diag } from '@/services/diag';
 import Toggle from './Toggle';
 import FilesTab from './settings/FilesTab';
@@ -249,6 +250,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     }
   }, [provider, serverAvailable, serverDefaultModel, serverModels, model, setModel]);
   const [activeTab, setActiveTab] = useState<TabType>('home');
+  useEffect(() => { count(`see${activeTab[0].toUpperCase()}${activeTab.slice(1)}`); }, [activeTab]);
   const [filesOpened, setFilesOpened] = useState(false);
   useEffect(() => { if (activeTab === 'files') setFilesOpened(true); }, [activeTab]);
   const panelScrollRef = useRef<HTMLDivElement>(null);

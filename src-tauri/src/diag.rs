@@ -128,6 +128,10 @@ fn timestamp() -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", y, m, d, rem / 3600, (rem % 3600) / 60, rem % 60)
 }
 
+pub fn today() -> String {
+    timestamp()[..10].to_string()
+}
+
 fn os_version() -> String {
     #[cfg(target_os = "macos")]
     {

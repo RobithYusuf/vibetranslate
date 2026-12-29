@@ -74,7 +74,7 @@ try {
       shot('15-film-ask');
       // They ask, but no more than three times; then it is among the options.
       let follow = run('press', 'Follow it', program);
-      if (follow !== 'pressed') { run('press', 'Subtitle options', program); await sleep(700); follow = run('press', 'Follow it', program); run('press', 'Subtitle options', program); }
+      if (follow !== 'pressed') { run('press', 'Subtitle options', program); await sleep(700); run('press', 'More', program); await sleep(500); follow = run('press', 'Follow it', program); run('press', 'Subtitle options', program); }
       check('the subtitle of the film may be followed', follow === 'pressed', follow);
     }
     const found = await until(90_000, () => /the film shows a subtitle, found after \d+s/.exec(news())?.[0]);

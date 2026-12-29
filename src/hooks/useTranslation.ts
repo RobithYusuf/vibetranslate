@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { translations } from '@/i18n';
+import { countFailure } from '@/services/counts';
 import { diag, errorKind } from '@/services/diag';
 import { failureNote } from '@/utils/failure';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
@@ -47,6 +48,7 @@ let accessibilityPaneOpened = false;
 async function reportFailure(context: 'Translation' | 'Enhance', msg: string, saidElsewhere = false): Promise<TranslationKey> {
   const st = useAppStore.getState();
   diag('translate', `${context.toLowerCase()} failed: ${errorKind(msg)} provider=${st.provider} model=${st.provider === 'custom' ? 'custom' : st.model}`);
+  countFailure(msg);
   let title = `${context} Failed`;
   let body = msg.substring(0, 120);
   let hint: TranslationKey = 'leOther';

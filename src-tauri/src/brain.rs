@@ -42,6 +42,9 @@ pub struct Bindings {
     /// Apps in which no shortcut works (quiet_apps.rs).
     #[serde(default)]
     quiet_apps: Vec<String>,
+    /// The user said yes to telling how often each feature is used (counts.rs).
+    #[serde(default)]
+    counts: bool,
 }
 
 fn yes() -> bool {
@@ -196,6 +199,10 @@ fn dispatch(app: &AppHandle, action: &str, pressed: bool) {
 fn send(app: &AppHandle, a: Action) {
     #[cfg(target_os = "windows")]
     crate::priority::hurry();
+    // A dictation counts when it begins (RecordingOverlay.tsx): the same shortcut ends it.
+    if a.pressed && a.practice.is_none() && !a.action.starts_with("voice") && a.action != "subtitles" {
+        crate::counts::one(if a.action == "screenshotRegion" { "screenshot" } else { &a.action });
+    }
     // Nothing here is for the brain: the window does its own work.
     if a.action == "subtitles" {
         if a.pressed {
@@ -333,6 +340,7 @@ pub fn set_bindings(app: AppHandle, bindings: Bindings) {
         }
         *cur = Some(bindings.clone());
     }
+    crate::counts::allow(&app, bindings.counts);
     apply(&app, &bindings);
     save(&app, &bindings);
     watch_front(&app);

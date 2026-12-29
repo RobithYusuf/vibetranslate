@@ -84,6 +84,7 @@ pub fn subtitles_toggle(app: AppHandle) {
     if !computer_sound::supported() {
         return;
     }
+    crate::counts::one("subtitles");
     static BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if BUILDING.swap(true, Ordering::SeqCst) {
         return;

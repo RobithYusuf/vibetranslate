@@ -1,3 +1,4 @@
+import AskForCounts from './AskForCounts';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -105,6 +106,7 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
 
   return (
     <>
+      <AskForCounts />
       <Section>
         <div className="grid min-h-[236px] grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] overflow-hidden rounded-group border border-line bg-group">
           {trial.view ?? <FeatureDemo key={`${item.id}${again}`} feature={item.id} shortcut={item.keys} ending={endingOf(item.keys)} onStep={setStep} big={s.prefs.popupSize !== 'compact'} position={isLinux() && s.voicePopupPosition === 'notch' ? 'top' : s.voicePopupPosition} />}

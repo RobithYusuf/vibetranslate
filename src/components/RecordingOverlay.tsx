@@ -39,6 +39,7 @@ import { applyVoiceCorrections, fixBrandName, applyEndPeriod } from '@/utils/voi
 import { quickTextFor } from '@/utils/quickTexts';
 import { notify } from '@/services/notify';
 import { engineInUse } from '@/services/engine';
+import { count, countFailure } from '@/services/counts';
 import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
 import logoMark from '@/assets/logo-mark.png';
 import { translations, useI18n } from '@/i18n';
@@ -359,6 +360,7 @@ export default function RecordingOverlay() {
   // Nobody said anything. Who rides on the wave falls out of the popup first (looks/tumble.ts); the words come
   // once there is room for them. The sound and the app in front are given back at once all the same.
   const nobodySpoke = (reason: string) => {
+    count('noSpeech');
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches, falls = lookRef.current !== 'wave' && !calm;
     if (calm) diag('voice', 'nobody spoke: the system asks for less movement, nobody falls');
     setFalling(falls);
@@ -966,8 +968,10 @@ export default function RecordingOverlay() {
           cancelRecording();
           if (err instanceof QuotaExceededError) {
             warnQuota(err.quota);
+            countFailure(msg);
             announce('error', shortVoiceError(msg));
           } else {
+            countFailure(msg);
             announce('error', reportVoiceError(msg));
           }
           finishSession('error');
@@ -1005,6 +1009,7 @@ export default function RecordingOverlay() {
       if (payload.sessionId === sessionIdRef.current) return;
       if (startedRef.current) return; // a run is already active
       sessionIdRef.current = payload.sessionId;
+      count(payload.mode === 'translate' ? 'voice' : payload.mode === 'edit' ? 'voiceEdit' : 'voiceOriginal');
       // Cancel any pending hide from a just-finished session so it can't hide THIS overlay.
       if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
       startedRef.current = true;
