@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.147',
+    date: '2026-12-30',
+    changes: [
+      { en: 'History: the map fits its window at every text size, and long names of topics can be read', id: 'Riwayat: peta pas di jendelanya di semua ukuran teks, dan nama topik yang panjang terbaca utuh' },
+    ],
+  },
+  {
     version: '1.0.146',
     date: '2026-12-29',
     changes: [

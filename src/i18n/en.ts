@@ -61,7 +61,6 @@ export const en = {
   langAsText: 'Same as for text',
   langSame: 'Both languages are the same, so nothing is translated.',
   langSpoken: 'The language you speak',
-  langSpokenDesc: 'Choosing it is more accurate than auto-detect.',
   langSpokenTo: 'Translate voice into',
   langSpokenToDesc: '“Voice to text” does not translate: it writes what you say.',
   sectionSpeech: 'Speech to text',
@@ -809,7 +808,6 @@ export const en = {
   maxCharsInfo: "Up to {max} characters at a time.",
   // UI redesign
   tabVoice: "Voice",
-  sectionEngine: "AI model for translation",
   sectionPermissions: "macOS permissions",
   sectionRecording: "Recording",
   sectionTextTranslate: "Text translation",
@@ -823,7 +821,6 @@ export const en = {
   apiKeyLabel: "API key",
   apiKeyDescMac: "Stored in your macOS Keychain, never in a file.",
   apiKeyDescOther: "Stored in the system credential store, never in a file.",
-  modelLabel: "Model",
   modelAuto: "Automatic",
   modelAutoDesc: "Picked by the server for speed and quality.",
   swapLanguages: "Swap languages",

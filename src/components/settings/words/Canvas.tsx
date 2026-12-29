@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer, type ReactNode } from 'react';
 import { Check, Copy, Maximize2, Minus, Plus, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import Select from '@/components/Select';
@@ -6,6 +6,7 @@ import { setClipboardText } from '@/services/clipboard';
 import { REST, saidWith, type MapWord, type Spoken, type Tidy, type WordMap as Words } from '@/utils/wordMap';
 import { btnGhost, btnSecondary, fieldClass } from '../ui';
 import { colorOf } from './colors';
+import { useSize, zoomOf } from './size';
 
 /** A word, a topic and the middle, and how far apart they stand. */
 const ROW = 40, GAP = 24, WORD = 136, TOPIC = 136, MIDDLE = 118, TO_TOPIC = 160, TO_WORD = 354;
@@ -43,7 +44,8 @@ export default function Canvas({ map, said, tidy, query, pick, onPick, onFix, on
   const [open, setOpen] = useState<number[]>([]);
   const [topic, setTopic] = useState<number | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  const area = useRef<HTMLDivElement>(null);
+  const size = useSize(area);
   const named = useCallback((name: string) => (name === REST ? t('wmRest') : name), [t]);
   // Another map: its topics have other numbers.
   useEffect(() => { setTopic(null); setOpen([]); }, [map]);
@@ -87,14 +89,7 @@ export default function Canvas({ map, said, tidy, query, pick, onPick, onFix, on
   const dim = (n: number) => (me !== null || topic !== null) && !topics.has(n);
 
   // ---- moving about in it
-  const area = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState({ x: 0, y: 0, z: 1 });
-  useLayoutEffect(() => {
-    if (!area.current) return;
-    const see = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
-    see.observe(area.current);
-    return () => see.disconnect();
-  }, []);
   const fit = useCallback(() => {
     const half = TO_WORD + WORD / 2 + SIDE;
     setAt({ x: 0, y: (head - foot) / 2, z: clamp(Math.min(size.w / (2 * half), free / height), 0.45, 1.1) });
@@ -110,8 +105,8 @@ export default function Canvas({ map, said, tidy, query, pick, onPick, onFix, on
     const wheel = (e: WheelEvent) => {
       if ((e.target as Element).closest?.('[data-still]')) return;
       e.preventDefault();
-      const r = el.getBoundingClientRect();
-      if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
+      const r = el.getBoundingClientRect(), page = zoomOf(el);
+      if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), (e.clientX - r.left - r.width / 2) / page, (e.clientY - r.top - r.height / 2) / page);
       else setAt((a) => ({ ...a, x: a.x - e.deltaX, y: a.y - e.deltaY }));
     };
     el.addEventListener('wheel', wheel, { passive: false });
@@ -128,7 +123,7 @@ export default function Canvas({ map, said, tidy, query, pick, onPick, onFix, on
   const move = (e: Pointer) => {
     const d = drag.current;
     if (!d || !e.buttons) return;
-    const x = e.clientX - d.x, y = e.clientY - d.y;
+    const page = zoomOf(area.current!), x = (e.clientX - d.x) / page, y = (e.clientY - d.y) / page;
     if (!d.moved && Math.hypot(x, y) < 5) return;
     d.moved = true;
     if (!d.key) return setAt((a) => ({ ...a, x: d.ax + x, y: d.ay + y }));
@@ -136,9 +131,9 @@ export default function Canvas({ map, said, tidy, query, pick, onPick, onFix, on
     setOver(null);
     setPulled({ key: d.key, x: x / at.z, y: y / at.z, to: to ? Number(to.dataset.topic) : null });
   };
-  const up = () => {
+  const up = (e: Pointer) => {
     if (pulled) {
-      if (pulled.to !== null && map.words.get(pulled.key)?.topic !== pulled.to) onMove(pulled.key, pulled.to);
+      if (e.type === 'pointerup' && pulled.to !== null && map.words.get(pulled.key)?.topic !== pulled.to) onMove(pulled.key, pulled.to);
       setPulled(null);
     }
     // After the click that comes with it: that was none on what lies under the pointer.
@@ -200,8 +195,9 @@ export default function Canvas({ map, said, tidy, query, pick, onPick, onFix, on
                 className={`vt-moves absolute left-0 top-0 grid place-content-center rounded-[11px] border border-[color-mix(in_srgb,var(--c)_60%,rgb(var(--c-group)))] bg-[color-mix(in_srgb,var(--c)_24%,rgb(var(--c-group)))] px-2 text-center text-ink hover:bg-[color-mix(in_srgb,var(--c)_36%,rgb(var(--c-group)))] ${dim(b.topic) && !pulled ? 'opacity-30' : ''} ${pulled?.to === b.topic ? 'shadow-[0_0_0_4px_color-mix(in_srgb,var(--c)_55%,transparent)]' : ''}`}
                 style={{ '--c': b.color, width: TOPIC, height: 48, ...at0(b.x - TOPIC / 2, b.y - 24) } as CSSProperties}
               >
-                <span className="truncate text-[13.5px] font-semibold leading-[1.3]" style={{ maxWidth: TOPIC - 18 }}>{named(b.name)}</span>
-                <span className="text-[11.5px] tabular-nums text-ink-2">{t('wmWords').replace('{n}', String(b.n))}</span>
+                {/* A long name takes both lines: the number of words stands in the panel as well. */}
+                <span className={`font-semibold ${named(b.name).length > 16 ? 'line-clamp-2 text-[12.5px] leading-[1.25] text-balance' : 'truncate text-[13.5px] leading-[1.3]'}`} style={{ maxWidth: TOPIC - 14 }} title={named(b.name)}>{named(b.name)}</span>
+                {named(b.name).length <= 16 && <span className="text-[11.5px] tabular-nums text-ink-2">{t('wmWords').replace('{n}', String(b.n))}</span>}
               </button>
               {b.more && <button type="button" onClick={click(() => setOpen((o) => [...o, b.topic]))} className={`vt-moves absolute left-0 top-0 rounded-[9px] border border-line-strong bg-window px-3 text-left text-[13px] text-ink-2 hover:text-ink ${dim(b.topic) ? 'opacity-30' : ''}`} style={{ width: WORD, height: 32, ...at0(b.more.x - edge, b.more.y - 16) }}>{t('wmMore').replace('{n}', String(b.more.n))}</button>}
             </div>

@@ -532,7 +532,6 @@ export async function translateParts(
   return out;
 }
 
-
 export async function enhanceText(
   options: EnhanceOptions
 ): Promise<TranslateResult> {
@@ -618,12 +617,6 @@ export async function enhanceText(
     throw error;
   }
 }
-
-export function isValidApiKey(key: string, provider: AIProvider): boolean {
-  const config = AI_PROVIDERS[provider];
-  return key.startsWith(config.keyPrefix) && key.length > 20;
-}
-
 
 /**
  * Repair a raw voice transcript: fix mishearings + punctuation ONLY (same language,

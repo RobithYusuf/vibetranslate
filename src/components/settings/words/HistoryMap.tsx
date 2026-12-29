@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChartNoAxesColumn, ChevronLeft, ChevronRight, ListChecks, Network, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useI18n } from '@/i18n';
@@ -13,6 +13,7 @@ import Checks, { type Found } from './Checks';
 import Reading, { AskFirst } from './Reading';
 import Timeline from './Timeline';
 import { keepLooked, readWithAI, stopReading, useLooked } from './looked';
+import { useRest } from './size';
 import { done } from './undo';
 
 type Part = 'canvas' | 'time' | 'check';
@@ -27,6 +28,8 @@ export default function HistoryMap({ query, pick, onPick, onList }: { query: str
   const [part, setPart] = useState<Part>('canvas');
   const [ask, setAsk] = useState(false);
   const [later, setLater] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const rest = useRest(stage, 360, `${spoken === null} ${part === 'check'}`);
   useEffect(() => { void dictations().then(setSpoken).catch(() => setSpoken([])); }, []);
   // Something new was found: the bar says so again.
   useEffect(() => { setLater(false); }, [looked.at]);
@@ -105,7 +108,8 @@ export default function HistoryMap({ query, pick, onPick, onList }: { query: str
         ) : (
           <Segmented<Exclude<Part, 'check'>> value={part} onChange={(p) => { onPick(null); setPart(p); }} options={[{ value: 'canvas', label: t('wmPartCanvas'), icon: <Network size={13} /> }, { value: 'time', label: t('wmPartTime'), icon: <ChartNoAxesColumn size={13} /> }]} />
         )}
-        <span className="mr-auto truncate text-[12px] tabular-nums text-ink-2"><span className="max-[900px]:hidden">{part !== 'check' && t('wmCount').replace('{n}', String(map.words.size)).replace('{m}', map.sentences.toLocaleString(language))}</span></span>
+        {/* Gives way first: the buttons stay in one row. */}
+        <span className="min-w-0 flex-1 basis-0 truncate text-[12px] tabular-nums text-ink-2">{part !== 'check' && t('wmCount').replace('{n}', String(map.words.size)).replace('{m}', map.sentences.toLocaleString(language))}</span>
         <button type="button" aria-pressed={part === 'check'} onClick={() => setPart((p) => (p === 'check' ? 'canvas' : 'check'))} className={`${btnSecondary} ${part === 'check' ? '!bg-selected' : ''}`}><ListChecks size={14} />{t('wmTodo')}{n > 0 && <span className="rounded-full bg-warn/20 px-1.5 text-[11.5px] font-semibold tabular-nums text-warn">{n}</span>}</button>
         <button type="button" disabled={!enough || !!reading} onClick={start} className={looked.at ? btnSecondary : btnPrimary}>{t(looked.at ? 'wmTidyAgain' : 'wmTidy')}</button>
       </div>
@@ -126,7 +130,7 @@ export default function HistoryMap({ query, pick, onPick, onList }: { query: str
           </div>
         )
       ) : (
-        <div className="relative h-[calc(100vh-184px)] min-h-[380px] overflow-hidden rounded-group border border-line bg-group/30">
+        <div ref={stage} style={{ height: rest }} className="relative overflow-hidden rounded-group border border-line bg-group/30">
           {part === 'time' ? <Timeline map={map} said={said} tidy={tidy} query={query} /> : (
             <Canvas
               map={map} said={said} tidy={tidy} query={query} pick={pick} onPick={pickOne} bar={bar || null}

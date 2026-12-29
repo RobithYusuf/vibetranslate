@@ -36,7 +36,7 @@ export async function readWithAI(sentences: string[], words: string[], language:
     // Where the user pulled a word it stays, as long as there is still such a topic.
     const topics = found.topics.map((g) => ({ name: g.name, words: [...g.words.filter((w) => (looked.moved[w.toLowerCase()] ?? g.name) === g.name || !found.topics.some((x) => x.name === looked.moved[w.toLowerCase()])), ...Object.keys(looked.moved).filter((w) => looked.moved[w] === g.name && !g.words.some((x) => x.toLowerCase() === w))] }));
     keepLooked({ ...looked, topics: topics.length ? topics : looked.topics, wrong, at: Date.now() });
-    toast.success(t('wmTidied'));
+    toast.success(t('wmTidied'), { id: 'word-map' });
   } catch (e) {
     if (mine !== turn) return;
     diag('history', `not looked through: ${errorKind(String(e))}`);

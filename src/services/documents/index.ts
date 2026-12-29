@@ -15,9 +15,6 @@ export type { DocumentErrorCode, DocumentFile, DocumentInfo, DocumentKind, FontL
 
 export { EAST_FILES, FONT_FILES, bundledFont } from './pdf/fontFiles.ts';
 
-/** For the file picker. */
-export const DOCUMENT_EXTENSIONS = ['pdf', 'docx', 'html', 'htm', 'md', 'markdown', 'srt', 'vtt', 'txt'] as const;
-
 const MIME: Record<DocumentKind, string> = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

@@ -156,15 +156,6 @@ export const LANGUAGE_MAP: Record<string, string> = Object.fromEntries(
   LANGUAGES.map((l) => [l.code, l.name])
 );
 
-export const STATUS_MESSAGES: Record<string, string> = {
-  idle: '',
-  copying: 'Copying text...',
-  translating: 'Translating...',
-  pasting: 'Replacing text...',
-  done: 'Done!',
-  error: 'Error',
-};
-
 // =============================================================================
 // Appearance (user-configurable in Settings)
 // =============================================================================
@@ -269,8 +260,6 @@ export const VAD_FLUX_EMA = 0.3;            // fast EMA of per-frame spectral fl
 export const VAD_FLUX_BASE_UP = 0.02;       // flux baseline rises slowly (absorbs steady music)
 export const VAD_FLUX_BASE_DOWN = 0.10;     // flux baseline falls faster
 export const VAD_FLUX_FACTOR = 1.6;         // fluxActive when fluxEma >= factor * baseline
-export const VAD_LOWBAND_HZ = 3500;         // speech-band upper edge for advisory band-ratio
-export const VAD_LOWBAND_MIN_RATIO = 1.3;   // (low/high) above this = speech-shaped (advisory)
 export const VAD_FLUX_LO_HZ = 250;          // flux band lower edge: exclude fan/AC rumble bins
 export const VAD_FLUX_HI_HZ = 3800;         // flux band upper edge: speech formants; drop >3.8k hiss
 // --- fan/turbulence hardening ---

@@ -6,33 +6,8 @@ import { formatModifierTap } from '@/utils/mouseShortcut';
 // Shared building blocks of the macOS grouped-form Settings window (design: vibetranslate-claude.pen).
 // Plain markup, no state: each tab's JSX says WHAT it shows; these say how it looks.
 
-/* ------------------------------------------------------------------ icon tiles (sidebar) */
-
+/** Colours of the icons in the sidebar. */
 export type Tint = 'green' | 'indigo' | 'orange' | 'red' | 'gray' | 'purple' | 'blue' | 'pink';
-
-// Literal class names (Tailwind only generates classes it can see in source).
-const TILE: Record<Tint, string> = {
-  green: 'bg-tile-green',
-  indigo: 'bg-tile-indigo',
-  orange: 'bg-tile-orange',
-  red: 'bg-tile-red',
-  gray: 'bg-tile-gray',
-  purple: 'bg-tile-purple',
-  blue: 'bg-tile-blue',
-  pink: 'bg-tile-pink',
-};
-
-/** A filled macOS-style icon tile. Used only where it navigates (the sidebar). */
-export function IconBox({ icon: Icon, tint = 'gray', size = 22, className = '' }: { icon: LucideIcon; tint?: Tint; size?: number; className?: string }) {
-  return (
-    <span
-      className={`grid place-items-center shrink-0 rounded-[6px] text-white ${TILE[tint]} ${className}`}
-      style={{ width: size, height: size }}
-    >
-      <Icon size={Math.round(size * 0.62)} strokeWidth={2} />
-    </span>
-  );
-}
 
 /* ------------------------------------------------------------------ layout */
 

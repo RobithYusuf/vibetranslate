@@ -34,12 +34,3 @@ export async function saveSettings(settings: Settings): Promise<void> {
   }
 }
 
-export async function clearSettings(): Promise<void> {
-  try {
-    const s = await getStore();
-    await s.clear();
-    await s.save();
-  } catch (error) {
-    console.error('Failed to clear settings:', error);
-  }
-}

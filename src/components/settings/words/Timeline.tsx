@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Copy } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { setClipboardText } from '@/services/clipboard';
 import { REST, daysOf, type Spoken, type Tidy, type WordMap as Words } from '@/utils/wordMap';
 import { btnGhost, btnSecondary } from '../ui';
 import { colorOf } from './colors';
+import { useSize } from './size';
 
 const DAYS = 28, SIDE = 16, TOP = 36, FOOT = 26;
 
@@ -36,13 +37,7 @@ export default function Timeline({ map, said, tidy, query }: { map: Words; said:
   const shown = (topic: number) => (one !== null ? one === topic : !q || map.topics[topic].name.toLowerCase().includes(q) || map.topics[topic].words.some((w) => w.key.includes(q)));
 
   const box = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  useLayoutEffect(() => {
-    if (!box.current) return;
-    const see = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
-    see.observe(box.current);
-    return () => see.disconnect();
-  }, []);
+  const size = useSize(box);
 
   const date = (n: number, o: Intl.DateTimeFormatOptions) => { const d = new Date(); d.setDate(d.getDate() - (DAYS - 1 - n)); return new Intl.DateTimeFormat(language === 'id' ? 'id-ID' : 'en-US', o).format(d); };
   const name = (n: number) => (n === DAYS - 1 ? t('histToday') : n === DAYS - 2 ? t('histYesterday') : date(n, { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -55,11 +50,11 @@ export default function Timeline({ map, said, tidy, query }: { map: Words; said:
   const sum = (n: number) => rows.reduce((a, r) => a + (shown(r.topic) ? r.days[n] : 0), 0);
   const best = Array.from({ length: DAYS }, (_, n) => n).reduce((a, n) => (sum(n) > sum(a) ? n : a), 0);
   const here = all.said[day].filter((s) => shown(s.topic));
-  const at = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(DAYS - 1, Math.round(((e.clientX - r.left - SIDE) / (r.width - 2 * SIDE)) * (DAYS - 1)))); };
+  const at = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(DAYS - 1, Math.round((((e.clientX - r.left) * (size.w / r.width) - SIDE) / (size.w - 2 * SIDE)) * (DAYS - 1)))); };
   const copy = async () => { await setClipboardText(here.map((s) => s.text).join('\n')); setCopied(true); setTimeout(() => setCopied(false), 1600); };
   const note = over !== null ? rows.filter((r) => shown(r.topic) && r.days[over]).sort((a, b) => b.days[over] - a.days[over]) : [];
 
-  if (!rows.length) return <p className="absolute left-1/2 top-1/2 w-[340px] -translate-x-1/2 -translate-y-1/2 text-center text-[13px] leading-[1.55] text-ink-2">{t('wmNoDays')}</p>;
+  if (!rows.length) return <p className="absolute left-1/2 top-1/2 w-[340px] -translate-x-1/2 -translate-y-1/2 text-center text-[13px] leading-[1.55] text-ink-2">{t(map.words.size ? 'wmNoDays' : 'wmEmpty')}</p>;
   return (
     <div className="absolute inset-0 flex flex-col">
       <div className="flex shrink-0 flex-wrap gap-1.5 px-3 pt-2.5">

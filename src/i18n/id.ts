@@ -62,7 +62,6 @@ export const id = {
   langAsText: 'Sama seperti untuk teks',
   langSame: 'Kedua bahasanya sama, jadi tidak ada yang diterjemahkan.',
   langSpoken: 'Bahasa yang kamu ucapkan',
-  langSpokenDesc: 'Kalau dipilih, lebih akurat daripada deteksi otomatis.',
   langSpokenTo: 'Terjemahkan suara ke',
   langSpokenToDesc: '“Suara ke teks” tidak menerjemahkan: ucapanmu ditulis apa adanya.',
   sectionSpeech: 'Suara jadi teks',
@@ -810,7 +809,6 @@ export const id = {
   maxCharsInfo: "Maksimal {max} karakter sekali terjemah.",
   // UI redesign
   tabVoice: "Suara",
-  sectionEngine: "Model AI terjemahan",
   sectionPermissions: "Izin macOS",
   sectionRecording: "Merekam",
   sectionTextTranslate: "Terjemahan teks",
@@ -824,7 +822,6 @@ export const id = {
   apiKeyLabel: "API key",
   apiKeyDescMac: "Disimpan di Keychain macOS, tidak pernah di file.",
   apiKeyDescOther: "Disimpan di penyimpanan kredensial sistem, tidak pernah di file.",
-  modelLabel: "Model",
   modelAuto: "Otomatis",
   modelAutoDesc: "Dipilih server untuk kecepatan dan kualitas.",
   swapLanguages: "Tukar bahasa",
