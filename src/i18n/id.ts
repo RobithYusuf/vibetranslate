@@ -639,6 +639,7 @@ export const id = {
   acManage: "Kelola",
   acOut: "Keluar",
   acNoPlan: "Paket gratis",
+  acLife: "Sekali bayar, selama layanannya tersedia",
   acUntil: "{plan} sampai {d}",
   acBuy: "Lihat premium",
   acLonger: "Perpanjang",

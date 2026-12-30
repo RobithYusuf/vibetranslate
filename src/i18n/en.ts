@@ -638,6 +638,7 @@ export const en = {
   acManage: "Manage",
   acOut: "Sign out",
   acNoPlan: "Free plan",
+  acLife: "Paid once, for as long as the service is available",
   acUntil: "{plan} until {d}",
   acBuy: "See premium",
   acLonger: "Extend",

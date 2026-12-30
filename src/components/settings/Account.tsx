@@ -52,11 +52,11 @@ export default function Account({ open }: { open: (url: string) => void }) {
     <Row
       title={<span className="block truncate" title={me?.email}>{me?.email ?? t('acTitle')}</span>}
       badge={plan ? <Badge tone="accent" dot>{plan.name}</Badge> : undefined}
-      desc={plan ? t('acUntil').replace('{plan}', plan.name).replace('{d}', new Date(plan.until * 1000).toLocaleDateString(language, { day: 'numeric', month: 'long', year: 'numeric' })) : me ? t('acNoPlan') : t(asked ? 'acOffline' : 'acLooking')}
+      desc={plan ? plan.until > Date.now() / 1000 + 50 * 365 * 86400 ? t('acLife') : t('acUntil').replace('{plan}', plan.name).replace('{d}', new Date(plan.until * 1000).toLocaleDateString(language, { day: 'numeric', month: 'long', year: 'numeric' })) : me ? t('acNoPlan') : t(asked ? 'acOffline' : 'acLooking')}
       aside={<>
         <button type="button" className={btnGhost} onClick={() => { void signOut().then(() => toast.success(t('acSignedOut'))); }}>{t('acOut')}</button>
         <button type="button" className={btnSecondary} onClick={() => page('account')}>{t('acManage')}</button>
-        {me && on.premium && <button type="button" className={plan ? btnSecondary : btnPrimary} onClick={() => page('premium')}>{t(plan ? 'acLonger' : 'acBuy')}</button>}
+        {me && on.premium && plan?.id !== 'lifetime' && <button type="button" className={plan ? btnSecondary : btnPrimary} onClick={() => page('premium')}>{t(plan ? 'acLonger' : 'acBuy')}</button>}
       </>}
     >
       {left && (
