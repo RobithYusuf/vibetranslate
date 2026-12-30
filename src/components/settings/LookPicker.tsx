@@ -120,7 +120,7 @@ function Looks({ value, onChange, onClose }: { value: Look; onChange: (look: Loo
           <span className="text-[14px] font-semibold text-ink">{t('lookTitle')}</span>
           <button type="button" onClick={onClose} className={`${btnGhost} w-7 !px-0`} aria-label={t('updateClose')}><X size={15} /></button>
         </div>
-        <div role="radiogroup" aria-label={t('lookTitle')} className="grid grid-cols-2 gap-2.5 overflow-y-auto p-4 min-[620px]:grid-cols-3">
+        <div role="radiogroup" aria-label={t('lookTitle')} className="grid grid-cols-2 gap-2.5 overflow-y-auto p-4 w620:grid-cols-3">
           {LOOKS.map((look) => {
             const on = value === look;
             return (

@@ -14,6 +14,8 @@ export interface Allowance {
 export interface Allowances {
   translate: Allowance | null;
   transcribe: Allowance | null;
+  /** Of a month that was paid for, until then. Each kind goes over to the free day when its month is used up. */
+  plan: { until: number; translate: Allowance | null; transcribe: Allowance | null } | null;
 }
 
 const read = (a: unknown): Allowance | null => {
@@ -33,7 +35,9 @@ export async function fetchAllowances(signal?: AbortSignal): Promise<Allowances 
     });
     if (!res.ok) return null;
     const body = await res.json();
-    return { translate: read(body?.translate), transcribe: read(body?.transcribe) };
+    const p = body?.plan, of = (a: unknown) => read({ ...(a as object), resetAt: p.until });
+    const plan = typeof p?.until === 'number' ? { until: p.until, translate: of(p.translate), transcribe: of(p.transcribe) } : null;
+    return { translate: read(body?.translate), transcribe: read(body?.transcribe), plan };
   } catch {
     return null;
   }

@@ -125,7 +125,7 @@ function CopyButton({ text, t }: { text: string; t: T }) {
 }
 
 /** The columns of the list, the same in its head and in every line. A narrow window has no room for the model. */
-const COLUMN = { model: 'w-[150px] shrink-0 max-[760px]:hidden', took: 'w-[58px] shrink-0 text-right', time: 'w-[42px] shrink-0 text-right', last: 'w-7 shrink-0' };
+const COLUMN = { model: 'w-[150px] shrink-0 u760:hidden', took: 'w-[58px] shrink-0 text-right', time: 'w-[42px] shrink-0 text-right', last: 'w-7 shrink-0' };
 
 function ListHead({ t }: { t: T }) {
   return (

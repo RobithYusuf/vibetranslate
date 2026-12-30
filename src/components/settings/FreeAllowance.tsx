@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Languages, Mic } from 'lucide-react';
 import { fetchAllowances, type Allowance, type Allowances } from '@/services/allowance';
+import { ACCOUNT } from '@/services/account';
 import { useI18n } from '@/i18n';
 import { clockTime } from '@/utils/helpers';
 
@@ -35,18 +36,24 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
     const start = () => { stop(); load(); timer = setInterval(load, AGAIN_MS); };
     if (document.hasFocus()) start(); else load();
     window.addEventListener('focus', start);
+    window.addEventListener(ACCOUNT, load);
     window.addEventListener('blur', stop);
     return () => {
       ctrl.abort();
       stop();
       window.removeEventListener('focus', start);
+      window.removeEventListener(ACCOUNT, load);
       window.removeEventListener('blur', stop);
     };
   }, [wanted]);
 
+  // A month that was paid for comes first; what is used up of it goes over to the free day.
+  const paid = left?.plan, more = (a?: Allowance | null) => (a && a.used < a.limit ? a : null);
+  const text = more(paid?.translate) ?? left?.translate, voice = more(paid?.transcribe) ?? left?.transcribe;
+  const heading = t(paid && (text === paid.translate || voice === paid.transcribe) ? 'acLeftMonth' : 'freeLeft');
   const rows = ([
-    translate && left?.translate && { id: 'translate', tab: 'translate', name: t('freeTranslations'), Icon: Languages, a: left.translate },
-    dictate && left?.transcribe && { id: 'dictate', tab: 'voice', name: t('freeDictations'), Icon: Mic, a: left.transcribe },
+    translate && text && { id: 'translate', tab: 'translate', name: t('freeTranslations'), Icon: Languages, a: text },
+    dictate && voice && { id: 'dictate', tab: 'voice', name: t('freeDictations'), Icon: Mic, a: voice },
   ] as (false | null | undefined | { id: string; tab: 'translate' | 'voice'; name: string; Icon: typeof Mic; a: Allowance })[])
     .filter((r) => !!r)
     .map((r) => {
@@ -56,7 +63,7 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
         ...r, n, time,
         share: n / r.a.limit,
         low: n <= r.a.limit * 0.1,
-        tip: t('freeLeftTip').replace('{left}', String(n)).replace('{limit}', String(r.a.limit)).replace('{time}', time),
+        tip: t(paid && (r.a === paid.translate || r.a === paid.transcribe) ? 'acTip' : 'freeLeftTip').replace('{left}', String(n)).replace('{limit}', String(r.a.limit)).replace('{time}', time),
       };
     });
   if (!rows.length) return null;
@@ -64,7 +71,7 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
   if (rail) {
     const R = 13, ROUND = 2 * Math.PI * R;
     return (
-      <div className="w-full pt-3 pb-2 flex flex-col items-center gap-1.5" role="group" aria-label={t('freeLeft')}>
+      <div className="w-full pt-3 pb-2 flex flex-col items-center gap-1.5" role="group" aria-label={heading}>
         {rows.map(({ id, tab, name, Icon, share, low, tip }) => (
           <button key={id} type="button" onClick={() => onOpen(tab)} title={`${name}: ${tip}`} aria-label={`${name}: ${tip}`}
             className={`relative grid h-8 w-8 place-items-center rounded-full ${low ? 'text-warn' : 'text-ink-2 hover:text-ink'}`}>
@@ -81,8 +88,8 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
 
   const empty = rows.find((r) => r.n === 0);
   return (
-    <div className="w-full px-3 pt-3 pb-2" role="group" aria-label={t('freeLeft')}>
-      <div className="px-2 pb-0.5 text-[11px] text-ink-2">{t('freeLeft')}</div>
+    <div className="w-full px-3 pt-3 pb-2" role="group" aria-label={heading}>
+      <div className="px-2 pb-0.5 text-[11px] text-ink-2">{heading}</div>
       {rows.map(({ id, tab, name, Icon, n, share, low, tip }) => (
         <button key={id} type="button" onClick={() => onOpen(tab)} title={tip} aria-label={`${name}: ${tip}`}
           className="flex h-6 w-full items-center gap-2 rounded-[6px] px-2 text-[11.5px] text-ink-2 transition-colors duration-150 hover:bg-selected/50 hover:text-ink">

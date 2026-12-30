@@ -22,6 +22,7 @@ import { useServerNotice } from '@/hooks/useServerNotice';
 import { useServerModels } from '@/hooks/useServerModels';
 import toast from 'react-hot-toast';
 import { MAX_TRANSLATE_CHARS, AI_PROVIDERS, scaleValueFor } from '@/utils/constants';
+import { ROOM, roomWidth } from '@/utils/room';
 import { CHANGELOG } from '@/utils/changelog';
 import { AIProvider } from '@/types';
 import { invoke } from '@tauri-apps/api/core';
@@ -61,6 +62,7 @@ import HistoryTab from './settings/HistoryTab';
 import OverlayTab from './settings/OverlayTab';
 import SubtitlesTab from './settings/SubtitlesTab';
 import FreeAllowance from './settings/FreeAllowance';
+import Account from './settings/Account';
 import QuietApps from './settings/QuietApps';
 import SettingsFile from './settings/SettingsFile';
 import {
@@ -1130,6 +1132,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       {permsNeedAttention && permissionsSection}
 
       {accessSection}
+      <Account open={(url) => { void openShell(url); }} />
 
       <Section title={t('sectionApp')}>
         <Group>
@@ -1468,7 +1471,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                             ? [{ value: prefs.micDeviceName, label: prefs.micDeviceName, description: t('micDeviceMissing'), icon: <Mic size={14} /> }]
                             : []),
                         ]}
-                        className="w-[260px] max-[940px]:w-[220px]"
+                        className="w-[260px] u940:w-[220px]"
                         maxHeight={300}
                         menuWidth="fit"
                       />
@@ -1483,7 +1486,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                           ? [{ value: micDeviceId, label: t('micDeviceMissing'), icon: <Mic size={14} /> }]
                           : []),
                       ]}
-                      className="w-[260px] max-[940px]:w-[220px]"
+                      className="w-[260px] u940:w-[220px]"
                       maxHeight={300}
                       menuWidth="fit"
                     />
@@ -1814,12 +1817,12 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     ['help', t('navGroupHelp'), ['tutorial', 'about']],
   ] as [string, string, TabType[]][]).map(([id, label, tabs]) => ({ id, label, items: NAV.filter((n) => tabs.includes(n.id)) }));
   // A narrow window keeps the content readable: the sidebar folds to an icon rail.
-  const [railMode, setRailMode] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760);
+  const [railMode, setRailMode] = useState(() => typeof window !== 'undefined' && roomWidth() < 760);
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 759px)');
-    const on = () => setRailMode(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
+    const on = () => setRailMode(roomWidth() < 760);
+    on();
+    window.addEventListener(ROOM, on);
+    return () => window.removeEventListener(ROOM, on);
   }, []);
   // The window buttons of macOS end 82 px from the edge whatever the text size; the rail holds them
   // with the same margin on both sides.

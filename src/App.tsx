@@ -17,6 +17,7 @@ import { useTranslation } from './hooks/useTranslation';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { useUpdater } from './hooks/useUpdater';
 import { fontStackFor, scaleValueFor } from './utils/constants';
+import { tellRoom } from './utils/room';
 import { isSingleModifierTap } from './utils/mouseShortcut';
 import { buildBindings, type BrainAction } from './utils/bindings';
 import TranslationPopup from './components/TranslationPopup';
@@ -257,6 +258,9 @@ function App() {
   useEffect(() => {
     if (!isMainWindow) return;
     (document.body.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(scaleValueFor(uiScale));
+    tellRoom();
+    window.addEventListener('resize', tellRoom);
+    return () => window.removeEventListener('resize', tellRoom);
   }, [uiScale, isMainWindow]);
 
   // Note: the entire voice lifecycle (capture/transcribe/translate/paste + the ✗/✓

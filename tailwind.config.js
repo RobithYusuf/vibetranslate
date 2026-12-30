@@ -79,5 +79,8 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // Room in the settings window, counted with the size of the text (src/utils/room.ts, the same list).
+    ({ addVariant }) => { for (const n of [620, 700, 720, 760, 820, 880, 940, 980]) { addVariant(`w${n}`, `html.w${n} &`); addVariant(`u${n}`, `html:not(.w${n}) &`); } },
+  ],
 };

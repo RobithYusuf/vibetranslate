@@ -88,7 +88,7 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
     ...(s.voiceEnabled ? [{
       id: 'keys', ask: 'askRecordingKeys', answer: (
         <>
-          <ul className="grid gap-x-6 gap-y-2 min-[720px]:grid-cols-2">
+          <ul className="grid gap-x-6 gap-y-2 w720:grid-cols-2">
             {recording.map(([keys, does]) => <li key={does} className="flex items-center gap-3"><Keys keys={keys} className="w-[58px]" /><span className="text-ink">{t(does)}</span></li>)}
           </ul>
           <p className="mt-2.5">{t(s.voiceHoldToTalk ? 'voiceHoldHint' : 'voiceTapHint')} {t('tutRecordingNote')}</p>
@@ -107,7 +107,7 @@ export default function TutorialTab({ permissions, onOpenTab, onPractise }: Prop
   return (
     <div className="space-y-6">
       <Section title={t('tutSetupTitle')}>
-        <div className={`grid gap-px overflow-hidden rounded-group border border-line bg-line ${isMac() ? 'min-[700px]:grid-cols-3' : 'min-[620px]:grid-cols-2'}`}>
+        <div className={`grid gap-px overflow-hidden rounded-group border border-line bg-line ${isMac() ? 'w700:grid-cols-3' : 'w620:grid-cols-2'}`}>
           {isMac() && (
             <Step n={1} state={missing.length ? 'warn' : 'done'} title={t('stepAllow')} says={missing.length ? t('stepAllowMissing').replace('{names}', missing.map((p) => p.name).join(', ')) : t('stepAllowDone')}>
               {missing.length > 0 && <button type="button" onClick={missing[0].open} className={btnSecondary}>{t('screenshotAllow')}</button>}

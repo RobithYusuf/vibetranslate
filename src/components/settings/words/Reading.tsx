@@ -57,7 +57,7 @@ function Card({ children }: { children: React.ReactNode }) {
   return (
     <div className="vt-fade absolute inset-0 z-20 grid place-items-center rounded-group bg-window/70 p-3">
       <div className="relative flex w-full max-w-[520px] items-center gap-4 overflow-hidden rounded-[14px] border border-line-strong bg-window py-3.5 pl-3.5 pr-4 shadow-pop">
-        <span className="vt-reads h-[88px] w-[88px] shrink-0 max-[620px]:hidden" aria-hidden="true"><Bird skin={skin} className="h-full w-full" /></span>
+        <span className="vt-reads h-[88px] w-[88px] shrink-0 u620:hidden" aria-hidden="true"><Bird skin={skin} className="h-full w-full" /></span>
         <div className="min-w-0 flex-1">{children}</div>
       </div>
     </div>

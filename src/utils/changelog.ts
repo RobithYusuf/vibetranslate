@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.149',
+    date: '2026-12-30',
+    changes: [
+      { en: 'With large text the settings fit again: History shows its texts, and no button is cut off', id: 'Dengan teks besar, pengaturan muat lagi: Riwayat menampilkan teksnya, dan tidak ada tombol yang terpotong' },
+      { en: 'The first page no longer asks about usage numbers', id: 'Beranda tidak lagi menanyakan soal hitungan pemakaian' },
+    ],
+  },
+  {
     version: '1.0.148',
     date: '2026-12-30',
     changes: [

@@ -1,4 +1,3 @@
-import AskForCounts from './AskForCounts';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -106,7 +105,6 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
 
   return (
     <>
-      <AskForCounts />
       <Section>
         <div className="grid min-h-[236px] grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] overflow-hidden rounded-group border border-line bg-group">
           {trial.view ?? <FeatureDemo key={`${item.id}${again}`} feature={item.id} shortcut={item.keys} ending={endingOf(item.keys)} onStep={setStep} big={s.prefs.popupSize !== 'compact'} position={isLinux() && s.voicePopupPosition === 'notch' ? 'top' : s.voicePopupPosition} />}
@@ -149,8 +147,8 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
             {headings.map((under) => {
               const row = items.filter((i) => i.under === under && (more || !i.aside));
               return (
-                <div key={under} className={`grid flex-1 gap-px ${more ? 'grid-cols-2 min-[880px]:grid-cols-3 min-[980px]:grid-cols-[104px_repeat(3,minmax(0,1fr))]' : 'grid-cols-2 min-[820px]:grid-cols-[104px_repeat(2,minmax(0,1fr))]'}`}>
-                  <div className={`flex items-center bg-group px-3.5 pb-0.5 pt-2.5 text-[13px] font-semibold leading-tight text-ink ${more ? 'col-span-2 min-[880px]:col-span-3 min-[980px]:col-span-1 min-[980px]:py-2.5' : 'col-span-2 min-[820px]:col-span-1 min-[820px]:py-2.5'}`}>{t(under)}</div>
+                <div key={under} className={`grid flex-1 gap-px ${more ? 'grid-cols-2 w880:grid-cols-3 w980:grid-cols-[104px_repeat(3,minmax(0,1fr))]' : 'grid-cols-2 w820:grid-cols-[104px_repeat(2,minmax(0,1fr))]'}`}>
+                  <div className={`flex items-center bg-group px-3.5 pb-0.5 pt-2.5 text-[13px] font-semibold leading-tight text-ink ${more ? 'col-span-2 w880:col-span-3 w980:col-span-1 w980:py-2.5' : 'col-span-2 w820:col-span-1 w820:py-2.5'}`}>{t(under)}</div>
                   {row.map((i) => {
                     const on = i.id === item.id;
                     return (
@@ -170,8 +168,8 @@ export default function HomeTab({ onShortcuts, onScreenshots, onFiles }: {
                       </button>
                     );
                   })}
-                  {row.length < wide && <div className={`bg-group ${more ? 'hidden min-[880px]:block' : ''}`} style={{ gridColumn: `span ${wide - row.length}` }} />}
-                  {more && row.length % 2 > 0 && <div className="bg-group min-[880px]:hidden" />}
+                  {row.length < wide && <div className={`bg-group ${more ? 'hidden w880:block' : ''}`} style={{ gridColumn: `span ${wide - row.length}` }} />}
+                  {more && row.length % 2 > 0 && <div className="bg-group w880:hidden" />}
                 </div>
               );
             })}
