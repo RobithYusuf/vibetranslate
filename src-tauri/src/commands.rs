@@ -369,7 +369,7 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
         // macOS hands key status to our main window (primary display), and the Cmd+C then
         // races an app-level refocus. The popup is click-driven (no keyboard handlers),
         // so it never needs focus — clicking a button focuses it on demand anyway.
-        window.show().map_err(|e| e.to_string())?;
+        appear(&app, &window, true)?;
     } else {
         #[allow(unused_mut)]
         let mut builder = WebviewWindowBuilder::new(&app, "popup", WebviewUrl::App("index.html#/popup".into()))
@@ -393,7 +393,10 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
             builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(16.0, 23.0));
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 23.0))
+                // Shown once it is in its place and has been painted: it used to flash up empty
+                // in the middle of the first screen, and jump from there.
+                .visible(false);
         }
 
         let window = build_over_all(|| builder.build()).map_err(|e: tauri::Error| e.to_string())?;
@@ -401,9 +404,19 @@ pub async fn show_popup(app: AppHandle, result: serde_json::Value) -> Result<(),
         #[cfg(not(target_os = "macos"))]
         dress_window(&window);
         #[cfg(target_os = "macos")]
-        set_popup_spaces(&window);
-        #[cfg(target_os = "macos")]
-        keep_page_awake(&window);
+        {
+            set_popup_spaces(&window);
+            keep_page_awake(&window);
+            let n = next_fade("popup");
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio_sleep_ms(90).await;
+                // Unless it was closed again already.
+                if is_latest_fade("popup", n) {
+                    let _ = appear(&app, &window, true);
+                }
+            });
+        }
     }
     Ok(())
 }
@@ -495,6 +508,7 @@ pub const SCREENSHOT_PREVIEW_FILE: &str = "last-screenshot.png";
 pub async fn hide_popup(app: AppHandle) -> Result<(), String> {
     *POPUP_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if let Some(window) = app.get_webview_window("popup") {
+        next_fade("popup"); // one that was about to be shown is not
         window.hide().map_err(|e| e.to_string())?;
         mark_hidden(&POPUP_HIDDEN_AT, true);
         // Empty for the next one, which otherwise began with a glimpse of this one.
@@ -588,6 +602,8 @@ pub async fn show_loading(app: AppHandle, x: Option<f64>, y: Option<f64>, positi
         set_overlay_level(&window);
         #[cfg(target_os = "macos")]
         round_hud_window(&window, LOADING_RADIUS);
+        #[cfg(target_os = "macos")]
+        moves_by_itself(&window);
         #[cfg(target_os = "macos")]
         crate::mac_pointer::watch(&window);
         #[cfg(target_os = "macos")]
@@ -1837,12 +1853,24 @@ fn appear(app: &AppHandle, window: &tauri::WebviewWindow, fade: bool) -> Result<
     #[cfg(target_os = "macos")]
     if let Ok(ptr) = window.ns_window() {
         let ns = ptr as usize;
+        // "Translating…" comes in as the recording popup does: it glides into its place. The others
+        // may be given another size by their page meanwhile, which a glide would undo.
+        let glides = window.label() == "loading";
         return app
             .run_on_main_thread(move || unsafe {
                 use cocoa::base::{id, BOOL, NO, YES};
                 use objc::{msg_send, sel, sel_impl};
                 let ns = ns as id;
                 let visible: BOOL = msg_send![ns, isVisible];
+                if fade && glides && visible != YES {
+                    let place: cocoa::foundation::NSRect = msg_send![ns, frame];
+                    let _: () = msg_send![ns, setAlphaValue: 0.0f64];
+                    let _: () = msg_send![ns, setFrame: overlay_motion::offset(place, false) display: NO];
+                    let _: () = msg_send![ns, setIgnoresMouseEvents: NO];
+                    let _: () = msg_send![ns, orderFrontRegardless];
+                    overlay_motion::animate(ns, place, 1.0, overlay_motion::IN_SECS, overlay_motion::IN_CURVE);
+                    return;
+                }
                 // Shown again while it was fading out: carry on from where it is.
                 if !fade {
                     let _: () = msg_send![ns, setAlphaValue: 1.0f64];
@@ -2140,6 +2168,8 @@ pub fn ensure_recording_window(app: &AppHandle) {
         #[cfg(target_os = "macos")]
         round_hud_window(&window, 14.0);
         #[cfg(target_os = "macos")]
+        moves_by_itself(&window);
+        #[cfg(target_os = "macos")]
         crate::mac_pointer::watch(&window);
         #[cfg(target_os = "macos")]
         keep_page_awake(&window);
@@ -2151,6 +2181,21 @@ pub fn ensure_recording_window(app: &AppHandle) {
 /// Let the page be see-through where it draws nothing: in the notch the window is clear and the
 /// page opens its black shape out of the camera housing. (The pill and the capsule paint their
 /// whole window, so they look the same as before.)
+/// macOS lets a window grow a little as it is ordered in and shrink as it goes. For one that moves in a way of its own
+/// that is a second movement on top: its edges trembled by a point or two.
+#[cfg(target_os = "macos")]
+fn moves_by_itself(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|wv| unsafe {
+        use cocoa::base::{id, nil};
+        use objc::{msg_send, sel, sel_impl};
+        let ns = wv.ns_window() as id;
+        if ns != nil {
+            const NONE: isize = 2; // NSWindowAnimationBehaviorNone
+            let _: () = msg_send![ns, setAnimationBehavior: NONE];
+        }
+    });
+}
+
 #[cfg(target_os = "macos")]
 fn see_through_page(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|wv| unsafe {
@@ -2690,12 +2735,14 @@ pub fn ensure_transcript_window(app: &AppHandle) {
             .always_on_top(true)
             .focused(false)
             .skip_taskbar(true)
-            // Paint the native window in the overlay's own colour BEFORE any web content
-            // exists. Without it a window shown before React has mounted is a blank WHITE
-            // rectangle — which is exactly what a user saw the moment this window stopped
-            // being created at startup.
-            .background_color(tauri::window::Color(28, 28, 30, 255))
             .visible(false);
+    // Paint the native window in the overlay's own colour BEFORE any web content exists. Without it
+    // a window shown before React has mounted is a blank WHITE rectangle. On macOS the window is
+    // clear instead: the page draws the panel and lets it come out of the popup above it.
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.background_color(tauri::window::Color(28, 28, 30, 255));
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -2718,23 +2765,46 @@ pub fn ensure_transcript_window(app: &AppHandle) {
         #[cfg(target_os = "macos")]
         set_overlay_level(&_window);
         #[cfg(target_os = "macos")]
-        round_hud_window(&_window, 16.0);
-        #[cfg(target_os = "macos")]
-        keep_page_awake(&_window);
+        {
+            round_hud_window(&_window, 16.0);
+            // A shadow of the system is drawn once and stays behind while the panel moves.
+            let _ = _window.set_shadow(false);
+            see_through_page(&_window);
+            moves_by_itself(&_window);
+            keep_page_awake(&_window);
+        }
     }
+}
+
+/// How high the live text may become: ~30% of the screen it is on. A fixed cap was a third of a laptop screen and a sliver of a
+/// 4K one. Past it the text scrolls inside, always showing the tail.
+fn transcript_most(window: &tauri::WebviewWindow) -> f64 {
+    let screen = window.current_monitor().ok().flatten().map(|m| m.size().height as f64 / m.scale_factor().max(0.5));
+    (screen.unwrap_or(900.0) * 0.3).clamp(120.0, 320.0)
 }
 
 /// Place it under the listening pill, centred on the same monitor.
 fn position_transcript_window(app: &AppHandle) {
+    place_transcript(app, None);
+}
+
+/// The same, with another height in one step. True when it stands above the pill.
+fn place_transcript(app: &AppHandle, height: Option<f64>) -> bool {
     let (Some(rec), Some(tr)) = (
         app.get_webview_window("recording"),
         app.get_webview_window("transcript"),
     ) else {
-        return;
+        return false;
     };
-    let Some(monitor) = active_monitor(&rec) else { return };
+    let Some(monitor) = active_monitor(&rec) else { return false };
     let (rw, rh) = window_size_in_space(&rec);
-    let (tw, th) = window_size_in_space(&tr);
+    let (tw, mut th) = window_size_in_space(&tr);
+    if let Some(h) = height {
+        // Elsewhere our space counts in the pixels of the screen.
+        th = if cfg!(target_os = "macos") { h } else { h * tr.scale_factor().unwrap_or(1.0).max(0.5) };
+        #[cfg(not(target_os = "macos"))]
+        let _ = tr.set_size(tauri::Size::Logical(tauri::LogicalSize { width: 520.0, height: h }));
+    }
 
     // Read the pill's actual position rather than recomputing it: the user can choose top,
     // centre or bottom, and guessing would put the transcript in the wrong place for two of
@@ -2772,8 +2842,38 @@ fn position_transcript_window(app: &AppHandle) {
     // Below the pill when there is room; above it when the pill sits at the bottom of the
     // screen (the "bottom" popup position) — otherwise the transcript landed off-screen.
     let below = ry + rh + 8.0;
-    let y = if below + th <= r.y + r.h { below } else { (ry - th - 8.0).max(r.y) };
+    // On the side where it has room for all it may become: it changed sides in the middle of a sentence when it grew.
+    let most = transcript_most(&tr) * if cfg!(target_os = "macos") { 1.0 } else { tr.scale_factor().unwrap_or(1.0).max(0.5) };
+    let above = below + most > r.y + r.h && ry - most - 8.0 >= r.y;
+    let y = if above { (ry - th - 8.0).max(r.y) } else { below };
+    #[cfg(target_os = "macos")]
+    if height.is_some() {
+        set_window_frame(app, &tr, (x, y), (tw, th));
+        return above;
+    }
     set_window_pos(&tr, x, y);
+    above
+}
+
+/// Place and size in one step: one after the other, a window that grows upwards was seen in between.
+#[cfg(target_os = "macos")]
+fn set_window_frame(app: &AppHandle, window: &tauri::WebviewWindow, (x, y): (f64, f64), (w, h): (f64, f64)) {
+    let Ok(ns) = window.ns_window() else { return };
+    let ns = ns as usize;
+    let _ = on_main(app, move || unsafe {
+        use cocoa::base::{id, nil, YES};
+        use cocoa::foundation::{NSPoint, NSRect, NSSize};
+        use objc::{class, msg_send, sel, sel_impl};
+        // AppKit counts upwards from the lower edge of the first screen.
+        let screens: id = msg_send![class!(NSScreen), screens];
+        let first: id = msg_send![screens, firstObject];
+        if first == nil {
+            return;
+        }
+        let screen: NSRect = msg_send![first, frame];
+        let place = NSRect::new(NSPoint::new(x, screen.size.height - y - h), NSSize::new(w, h));
+        let _: () = msg_send![ns as id, setFrame: place display: YES];
+    });
 }
 
 #[tauri::command]
@@ -2789,37 +2889,29 @@ pub async fn show_transcript(app: AppHandle) -> Result<(), String> {
         // Without the keyboard: the listening pill is where Enter and Esc belong. (Showing it used
         // to take the keyboard, and giving it back brought our app to the front again, over
         // whatever the user had clicked on since starting to speak.) Elsewhere the window
-        // is not focusable at all.
-        appear(&app, &w, true)?;
+        // is not focusable at all. On macOS its page lets the panel come out of the popup.
+        appear(&app, &w, !cfg!(target_os = "macos"))?;
     }
     Ok(())
+}
+
+/// How high it may be, and whether it stands above the pill: then its panel opens upwards.
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct TranscriptPlace {
+    height: f64,
+    above: bool,
 }
 
 /// Grow or shrink the transcript window to fit its text (the webview measures it), clamped,
 /// then re-place it: under the pill, or above it when the pill sits at the bottom of the
 /// screen, so a taller window never covers the pill or runs off-screen.
 #[tauri::command]
-pub async fn resize_transcript_window(app: AppHandle, height: f64) -> Result<(), String> {
+pub async fn resize_transcript_window(app: AppHandle, height: f64) -> Result<TranscriptPlace, String> {
     if let Some(w) = app.get_webview_window("transcript") {
-        // At most ~30% of the screen it is on: a fixed cap was a third of a laptop screen and
-        // a sliver of a 4K one. Past the cap the text scrolls inside, always showing the tail.
-        let screen_h = w
-            .current_monitor()
-            .ok()
-            .flatten()
-            .map(|m| m.size().height as f64 / m.scale_factor().max(0.5))
-            .unwrap_or(900.0);
-        let max_h = (screen_h * 0.3).clamp(120.0, 320.0);
-        let h = height.clamp(74.0, max_h);
-        let cur = window_size_in_space(&w).1;
-        if (cur - h).abs() < 2.0 {
-            return Ok(()); // unchanged: skip the native resize + reposition
-        }
-        w.set_size(tauri::Size::Logical(tauri::LogicalSize { width: 520.0, height: h }))
-            .map_err(|e| e.to_string())?;
-        position_transcript_window(&app);
+        let h = height.clamp(74.0, transcript_most(&w));
+        return Ok(TranscriptPlace { height: h, above: place_transcript(&app, Some(h)) });
     }
-    Ok(())
+    Err("no window".into())
 }
 
 #[tauri::command]

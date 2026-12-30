@@ -125,6 +125,8 @@ jobs:
         run: node scripts/fetch-speech-library.mjs
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
+      # As strict as macOS is with an app that Apple has looked over: what is not in the entitlements is refused.
+      - run: codesign --force --sign - --options runtime --entitlements src-tauri/Entitlements.plist --identifier id.vibetranslate.desktop src-tauri/target/debug/vibetranslate
       - run: node scripts/smoke/smoke.mjs src-tauri/target/debug/vibetranslate smoke-out
         if: ${{ !inputs.drag }}
         env:

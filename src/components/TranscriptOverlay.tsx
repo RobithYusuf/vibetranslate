@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { onLiveTranscript } from '@/services/sttStream';
 import { useI18n } from '@/i18n';
 import { isMac } from '@/utils/helpers';
 import { Cap, finishCaps } from '@/components/KeyCaps';
+import { night } from '@/skins/PopupScene';
+import { useSkin } from '@/skins/useSkin';
 
 const IS_MAC = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
 const MOD = IS_MAC ? '⌘' : 'Ctrl';
@@ -25,17 +27,45 @@ function tokens(text: string, k: 'final' | 'live'): { t: string; k: 'final' | 'l
   return text ? text.split(/(\s+)/).filter(Boolean).map((t) => ({ t, k })) : [];
 }
 
+interface View { committed: string; live: string; keys: boolean; finishKey?: string; holdToTalk?: boolean; from?: number; black?: boolean; /** The dictation is over. */ over?: boolean }
+
+const WIDTH = 520;
+/** The panel folds up in this time (vt-panel in styles.css); the window has faded out by then, too. */
+const FOLD_MS = 220;
+const GROW_MS = 280;
+
+/** Several words at once come one after the other, and a word that was heard anew only settles instead of coming in again.
+ *  Kept from picture to picture: a delay that changes would start the movement anew. */
+function useFlow(words: string[]) {
+  const was = useRef<{ t: string; wait: number; turn: number }[]>([]);
+  const before = was.current;
+  let fresh = 0;
+  was.current = words.map((t, i) => {
+    const old = before[i];
+    if (!old) return { t, wait: Math.min(fresh++ * 26, 210), turn: 0 };
+    // "sel" that goes on to "selamat" is the same word, still being heard.
+    if (old.t === t || t.toLowerCase().startsWith(old.t.toLowerCase())) return { ...old, t };
+    return { t, wait: 0, turn: old.turn + 1 };
+  });
+  return was.current;
+}
+
 export function TranscriptOverlay() {
   // Frozen (editable) text and the part still being recognised, from RecordingOverlay, which
   // owns the dictation. `keys`: whether edit keys reach the overlay right now (they do only
   // while one of our windows holds the keyboard; on Windows it may not).
   const { t } = useI18n();
-  const [committed, setCommitted] = useState('');
-  const [live, setLive] = useState('');
-  const [keys, setKeys] = useState(false);
-  const [finishKey, setFinishKey] = useState('');
-  const [holdToTalk, setHoldToTalk] = useState(false);
+  const [skin] = useSkin();
+  const [view, setView] = useState<View>({ committed: '', live: '', keys: false });
+  const { committed, live, keys, finishKey = '', holdToTalk = false } = view;
   const [focused, setFocused] = useState(false);
+  // macOS: the window is clear, and the panel comes out of the popup above it and folds back into it, as the notch does.
+  // Elsewhere the window itself is the panel.
+  const [open, setOpen] = useState(false);
+  const [folding, setFolding] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState({ height: 74, above: false });
+  const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const text = committed || live;
   const boxRef = useRef<HTMLDivElement>(null);
   const hintsRef = useRef<HTMLDivElement>(null);
@@ -43,28 +73,33 @@ export function TranscriptOverlay() {
   // When the user scrolled up on purpose, reading back, the tail-follow waits instead of
   // yanking the view down on every new word.
   const userScrolledAtRef = useRef(0);
-
+  const gliding = useRef(0);
+  const lastHeightRef = useRef(0);
 
   useEffect(() => {
     let un: (() => void) | undefined;
-    onLiveTranscript((p) => {
-      // A final result means the window is about to hide; clearing here keeps the PREVIOUS
-      // session's sentence from flashing up when the next session opens the window.
-      if (p.isFinal) { setCommitted(''); setLive(''); }
-    }).then((f) => { un = f; });
-    const unView = listen<{ committed: string; live: string; keys: boolean; finishKey?: string; holdToTalk?: boolean }>('transcript-view', (e) => {
-      setCommitted(e.payload.committed);
-      setLive(e.payload.live);
-      setKeys(e.payload.keys);
-      setFinishKey(e.payload.finishKey || '');
-      setHoldToTalk(!!e.payload.holdToTalk);
+    const close = () => {
+      setOpen(false);
+      setFolding(true);
+      clearTimeout(closing.current);
+      // The words stay as they are while it folds. After that they go: the PREVIOUS session's
+      // sentence must not flash up when the next one opens the window.
+      closing.current = setTimeout(() => { setFolding(false); setView((v) => ({ ...v, committed: '', live: '' })); lastHeightRef.current = 0; }, FOLD_MS);
+    };
+    onLiveTranscript((p) => { if (p.isFinal) close(); }).then((f) => { un = f; });
+    const unView = listen<View>('transcript-view', (e) => {
+      if (e.payload.over) { close(); return; }
+      clearTimeout(closing.current);
+      setView(e.payload);
     });
     const onFocus = () => setFocused(true);
     const onBlur = () => setFocused(false);
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
+    document.documentElement.style.background = document.body.style.background = isMac() ? 'transparent' : '';
     return () => {
       un?.();
+      clearTimeout(closing.current);
       unView.then((f) => f());
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
@@ -86,27 +121,55 @@ export function TranscriptOverlay() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Follow the tail: a long dictation should show what was said last, not the beginning —
-  // unless the user scrolled up in the last few seconds to read something back.
-  // And size the window to the content; Rust caps it relative to the screen, after which the
-  // text scrolls inside it.
-  const lastHeightRef = useRef(0);
-  useEffect(() => {
-    const el = boxRef.current;
-    if (el && Date.now() - userScrolledAtRef.current > 3000) el.scrollTop = el.scrollHeight;
-    if (!el) return;
+  // Size the window to the content; Rust caps it relative to the screen, after which the text
+  // scrolls inside it. It grows before the panel does and shrinks after it, so that the panel
+  // can take its time: it used to jump to its new height with every line.
+  useLayoutEffect(() => {
+    if (!text) return;
     // The text's own height, not the box's: the box fills the window, so measuring it could
     // only ever grow the window, never shrink it back after a deletion. 22 = the box padding
     // (pt-3 + pb-2.5).
     const want = Math.ceil((contentRef.current?.offsetHeight ?? 0) + 22 + (hintsRef.current?.offsetHeight ?? 0));
-    if (Math.abs(want - lastHeightRef.current) < 4) return;
+    const last = lastHeightRef.current;
+    if (Math.abs(want - last) < 4) { setOpen(true); return; }
     lastHeightRef.current = want;
-    void invoke('resize_transcript_window', { height: want }).catch(() => { /* cosmetic */ });
-  }, [committed, live, keys, focused]);
+    const fit = () => invoke<{ height: number; above: boolean }>('resize_transcript_window', { height: want });
+    if (last && want < last && isMac()) {
+      setPlace((p) => ({ ...p, height: Math.max(74, want) }));
+      setTimeout(() => { if (lastHeightRef.current === want) void fit().catch(() => { /* cosmetic */ }); }, GROW_MS);
+      return;
+    }
+    void fit().then((p) => {
+      if (lastHeightRef.current !== want) return;
+      setPlace(p);
+      requestAnimationFrame(() => {
+        // The side it opens from is settled first: else it came from the one of the time before.
+        if (panelRef.current) void getComputedStyle(panelRef.current).clipPath;
+        setOpen(true);
+      });
+    }).catch(() => setOpen(true));
+  }, [committed, live, keys, focused, text]);
 
+  // Follow the tail: a long dictation should show what was said last, not the beginning —
+  // unless the user scrolled up in the last few seconds to read something back. It glides there.
+  useEffect(() => {
+    let frame = 0;
+    const follow = () => {
+      const el = boxRef.current;
+      if (!el || Date.now() - userScrolledAtRef.current <= 3000) return;
+      const left = el.scrollHeight - el.clientHeight - el.scrollTop;
+      if (left < 1) return;
+      gliding.current = Date.now();
+      el.scrollTop += Math.max(1, left * 0.2);
+      frame = requestAnimationFrame(follow);
+    };
+    frame = requestAnimationFrame(follow);
+    return () => cancelAnimationFrame(frame);
+  }, [committed, live, place]);
   const onScroll = () => {
     const el = boxRef.current;
     if (!el) return;
+    if (Date.now() - gliding.current < 120) return; // our own glide, not the user
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
     userScrolledAtRef.current = atBottom ? 0 : Date.now();
   };
@@ -120,24 +183,34 @@ export function TranscriptOverlay() {
     </span>
   );
 
+  const words = [...tokens(committed, 'final'), ...(committed && live ? [{ t: ' ', k: 'final' as const }] : []), ...tokens(live, 'live')];
+  const flow = useFlow(words.map((w) => w.t));
+  const mac = isMac();
+
   return (
-    <div className={`h-screen w-screen flex flex-col bg-hud-solid text-hud-ink overflow-hidden select-none ${isMac() ? 'rounded-[16px] shadow-[inset_0_0_0_1px_var(--hud-line)]' : ''}`}>
-      <div ref={boxRef} onScroll={onScroll} className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-3 pb-2.5">
+    <div className={`h-screen w-screen flex flex-col select-none ${place.above ? 'justify-end' : ''}`}>
+      <div
+        ref={panelRef}
+        {...(view.black ? { 'data-theme': 'dark', ...(skin === 'emerald' ? {} : { 'data-skin': skin }) } : night(skin))}
+        className={`flex flex-col text-hud-ink overflow-hidden ${view.black ? 'bg-black' : 'bg-hud-solid'} ${mac ? `vt-panel rounded-[16px] shadow-[inset_0_0_0_1px_var(--hud-line)] ${place.above ? 'is-above' : ''} ${open ? 'is-open' : folding ? 'is-folding' : ''}` : 'h-full'}`}
+        style={mac ? ({ height: place.height, '--vt-side': `${Math.max(0, (WIDTH - (view.from ?? WIDTH)) / 2)}px` } as CSSProperties) : undefined}
+      >
+      <div ref={boxRef} onScroll={onScroll} className="vt-panel-part flex-1 min-h-0 overflow-y-auto px-3.5 pt-3 pb-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {text ? (
           <p ref={contentRef} className="text-[13.5px] leading-[1.55]">
             {/* Frozen text is final and editable; the rest can still change as the
                 recogniser hears more, so it is drawn lighter. */}
             {/* Word by word, keyed by position across both parts: a new word eases in, and
                 a word that goes from provisional to final only changes colour in place. */}
-            {[...tokens(committed, 'final'), ...(committed && live ? [{ t: ' ', k: 'final' as const }] : []), ...tokens(live, 'live')].map((w, i) => (
+            {words.map((w, i) => (
               /^\s+$/.test(w.t) ? w.t : (
-                <span key={i} className={'vt-word ' + (w.k === 'final' ? 'text-hud-ink' : 'text-hud-2')}>{w.t}</span>
+                <span
+                  key={`${i}-${flow[i].turn}`}
+                  className={(flow[i].turn ? 'vt-word-anew ' : 'vt-word ') + (w.k === 'final' ? 'text-hud-ink' : 'text-hud-2')}
+                  style={flow[i].wait ? { animationDelay: `${flow[i].wait}ms` } : undefined}
+                >{w.t}</span>
               )
             ))}
-            {/* Static, not pulsing. A blinking caret next to text that is ALREADY changing on
-                its own reads as the whole overlay flickering — which is exactly how it was
-                reported. The text updating is signal enough that something is happening. */}
-            <span className="ml-1 inline-block h-[14px] w-[3px] translate-y-[2px] rounded-[1px] bg-hud-2" />
           </p>
         ) : (
           <p ref={contentRef} className="vt-shimmer text-[13px] italic text-hud-2">{t('vsListening')}…</p>
@@ -146,7 +219,7 @@ export function TranscriptOverlay() {
       {/* One quiet line. With the keyboard here: the edit keys. Without it (another app in
           front): only how to finish — the pill above already says it is still listening. */}
       {text && (
-        <div ref={hintsRef} className="shrink-0 border-t border-hud-line px-3.5 py-2 text-[11px] text-hud-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div ref={hintsRef} className="vt-panel-part shrink-0 border-t border-hud-line px-3.5 py-2 text-[11px] text-hud-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {keysHere ? (
             <>
               {hint(['⌫'], t('transcriptDelWord'))}
@@ -164,6 +237,7 @@ export function TranscriptOverlay() {
           ) : null}
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -134,8 +134,12 @@ jobs:
       # for a trusted identity, and a self-signed one is not trusted, only usable.
       - name: Import code-signing certificate
         env:
-          P12: ${{ secrets.MACOS_CODESIGN_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_CODESIGN_PASSWORD }}
+          P12: ${{ secrets.APPLE_DEVID_P12 || secrets.MACOS_CODESIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVID_P12 && secrets.APPLE_DEVID_PASSWORD || secrets.MACOS_CODESIGN_PASSWORD }}
+          BY_APPLE: ${{ secrets.APPLE_DEVID_P12 != '' }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
           test -n "$P12" || { echo "MACOS_CODESIGN_P12 secret is missing"; exit 1; }
@@ -149,7 +153,15 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/codesign.p12"
-          ID=$(security find-identity -p codesigning "$KC" | awk '/VibeTranslate Code Signing/ {print $2; exit}')
+          NAME='VibeTranslate Code Signing'
+          # With a certificate of Apple's: the hardened runtime, and Apple looks the app over (notarization).
+          if [ "$BY_APPLE" = true ]; then
+            NAME='Developer ID Application'
+            for v in "$API_KEY" "$API_KEY_ID" "$API_ISSUER"; do test -n "$v" || { echo "a secret for the notarization is missing"; exit 1; }; done
+            (umask 077; printf '%s\n' "$API_KEY" > "$RUNNER_TEMP/notary.p8")
+            { echo "APPLE_API_KEY=$API_KEY_ID"; echo "APPLE_API_ISSUER=$API_ISSUER"; echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8"; echo "SIGN_ARGS=--config src-tauri/tauri.apple.conf.json"; } >> "$GITHUB_ENV"
+          fi
+          ID=$(security find-identity -p codesigning "$KC" | grep "$NAME" | awk '{print $2; exit}')
           test -n "$ID" || { echo "signing identity not found in the imported certificate"; exit 1; }
           echo "APPLE_SIGNING_IDENTITY=$ID" >> "$GITHUB_ENV"
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
@@ -157,7 +169,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: --target aarch64-apple-darwin
+          args: --target aarch64-apple-darwin ${{ env.SIGN_ARGS }}
       # The certificate IS the permission identity: a different one (lost key, wrong secret)
       # would revoke every user's grants again. Fail the release rather than ship that.
       - name: Verify stable code signature
@@ -168,7 +180,15 @@ jobs:
           R=$(codesign -d -r- "$APP" 2>&1 | tail -1)
           echo "$R"
           echo "$R" | grep -q 'identifier "id.vibetranslate.desktop"'
-          echo "$R" | grep -q 'H"bb0506a1dbf08a3ff08dba35153178f5890813e0"'
+          if [ -n "${SIGN_ARGS:-}" ]; then
+            # Apple's: the team is the identity from then on. And it opens without a warning on a Mac that never saw it.
+            echo "$R" | grep -q "subject.OU\] = \"\?${{ vars.APPLE_TEAM_ID }}\"\?" && test -n "${{ vars.APPLE_TEAM_ID }}"
+            codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'com.apple.security.device.audio-input'
+            xcrun stapler validate "$APP"
+            spctl --assess --type execute --verbose=2 "$APP"
+          else
+            echo "$R" | grep -q 'H"bb0506a1dbf08a3ff08dba35153178f5890813e0"'
+          fi
       # The updater config is the one thing that, if it silently goes missing, strands every
       # installed user with no error anywhere. Checked against the built binary, not the repo.
       - name: Verify updater config survived the build
@@ -233,8 +253,12 @@ jobs:
       # for a trusted identity, and a self-signed one is not trusted, only usable.
       - name: Import code-signing certificate
         env:
-          P12: ${{ secrets.MACOS_CODESIGN_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_CODESIGN_PASSWORD }}
+          P12: ${{ secrets.APPLE_DEVID_P12 || secrets.MACOS_CODESIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVID_P12 && secrets.APPLE_DEVID_PASSWORD || secrets.MACOS_CODESIGN_PASSWORD }}
+          BY_APPLE: ${{ secrets.APPLE_DEVID_P12 != '' }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
           test -n "$P12" || { echo "MACOS_CODESIGN_P12 secret is missing"; exit 1; }
@@ -248,7 +272,15 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/codesign.p12"
-          ID=$(security find-identity -p codesigning "$KC" | awk '/VibeTranslate Code Signing/ {print $2; exit}')
+          NAME='VibeTranslate Code Signing'
+          # With a certificate of Apple's: the hardened runtime, and Apple looks the app over (notarization).
+          if [ "$BY_APPLE" = true ]; then
+            NAME='Developer ID Application'
+            for v in "$API_KEY" "$API_KEY_ID" "$API_ISSUER"; do test -n "$v" || { echo "a secret for the notarization is missing"; exit 1; }; done
+            (umask 077; printf '%s\n' "$API_KEY" > "$RUNNER_TEMP/notary.p8")
+            { echo "APPLE_API_KEY=$API_KEY_ID"; echo "APPLE_API_ISSUER=$API_ISSUER"; echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8"; echo "SIGN_ARGS=--config src-tauri/tauri.apple.conf.json"; } >> "$GITHUB_ENV"
+          fi
+          ID=$(security find-identity -p codesigning "$KC" | grep "$NAME" | awk '{print $2; exit}')
           test -n "$ID" || { echo "signing identity not found in the imported certificate"; exit 1; }
           echo "APPLE_SIGNING_IDENTITY=$ID" >> "$GITHUB_ENV"
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
@@ -256,7 +288,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: --target x86_64-apple-darwin
+          args: --target x86_64-apple-darwin ${{ env.SIGN_ARGS }}
       # The certificate IS the permission identity: a different one (lost key, wrong secret)
       # would revoke every user's grants again. Fail the release rather than ship that.
       - name: Verify stable code signature
@@ -267,7 +299,15 @@ jobs:
           R=$(codesign -d -r- "$APP" 2>&1 | tail -1)
           echo "$R"
           echo "$R" | grep -q 'identifier "id.vibetranslate.desktop"'
-          echo "$R" | grep -q 'H"bb0506a1dbf08a3ff08dba35153178f5890813e0"'
+          if [ -n "${SIGN_ARGS:-}" ]; then
+            # Apple's: the team is the identity from then on. And it opens without a warning on a Mac that never saw it.
+            echo "$R" | grep -q "subject.OU\] = \"\?${{ vars.APPLE_TEAM_ID }}\"\?" && test -n "${{ vars.APPLE_TEAM_ID }}"
+            codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'com.apple.security.device.audio-input'
+            xcrun stapler validate "$APP"
+            spctl --assess --type execute --verbose=2 "$APP"
+          else
+            echo "$R" | grep -q 'H"bb0506a1dbf08a3ff08dba35153178f5890813e0"'
+          fi
       # The updater config is the one thing that, if it silently goes missing, strands every
       # installed user with no error anywhere. Checked against the built binary, not the repo.
       - name: Verify updater config survived the build

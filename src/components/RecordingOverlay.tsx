@@ -335,10 +335,9 @@ export default function RecordingOverlay() {
       liveRef.current = null;
     }
     editorRef.current.reset();
-    void emitTo('transcript', 'transcript-view', { committed: '', live: '', keys: false }).catch(() => {});
     setLiveText('');
     transcriptShownRef.current = false;
-    void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+    closeTranscript();
     startedRef.current = false;
     setRecStartedAt(0); // stop the elapsed ticker even when status stays 'recording' (cancel path)
     void restoreAudio();
@@ -487,7 +486,7 @@ export default function RecordingOverlay() {
           diag('voice', `stopped ${recMs}ms after the mic went live: ended quietly`);
           void restoreAudio();
           setLiveText('');
-          void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+          closeTranscript();
           if (stale()) return;
           finishSession('cancel');
           return;
@@ -503,7 +502,7 @@ export default function RecordingOverlay() {
         // The transcript window's job ended with the recording. Leaving it up while the paste
         // pipeline runs made the whole feature look like it was still listening.
         setLiveText('');
-        void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+        closeTranscript();
 
         // Min-duration guard: only trust the VAD's "no speech" when THIS stop was the VAD's own
         // decision (auto). On a MANUAL finish (Done / Enter / re-press) the user stopped on
@@ -881,7 +880,7 @@ export default function RecordingOverlay() {
         announce('pasting');
         // The live transcript panel has done its job: drop it before the paste so the text
         // lands in the target with nothing of ours sitting over it.
-        void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+        closeTranscript();
         await offerText(out);
         await sleep(50); // the clipboard write is synchronous; this only lets the pasteboard settle
         const landed = await simulatePasteToApp(targetAppRef.current || '', targetPosRef.current, targetPidRef.current, out, leftRef.current, config.voiceReturn === 'stay');
@@ -1149,7 +1148,7 @@ export default function RecordingOverlay() {
           if (e instanceof TooSlow) {
             restLive();
             setLiveText('');
-            void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+            closeTranscript();
           }
         });
         if (!payload.config.liveLater) beginLive();
@@ -1338,6 +1337,16 @@ export default function RecordingOverlay() {
   const editorRef = useRef(new LiveEditor());
   // One source of truth for what the transcript window shows: frozen (editable) text and the
   // part still being recognised, plus whether edit keys will actually reach us right now.
+  /** Its panel folds back up into this popup, with the words it had, while the window fades. */
+  const closeTranscript = () => {
+    void emitTo('transcript', 'transcript-view', { committed: '', live: '', keys: false, over: true }).catch(() => {});
+    void invoke('hide_transcript').catch(() => { /* cosmetic */ });
+  };
+  /** What the panel of the live text comes out of: as wide as this popup is now, and as black as the notch. */
+  const popupNow = () => {
+    const l = layoutRef.current;
+    return { from: !l.notch ? window.innerWidth : smallRef.current ? smallNotchWidth(l) : l.notchWidth + 2 * l.wing, black: l.notch };
+  };
   const publishView = () => {
     const v = editorRef.current.view();
     // The eight-language live model is English-leaning and spells an Indonesian "hai" as "high". Display only:
@@ -1357,6 +1366,7 @@ export default function RecordingOverlay() {
       keys: document.hasFocus() || keysRef.current,
       finishKey: configRef.current?.finishKey || '',
       holdToTalk: !!configRef.current?.holdToTalk,
+      ...popupNow(),
     }).catch(() => { /* cosmetic */ });
   };
   // Focus moving to or from this window changes what the hint row should say (edit keys vs

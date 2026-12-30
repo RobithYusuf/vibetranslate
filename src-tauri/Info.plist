@@ -6,5 +6,7 @@
 	<string>VibeTranslate uses your microphone for voice-to-text input to transcribe and translate speech.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>VibeTranslate listens to the sound your computer plays to show live subtitles. It is understood on this computer and never sent or saved.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>VibeTranslate asks System Events to copy and paste for you when the direct way does not work.</string>
 </dict>
 </plist>

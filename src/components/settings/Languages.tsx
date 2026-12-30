@@ -35,11 +35,14 @@ function Line({ icon, title, from, middle, to, same }: { icon: ReactNode; title:
   const { t } = useI18n();
   return (
     <div className="px-3.5 py-2.5">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,196px)_28px_minmax(0,196px)] items-center gap-2">
-        <span className="flex min-w-0 items-center gap-2.5 text-[13px] text-ink"><span className="shrink-0 text-ink-2">{icon}</span><span className="min-w-0 leading-[1.3]">{title}</span></span>
-        {from}
-        {middle}
-        {to}
+      {/* Without room for both (large text, a small window) the menus go under the name. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex min-w-0 grow-[9999] basis-[160px] items-center gap-2.5 text-[13px] text-ink"><span className="shrink-0 text-ink-2">{icon}</span><span className="min-w-0 leading-[1.3]">{title}</span></span>
+        <div className="grid min-w-0 grow basis-[436px] grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)] items-center gap-2">
+          {from}
+          {middle}
+          {to}
+        </div>
       </div>
       {same && <p className="mt-2 text-right text-[12px] leading-[1.4] text-warn">{t('langSame')}</p>}
     </div>

@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "macOS": {
+      "hardenedRuntime": true,
+      "entitlements": "./Entitlements.plist"
+    }
+  }
+}

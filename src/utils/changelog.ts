@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.150',
+    date: '2026-12-31',
+    changes: [
+      { en: 'The live text comes out of the recording popup and folds back into it, and its words flow in', id: 'Teks langsung keluar dari popup rekaman lalu melipat kembali, dan kata-katanya masuk dengan halus' },
+      { en: 'Fixed: the app could stand still at the moment a dictation ended', id: 'Diperbaiki: aplikasi bisa macet tepat saat dikte selesai' },
+      { en: 'The window of a translation appears gently, already in its place', id: 'Jendela terjemahan muncul dengan lembut, langsung di tempatnya' },
+    ],
+  },
+  {
     version: '1.0.149',
     date: '2026-12-30',
     changes: [

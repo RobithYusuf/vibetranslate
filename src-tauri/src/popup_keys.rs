@@ -89,40 +89,82 @@ pub fn borrow(app: &AppHandle) -> bool {
     true
 }
 
-fn take(app: &AppHandle) -> bool {
-    let mut held = borrowed();
-    let all = app.global_shortcut();
-    for (key, act, spare) in KEYS {
-        if held.contains(&key) {
+/// Counts how often the keys were given back: one that was being borrowed just then is given back as well.
+static GIVEN: AtomicU64 = AtomicU64::new(0);
+
+/// Borrows those that `wanted` names. The list is never locked while a key is registered or given back: that is done by the main
+/// thread and waited for, and the main thread itself comes here (`after_reset`). On 2026-12-30 the two waited for each other, and the
+/// app stood still for good.
+fn lend(wanted: &[(&'static str, bool)], register: impl Fn(&'static str) -> Result<(), String>, unregister: impl Fn(&'static str)) -> Result<(), String> {
+    let given = GIVEN.load(SeqCst);
+    for &(key, spare) in wanted {
+        if borrowed().contains(&key) {
             continue;
         }
-        let taken = all.on_shortcut(key, move |app, _, ev| {
-            if ev.state == ShortcutState::Pressed {
-                let _ = app.emit_to("recording", "voice-key", act);
+        match register(key) {
+            Ok(()) => {
+                let mut held = borrowed();
+                if GIVEN.load(SeqCst) != given {
+                    drop(held);
+                    unregister(key);
+                    return Err("given back meanwhile".into());
+                }
+                if !held.contains(&key) {
+                    held.push(key);
+                }
             }
-        });
-        match taken {
-            Ok(()) => held.push(key),
-            Err(_) if spare => {}
-            Err(e) => {
-                crate::diag::log("voice", &format!("the popup takes the keyboard: no {key} ({e})"));
-                return false;
-            }
+            // Somebody else of ours was quicker.
+            Err(_) if spare || borrowed().contains(&key) => {}
+            Err(e) => return Err(format!("no {key} ({e})")),
         }
     }
-    true
+    Ok(())
+}
+
+/// Gives back those that `which` names. True when there were any.
+fn release(which: impl Fn(&str) -> bool, unregister: impl Fn(&'static str)) -> bool {
+    let out: Vec<&'static str> = {
+        let mut held = borrowed();
+        GIVEN.fetch_add(1, SeqCst);
+        let (out, stay) = held.drain(..).partition(|k| which(k));
+        *held = stay;
+        out
+    };
+    out.iter().for_each(|key| unregister(key));
+    !out.is_empty()
+}
+
+fn unregister(app: &AppHandle) -> impl Fn(&'static str) + '_ {
+    |key| {
+        let _ = app.global_shortcut().unregister(key);
+    }
+}
+
+fn take(app: &AppHandle) -> bool {
+    let wanted: Vec<(&'static str, bool)> = KEYS.iter().map(|k| (k.0, k.2)).collect();
+    let register = |key: &'static str| {
+        let act = KEYS.iter().find(|k| k.0 == key).map_or("", |k| k.1);
+        app.global_shortcut()
+            .on_shortcut(key, move |app, _, ev| {
+                if ev.state == ShortcutState::Pressed {
+                    let _ = app.emit_to("recording", "voice-key", act);
+                }
+            })
+            .map_err(|e| e.to_string())
+    };
+    match lend(&wanted, register, unregister(app)) {
+        Ok(()) => true,
+        Err(e) => {
+            crate::diag::log("voice", &format!("the popup takes the keyboard: {e}"));
+            false
+        }
+    }
 }
 
 fn give_back(app: &AppHandle) {
-    let mut held = borrowed();
-    if held.is_empty() {
-        return;
+    if release(|_| true, unregister(app)) {
+        let _ = app.emit_to("recording", "voice-keys", false);
     }
-    for key in held.drain(..) {
-        let _ = app.global_shortcut().unregister(key);
-    }
-    drop(held);
-    let _ = app.emit_to("recording", "voice-keys", false);
 }
 
 /// The shortcuts of the app were all registered anew, which took ours away with the old ones.
@@ -199,6 +241,38 @@ fn watch(app: &AppHandle, pid: i32, turn: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The main thread registers and gives back, and comes here itself: whoever waits for it must not hold the list.
+    #[test]
+    fn the_list_is_free_while_the_main_thread_is_waited_for() {
+        let free = || assert!(BORROWED.try_lock().is_ok(), "held while waiting: the app would stand still");
+        let (on, off) = (Mutex::new(vec![]), Mutex::new(vec![]));
+        let wanted = [("Enter", false), ("Escape", false), ("Backspace", true)];
+        let register = |k: &'static str| {
+            free();
+            on.lock().unwrap().push(k);
+            if k == "Backspace" { Err("taken".to_string()) } else { Ok(()) }
+        };
+        let back = |k: &'static str| {
+            free();
+            off.lock().unwrap().push(k);
+        };
+        lend(&wanted, register, back).unwrap();
+        assert_eq!(*borrowed(), ["Enter", "Escape"]);
+        assert!(release(|k| k != "Escape", back));
+        assert_eq!((borrowed().clone(), off.lock().unwrap().clone()), (vec!["Escape"], vec!["Enter"]));
+        assert!(release(|_| true, back) && !release(|_| true, back));
+        // Given back in the moment in which one is being borrowed: it does not stay with us.
+        off.lock().unwrap().clear();
+        let late = |_: &'static str| {
+            release(|_| true, |_| {});
+            Ok(())
+        };
+        assert!(lend(&wanted, late, back).is_err());
+        assert_eq!((borrowed().len(), off.lock().unwrap().clone()), (0, vec!["Enter"]));
+        // One that nobody can do without.
+        assert!(lend(&wanted, |_| Err("no".into()), back).is_err());
+    }
 
     #[test]
     fn a_click_on_the_popup_is_no_other_place() {
