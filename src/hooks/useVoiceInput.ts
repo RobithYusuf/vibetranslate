@@ -123,7 +123,9 @@ export function useVoiceInput() {
   const reEmitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startingRef = useRef(false);
   const stopAfterStartRef = useRef(false);
-  const sessionCounterRef = useRef(0);
+  // From the clock, not from 0: this page is closed when idle and built again while the overlay may live on. Counting anew
+  // gave a new run the number of an old one, and the overlay took it for a repeat: a popup that never began to listen.
+  const sessionCounterRef = useRef(Date.now());
 
   const clearReEmit = () => {
     if (reEmitRef.current) { clearTimeout(reEmitRef.current); reEmitRef.current = null; }

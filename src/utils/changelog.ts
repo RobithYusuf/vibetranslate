@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.148',
+    date: '2026-12-30',
+    changes: [
+      { en: 'Voice to text: the popup always listens, also after the app was not used for some minutes', id: 'Suara ke teks: popup selalu mendengarkan, juga setelah aplikasinya beberapa menit tidak dipakai' },
+    ],
+  },
+  {
     version: '1.0.147',
     date: '2026-12-30',
     changes: [
