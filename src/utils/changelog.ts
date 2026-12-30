@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.151',
+    date: '2026-12-31',
+    changes: [
+      { en: 'Mac: checked by Apple, so it opens without the warning about an unknown developer', id: 'Mac: sudah diperiksa Apple, jadi terbuka tanpa peringatan pembuat tidak dikenal' },
+      { en: 'Mac: after this update, allow the microphone and Accessibility once more', id: 'Mac: setelah update ini, izinkan lagi mikrofon dan Aksesibilitas satu kali' },
+    ],
+  },
+  {
     version: '1.0.150',
     date: '2026-12-31',
     changes: [

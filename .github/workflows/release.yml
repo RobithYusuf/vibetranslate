@@ -92,7 +92,7 @@ jobs:
     # An Intel machine as well, which builds for the other processor: on 2026-12-23 and 2026-12-28 GitHub had no Apple
     # Silicon machine for hours.
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 330 # Apple's look at the app took 2.5 hours the first time
     steps:
       # Its default Xcode is 16; see the other Mac build.
       - name: Newest Xcode 26
@@ -215,7 +215,7 @@ jobs:
     # An Intel machine: those have a queue of their own. On 2026-12-23 GitHub had no Apple Silicon
     # machine for hours, and one of the two Mac builds never started. (Label ends in August 2027.)
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 330 # Apple's look at the app took 2.5 hours the first time
     steps:
       # Its default Xcode is 16. The system kit decides how windows look on macOS 26, so take the
       # newest one, as on the other Mac build.
