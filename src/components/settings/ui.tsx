@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { Check, type LucideIcon } from 'lucide-react';
 import { isMac } from '@/utils/helpers';
 import { formatModifierTap } from '@/utils/mouseShortcut';
 
@@ -197,6 +197,38 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
             } ${on ? 'text-ink font-medium' : 'text-ink-2 hover:text-ink'}`}
           >
             {o.icon}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The same box for things that are each on or off: any number of them may be ticked. */
+export function Picks<T extends string>({ value, onChange, options, label }: {
+  value: Record<T, boolean>;
+  onChange: (key: T, on: boolean) => void;
+  options: { value: T; label: ReactNode; title?: string }[];
+  label: string;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex max-w-full flex-wrap gap-0.5 rounded-[7px] border border-line bg-group-2 p-[2px]">
+      {options.map((o) => {
+        const on = value[o.value];
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="checkbox"
+            aria-checked={on}
+            title={o.title}
+            onClick={() => onChange(o.value, !on)}
+            className={`flex h-6 items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 text-[12.5px] transition-colors duration-200 ${on ? 'bg-field font-medium text-ink shadow-seg' : 'text-ink-2 hover:text-ink'}`}
+          >
+            <span aria-hidden="true" className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border transition-colors duration-200 ${on ? 'border-accent bg-accent text-white' : 'border-ink-2/50'}`}>
+              {on && <Check size={9} strokeWidth={3.5} />}
+            </span>
             {o.label}
           </button>
         );

@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.152',
+    date: '2026-12-31',
+    changes: [
+      { en: 'Fixed: the bird of the theme was cut off when it jumped and turned', id: 'Diperbaiki: burung tema terpotong saat melompat dan berputar' },
+      { en: 'The mascot’s habits are picked in one box, like the settings around them', id: 'Kebiasaan maskot dipilih dalam satu kotak, seragam dengan pengaturan lain' },
+    ],
+  },
+  {
     version: '1.0.151',
     date: '2026-12-31',
     changes: [

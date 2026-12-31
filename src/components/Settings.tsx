@@ -2015,8 +2015,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         </nav>
 
         {/* What is left of the free use stands at the foot of the open space. In a window too low
-            for it, it wraps into a second column, which is out of sight: the list of tabs goes first. */}
-        <div className="flex-1 min-h-0 flex flex-col flex-wrap content-start justify-end overflow-clip">
+            for it, it wraps into a second column, which is out of sight: the list of tabs goes first.
+            Sideways only: upwards the bird of the theme flies out of it. */}
+        <div className="flex-1 min-h-0 flex flex-col flex-wrap content-start justify-end overflow-x-clip">
           <div className="w-full h-0" />
           {!railMode && roomy && <SkinCorner />}
           <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} />

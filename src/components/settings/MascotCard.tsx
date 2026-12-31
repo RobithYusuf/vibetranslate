@@ -10,7 +10,7 @@ import { readLook, saveLook, type MascotLook, type MascotSize, type Often, type 
 import { SKIN_NAMES } from '@/skins/SkinPicker';
 import { SKINS } from '@/skins/skins';
 import { isMac } from '@/utils/helpers';
-import { btnSecondary, Group, Row, Section, Segmented } from './ui';
+import { btnSecondary, Group, Picks, Row, Section, Segmented } from './ui';
 
 interface State { supported: boolean; on: boolean; plainIcon: boolean }
 
@@ -66,11 +66,13 @@ export default function MascotCard() {
           />
           <Row
             title={t('mascotHabits')}
-            aside={([['rests', 'mascotRests', 'mascotRestsDesc'], ['quick', 'mascotQuick', 'mascotQuickDesc'], ['follows', 'mascotFollows', 'mascotFollowsDesc']] as const).map(([key, label, desc]) => (
-              <label key={key} title={t(desc)} className="flex items-center gap-2 pl-2 text-[12.5px] text-ink">
-                {t(label)}<Toggle size="sm" enabled={look[key]} label={t(label)} onChange={(on) => change({ [key]: on })} />
-              </label>
-            ))}
+            desc={t('mascotHabitsDesc')}
+            aside={<Picks<'rests' | 'quick' | 'follows'>
+              label={t('mascotHabits')}
+              value={look}
+              onChange={(key, on) => change({ [key]: on })}
+              options={[{ value: 'rests', label: t('mascotRests'), title: t('mascotRestsDesc') }, { value: 'quick', label: t('mascotQuick'), title: t('mascotQuickDesc') }, { value: 'follows', label: t('mascotFollows'), title: t('mascotFollowsDesc') }]}
+            />}
           />
         </>}
         {isMac() && (

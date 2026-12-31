@@ -5,7 +5,7 @@ import { FAR, Relief, type Book, type Mood, type Source } from './relief';
 /** The light that catches its edge when it turns, in the colour of the theme. */
 const RIM: Record<Skin, string> = { emerald: '#7FF5CF', ocean: '#5EC2FF', sunset: '#FF9A62', rose: '#FFA6CB', gold: '#FFD27A', christmas: '#BFE3FF', newyear: '#B49CFF', ramadan: '#FFD48A' };
 /** How much of the picture is seen, with room for the wings to go up. */
-export const ROOM = 1.12;
+export const ROOM = 1.34;
 
 /**
  * One stage for every bird on the page: a browser gives only a few of these contexts, and one is enough.
@@ -14,7 +14,7 @@ export const ROOM = 1.12;
 class Stage {
   private readonly renderer: WebGLRenderer;
   private readonly camera = new PerspectiveCamera(20, 1, 200, 6000);
-  private readonly birds = new Map<string, { bird: Relief; scene: Scene }>();
+  private readonly birds = new Map<string, { bird: Relief; scene: Scene; high: number }>();
   private size = 0;
   private lost = false;
 
@@ -33,7 +33,7 @@ class Stage {
     scene.add(bird.root);
     this.camera.fov = (Math.atan((book.size * ROOM) / 2 / FAR) * 360) / Math.PI;
     this.camera.updateProjectionMatrix();
-    this.birds.set(key, { bird, scene });
+    this.birds.set(key, { bird, scene, high: book.size * ROOM });
   }
 
   /** Draws the bird called `key` and copies it onto `to`, which is `size` points wide and as high. */
@@ -55,6 +55,8 @@ class Stage {
     return true;
   }
 
+  /** What to put on the canvas while it jumps. */
+  lift(key: string): string { const b = this.birds.get(key); return b?.bird.rise ? `translateY(${((-b.bird.rise / b.high) * 100).toFixed(2)}%)` : ''; }
   tumble(key: string): void { this.birds.get(key)?.bird.tumble(); }
   leave(key: string): void { this.birds.get(key)?.bird.dispose(); this.birds.delete(key); }
 }

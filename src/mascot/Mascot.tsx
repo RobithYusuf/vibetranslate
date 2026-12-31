@@ -319,6 +319,7 @@ export default function Mascot() {
         if (size) {
           if (cv.width !== size) cv.width = cv.height = size;
           if (!st.it.draw(st.key, bg, size, s.time, seconds, { ...s.mouse, ...mood })) { stage.current = null; setBody(null); }
+          cv.style.transform = st.it.lift(st.key);
         }
       }
       // What flies about it, and what it plays with.

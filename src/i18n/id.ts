@@ -690,6 +690,7 @@ export const id = {
   mascotPanelGlass: 'Transparan',
   mascotPanelNone: 'Tanpa',
   mascotHabits: 'Kebiasaan',
+  mascotHabitsDesc: 'Boleh pilih lebih dari satu.',
   mascotFollows: 'Lihat kursor',
   mascotFollowsDesc: 'Kalau mati, ia melihat ke mana saja sesukanya.',
   mascotCostume: 'Kostum',

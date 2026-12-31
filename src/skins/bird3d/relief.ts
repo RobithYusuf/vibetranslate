@@ -226,6 +226,9 @@ export class Relief {
     this.turning.children[0].add(...meshes);
   }
 
+  /** How high a jump has taken it, in points of the picture. The canvas goes up by it: inside, the wings and the hat were cut off. */
+  rise = 0;
+
   /** Once around, for the joy of it. */
   tumble(): void { if (this.jump < 0) this.jump = 0; }
 
@@ -255,7 +258,8 @@ export class Relief {
     turned += mood.yaw ?? 0;
 
     const breath = Math.sin(t * 2.2) * 0.011, wide = 1 / Math.sqrt(squash);
-    this.root.position.y = Math.sin(t * 1.25) * 15 + lift;
+    this.root.position.y = Math.sin(t * 1.25) * 15;
+    this.rise = lift;
     this.root.rotation.z = Math.sin(t * 0.8) * 0.035;
     this.turning.scale.set((1 - breath * 0.6) * wide, (1 + breath) * squash, (1 - breath * 0.6) * wide);
     const yaw = this.look.x * 0.46 + round + turned, pitch = -this.look.y * 0.32;

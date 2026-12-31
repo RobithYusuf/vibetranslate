@@ -65,6 +65,7 @@ export default function Bird({ skin, className = '', alive = false, body = alive
         if (!size) return;
         if (el.width !== size) el.width = el.height = size;
         if (!stage.draw(key, g, size, (time += dt), dt, mouse.current)) { stop(); setPlace(null); return; }
+        el.style.transform = stage.lift(key);
         if (!shown) { shown = true; box.current?.classList.add('has-body'); }
       };
       const go = () => { stop(); stop = everyPicture(draw); };
