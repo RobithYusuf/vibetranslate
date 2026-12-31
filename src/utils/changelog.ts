@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.153',
+    date: '2026-12-31',
+    changes: [
+      { en: 'One switch at the bottom left turns the whole app on or off', id: 'Satu sakelar di kiri bawah untuk menyalakan atau mematikan aplikasi' },
+      { en: 'The backup of your settings says in one line what it is for', id: 'Keterangan backup pengaturan lebih ringkas dan jelas' },
+    ],
+  },
+  {
     version: '1.0.152',
     date: '2026-12-31',
     changes: [

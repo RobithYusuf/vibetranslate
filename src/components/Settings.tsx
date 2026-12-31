@@ -1127,12 +1127,15 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     </Section>
   );
 
+  const footSays = saveStatus !== 'idle' ? <span key={saveStatus} className="vt-swap">{t(saveStatus === 'saving' ? 'saving' : 'saved')}</span>
+    : !appEnabled ? <span key="off" className="vt-swap">{t('masterOff')}</span>
+    : permsNeedAttention ? <span className="font-medium text-warn">{t('permBadge')}</span> : null;
+
   const generalTab = (
     <>
       {permsNeedAttention && permissionsSection}
 
       {accessSection}
-      <Account open={(url) => { void openShell(url); }} />
 
       <Section title={t('sectionApp')}>
         <Group>
@@ -2023,29 +2026,21 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} />
         </div>
 
-        {/* The master switch is the last row of the sidebar, on the same lines as the tabs. It speaks
-            up only when there is something to say; the words change in place, so nothing moves. */}
-        {railMode ? (
-          <div className="mx-2 flex shrink-0 justify-center border-t border-line-strong py-3.5" title={appEnabled ? t('masterOn') : t('masterOff')}>
-            <Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />
-          </div>
-        ) : (
-          <div className="mx-3 shrink-0 border-t border-line-strong py-2">
-            <div className="flex h-8 items-center gap-2.5 px-2 text-[13px]">
-              <Power size={16} strokeWidth={1.8} className={`shrink-0 transition-colors duration-150 ${appEnabled ? 'text-ink-2' : 'text-ink-3'}`} aria-hidden="true" />
-              <div className="min-w-0 flex-1" aria-live="polite">
-                {saveStatus !== 'idle' ? (
-                  <span key={saveStatus} className="vt-swap block truncate text-ink-2">{saveStatus === 'saving' ? t('saving') : t('saved')}</span>
-                ) : appEnabled && permsNeedAttention ? (
-                  <button onClick={() => setActiveTab('home')} className="block max-w-full truncate text-left font-medium text-warn hover:underline">{t('permBadge')}</button>
-                ) : (
-                  <span key={appEnabled ? 'on' : 'off'} className="vt-swap block truncate text-ink-2">{appEnabled ? t('masterOn') : t('masterOff')}</span>
-                )}
+        {/* The last row of the sidebar: whose account it is, and the switch for the whole app. What there is to say
+            (saved, a permission missing) stands there for a moment in place of the plan, so nothing moves. */}
+        <div className={`shrink-0 border-t border-line-strong py-2 ${railMode ? 'mx-2 flex flex-col items-center gap-2' : 'mx-3 flex min-h-12 items-center gap-1.5'}`}>
+          <Account open={(url) => { void openShell(url); }} rail={railMode} says={footSays}>
+            {!railMode && (
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2 text-[13px]">
+                <Power size={16} strokeWidth={1.8} className={`shrink-0 transition-colors duration-150 ${appEnabled ? 'text-ink-2' : 'text-ink-3'}`} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-ink-2" aria-live="polite">{footSays === null || !permsNeedAttention || saveStatus !== 'idle' || !appEnabled ? footSays ?? t('masterOn') : <button type="button" onClick={() => setActiveTab('home')} className="max-w-full truncate hover:underline">{footSays}</button>}</span>
               </div>
-              <Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />
-            </div>
-          </div>
-        )}
+            )}
+          </Account>
+          <span className="grid shrink-0 place-items-center pr-1" title={t(appEnabled ? 'masterOn' : 'masterOff')}>
+            <Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />
+          </span>
+        </div>
       </aside>
 
       {/* Content */}
