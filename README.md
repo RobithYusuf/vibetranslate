@@ -166,16 +166,9 @@ Get it from [vibetranslate.web.id/download](https://vibetranslate.web.id/downloa
   Wayland compositors may restrict them. Use an X11 session if those operations are blocked.
   Extra mouse-button shortcuts are currently supported on macOS and Windows, not Linux.
 
-The installers are **not notarized** (an Apple Developer account is $99/year) and the Windows
-builds are not code-signed (certificates are a recurring cost). macOS builds carry a stable
-self-signed signature, which is why Accessibility and Microphone permissions survive updates, but
-Gatekeeper does not know that certificate. So the first launch needs one extra step:
+macOS builds are signed with a Developer ID and notarized by Apple: they open after one question. The
+Windows builds are not code-signed yet, so the first launch there needs one extra step:
 
-- **macOS** — open the app once and let it be blocked, then go to **System Settings → Privacy
-  & Security**, scroll to **Security**, and click **Open Anyway**. Control-clicking the app no
-  longer works for this: Apple removed that override in macOS Sequoia. Do not run
-  `sudo xattr -cr` — it strips every extended attribute from the whole bundle, which is a far
-  bigger hammer than the situation needs.
 - **Windows** — click **More info → Run anyway** on the SmartScreen prompt. On a machine with
   Smart App Control in enforcement mode there is no override, and the app cannot be installed
   until it is signed.

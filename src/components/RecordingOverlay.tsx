@@ -43,6 +43,7 @@ import { count, countFailure } from '@/services/counts';
 import { diag, errorKind, transcriptDebug, transcriptDebugAudio } from '@/services/diag';
 import logoMark from '@/assets/logo-mark.png';
 import { translations, useI18n } from '@/i18n';
+import { noticeWords } from '@/i18n/notices';
 import type { TranslationKey } from '@/i18n';
 import { clockTime, isLinux, isMac } from '@/utils/helpers';
 import { isTerminalApp, sanitizeForTerminal, withoutActingChars } from '@/utils/targetApp';
@@ -133,7 +134,7 @@ function reportVoiceError(msg: string): string {
     return short;
   }
   if (msg.length > short.length + 4) {
-    void notify('Voice input failed', msg);
+    void notify(...noticeWords(useAppStore.getState().uiLanguage, 'voiceFailed', { why: msg }));
   }
   return short;
 }
@@ -173,12 +174,7 @@ let quietMicWarnedAt = 0;
 function warnQuietMic(): void {
   if (Date.now() - quietMicWarnedAt < 10 * 60_000) return; // at most once per 10 minutes
   quietMicWarnedAt = Date.now();
-  void notify(
-    'Your microphone barely hears you',
-    isMac()
-      ? 'Check System Settings › Sound › Input: pick your microphone and watch the level move while you speak. If the level does not move at all, restart your Mac: a stuck macOS audio system causes exactly this, and a restart clears it.'
-      : 'Open your sound settings, pick your microphone and watch the level move while you speak.',
-  );
+  void notify(...noticeWords(useAppStore.getState().uiLanguage, isMac() ? 'quietMac' : 'quietPc'));
 }
 
 async function noSpeechReason(): Promise<string> {
@@ -186,12 +182,7 @@ async function noSpeechReason(): Promise<string> {
   // Seen right after an update changed the app's signature; only re-granting fixes it.
   if (micDeliveredNoSignal()) {
     diag('voice', 'mic delivered exact silence (permission tied to an old signature?)');
-    void notify(
-      'Microphone gives no audio',
-      isMac()
-        ? 'macOS is blocking the microphone for VibeTranslate. Open System Settings › Privacy & Security › Microphone, turn VibeTranslate off and on again, then retry.'
-        : 'The microphone is muted or blocked. Check that it is on and that desktop apps may use it in your privacy settings, then retry.',
-    );
+    void notify(...noticeWords(useAppStore.getState().uiLanguage, isMac() ? 'silentMac' : 'silentPc'));
     void invoke('open_microphone_settings').catch(() => {});
     return 'Mic blocked — allow it again';
   }
@@ -805,7 +796,7 @@ export default function RecordingOverlay() {
             void (contextRef.current ?? foregroundContext()).then((ctx) => recordHistory({
               kind: 'voice-original', source: transcript, result: spoken, sourceLang: config.sourceLang, app: app || ctx.app, window: ctx.window, made,
             }));
-            void notify('Not translated, your words are copied', `${r.message} What you said is on the clipboard.`);
+            void notify(...noticeWords(useAppStore.getState().uiLanguage, 'notTranslated', { why: r.message }));
             if (stale()) return;
             announce('error', 'Not translated — text copied');
             finishSession('error');
@@ -954,10 +945,7 @@ export default function RecordingOverlay() {
           // "Mic permission needed", which sent the user to the wrong setting and hid the text.
           diag('voice', 'paste blocked: accessibility missing, text left on the clipboard');
           cancelRecording();
-          void notify(
-            'Text copied, not pasted',
-            'Your text is on the clipboard: paste it with ⌘V. To paste automatically, allow VibeTranslate in System Settings › Privacy & Security › Accessibility.',
-          );
+          void notify(...noticeWords(useAppStore.getState().uiLanguage, 'copiedOnly'));
           void invoke('open_accessibility_settings').catch(() => {});
           announce('error', 'Copied — press ⌘V to paste');
           finishSession('error');
@@ -1117,10 +1105,7 @@ export default function RecordingOverlay() {
       if (!payload.practice) void invoke<{ accessibility: boolean }>('permission_status').then((p) => {
         if (p.accessibility) return;
         diag('voice', 'accessibility missing at start: text will be copied, not pasted');
-        void notify(
-          'VibeTranslate cannot paste yet',
-          'Allow VibeTranslate in System Settings › Privacy & Security › Accessibility. Until then your text is copied to the clipboard: paste it yourself with ⌘V.',
-        );
+        void notify(...noticeWords(useAppStore.getState().uiLanguage, 'cannotPaste'));
       }).catch(() => { /* a status check never blocks dictation */ });
       // Dev scaffolding: Vite replaces import.meta.env.DEV with a literal, so this whole line
       // is removed from production bundles rather than firing an IPC call users never see the
@@ -1189,10 +1174,7 @@ export default function RecordingOverlay() {
           },
           onDeviceFallback: (from, to) => {
             diag('audio', `system input "${from}" is a loopback device; used "${to}" instead`);
-            void notify(
-              `Using ${to}`,
-              `Your Mac's input is set to "${from}", which records the computer's own sound rather than your voice. VibeTranslate used ${to} instead. To choose permanently: Settings › Voice › Microphone.`,
-            );
+            void notify(...noticeWords(useAppStore.getState().uiLanguage, 'otherMic', { from, to }));
           },
           onAutoStop: (reason) => {
             if (reason === 'nospeech') {

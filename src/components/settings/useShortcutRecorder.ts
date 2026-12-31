@@ -8,7 +8,7 @@ import { isLinux } from '@/utils/helpers';
 import { sideModifierFromCode } from '@/utils/mouseShortcut';
 
 /** The shortcuts that can be recorded. The later ones live in the preferences, under `<kind>Shortcut`. */
-export const PREF_SHORTCUTS = ['voiceEdit', 'pasteLast', 'subtitles', 'readAloud', 'screenText', 'screenshot'] as const;
+export const PREF_SHORTCUTS = ['voiceEdit', 'pasteLast', 'subtitles', 'readAloud', 'screenText', 'screenshot', 'companion'] as const;
 type PrefShortcut = (typeof PREF_SHORTCUTS)[number];
 const isPrefShortcut = (k: string): k is PrefShortcut => (PREF_SHORTCUTS as readonly string[]).includes(k);
 export type RecKind = 'translate' | 'popup' | 'enhance' | 'voice' | 'voiceOriginal' | PrefShortcut;

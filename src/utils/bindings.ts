@@ -13,7 +13,9 @@ export type BrainActionName =
   | 'readAloud'
   | 'screenText'
   | 'screenshot'
-  | 'screenshotRegion';
+  | 'screenshotRegion'
+  /** The page of a companion program (services/companion.ts). */
+  | 'companion';
 
 export interface BrainAction {
   action: BrainActionName;
@@ -60,6 +62,8 @@ export interface BindingsInput {
   subtitlesShortcut: string;
   readAloudShortcut: string;
   screenTextShortcut: string;
+  /** Empty: it is off, or there is none. */
+  companionShortcut?: string;
   screenshotOn: boolean;
   screenshotShortcut: string;
   screenshotOnePress: boolean;
@@ -99,6 +103,7 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
       [s.screenTextShortcut, 'screenText'],
     );
     if (s.voiceEnabled) active.push([s.voiceShortcut, 'voice'], [s.voiceOriginalShortcut, 'voiceOriginal'], [s.voiceEditShortcut, 'voiceEdit']);
+    if (s.companionShortcut) active.push([s.companionShortcut, 'companion']);
     if (s.screenshotOn) {
       active.push([s.screenshotShortcut, 'screenshot']);
       // One press takes the window under the pointer; Shift + the shortcut still drags a region.
@@ -110,7 +115,7 @@ export function buildBindings(s: BindingsInput): BindingsSpec {
   const mouse: BindingsSpec['mouse'] = [];
   // These came later, in this order, with a default some people already gave to something else:
   // what was there before wins.
-  const later: BrainActionName[] = ['voiceEdit', 'pasteLast', 'subtitles', 'readAloud', 'screenText'];
+  const later: BrainActionName[] = ['voiceEdit', 'pasteLast', 'subtitles', 'readAloud', 'screenText', 'companion'];
   for (const [shortcut, action] of active) {
     if (active.some(([other, does]) => other === shortcut && later.indexOf(does) < later.indexOf(action))) continue;
     const key = encodeMouseShortcut(shortcut);

@@ -125,26 +125,59 @@ fn near_voice(heard: &[bool], start: f32, end: f32) -> bool {
     heard[at(start - VOICE_WITHIN)..(at(end + VOICE_WITHIN) + 1).min(heard.len())].contains(&true)
 }
 
-/// Which of these words are a thank-you that stands alone as a sentence and that nobody said.
-fn made_up(words: &[Word], sure: &[bool]) -> Vec<bool> {
+/// The words such a sentence is made of; with none but these in it, it is judged.
+const OUTRO: [&str; 21] = [
+    "terima", "kasih", "terimakasih", "makasih", "banyak", "telah", "sudah", "menonton", "ya", "semua", "semuanya", "thank", "thanks", "you", "very", "much", "so", "for", "watching", "everyone", "bye",
+];
+
+/// Which of these words nobody said: a thank-you that stands alone as a sentence and has no clear voice in it. A voice in
+/// the background that it cannot make out (a film, somebody else in the room) is clear enough, and becomes a whole row of
+/// them: "Terima kasih. Terima Terima kasih. Terima kasih telah menonton!" In what somebody says for themselves (`own`) the
+/// stammered ones are left out in any case. Two thank-yous, or the end of a video, somebody may really dictate; who listens all the time
+/// takes those out itself.
+fn made_up(words: &[Word], sure: &[bool], own: bool) -> Vec<bool> {
     let mut out = vec![false; words.len()];
+    let keys: Vec<String> = words.iter().map(|w| key(&w.text)).collect();
     let ends = |w: &Word| w.text.trim_end().ends_with(['.', '!', '?', '…']);
-    let mut from = 0;
+    let of_outro = |k: &String| OUTRO.contains(&k.as_str());
+    // "Terima Terima": learnt, not heard.
+    let learnt = |from: usize, to: usize| {
+        let k = &keys[from..=to];
+        k.windows(2).any(|p| p[0] == p[1] && (p[0] == "terima" || p[0] == "kasih"))
+    };
+    // The sentences that are nothing but a thank-you, those next to each other together.
+    let (mut from, mut row): (usize, Vec<(usize, usize)>) = (0, vec![]);
+    let judge = |row: &mut Vec<(usize, usize)>, out: &mut Vec<bool>| {
+        let all = own && row.iter().any(|(a, b)| learnt(*a, *b));
+        for (a, b) in row.drain(..) {
+            // The times of the words are a little off, on either side.
+            let at = |s: f32| ((s.max(0.0) * 16_000.0 / 512.0) as usize).min(sure.len());
+            let voiced = || sure[at(words[a].start - 0.1)..(at(words[b].end + 0.1) + 1).min(sure.len())].iter().filter(|s| **s).count();
+            if all || voiced() < SURE_PIECES {
+                out[a..=b].fill(true);
+            }
+        }
+    };
     for i in 0..words.len() {
         if !ends(&words[i]) && i + 1 < words.len() {
             continue;
         }
-        let said: String = words[from..=i].iter().map(|w| key(&w.text)).collect::<Vec<_>>().join(" ");
-        if matches!(said.as_str(), "terima kasih" | "terimakasih" | "makasih" | "thank you" | "thanks" | "thank you very much" | "terima kasih banyak") {
-            // The times of the words are a little off, on either side.
-            let at = |s: f32| ((s.max(0.0) * 16_000.0 / 512.0) as usize).min(sure.len());
-            let voiced = sure[at(words[from].start - 0.1)..(at(words[i].end + 0.1) + 1).min(sure.len())].iter().filter(|s| **s).count();
-            if voiced < SURE_PIECES {
-                out[from..=i].fill(true);
+        // It begins with the thank-you: "Sudah, terima kasih" is an answer.
+        let thanks = matches!(keys[from].as_str(), "terima" | "kasih" | "terimakasih" | "makasih" | "thank" | "thanks");
+        // "Terima" alone can be an answer, "sudah" and "ya" are.
+        if thanks && keys[from..=i].iter().all(of_outro) && !(i == from && keys[i] == "terima") {
+            row.push((from, i));
+        } else {
+            judge(&mut row, &mut out);
+            // Glued to the end of what was really said, without a full stop.
+            let tail = (from..=i).rev().take_while(|n| of_outro(&keys[*n])).last();
+            if let Some(tail) = tail.filter(|t| own && *t > from && learnt(*t, i)) {
+                out[tail..=i].fill(true);
             }
         }
         from = i + 1;
     }
+    judge(&mut row, &mut out);
     out
 }
 
@@ -279,7 +312,7 @@ impl SmallLive {
             match event {
                 Event::Commit(words) => {
                     let words = parts(words);
-                    let words = self.spoken(&words);
+                    let words = self.spoken_by(&words, false);
                     self.calm.settle(words.len());
                     if !words.is_empty() {
                         let text = after(std::mem::take(&mut self.waits), &join(&words));
@@ -294,7 +327,7 @@ impl SmallLive {
                 _ => {}
             }
         }
-        let words: Vec<Word> = self.spoken(&self.open).into_iter().cloned().collect();
+        let words: Vec<Word> = self.spoken_by(&self.open, false).into_iter().cloned().collect();
         let open = self.calm.step(&words.iter().collect::<Vec<_>>(), 0, self.samples / 16);
         (said, after(self.waits.clone(), &open))
     }
@@ -308,7 +341,7 @@ impl SmallLive {
         let mut out = Vec::new();
         for words in Transcription::new(self.models, samples, &[self.lang], DEFAULT_BEAM) {
             let words = parts(words);
-            let words = self.spoken(&words);
+            let words = self.spoken_by(&words, false);
             if let (Some(first), Some(last)) = (words.first(), words.last()) {
                 out.push((join(&words), first.start, last.end));
             }
@@ -317,7 +350,12 @@ impl SmallLive {
     }
 
     fn spoken<'a>(&self, words: &'a [Word]) -> Vec<&'a Word> {
-        let made_up = made_up(words, &self.voice.sure);
+        self.spoken_by(words, true)
+    }
+
+    /// `own`: by the one who dictates, not in a film or a recording.
+    fn spoken_by<'a>(&self, words: &'a [Word], own: bool) -> Vec<&'a Word> {
+        let made_up = made_up(words, &self.voice.sure, own);
         words.iter().zip(made_up).filter(|(w, no)| !no && near_voice(&self.voice.heard, w.start, w.end)).map(|(w, _)| w).collect()
     }
 
@@ -383,6 +421,17 @@ impl SmallLive {
         // Not from one sentence alone: a busy moment is not a slow computer.
         self.pace += (t0.elapsed().as_secs_f32() / long.max(1.0) - self.pace) * 0.3;
         Some(words)
+    }
+
+    /// What the text would be if nothing more came, the second reading included. Nothing is ended by it.
+    pub fn peek(&mut self) -> String {
+        let first: Vec<Word> = self.done.iter().chain(&self.open).cloned().collect();
+        let Some(second) = &self.second else { return join(&self.spoken(&first)) };
+        let (sound, from, mut words) = (second.sound.clone(), second.from as f32 / 16_000.0, second.words.clone());
+        let (rest, long) = (first.get(second.taken..).unwrap_or_default().to_vec(), sound.len() as f32 / 16_000.0);
+        let again = if rest.is_empty() || long * self.pace > AGAIN_AT_THE_END { None } else { self.hear_again(&sound, from, long) };
+        words.extend(again.filter(|w| better(&join(&self.spoken(&rest)), &join(&self.spoken(w)))).unwrap_or(rest));
+        join(&self.spoken(&words))
     }
 
     /// The whole text after its second reading, to be asked for after `finish`, whose text stays where this has
@@ -581,7 +630,7 @@ mod tests {
         let at = |text: &str, start: f32, end: f32| Word { start, end, ..words(text).remove(0) };
         // Six seconds: a voice from 1.0 to 2.0 and from 4.0 to 5.0.
         let sure: Vec<bool> = (0..188).map(|i| (31..63).contains(&i) || (125..157).contains(&i)).collect();
-        let no = |w: &[Word]| made_up(w, &sure);
+        let no = |w: &[Word]| made_up(w, &sure, true);
         let pause = [at("besok.", 1.5, 2.0), at("Terima", 2.1, 2.4), at("kasih.", 2.4, 2.9), at("Lalu", 4.1, 4.3)];
         assert_eq!(no(&pause), [false, true, true, false], "right after a sentence, in the pause");
         assert_eq!(no(&[at("Terima", 4.1, 4.4), at("kasih.", 4.4, 4.9)]), [false, false], "really said");
@@ -589,6 +638,23 @@ mod tests {
         assert_eq!(no(&[at("Sudah,", 2.5, 2.7), at("terima", 2.7, 2.9), at("kasih.", 2.9, 3.2)]), [false; 3], "part of a sentence: not judged here");
         assert_eq!(no(&[at("Thank", 5.4, 5.5), at("you.", 5.5, 5.8)]), [true, true]);
         assert!(no(&[]).is_empty());
+        // A voice all the time, but none that can be understood: rows of them, and the end of a video.
+        let voice = vec![true; 400];
+        let text = |s: &str| s.split(' ').enumerate().map(|(i, w)| at(w, i as f32 * 0.4, i as f32 * 0.4 + 0.3)).collect::<Vec<_>>();
+        let left = |s: &str, own: bool| { let w = text(s); let no = made_up(&w, &voice, own); w.iter().zip(no).filter(|(_, no)| !no).map(|(w, _)| w.text.trim().to_string()).collect::<Vec<_>>().join(" ") };
+        for s in ["Terima kasih telah menonton! Terima Terima kasih telah menonton Terima kasih.", "Terima kasih. Terima Terima kasih. Terima kasih.", "Terima Terima"] {
+            assert_eq!(left(s, true), "", "{s}");
+        }
+        assert_eq!(left("Tutup tab ini. Terima kasih. Terima Terima kasih. Buka Safari.", true), "Tutup tab ini. Buka Safari.");
+        // Somebody may dictate the end of a video, or thank twice.
+        for s in ["Thanks for watching!", "Terima kasih banyak semuanya. Terima kasih.", "Terima kasih telah menonton."] {
+            assert_eq!(left(s, true), s);
+        }
+        // What people say stays, and so does what is said in a film.
+        for s in ["Terima kasih.", "Terima.", "Sudah.", "Ya, terima kasih banyak.", "Tulis terima kasih banyak.", "Aku sudah menonton filmnya.", "Terima kasih, sekarang buka Safari."] {
+            assert_eq!(left(s, true), s);
+        }
+        assert_eq!(left("Terima kasih telah menonton. Terima kasih.", false), "Terima kasih telah menonton. Terima kasih.");
     }
 
     /// Not a check: how often it happens in the recordings of a folder, with and without the rule.
@@ -610,7 +676,7 @@ mod tests {
             let all = [live.done.clone(), live.open.clone()].concat();
             let before: Vec<&Word> = all.iter().filter(|w| near_voice(&live.voice.heard, w.start, w.end)).collect();
             let now = [live.spoken(&live.done), live.spoken(&live.open)].concat();
-            println!("{:<16} model {} | rule until now {} | new rule {}", f.file_stem().unwrap().to_string_lossy(), thanks(&all.iter().collect::<Vec<_>>()), thanks(&before), thanks(&now));
+            println!("{:<16} model {} | rule until now {} | new rule {} | words {} -> {}", f.file_stem().unwrap().to_string_lossy(), thanks(&all.iter().collect::<Vec<_>>()), thanks(&before), thanks(&now), before.len(), now.len());
         }
     }
 

@@ -53,6 +53,9 @@ export interface Prefs {
   screenshotOnePress: boolean;
   /** Edit by voice: change the selected text the way the user says. */
   voiceEditShortcut: string;
+  /** The page of a companion program: its key, and whether it is switched on there. */
+  companionShortcut: string;
+  companionOn: boolean;
   /** Paste the last result once more, where the user is now. */
   pasteLastShortcut: string;
   /** Live subtitles on and off. */
@@ -112,6 +115,8 @@ export const DEFAULT_PREFS: Prefs = {
   screenshotShortcut: 'CommandOrControl+Alt+O',
   screenshotOnePress: false,
   voiceEditShortcut: 'CommandOrControl+Alt+Shift+E',
+  companionShortcut: '',
+  companionOn: false,
   pasteLastShortcut: 'CommandOrControl+Alt+Shift+L',
   subtitlesShortcut: 'CommandOrControl+Alt+Shift+U',
   readAloudShortcut: 'CommandOrControl+Alt+Shift+R',

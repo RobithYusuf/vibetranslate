@@ -240,7 +240,7 @@ pub fn retake_screenshot(app: AppHandle) {
 /// that page. Our own windows are never a target, so it would land in the app behind them.
 #[tauri::command]
 pub fn try_feature(app: AppHandle, action: String, text: String) {
-    if matches!(action.as_str(), "voice" | "voiceOriginal" | "voiceEdit" | "screenshotRegion" | "screenText") {
+    if matches!(action.as_str(), "voice" | "voiceOriginal" | "voiceEdit" | "screenshotRegion" | "screenText" | "companion") {
         send(&app, Action { action, pressed: true, practice: Some(text) });
     }
 }

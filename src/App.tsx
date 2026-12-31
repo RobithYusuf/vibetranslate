@@ -12,7 +12,8 @@ import { readSelected, stopReading } from './services/readAloud';
 import { copyScreenText } from './services/screenText';
 import { diag } from './services/diag';
 import { useSubtitlesWork } from './services/subtitleSupport';
-import { readsAloud, readsPictures } from './utils/helpers';
+import { isMac, readsAloud, readsPictures } from './utils/helpers';
+import { pressCompanion } from './services/companionPress';
 import { useTranslation } from './hooks/useTranslation';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { useUpdater } from './hooks/useUpdater';
@@ -22,7 +23,7 @@ import { isSingleModifierTap } from './utils/mouseShortcut';
 import { buildBindings, type BrainAction } from './utils/bindings';
 import TranslationPopup from './components/TranslationPopup';
 import LoadingOverlay from './components/LoadingOverlay';
-import RecordingOverlay from './components/RecordingOverlay';
+import RecordingWindow from './components/RecordingWindow';
 import { TranscriptOverlay } from '@/components/TranscriptOverlay';
 const settingsCode = () => import('./components/Settings');
 // Settings is loaded only by its own window: the brain and the overlays never parse it. (The
@@ -101,6 +102,7 @@ function App() {
     // let go: nothing to hold, so it toggles even with hold-to-talk on.
     const hold = s.voiceHoldToTalk && !isSingleModifierTap(voiceKey);
     if (!pressed) {
+      if (action === 'companion') void emitTo('recording', 'companion-press', { down: false }).catch(() => {});
       if ((action === 'voice' || action === 'voiceOriginal') && s.voiceEnabled && hold) stopVoice();
       return;
     }
@@ -117,6 +119,7 @@ function App() {
         break;
       // Always press to start, press to finish: the text is copied first, so there is no moment
       // at which holding the key could mean "I am speaking".
+      case 'companion': void pressCompanion(practice); break;
       case 'pasteLast': void pasteLast(); break;
       case 'readAloud': void readSelected(); break;
       case 'screenText': if (readsPictures()) void copyScreenText(); break;
@@ -163,13 +166,13 @@ function App() {
     if (!(isMainWindow || isBrain) || !settingsLoaded) return;
     const bindings = buildBindings({
       appEnabled, shortcut, popupShortcut, enhanceShortcut,
-      voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, pasteLastShortcut: prefs.pasteLastShortcut, screenshotOn,
+      voiceEnabled, voiceShortcut, voiceOriginalShortcut, voiceEditShortcut: prefs.voiceEditShortcut, companionShortcut: isMac() && prefs.companionOn ? prefs.companionShortcut : '', pasteLastShortcut: prefs.pasteLastShortcut, screenshotOn,
       subtitlesShortcut: subtitles ? prefs.subtitlesShortcut : '', readAloudShortcut: readsAloud() ? prefs.readAloudShortcut : '', screenTextShortcut: readsPictures() ? prefs.screenTextShortcut : '',
       screenshotShortcut: prefs.screenshotShortcut, screenshotOnePress: prefs.screenshotOnePress,
       uiLanguage, autoUpdateCheck, skippedUpdateVersion, quietApps: prefs.quietApps.map((a) => a.id), counts: prefs.counts === 'yes',
     });
     void invoke('set_bindings', { bindings }).catch(() => {});
-  }, [isMainWindow, isBrain, settingsLoaded, prefs.counts, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.pasteLastShortcut, prefs.subtitlesShortcut, subtitles, prefs.readAloudShortcut, prefs.screenTextShortcut, prefs.quietApps, autoUpdateCheck, skippedUpdateVersion, uiLanguage]);
+  }, [isMainWindow, isBrain, settingsLoaded, prefs.counts, appEnabled, shortcut, popupShortcut, enhanceShortcut, voiceEnabled, voiceShortcut, voiceOriginalShortcut, screenshotOn, prefs.screenshotShortcut, prefs.screenshotOnePress, prefs.voiceEditShortcut, prefs.companionOn, prefs.companionShortcut, prefs.pasteLastShortcut, prefs.subtitlesShortcut, subtitles, prefs.readAloudShortcut, prefs.screenTextShortcut, prefs.quietApps, autoUpdateCheck, skippedUpdateVersion, uiLanguage]);
 
   // How often each feature was used, once a day is over (only after a yes).
   useEffect(() => {
@@ -313,7 +316,7 @@ function App() {
   }
 
   if (hash === '#/recording') {
-    return <RecordingOverlay />;
+    return <RecordingWindow />;
   }
 
   if (hash === '#/overlay') {

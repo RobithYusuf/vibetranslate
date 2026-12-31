@@ -1102,11 +1102,41 @@ fn center_on_active_monitor(window: &tauri::WebviewWindow) {
     }
 }
 
+/// The display that the large panel was put on by the user; empty: where they work.
+static TALK_ON: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+fn popup_area(window: &tauri::WebviewWindow) -> Option<Rect> {
+    #[cfg(target_os = "macos")]
+    if recording_size() == PopupSize::Talk {
+        let on = TALK_ON.lock().map(|o| o.clone()).unwrap_or_default();
+        // One that is not connected just now: as if none had been chosen.
+        if let Some((x, y, w, h)) = (!on.is_empty()).then(|| crate::displays::called(&on)).flatten() {
+            return Some(Rect { x, y, w, h });
+        }
+    }
+    active_monitor(window).map(|m| monitor_rect(&m))
+}
+/// The displays by their names ("laptop", "right"), the main one first; and on which of them the popup is.
+#[tauri::command]
+pub async fn popup_displays(app: AppHandle) -> (Vec<String>, String) {
+    #[cfg(target_os = "macos")]
+    {
+        let on = app.get_webview_window("recording").and_then(|w| Some((window_place(&w)?, window_size_in_space(&w))));
+        let all = crate::displays::all();
+        let here = on.and_then(|((x, y), (w, h))| all.iter().find(|(_, a)| Rect { x: a.0, y: a.1, w: a.2, h: a.3 }.contains(x + w / 2.0, y + h / 2.0)).map(|d| d.0.clone()));
+        let names = all.into_iter().map(|d| d.0).collect();
+        (names, here.unwrap_or_default())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        (vec![], String::new())
+    }
+}
+
 // Position the overlay centered horizontally, at the top / vertical-center / bottom of the
 // ACTIVE screen depending on the user's preference ("top" | "center" | "bottom").
 fn position_recording_window(window: &tauri::WebviewWindow, position: &str) {
-    if let Some(monitor) = active_monitor(window) {
-        let r = monitor_rect(&monitor);
+    if let Some(r) = popup_area(window) {
         let (ww, wh) = window_size_in_space(window);
         let x = r.x + ((r.w - ww) / 2.0).max(0.0);
         let margin = (r.h / 12.0).max(20.0);
@@ -1151,6 +1181,26 @@ const PILL_SIZE: (f64, f64) = (300.0, 52.0);
 /// stream, a recording of the screen, or a screen far away. The medium one is the same, but smaller.
 const BIG_PILL_SIZE: (f64, f64) = (460.0, 114.0);
 const MEDIUM_PILL_SIZE: (f64, f64) = (376.0, 86.0);
+/// The large panel, for a page with more to show than a popup (src/components/RecordingWindow.tsx).
+const TALK_SIZE: (f64, f64) = (580.0, 170.0);
+const MEDIUM_TALK_SIZE: (f64, f64) = (500.0, 140.0);
+/// Only what goes on just now, and the answer.
+const SMALL_TALK_SIZE: (f64, f64) = (372.0, 104.0);
+/// The ball and its bubble.
+const ORB_TALK_SIZE: (f64, f64) = (400.0, 114.0);
+/// 0 large, 1 medium, 2 compact.
+static TALK_STEP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+fn talk_step() -> u8 {
+    TALK_STEP.load(std::sync::atomic::Ordering::SeqCst)
+}
+fn talk_size() -> (f64, f64) {
+    match talk_step() {
+        2 if TALK_ORB.load(std::sync::atomic::Ordering::SeqCst) => ORB_TALK_SIZE,
+        2 => SMALL_TALK_SIZE,
+        1 => MEDIUM_TALK_SIZE,
+        _ => TALK_SIZE,
+    }
+}
 
 /// What the user chose: "compact", "medium" or "big".
 #[derive(Clone, Copy, PartialEq)]
@@ -1159,19 +1209,29 @@ enum PopupSize {
     Compact,
     Medium,
     Big,
+    Talk,
 }
 static RECORDING_SIZE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(PopupSize::Compact as u8);
 
+/// The panel as a ball: the window around it is clear, and a shadow of the window would be a box around nothing.
+static TALK_ORB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn set_recording_size(size: Option<&str>) {
+    TALK_ORB.store(size == Some("talk-orb"), std::sync::atomic::Ordering::SeqCst);
     let size = match size {
         Some("big") => PopupSize::Big,
         Some("medium") => PopupSize::Medium,
+        Some(s @ ("talk" | "talk-medium" | "talk-compact" | "talk-orb")) => {
+            TALK_STEP.store(match s { "talk-compact" | "talk-orb" => 2, "talk-medium" => 1, _ => 0 }, std::sync::atomic::Ordering::SeqCst);
+            PopupSize::Talk
+        }
         _ => PopupSize::Compact,
     };
     RECORDING_SIZE.store(size as u8, std::sync::atomic::Ordering::SeqCst);
 }
 fn recording_size() -> PopupSize {
     match RECORDING_SIZE.load(std::sync::atomic::Ordering::SeqCst) {
+        3 => PopupSize::Talk,
         2 => PopupSize::Big,
         1 => PopupSize::Medium,
         _ => PopupSize::Compact,
@@ -1186,6 +1246,7 @@ fn pill_size() -> (f64, f64) {
         PopupSize::Compact => PILL_SIZE,
         PopupSize::Medium => MEDIUM_PILL_SIZE,
         PopupSize::Big => BIG_PILL_SIZE,
+        PopupSize::Talk => talk_size(),
     }
 }
 /// The words are larger in the bigger ones.
@@ -1195,6 +1256,7 @@ fn notch_wing() -> f64 {
         PopupSize::Compact => NOTCH_WING,
         PopupSize::Medium => 138.0,
         PopupSize::Big => 152.0,
+        PopupSize::Talk => [196.0, 156.0, 92.0][talk_step().min(2) as usize],
     }
 }
 /// How much the notch reaches below its bar all the time: the wave.
@@ -1204,6 +1266,7 @@ fn notch_panel() -> f64 {
         PopupSize::Compact => 0.0,
         PopupSize::Medium => 44.0,
         PopupSize::Big => 74.0,
+        PopupSize::Talk => talk_size().1,
     }
 }
 
@@ -1225,9 +1288,13 @@ pub struct RecordingLayout {
     /// It may be dragged, and comes back where it was left.
     movable: bool,
     panel: f64,
+    /// The large panel.
+    talk: bool,
+    /// Its size: 0 large, 1 medium, 2 compact.
+    step: u8,
 }
 
-const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0, drawn: false, big: false, medium: false, movable: false, panel: 0.0 };
+const PILL_LAYOUT: RecordingLayout = RecordingLayout { notch: false, notch_width: 0.0, notch_height: 0.0, wing: 0.0, drawn: false, big: false, medium: false, movable: false, panel: 0.0, talk: false, step: 0 };
 static RECORDING_LAYOUT: std::sync::Mutex<RecordingLayout> = std::sync::Mutex::new(PILL_LAYOUT);
 /// While in the notch: the window's frame (top-left x, y, width, base height) and the primary
 /// screen's height for AppKit's bottom-left coordinates. None while it is a pill.
@@ -1276,11 +1343,11 @@ mod win_notch;
 /// the "top" pill everywhere else.
 fn apply_recording_layout(app: &AppHandle, window: &tauri::WebviewWindow, position: &str, place: Option<Place>) {
     #[allow(unused_mut)]
-    let mut layout = RecordingLayout { big: recording_big(), medium: recording_size() == PopupSize::Medium, movable: recording_big() && place.is_some(), ..PILL_LAYOUT };
+    let mut layout = RecordingLayout { big: recording_big(), medium: recording_size() == PopupSize::Medium, talk: recording_size() == PopupSize::Talk, step: talk_step(), movable: recording_big() && place.is_some(), ..PILL_LAYOUT };
     #[cfg(target_os = "macos")]
     {
         let want = position == "notch";
-        let mon = active_monitor(window).map(|m| monitor_rect(&m));
+        let mon = popup_area(window);
         // Nothing to do natively unless the notch is wanted or still has to be left: the
         // other positions keep their old, main-thread-free path to the voice start.
         if let (true, Ok(ptr), Some(r)) = (want || in_notch(), window.ns_window(), mon) {
@@ -1351,8 +1418,7 @@ pub struct Place {
 }
 
 fn place_recording(window: &tauri::WebviewWindow, at: (f64, f64)) {
-    if let Some(monitor) = active_monitor(window) {
-        let r = monitor_rect(&monitor);
+    if let Some(r) = popup_area(window) {
         let (w, h) = window_size_in_space(window);
         let along = |from: f64, room: f64, part: f64| from + room.max(0.0) * if part.is_finite() { part.clamp(0.0, 1.0) } else { 0.5 };
         set_window_pos(window, along(r.x, r.w - w, at.0), along(r.y, r.h - h, at.1));
@@ -1391,7 +1457,7 @@ pub async fn recording_leave_notch(app: AppHandle, grab: (f64, f64)) -> Option<R
     }
     let (x, y) = cursor_in_space(&window)?;
     let under = |w: f64, h: f64| (x - w * grab.0.clamp(0.0, 1.0), y - h * grab.1.clamp(0.0, 1.0));
-    let layout = RecordingLayout { big: true, medium: recording_size() == PopupSize::Medium, movable: true, ..PILL_LAYOUT };
+    let layout = RecordingLayout { big: true, medium: recording_size() == PopupSize::Medium, talk: recording_size() == PopupSize::Talk, step: talk_step(), movable: true, ..PILL_LAYOUT };
     if let Ok(mut g) = RECORDING_LAYOUT.lock() {
         *g = layout;
     }
@@ -1587,6 +1653,7 @@ pub async fn move_with_mouse(app: AppHandle, window: tauri::WebviewWindow, grab:
             if (now.0 - at.0).abs() < 2.0 && (now.1 - at.1).abs() < 2.0 { now } else { at }
         });
         let Some(at) = first else { return };
+        let label = window.label().to_string();
         std::thread::spawn(move || {
             let mut was = (f64::NAN, f64::NAN);
             loop {
@@ -1644,6 +1711,10 @@ pub async fn move_with_mouse(app: AppHandle, window: tauri::WebviewWindow, grab:
                 }
                 let _: () = msg_send![ns, release];
             });
+            // The page may have a place for it there (useDraggedPlace.ts).
+            if TURN.load(Ordering::SeqCst) == turn {
+                let _ = app.emit_to(label.as_str(), "window-let-go", ());
+            }
         });
     }
     #[cfg(not(target_os = "macos"))]
@@ -2926,7 +2997,10 @@ pub async fn hide_transcript(app: AppHandle) -> Result<(), String> {
 // | "notch" (see apply_recording_layout). `beside`: it is being tried in Settings, which stays
 // where it is, because the words appear there.
 #[tauri::command]
-pub async fn show_recording(app: AppHandle, position: Option<String>, size: Option<String>, place: Option<Place>, beside: Option<bool>) -> Result<(), String> {
+pub async fn show_recording(app: AppHandle, position: Option<String>, size: Option<String>, place: Option<Place>, beside: Option<bool>, on: Option<String>) -> Result<(), String> {
+    if let Ok(mut o) = TALK_ON.lock() {
+        *o = on.unwrap_or_default();
+    }
     #[cfg(target_os = "macos")]
     let beside = beside.unwrap_or(false);
     #[cfg(not(target_os = "macos"))]
@@ -2939,6 +3013,10 @@ pub async fn show_recording(app: AppHandle, position: Option<String>, size: Opti
     if let Some(window) = app.get_webview_window("recording") {
         end_small_notch(&window);
         apply_recording_layout(&app, &window, position.as_deref().unwrap_or("top"), place);
+        #[cfg(target_os = "macos")]
+        if !RECORDING_LAYOUT.lock().map(|g| g.notch).unwrap_or(false) {
+            let _ = window.set_shadow(!TALK_ORB.load(std::sync::atomic::Ordering::SeqCst));
+        }
         let _ = window.set_always_on_top(true);
         #[cfg(target_os = "macos")]
         {

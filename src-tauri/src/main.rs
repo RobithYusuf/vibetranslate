@@ -6,6 +6,10 @@
 mod dlog;
 mod secrets;
 mod commands;
+mod companion;
+mod companion_file;
+#[cfg(target_os = "macos")]
+mod displays;
 mod keyboard;
 mod terminal;
 #[cfg(target_os = "windows")]
@@ -30,6 +34,8 @@ mod stt_stream;
 mod live_small;
 mod which_language;
 mod mascot;
+#[cfg(target_os = "macos")]
+mod quiet_mic;
 mod speech_worker;
 mod mic_level;
 mod native_audio;
@@ -100,6 +106,7 @@ fn main() {
             MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
+        .register_asynchronous_uri_scheme_protocol(companion::SCHEME, |ctx, request, done| companion::serve(ctx.app_handle().clone(), request, done))
         .setup(|app| {
             use tauri::Manager;
             if let Ok(dir) = app.path().app_log_dir() {
@@ -228,7 +235,21 @@ fn main() {
             brain::last_mic_used,
             brain::shortcut_problems,
             quiet_apps::open_apps,
+            companion::companion_there,
+            companion::companion_about,
+            companion::companion_tell,
+            companion::companion_ends,
+            companion_file::companion_arch,
+            companion_file::companion_version,
+            companion_file::companion_get,
+            companion_file::companion_remove,
             native_audio::native_audio_start,
+            native_audio::native_audio_border,
+            native_audio::native_audio_hold,
+            #[cfg(target_os = "macos")]
+            quiet_mic::mic_mode,
+            #[cfg(target_os = "macos")]
+            quiet_mic::mic_mode_choose,
             native_audio::native_audio_devices,
             native_audio::native_audio_stop,
             native_audio::native_audio_take,
@@ -251,6 +272,8 @@ fn main() {
             stt_stream::stream_stt_finish,
             stt_stream::stream_stt_cancel,
             stt_stream::stream_stt_commit,
+            stt_stream::stream_stt_peek,
+            stt_stream::stream_stt_other,
             diag::diag_log,
             diag::transcript_debug,
             diag::transcript_debug_enabled,
@@ -276,6 +299,7 @@ fn main() {
             commands::show_loading,
             commands::hide_loading,
             commands::show_recording,
+            commands::popup_displays,
             commands::recording_moved,
             commands::recording_leave_notch,
             commands::hide_recording,

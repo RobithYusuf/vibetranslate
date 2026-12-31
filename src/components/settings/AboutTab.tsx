@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
 import { invoke } from '@tauri-apps/api/core';
 import { AlertTriangle, Check, CheckCircle2, Copy, Download, FolderOpen, Globe, Loader2, RefreshCw, Send } from 'lucide-react';
 import logo from '@/assets/logo.png';
@@ -6,11 +7,12 @@ import APP_CONFIG from '@/config';
 import { useI18n } from '@/i18n';
 import { diagClear, diagOpenFolder, diagReport } from '@/services/diag';
 import { usePackaged } from '@/services/packaged';
+import { removeCompanion, type Companion } from '@/services/companion';
 import { useAppStore } from '@/stores/appStore';
 import { getDeviceId } from '@/utils/deviceId';
 import { openShell } from '@/utils/openShell';
 import Toggle from '../Toggle';
-import { btnGhost, btnPrimary, btnSecondary, fieldClass, Group, Row, Section } from './ui';
+import { btnDanger, btnGhost, btnPrimary, btnSecondary, fieldClass, Group, Row, Section } from './ui';
 
 /** Copy or send the safe event log (src-tauri/src/diag.rs). Kept by Settings: what somebody has written is still there
  *  when they come back from another page. */
@@ -66,10 +68,22 @@ export function useProblemReport(perms: { accessibility: boolean; microphone: st
   return { diagNote, setDiagNote, diagState, diagRefId, setDiagRefId, copyDiagnostics, sendDiagnostics };
 }
 
+/** A program that was fetched beside the app: which one it is, and the way to be rid of it. */
+function CompanionRow({ companion }: { companion: Companion }) {
+  const { t, language } = useI18n(), [sure, setSure] = useState(false), name = companion.title[language] ?? companion.title.en;
+  const remove = () => { setSure(false); removeCompanion().then(() => { toast.success(t('cgRemoved').replace('{name}', name)); }, (e) => { toast.error(t(/busy/.test(String(e)) ? 'cgBusy' : 'cgNotRemoved')); }); };
+  return (
+    <Row title={sure ? t('cgRemove').replace('{name}', name) : name} desc={sure ? t('cgRemoveSays') : t('cgVersion').replace('{v}', companion.there ?? '')} aside={sure
+      ? <><button type="button" className={btnSecondary} onClick={() => setSure(false)}>{t('cancel')}</button><button type="button" className={btnDanger} onClick={remove}>{t('cgRemoveYes')}</button></>
+      : <button type="button" className={`${btnSecondary} hover:text-danger`} onClick={() => setSure(true)}>{t('cgRemoveYes')}</button>} />
+  );
+}
+
 /** Settings › About: the version, what is sent, and a report when something went wrong.
  *  All of it fits the window as it opens: 820 px high, a warning on top included. */
-export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, onWhatsNew, onHistory, report }: {
+export default function AboutTab({ appVersion, companion, update, checkingUpdate, onCheck, onWhatsNew, onHistory, report }: {
   appVersion: string;
+  companion: Companion | null;
   update?: { waiting: string | null; checkedAt: number | null; show: () => void };
   checkingUpdate: boolean;
   onCheck?: () => void;
@@ -125,6 +139,7 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
             desc={update?.checkedAt ? t('aboutChecked').replace('{when}', new Date(update.checkedAt).toLocaleString(uiLanguage, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) : t('autoUpdateDesc')}
             aside={<Toggle enabled={autoUpdateCheck} onChange={setAutoUpdateCheck} label={t('autoUpdateLabel')} />}
           />}
+          {companion && companion.there !== null && <CompanionRow companion={companion} />}
         </Group>
       </Section>
 

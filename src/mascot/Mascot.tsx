@@ -187,7 +187,8 @@ export default function Mascot() {
       const shaken = s.shaken.map((one, i) => one.moved(spot.at[i] / spot.scale + s.off[i], t));
       if (shaken.some(Boolean) && !now.current.still && s.act !== 'dizzy') begin('dizzy');
     }));
-    offs.push(listen<Spot | null>('mascot-dropped', ({ payload }) => land(payload)));
+    // The button's own "up" may still come, late on a busy computer: it belongs to this, and is no click.
+    offs.push(listen<Spot | null>('mascot-dropped', ({ payload }) => { if (s.held) s.down = null; land(payload); }));
     let keeps: ReturnType<typeof setTimeout> | undefined;
     offs.push(listen<Spot>('mascot-slid', ({ payload }) => {
       if (s.held || !s.room) return;

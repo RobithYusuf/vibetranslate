@@ -11,6 +11,8 @@ use crate::speech_worker::Worker;
 const RESTS: Duration = Duration::from_secs(120);
 /// Nobody waits for the next sentence of a film here: more rounds, a cleaner voice.
 const STEPS: u32 = 8;
+/// Where somebody waits for the sound: it begins a third sooner.
+const QUICK_STEPS: u32 = 5;
 
 struct Speaker {
     worker: Worker,
@@ -24,7 +26,7 @@ fn speaker() -> std::sync::MutexGuard<'static, Option<Speaker>> {
 
 /// A WAV of `text`. `low`: the man; `speed`: 1 is a calm voice, 0.7 the slowest it can.
 #[tauri::command]
-pub async fn say_aloud(app: tauri::AppHandle, text: String, lang: String, low: bool, speed: f32) -> Result<tauri::ipc::Response, String> {
+pub async fn say_aloud(app: tauri::AppHandle, text: String, lang: String, low: bool, speed: f32, quick: Option<bool>) -> Result<tauri::ipc::Response, String> {
     let dir = crate::stt::installed_voice(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let t = Instant::now();
@@ -39,7 +41,7 @@ pub async fn say_aloud(app: tauri::AppHandle, text: String, lang: String, low: b
             }
         };
         let voice = if low { crate::subtitles::MAN } else { crate::subtitles::WOMAN };
-        let ask = json!({ "op": "say", "text": text, "lang": lang, "voice": voice, "speed": speed, "steps": STEPS });
+        let ask = json!({ "op": "say", "text": text, "lang": lang, "voice": voice, "speed": speed, "steps": if quick == Some(true) { QUICK_STEPS } else { STEPS } });
         // One that failed is not kept: the next time a new one starts.
         let made = there.worker.call(&ask, Duration::from_secs(60))?;
         there.used = Instant::now();

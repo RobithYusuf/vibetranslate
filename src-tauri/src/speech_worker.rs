@@ -246,6 +246,11 @@ fn handle(line: &str, state: &mut State) -> Result<Value, String> {
             let Live::Small(small) = model.as_mut().ok_or("model not loaded")? else { return Err("recorded: wrong model".into()) };
             Ok(json!({ "said": small.recorded(&pcm_from_b64(req.get("pcm").and_then(|p| p.as_str()).unwrap_or(""))?) }))
         }
+        // The words so far, as good as they get, while more may come.
+        "peek" => Ok(match model.as_mut().ok_or("model not loaded")? {
+            Live::Multi(rec, stream) => json!({ "text": rec.get_result(stream).map(|r| r.text).unwrap_or_default() }),
+            Live::Small(small) => json!({ "text": small.peek() }),
+        }),
         "finish" => {
             let (rec, stream) = match model.as_mut().ok_or("model not loaded")? {
                 Live::Multi(rec, stream) => (rec, stream),

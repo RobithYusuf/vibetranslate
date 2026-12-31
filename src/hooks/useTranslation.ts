@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { translations } from '@/i18n';
+import { noticeWords, type NoticeKey } from '@/i18n/notices';
 import { countFailure } from '@/services/counts';
 import { diag, errorKind } from '@/services/diag';
 import { failureNote } from '@/utils/failure';
@@ -49,47 +50,34 @@ async function reportFailure(context: 'Translation' | 'Enhance', msg: string, sa
   const st = useAppStore.getState();
   diag('translate', `${context.toLowerCase()} failed: ${errorKind(msg)} provider=${st.provider} model=${st.provider === 'custom' ? 'custom' : st.model}`);
   countFailure(msg);
-  let title = `${context} Failed`;
-  let body = msg.substring(0, 120);
-  let hint: TranslationKey = 'leOther';
+  const words = translations[st.uiLanguage];
+  let hint: TranslationKey = 'leOther', notice: NoticeKey | null = null;
   if (/accessibility permission|not allowed assistive/i.test(msg)) {
-    title = 'Permission Required';
-    body = 'Enable VibeTranslate in System Settings › Privacy & Security › Accessibility, then try again.';
-    hint = 'leAccess';
+    [hint, notice] = ['leAccess', 'access'];
     if (!accessibilityPaneOpened) {
       accessibilityPaneOpened = true;
       try { await invoke('open_accessibility_settings'); } catch { /* */ }
     }
   } else if (/daily free quota/i.test(msg)) {
-    title = 'Daily Free Limit Reached';
-    body = msg.substring(0, 200);
-    hint = 'leQuota';
+    [hint, notice] = ['leQuota', 'quota'];
   } else if (/server busy|too many requests|rate limit/i.test(msg)) {
-    title = 'Server Busy';
-    body = msg.substring(0, 160);
-    hint = 'leBusy';
+    [hint, notice] = ['leBusy', 'busy'];
   } else if (/server unavailable|unreachable|failed to fetch|load failed|network error|connection error|timed? ?out/i.test(msg)) {
-    title = 'Server Unreachable';
-    body = "The translation server can't be reached. Check your connection, or set your own API key in Settings.";
-    hint = 'leUnreachable';
+    [hint, notice] = ['leUnreachable', 'unreachable'];
   } else if (/invalid api key|own key limit|needs a base url|custom endpoint|api key is required/i.test(msg)) {
     hint = failureNote(msg);
-    const words = translations[st.uiLanguage];
-    title = words[hint];
-    body = words.keyWhatNow;
+    if (!saidElsewhere) await notify(words[hint], words.keyWhatNow);
+    return hint;
   } else if (/text too long/i.test(msg)) {
-    title = 'Text Too Long';
-    hint = 'leTooLong';
+    [hint, notice] = ['leTooLong', 'tooLong'];
   } else if (/no text selected/i.test(msg)) {
     return 'leNoSelection'; // said by a notification already
   } else if (/terminal replace failed|paste failed/i.test(msg)) {
-    title = 'Paste Failed';
-    hint = 'lePaste';
+    [hint, notice] = ['lePaste', 'paste'];
   } else if (/copy failed/i.test(msg)) {
-    title = 'Copy Failed';
-    hint = 'leCopy';
+    [hint, notice] = ['leCopy', 'copy'];
   }
-  if (!saidElsewhere) await notify(title, body);
+  if (!saidElsewhere) await notify(...noticeWords(st.uiLanguage, notice ?? (context === 'Enhance' ? 'failedEnhance' : 'failedTranslate'), { why: msg.substring(0, 120) }));
   return hint;
 }
 
@@ -99,10 +87,7 @@ async function reportFailure(context: 'Translation' | 'Enhance', msg: string, sa
 // builds strip console.error — so pressing the shortcut on a fresh install did nothing at
 // all, visibly indistinguishable from a broken app.
 async function reportMissingEngine(loadingEnabled: boolean): Promise<void> {
-  await notify(
-    'No translation engine selected',
-    'Open Settings and choose Free (built-in), or add your own API key.',
-  );
+  await notify(...noticeWords(useAppStore.getState().uiLanguage, 'noEngine'));
   if (!loadingEnabled) return;
   const state: LoadingState = { status: 'error', note: 'leNoEngine' };
   await showLoading(state);
@@ -438,14 +423,14 @@ export function useTranslation() {
       if (!textToTranslate?.trim()) {
         console.error('❌ [Translate] ERROR: Clipboard is empty! Nothing was copied.');
         // Provide helpful message based on detected app
-        let notifyMessage = 'Please select some text before pressing the shortcut.';
+        let none: NoticeKey = 'noText';
         if (capturedApp) {
           const detection = detectAppType(capturedApp);
           if (detection.type === 'non_replaceable' || detection.type === 'browser_readonly') {
-            notifyMessage = 'Text selection not detected. This app may not support copy. Try using Popup mode (Ctrl+Alt+P).';
+            none = 'noTextHere';
           }
         }
-        if (!loadingEnabled) await notify('No Text Detected', notifyMessage);
+        if (!loadingEnabled) await notify(...noticeWords(useAppStore.getState().uiLanguage, none));
         throw new Error('No text selected');
       }
 
@@ -508,7 +493,7 @@ export function useTranslation() {
       const same = detectedLang === to || result.translatedText.trim() === textToTranslate.trim();
       if (same) {
         console.warn(`⚠️ [Translate] Same language detected: ${detectedLang} → ${to}`);
-        if (!popup && !loadingEnabled) await notify('Already in Target Language', `Text is already in ${to.toUpperCase()}. No translation needed, or change target language in Settings.`);
+        if (!popup && !loadingEnabled) await notify(...noticeWords(useAppStore.getState().uiLanguage, 'sameLanguage'));
       }
 
       setTranslation({
@@ -838,14 +823,14 @@ export function useTranslation() {
       if (!textToEnhance?.trim()) {
         console.error('❌ [Enhance] ERROR: Clipboard is empty! Nothing was copied.');
         // Provide helpful message based on detected app
-        let notifyMessage = 'Please select some text before pressing the shortcut.';
+        let none: NoticeKey = 'noText';
         if (capturedApp) {
           const detection = detectAppType(capturedApp);
           if (detection.type === 'non_replaceable' || detection.type === 'browser_readonly') {
-            notifyMessage = 'Text selection not detected. This app may not support copy. Try using Popup mode (Ctrl+Alt+Shift+E).';
+            none = 'noTextHere';
           }
         }
-        if (!loadingEnabled) await notify('No Text Detected', notifyMessage);
+        if (!loadingEnabled) await notify(...noticeWords(useAppStore.getState().uiLanguage, none));
         throw new Error('No text selected');
       }
 
@@ -903,7 +888,7 @@ export function useTranslation() {
       const same = result.translatedText.trim() === textToEnhance.trim();
       if (same) {
         console.warn('⚠️ [Enhance] Text unchanged after enhancement');
-        if (!popup && !loadingEnabled) await notify('No Changes', 'Text is already well-written. No enhancement needed.');
+        if (!popup && !loadingEnabled) await notify(...noticeWords(useAppStore.getState().uiLanguage, 'noChange'));
       }
       if (abortController.signal.aborted) throw new Error('Cancelled');
 

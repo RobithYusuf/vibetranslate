@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.155',
+    date: '2026-12-31',
+    changes: [
+      { en: 'Messages from your computer now speak your language', id: 'Pemberitahuan di komputermu sekarang memakai bahasa pilihanmu' },
+      { en: 'What you have left shows today and the month of your plan together', id: 'Sisa jatah menampilkan hari ini dan paket bulananmu sekaligus' },
+      { en: 'Letting go of the mascot after moving it no longer opens the app', id: 'Melepas maskot setelah digeser tidak lagi membuka aplikasi' },
+    ],
+  },
+  {
     version: '1.0.154',
     date: '2026-12-31',
     changes: [

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Languages, Mic } from 'lucide-react';
+import { Languages, Mic } from 'lucide-react';
 import { fetchAllowances, type Allowance, type Allowances } from '@/services/allowance';
-import { ACCOUNT } from '@/services/account';
+import { ACCOUNT, plansOpen } from '@/services/account';
 import { useI18n } from '@/i18n';
 import { clockTime } from '@/utils/helpers';
 
@@ -12,16 +12,19 @@ const AGAIN_MS = 30_000;
  * What is left of today's free use, at the foot of the sidebar. Only what runs on the free
  * server is listed: with an own key for both there is nothing to show.
  */
-export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
+export default function FreeAllowance({ translate, dictate, rail, onOpen, onKey, onPlans }: {
   translate: boolean;
   dictate: boolean;
   /** The narrow sidebar: icons only. */
   rail: boolean;
   /** Opens the page of what it counts. */
   onOpen: (tab: 'translate' | 'voice') => void;
+  /** Where an own key is entered. */
+  onKey: () => void;
+  onPlans: () => void;
 }) {
   const { t, language } = useI18n();
-  const [left, setLeft] = useState<Allowances | null>(null);
+  const [left, setLeft] = useState<Allowances | null>(null), [sold, setSold] = useState(false);
   const wanted = translate || dictate;
 
   // Asked only while the window is in front; a window in the background asks nothing.
@@ -47,14 +50,18 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
     };
   }, [wanted]);
 
-  // A month that was paid for comes first; what is used up of it goes over to the free day.
-  const paid = left?.plan, more = (a?: Allowance | null) => (a && a.used < a.limit ? a : null);
-  const text = more(paid?.translate) ?? left?.translate, voice = more(paid?.transcribe) ?? left?.transcribe;
-  const heading = t(paid && (text === paid.translate || voice === paid.transcribe) ? 'acLeftMonth' : 'freeLeft');
+  // The free day is used first, then the month that was paid for: what is left is both.
+  const paid = left?.plan, both = (day?: Allowance | null, month?: Allowance | null): Allowance | null => {
+    if (!day || !month) return day ?? month ?? null;
+    return { used: Math.min(day.used, day.limit) + Math.min(month.used, month.limit), limit: day.limit + month.limit, resetAt: day.resetAt };
+  };
+  const text = both(left?.translate, paid?.translate), voice = both(left?.transcribe, paid?.transcribe);
+  const of = (day?: Allowance | null, month?: Allowance | null) => [day, month].map((a) => String(a ? Math.max(0, a.limit - a.used) : 0));
+  const heading = t(paid ? 'acLeft' : 'freeLeft');
   const rows = ([
-    translate && text && { id: 'translate', tab: 'translate', name: t('freeTranslations'), Icon: Languages, a: text },
-    dictate && voice && { id: 'dictate', tab: 'voice', name: t('freeDictations'), Icon: Mic, a: voice },
-  ] as (false | null | undefined | { id: string; tab: 'translate' | 'voice'; name: string; Icon: typeof Mic; a: Allowance })[])
+    translate && text && { id: 'translate', tab: 'translate', name: t('freeTranslations'), Icon: Languages, a: text, parts: of(left?.translate, paid?.translate) },
+    dictate && voice && { id: 'dictate', tab: 'voice', name: t('freeDictations'), Icon: Mic, a: voice, parts: of(left?.transcribe, paid?.transcribe) },
+  ] as (false | null | undefined | { id: string; tab: 'translate' | 'voice'; name: string; Icon: typeof Mic; a: Allowance; parts: string[] })[])
     .filter((r) => !!r)
     .map((r) => {
       const n = Math.max(0, r.a.limit - r.a.used);
@@ -63,9 +70,12 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
         ...r, n, time,
         share: n / r.a.limit,
         low: n <= r.a.limit * 0.1,
-        tip: t(paid && (r.a === paid.translate || r.a === paid.transcribe) ? 'acTip' : 'freeLeftTip').replace('{left}', String(n)).replace('{limit}', String(r.a.limit)).replace('{time}', time),
+        tip: paid ? t('acTip').replace('{day}', r.parts[0]).replace('{month}', r.parts[1]) : t('freeLeftTip').replace('{left}', String(n)).replace('{limit}', String(r.a.limit)).replace('{time}', time),
       };
     });
+  const empty = rows.find((r) => r.n === 0), none = !!empty;
+  // Only then, and only while it can be bought: somebody who has all they need is not asked to buy.
+  useEffect(() => { if (none && !paid) void plansOpen().then(setSold); }, [none, paid]);
   if (!rows.length) return null;
 
   if (rail) {
@@ -86,7 +96,6 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
     );
   }
 
-  const empty = rows.find((r) => r.n === 0);
   return (
     <div className="w-full px-3 pt-3 pb-2" role="group" aria-label={heading}>
       <div className="px-2 pb-0.5 text-[11px] text-ink-2">{heading}</div>
@@ -95,16 +104,18 @@ export default function FreeAllowance({ translate, dictate, rail, onOpen }: {
           className="flex h-6 w-full items-center gap-2 rounded-[6px] px-2 text-[11.5px] text-ink-2 transition-colors duration-150 hover:bg-selected/50 hover:text-ink">
           <Icon size={13} className="shrink-0" aria-hidden="true" />
           <span className="min-w-0 shrink-0 text-left">{name}</span>
-          <span className="ml-auto h-[3px] w-[44px] min-w-0 shrink overflow-hidden rounded-full bg-group-2" aria-hidden="true">
+          <span className={`ml-auto h-[3px] ${paid ? 'w-[36px]' : 'w-[44px]'} min-w-0 shrink-0 overflow-hidden rounded-full bg-group-2`} aria-hidden="true">
             <span className={`block h-full rounded-full ${low ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${share * 100}%` }} />
           </span>
-          <span className={`min-w-[22px] text-right tabular-nums ${low ? 'font-semibold text-warn' : 'text-ink'}`}>{n}</span>
+          <span className={`${paid ? 'min-w-[34px]' : 'min-w-[22px]'} text-right tabular-nums ${low ? 'font-semibold text-warn' : 'text-ink'}`}>{n.toLocaleString(language)}</span>
         </button>
       ))}
       {empty && (
-        <button type="button" onClick={() => onOpen(empty.tab)} className="block w-full px-2 pt-0.5 text-left text-[11px] font-medium leading-snug text-warn hover:underline">
-          {t('freeEmpty').replace('{time}', empty.time)} <ArrowRight size={10} className="inline" aria-hidden="true" />
-        </button>
+        <p className="px-2 pt-0.5 text-[11px] font-medium leading-snug text-warn">
+          {t('freeEmpty').replace('{time}', empty.time)}{' '}
+          <button type="button" onClick={onKey} className="underline underline-offset-2">{t('freeEmptyKey')}</button>
+          {sold && !paid && <>{' '}{t('freeEmptyOr')}{' '}<button type="button" onClick={onPlans} className="underline underline-offset-2">{t('acBuy')}</button></>}
+        </p>
       )}
     </div>
   );

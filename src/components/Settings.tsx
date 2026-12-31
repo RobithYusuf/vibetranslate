@@ -34,6 +34,7 @@ import { translateText, fetchModels } from '@/services/openai';
 import { engineInUse } from '@/services/engine';
 import { failureNote } from '@/utils/failure';
 import { knownBoost } from '@/services/micMemory';
+import { plansPage } from '@/services/account';
 import { openShell } from '@/utils/openShell';
 import { count } from '@/services/counts';
 import { diag } from '@/services/diag';
@@ -59,6 +60,10 @@ import MicCheck from './settings/MicCheck';
 import SoundPicker from './settings/SoundPicker';
 import SoundVolume from './settings/SoundVolume';
 import HistoryTab from './settings/HistoryTab';
+import CompanionPage from './settings/CompanionPage';
+import CompanionGate, { CompanionNewer } from './settings/CompanionGate';
+import { useCompanion } from '@/services/companion';
+import { onAskedForPage } from '@/services/companionPress';
 import OverlayTab from './settings/OverlayTab';
 import SubtitlesTab from './settings/SubtitlesTab';
 import FreeAllowance from './settings/FreeAllowance';
@@ -77,7 +82,7 @@ import { withShift } from '@/utils/mouseShortcut';
 import logoMark from '@/assets/logo-mark.png';
 
 
-type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'subtitles' | 'overlay' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
+type TabType = 'home' | 'files' | 'general' | 'translate' | 'voice' | 'subtitles' | 'overlay' | 'companion' | 'shortcuts' | 'history' | 'appearance' | 'tutorial' | 'about';
 
 // Session cache of live-fetched models, keyed by provider+baseURL+key-prefix, so
 // switching providers/tabs doesn't re-hit the /models endpoint every time.
@@ -157,7 +162,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     setLoadingEnabled,
   } = useAppStore();
   
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const subtitles = useSubtitlesWork();
   
   const apiKey = apiKeys[provider];
@@ -351,6 +356,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
     };
   }, []);
 
+  const companion = useCompanion();
+  useEffect(() => onAskedForPage(() => setActiveTab('companion')), []);
   const [sttReady, setSttReady] = useState<Record<string, boolean>>({});
   // Keyed by model id: two download UIs render from this (the engine card and the live
   // dictation row), and a single shared value made each show the OTHER's progress.
@@ -916,12 +923,14 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // Also with "My own API key" chosen, for as long as the field is empty.
   const onFreeServer = engineInUse(provider, apiKey) === 'server';
 
+  const companionTitle = companion?.title[uiLanguage] ?? companion?.title.en ?? '';
   const NAV: { id: TabType; label: string; icon: typeof Mic; tint: Tint }[] = [
     { id: 'home', label: t('tabHome'), icon: House, tint: 'green' },
     { id: 'history', label: t('tabHistory'), icon: HistoryIcon, tint: 'purple' },
     { id: 'translate', label: t('tabTranslate'), icon: Languages, tint: 'green' },
     { id: 'voice', label: t('navVoice'), icon: Mic, tint: 'pink' },
     { id: subtitles ? 'subtitles' : 'overlay', label: t('navSubtitles'), icon: Captions, tint: 'purple' },
+    ...(companion ? [{ id: 'companion' as const, label: companionTitle, icon: AppWindow, tint: 'blue' as const }] : []),
     { id: 'general', label: t('tabGeneral'), icon: SlidersHorizontal, tint: 'gray' },
     { id: 'shortcuts', label: t('tabShortcuts'), icon: Keyboard, tint: 'orange' },
     { id: 'appearance', label: t('tabAppearance'), icon: Palette, tint: 'blue' },
@@ -1707,6 +1716,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         </Group>
       </Section>
 
+      {companion?.may && <Section title={companionTitle}><Group><Row title={companionTitle} aside={shortcutControl('companion', prefs.companionShortcut)}>{shortcutStage('companion')}</Row></Group></Section>}
+
       <Section title={t('tabVoice')} footnote={voiceEnabled ? t('voiceShortcutsNote') : undefined}>
         {voiceEnabled ? (
           <Group>
@@ -1824,7 +1835,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   // What is used, how it is set, and help.
   const NAV_GROUPS = ([
     ['main', t('navGroupMain'), ['home', 'history']],
-    ['features', t('navGroupFeatures'), ['translate', 'voice', 'subtitles', 'overlay']],
+    ['features', t('navGroupFeatures'), ['translate', 'voice', 'subtitles', 'overlay', 'companion']],
     ['settings', t('navGroupSettings'), ['general', 'shortcuts', 'appearance']],
     ['help', t('navGroupHelp'), ['tutorial', 'about']],
   ] as [string, string, TabType[]][]).map(([id, label, tabs]) => ({ id, label, items: NAV.filter((n) => tabs.includes(n.id)) }));
@@ -2032,13 +2043,13 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         <div className="flex-1 min-h-0 flex flex-col flex-wrap content-start justify-end overflow-x-clip">
           <div className="w-full h-0" />
           {!railMode && roomy && <SkinCorner />}
-          <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} />
+          <FreeAllowance translate={onFreeServer} dictate={dictatesFree} rail={railMode} onOpen={setActiveTab} onKey={() => setActiveTab('general')} onPlans={() => { void openShell(plansPage(language)); }} />
         </div>
 
         {/* The last row of the sidebar: whose account it is, and the switch for the whole app. What there is to say
             (saved, a permission missing) stands there for a moment in place of the plan, so nothing moves. */}
         <div className={`shrink-0 border-t border-line-strong py-2 ${railMode ? 'mx-2 flex flex-col items-center gap-2' : 'mx-3 flex min-h-12 items-center gap-1.5'}`}>
-          <Account open={(url) => { void openShell(url); }} rail={railMode} says={footSays}>
+          <Account open={(url) => { void openShell(url); }} rail={railMode} says={footSays} ownKey={!onFreeServer && !dictatesFree}>
             {!railMode && (
               <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2 text-[13px]">
                 <Power size={16} strokeWidth={1.8} className={`shrink-0 transition-colors duration-150 ${appEnabled ? 'text-ink-2' : 'text-ink-3'}`} aria-hidden="true" />
@@ -2059,11 +2070,11 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             scrollbar stays at the window edge. */}
         <div className="px-7">
           <div className="mx-auto w-full max-w-[820px]">
-            <PageHeader title={activeLabel} status={headerStatus} />
+            {activeTab === 'companion' ? <div data-tauri-drag-region className="h-3 shrink-0" /> : <PageHeader title={activeLabel} status={headerStatus} />}
           </div>
         </div>
         <div ref={panelScrollRef} className="flex-1 min-h-0 overflow-y-auto px-7 pb-7 pt-1">
-          <div className="mx-auto w-full max-w-[820px] space-y-6">
+          <div className={`mx-auto w-full max-w-[820px] ${activeTab === 'companion' ? 'flex h-full flex-col' : 'space-y-6'}`}>
           {notice && <Banner tone="warn" icon={AlertTriangle}>{notice}</Banner>}
 
           {problems.wayland && (activeTab === 'home' || activeTab === 'general' || activeTab === 'shortcuts') && (
@@ -2141,7 +2152,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           )}
           {(activeTab === 'files' || filesOpened) && <div className={activeTab === 'files' ? 'vt-tab' : 'hidden'}><PageGuard page="files"><FilesTab /></PageGuard></div>}
           {/* Keyed on the tab so each switch replays the entrance (see .vt-tab). */}
-          <div key={activeTab} className={`vt-tab ${activeTab === 'home' ? 'space-y-4' : 'space-y-6'}`}>
+          <div key={activeTab} className={`vt-tab ${activeTab === 'companion' ? 'min-h-0 flex-1' : activeTab === 'home' ? 'space-y-4' : 'space-y-6'}`}>
           <PageGuard page={activeTab}>
           {activeTab === 'home' && (
             <>
@@ -2159,12 +2170,21 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           {activeTab === 'voice' && voiceTab}
           {activeTab === 'subtitles' && <SubtitlesTab keys={prefs.subtitlesShortcut} />}
           {activeTab === 'overlay' && <OverlayTab />}
+          {activeTab === 'companion' && companion && !companion.may && <CompanionGate companion={companion} title={companionTitle} />}
+          {activeTab === 'companion' && companion?.may && <div className="flex h-full flex-col"><CompanionNewer companion={companion} /><div className="min-h-0 flex-1">
+            <CompanionPage key={companion.there} title={companionTitle} ownKey={onFreeServer ? '' : AI_PROVIDERS[provider].name.split(' (')[0]} onShortcuts={() => setActiveTab('shortcuts')} may={[
+              { id: 'mic', ok: perms ? micOk : null, open: () => { if (micState === 'denied') void invoke('fix_microphone').catch(() => {}); else if (micNotAsked) void requestMicrophone(); else void invoke('open_microphone_settings').catch(() => {}); } },
+              { id: 'ears', ok: sttReady[liveUsed] ?? null, go: t('voiceLiveDownload').replace('{size}', LOCAL_STT_MODELS[liveUsed]?.size ?? ''), ...(sttDl[liveUsed] ? { busy: `${Math.round((sttDl[liveUsed].received / Math.max(1, sttDl[liveUsed].total)) * 100)}%` } : {}), open: () => downloadStt(liveUsed) },
+              { id: 'access', ok: perms ? perms.accessibility : null, open: () => { void invoke(perms && !perms.accessibility ? 'request_accessibility' : 'open_accessibility_settings').catch(() => {}); } },
+            ]} />
+          </div></div>}
           {activeTab === 'shortcuts' && shortcutsTab}
           {activeTab === 'history' && <HistoryTab />}
           {activeTab === 'appearance' && <AppearanceTab notchAvailable={notchAvailable} lookAgain={lookAgain} />}
           {activeTab === 'about' && (
             <AboutTab
               appVersion={appVersion}
+              companion={companion}
               update={update}
               checkingUpdate={checkingUpdate}
               onCheck={onCheckForUpdates && (() => { void handleCheckForUpdates(); })}

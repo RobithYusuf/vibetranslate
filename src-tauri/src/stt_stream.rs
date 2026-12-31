@@ -49,7 +49,23 @@ struct Session {
     seg: u64,
     /// The live text of this dictation is its result: the model reads every sentence twice (live_small.rs).
     again: bool,
+    /// The sound of this sentence, and of the one before it: another ear can be asked about that one (`stream_stt_other`).
+    /// None: it became too long to keep, and half of a sentence helps nobody.
+    heard: Option<Vec<(i32, String)>>,
+    /// Asked for at the start: the sound of a sentence is kept until the next one, to be heard by another ear. Otherwise never.
+    keeps: bool,
+    last: Vec<(i32, String)>,
 }
+/// About a minute: longer than this no command is.
+const KEPT_LETTERS: usize = 2_600_000;
+
+/// The ear for another language, beside the one that listens. In a process of its own as well, and gone when it is not needed.
+struct Other {
+    worker: Worker,
+    model: String,
+    last_used: std::time::Instant,
+}
+static OTHER: std::sync::Mutex<Option<Other>> = std::sync::Mutex::new(None);
 
 impl Session {
     /// Start a fresh utterance on the SAME loaded model.
@@ -61,6 +77,8 @@ impl Session {
     /// and hundreds of megabytes, and that is what stays.
     fn renew(&mut self) {
         self.seg = self.seg.wrapping_add(1);
+        self.last = self.heard.take().unwrap_or_default();
+        self.heard = self.keeps.then(Vec::new);
         // A worker that died is noticed by the next push, which drops the session.
         let _ = self.worker.call(&json!({ "op": "renew", "again": self.again }), CALL_TIMEOUT);
         self.last_emitted.clear();
@@ -119,6 +137,11 @@ fn start_idle_evictor() {
         if idle {
             *guard = None; // drops the Worker: its process exits and its memory goes back
             crate::diag::log("live", "model unloaded after idle (worker exited)");
+        }
+        drop(guard);
+        let mut other = OTHER.lock().unwrap_or_else(|e| e.into_inner());
+        if other.as_ref().is_some_and(|o| o.last_used.elapsed() >= IDLE_EVICT_AFTER) {
+            *other = None;
         }
     });
 }
@@ -218,6 +241,9 @@ fn install_session(worker: Worker, model: String, accepting: bool) {
         accepting,
         seg: 0,
         again: false,
+        heard: None,
+        keeps: false,
+        last: vec![],
     });
     start_idle_evictor();
 }
@@ -240,15 +266,15 @@ pub async fn stream_stt_warm(app: tauri::AppHandle, model_id: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String, again: Option<bool>) -> Result<(), String> {
-    let again = again == Some(true);
+pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String, again: Option<bool>, keep: Option<bool>) -> Result<(), String> {
+    let (again, keep) = (again == Some(true), keep == Some(true));
     dlog!("[LiveSTT] start requested: {model_id}");
     let dir = live_model_dir(&app, &model_id)?;
 
     {
         let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = guard.as_mut().filter(|s| s.model == model_id) {
-            s.again = again;
+            (s.again, s.keeps) = (again, keep);
             s.renew(); // already warm: nothing to load, the shortcut is ready at once
             s.last_used = std::time::Instant::now();
             s.accepting = true;
@@ -260,8 +286,8 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String, again: Op
     // other command on the mutex — pressing Esc during a cold start left stream_stt_cancel
     // blocked for the whole load, so the cancel visibly did nothing.
     if load_if_absent(model_id, dir, true).await? {
-        if let Some(s) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|_| again) {
-            s.again = true;
+        if let Some(s) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|_| again || keep) {
+            (s.again, s.keeps) = (again, keep);
             s.renew();
         }
         return Ok(());
@@ -274,7 +300,7 @@ pub async fn stream_stt_start(app: tauri::AppHandle, model_id: String, again: Op
         // session: when this load belongs to a run the user cancelled and a newer run is
         // already streaming into the session, renewing wiped everything it had recognised.
         if !s.accepting {
-            s.again = again;
+            (s.again, s.keeps) = (again, keep);
             s.renew();
             s.accepting = true;
         }
@@ -314,6 +340,12 @@ pub async fn stream_stt_push(
         }
     }
     s.last_used = std::time::Instant::now();
+    if s.model == "streaming-multi" || s.heard.as_ref().is_some_and(|h| h.iter().map(|x| x.1.len()).sum::<usize>() > KEPT_LETTERS) {
+        s.heard = None;
+    }
+    if let Some(heard) = s.heard.as_mut() {
+        heard.push((sample_rate, samples_b64.clone()));
+    }
     let text = match s.worker.text(&json!({ "op": "push", "rate": sample_rate, "pcm": samples_b64 }), CALL_TIMEOUT) {
         Ok(t) => t,
         Err(e) => {
@@ -444,10 +476,58 @@ pub async fn stream_stt_commit() -> Result<CommitResult, String> {
     Ok(CommitResult { text, seg: s.seg })
 }
 
+/// The sentence that was just closed, heard by the ear for another language. The one that listens goes on meanwhile.
+#[tauri::command]
+pub async fn stream_stt_other(app: tauri::AppHandle, model_id: String, seg: u64) -> Result<String, String> {
+    let sound = SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.model != model_id && s.seg == seg).map(|s| s.last.clone()).unwrap_or_default();
+    if sound.is_empty() {
+        return Ok(String::new());
+    }
+    let dir = live_model_dir(&app, &model_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let t0 = std::time::Instant::now();
+        let mut other = OTHER.lock().unwrap_or_else(|e| e.into_inner());
+        if other.as_ref().is_none_or(|o| o.model != model_id) {
+            let mut worker = Worker::spawn()?;
+            worker.call(&json!({ "op": "load", "model": model_id, "dir": dir.to_string_lossy() }), LOAD_TIMEOUT)?;
+            *other = Some(Other { worker, model: model_id, last_used: t0 });
+        }
+        let o = other.as_mut().ok_or("no ear")?;
+        let mut hear = || {
+            for (rate, pcm) in &sound {
+                o.worker.text(&json!({ "op": "push", "rate": rate, "pcm": pcm }), CALL_TIMEOUT)?;
+            }
+            let text = o.worker.text(&json!({ "op": "finish" }), CALL_TIMEOUT)?;
+            o.worker.call(&json!({ "op": "renew", "again": false }), CALL_TIMEOUT)?;
+            Ok::<_, String>(text)
+        };
+        let text = hear();
+        o.last_used = std::time::Instant::now();
+        if text.is_err() {
+            *other = None;
+        }
+        crate::diag::log("live", &format!("heard by the other ear in {}ms", t0.elapsed().as_millis()));
+        text
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The sentence so far, read as carefully as at its end, while it may still go on.
+#[tauri::command]
+pub async fn stream_stt_peek() -> Result<String, String> {
+    let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.as_mut().filter(|s| s.accepting) {
+        Some(s) => s.worker.text(&json!({ "op": "peek" }), CALL_TIMEOUT),
+        None => Ok(String::new()),
+    }
+}
+
 /// Free the model. Called when live dictation is turned off — there is no reason to hold a few
 /// hundred megabytes for a feature the user has switched away from.
 #[tauri::command]
 pub async fn stream_stt_release() -> Result<(), String> {
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *OTHER.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(())
 }

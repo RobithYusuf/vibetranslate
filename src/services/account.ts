@@ -46,6 +46,21 @@ export async function fetchFeatures(): Promise<{ login: boolean; premium: boolea
   return { login: f.login === true, premium: f.premium === true };
 }
 
+/** Whether the plans can be bought now. */
+export const plansOpen = (): Promise<boolean> => fetchFeatures().then((f) => f.premium);
+
+/** A program beside the app: whether this account may have it, and from where. 0: no answer. */
+export async function fetchCompanion(arch: string, app: string): Promise<{ code: number; [k: string]: any }> {
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000); // AbortSignal.timeout() is missing on an older macOS
+  try { await loaded; return await ask(`companion?arch=${encodeURIComponent(arch)}&app=${encodeURIComponent(app)}`, undefined, ctrl.signal); } catch { return { code: 0 }; } finally { clearTimeout(timer); }
+}
+/** The headers that say who asks, for a file that Rust fetches. */
+export const whoAsks = async (): Promise<Record<string, string>> => { await loaded; return { 'X-Device-Id': getDeviceId(), ...sessionHeader() }; };
+/** Where the plans are shown. */
+export const plansPage = (language: string): string => `${SITE}/${language === 'id' ? 'id/' : ''}premium/`;
+/** Opens the account at the foot of the sidebar. */
+export const OPEN_ACCOUNT = 'vt-account-open';
+
 export interface Me {
   email: string;
   plan: { id: string; name: string; until: number; limits: Record<string, { used: number; limit: number }> } | null;

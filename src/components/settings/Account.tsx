@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { User } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useI18n } from '@/i18n';
-import { ACCOUNT, SITE, fetchFeatures, fetchMe, signIn, signOut, signedIn, type Me, type SignIn, type Waiting } from '@/services/account';
+import { ACCOUNT, OPEN_ACCOUNT, SITE, fetchFeatures, fetchMe, signIn, signOut, signedIn, type Me, type SignIn, type Waiting } from '@/services/account';
 import { btnGhost, btnPrimary, btnSecondary } from './ui';
 
 const SAYS = { refused: 'acRefused', over: 'acOver', closed: 'acClosed', offline: 'acOffline', store: 'acStore' } as const;
@@ -21,9 +21,9 @@ const googleButton = 'inline-flex h-7 items-center gap-2 whitespace-nowrap round
 /**
  * The account at the foot of the sidebar: who is signed in and with which plan. A click opens the rest above it: signing in,
  * what is left of the month, the pages on the website. While signing in is switched off there is only `children`.
- * `says` takes the place of the plan for a moment: saved, or a permission that is missing.
+ * `ownKey`: neither translating nor dictating uses our server. `says` takes the place of the plan for a moment: saved, or a permission that is missing.
  */
-export default function Account({ open, rail, says, children }: { open: (url: string) => void; rail: boolean; says: ReactNode; children: ReactNode }) {
+export default function Account({ open, rail, says, ownKey, children }: { open: (url: string) => void; rail: boolean; says: ReactNode; ownKey: boolean; children: ReactNode }) {
   const { t, language } = useI18n();
   const [on, setOn] = useState({ login: false, premium: false });
   const [mine, setMine] = useState(signedIn);
@@ -57,6 +57,7 @@ export default function Account({ open, rail, says, children }: { open: (url: st
     return () => { window.removeEventListener('focus', look); window.removeEventListener(ACCOUNT, look); };
   }, [look]);
   useEffect(() => () => trying.current?.abort(), []);
+  useEffect(() => { const up = () => setShown(true); window.addEventListener(OPEN_ACCOUNT, up); return () => window.removeEventListener(OPEN_ACCOUNT, up); }, []);
   if (!on.login && !mine) return <>{children}</>;
 
   const page = (path: string) => open(`${SITE}/${language === 'id' ? 'id/' : ''}${path}/`);
@@ -70,11 +71,11 @@ export default function Account({ open, rail, says, children }: { open: (url: st
     if (r === 'in') { toast.success(t('acSignedIn')); setShown(false); look(); } else if (r !== 'cancelled') setProblem(r);
   };
   const number = (n: number) => n.toLocaleString(language);
-  const plan = me?.plan;
+  const plan = me?.plan, soon = !!plan && plan.until < Date.now() / 1000 + 3 * 86_400;
   const left = plan && ([[t('freeTranslations'), plan.limits.translate], [t('freeDictations'), plan.limits.transcribe]] as const);
 
   const name = me?.email ?? t(mine ? 'acTitle' : waiting ? 'acWait' : 'acEnter');
-  const under = says ?? (plan ? plan.name : t(mine ? (me ? 'acNoPlan' : asked ? 'acOffline' : 'acLooking') : waiting && !waiting.computers ? 'acMatch' : 'acFor'));
+  const under = says ?? (plan ? (soon ? t('acSoonOver').replace('{d}', new Date(plan.until * 1000).toLocaleDateString(language, { day: 'numeric', month: 'long' })) : plan.name) : t(mine ? (me ? 'acNoPlan' : asked ? 'acOffline' : 'acLooking') : waiting && !waiting.computers ? 'acMatch' : 'acFor'));
   const until = plan && (plan.until > Date.now() / 1000 + 50 * 365 * 86400 ? t('acLife') : t('acUntil').replace('{plan}', plan.name).replace('{d}', new Date(plan.until * 1000).toLocaleDateString(language, { day: 'numeric', month: 'long', year: 'numeric' })));
   const line = 'flex h-7 w-full items-center rounded-[7px] px-2 text-left text-[13px] text-ink transition-colors hover:bg-selected';
 
@@ -115,6 +116,7 @@ export default function Account({ open, rail, says, children }: { open: (url: st
                   ))}
                 </div>
               )}
+              {plan && ownKey && <p className="mt-2 px-1 text-[11.5px] leading-[1.45] text-ink-2">{t('acOwnKey')}</p>}
               {me && on.premium && plan?.id !== 'lifetime' && <button type="button" className={`mt-3 w-full ${plan ? btnSecondary : btnPrimary}`} onClick={() => page('premium')}>{t(plan ? 'acLonger' : 'acBuy')}</button>}
               <div className="mt-2 border-t border-line pt-2">
                 <button type="button" className={line} onClick={() => page('account')}>{t('acManage')}</button>

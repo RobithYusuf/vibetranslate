@@ -16,10 +16,13 @@ fn run(name: &str, gain: f32, auto_gain: bool) {
             Event::Level(l) => format!("level {:.2}", l.bars.iter().cloned().fold(0.0, f32::max)),
             Event::Pcm(p) => format!("pcm {}", p.len()),
             Event::Stop(r) => format!("stop {r}"),
+            Event::Said { whole, loud } => format!("said {whole} {loud}"),
+            Event::Perhaps { loud } => format!("perhaps {loud}"),
+            Event::Close => "close".into(),
         };
         ev.lock().unwrap().push((t, s));
     });
-    let opts = StartOpts { device: None, auto_gain, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(1500), max_ms: None, live: true };
+    let opts = StartOpts { device: None, auto_gain, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(1500), max_ms: None, live: true, goes_on: false, quiet: false, held: false };
     let mut p = Proc::new(sink, 48000, opts, Ears::new(model), vad(model, 0.7, 0.1));
     for c in raw.chunks(480) {
         fed.fetch_add(c.len() as u64, Ordering::SeqCst);
@@ -64,7 +67,7 @@ fn what_the_live_text_hears() {
         let raw: Vec<f32> = std::fs::read(&f).unwrap().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
         let (heard, h) = { let h: Arc<Mutex<Vec<u8>>> = Arc::default(); (h.clone(), h) };
         let sink: Sink = Box::new(move |e| if let Event::Pcm(p) = e { h.lock().unwrap().extend(base64::engine::general_purpose::STANDARD.decode(p).unwrap()) });
-        let opts = StartOpts { device: None, auto_gain: true, boost_db: None, boosts: Default::default(), auto_stop: false, silence_ms: None, max_ms: None, live: true };
+        let opts = StartOpts { device: None, auto_gain: true, boost_db: None, boosts: Default::default(), auto_stop: false, silence_ms: None, max_ms: None, live: true, goes_on: false, quiet: false, held: false };
         let mut p = Proc::new(sink, 48000, opts, None, None);
         raw.chunks(480).for_each(|c| p.feed(c));
         let rec: Vec<u8> = to_i16(&p.finish().pcm).iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -98,7 +101,7 @@ fn native_audio_quiet_voices() {
                 x * g + (seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * r
             }).collect();
             let heard_with = |boost_db: Option<f32>, auto_gain: bool| {
-                let opts = StartOpts { device: None, auto_gain, boost_db, boosts: Default::default(), auto_stop: false, silence_ms: None, max_ms: None, live: false };
+                let opts = StartOpts { device: None, auto_gain, boost_db, boosts: Default::default(), auto_stop: false, silence_ms: None, max_ms: None, live: false, goes_on: false, quiet: false, held: false };
                 let mut p = Proc::new(Box::new(|_| {}), 48000, opts, None, vad(model, 0.7, 0.1));
                 raw.chunks(480).for_each(|c| p.feed(c));
                 p.finish()
@@ -116,6 +119,32 @@ fn native_audio_quiet_voices() {
             println!("{down:>4} dB, room {room} dB: as it is {} auto {} at most 12/18/24 dB {} | {:?}", show(&plain), show(&auto), known.join(" "), auto.info.heard);
         }
     }
+}
+
+/// The key goes up: that is the end of the sentence at once, told a single time, and nothing is heard until it is down again.
+#[test]
+fn letting_go_of_the_key_ends_the_sentence() {
+    let opts = StartOpts { device: None, auto_gain: false, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(800), max_ms: Some(600_000), live: true, goes_on: true, quiet: false, held: true };
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let to = seen.clone();
+    let mut p = Proc::new(Box::new(move |e| match e {
+        Event::Pcm(_) => to.lock().unwrap().push("sound"),
+        Event::Said { whole: true, .. } => to.lock().unwrap().push("said"),
+        _ => {}
+    }), 48000, opts, None, None);
+    let took = || std::mem::take(&mut *seen.lock().unwrap());
+    native_audio_hold(true);
+    p.feed(&[0.1; 9600]);
+    assert!(!took().is_empty(), "heard while it is held");
+    (p.speaking, p.voice) = (true, (12.0, 3200));
+    native_audio_hold(false);
+    p.feed(&[0.1; 9600]);
+    assert_eq!(took(), ["sound", "sound", "sound", "sound", "sound", "sound", "said"], "what was left, half a second of silence for the last word, then the end");
+    p.feed(&[0.1; 96000]);
+    assert!(took().is_empty(), "the room is not listened to");
+    native_audio_hold(true);
+    p.feed(&[0.1; 14400]);
+    assert!(!took().is_empty() && !took().contains(&"said"));
 }
 
 /// Somebody who talks for half a minute and only takes breath is not finished; three quiet seconds are the end.
@@ -178,7 +207,7 @@ fn pauses_with_recordings() {
             });
             let stopped = Arc::new(AtomicBool::new(false));
             let s = stopped.clone();
-            let opts = StartOpts { device: None, auto_gain: true, boost_db: Some(15.0), boosts: Default::default(), auto_stop: true, silence_ms: Some(wanted), max_ms: None, live: false };
+            let opts = StartOpts { device: None, auto_gain: true, boost_db: Some(15.0), boosts: Default::default(), auto_stop: true, silence_ms: Some(wanted), max_ms: None, live: false, goes_on: false, quiet: false, held: false };
             let mut p = Proc::new(Box::new(move |e| if matches!(e, Event::Stop(_)) { s.store(true, Ordering::SeqCst) }), SR, opts, Ears::new(model), None);
             let at = raw.chunks(160).position(|c| { p.feed(c); stopped.load(Ordering::SeqCst) }).map(|i| i * 160);
             runs += 1;
@@ -278,7 +307,7 @@ fn pauses_by_microphone() {
                 let (stopped, why) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new("")));
                 let (s, w) = (stopped.clone(), why.clone());
                 let known = (ear == "known").then_some((-25.0 - voice).clamp(0.0, 24.0));
-                let opts = StartOpts { device: None, auto_gain: true, boost_db: known, boosts: Default::default(), auto_stop: true, silence_ms: Some(wanted), max_ms: None, live: false };
+                let opts = StartOpts { device: None, auto_gain: true, boost_db: known, boosts: Default::default(), auto_stop: true, silence_ms: Some(wanted), max_ms: None, live: false, goes_on: false, quiet: false, held: false };
                 let mut p = Proc::new(Box::new(move |e| if let Event::Stop(r) = e { *w.lock().unwrap() = r; s.store(true, Ordering::SeqCst) }), SR, opts, Ears::new(model), None);
                 let at = raw.chunks(160).position(|c| { p.feed(c); stopped.load(Ordering::SeqCst) }).map(|i| i * 160);
                 if case == "nobody" { heard += usize::from(p.pause.spoken); }
@@ -328,4 +357,166 @@ fn native_audio_clip() {
     run("quiet-20dB", 0.1, true);
     run("hot+12dB", 4.0, true);
     run("normal-noboost", 1.0, false);
+}
+
+/// A short silence is told once, long before the sentence counts as over, and again after whoever goes on takes the next breath.
+#[test]
+fn a_short_pause_is_told_before_the_end() {
+    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../public/silero_vad_v5.onnx");
+    let sentence = wav_samples(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/smoke/live-id.wav")));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let fed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (t, f) = (told.clone(), fed.clone());
+    let opts = StartOpts { device: None, auto_gain: false, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(1100), max_ms: None, live: true, goes_on: true, quiet: false, held: false };
+    let sink: Sink = Box::new(move |e| {
+        let at = f.load(Ordering::SeqCst) as f32 / SR as f32;
+        match e {
+            Event::Perhaps { loud } => t.lock().unwrap().push(("perhaps", loud, at)),
+            Event::Said { loud, .. } => t.lock().unwrap().push(("said", loud, at)),
+            _ => {}
+        }
+    });
+    let mut p = Proc::new(sink, SR, opts, Ears::new(model), None);
+    let mut feed = |part: &[f32]| part.chunks(160).for_each(|c| {
+        p.feed(c);
+        fed.fetch_add(c.len(), Ordering::SeqCst);
+    });
+    // Without the silence that the recording begins and ends with.
+    let said = &sentence[sentence.iter().position(|x| x.abs() > 0.02).unwrap()..sentence.iter().rposition(|x| x.abs() > 0.02).unwrap()];
+    feed(said);
+    feed(&vec![0.0; SR / 2]);
+    feed(said);
+    let over = fed.load(Ordering::SeqCst) as f32 / SR as f32;
+    feed(&vec![0.0; 3 * SR]);
+    let told = told.lock().unwrap();
+    assert_eq!(told.iter().filter(|x| x.0 == "said").count(), 1, "{told:?}");
+    assert!(told.iter().filter(|x| x.0 == "perhaps").count() >= 2, "{told:?}");
+    let [.., (first, soft, a), (then, loud, b)] = told[..] else { panic!("{told:?}") };
+    assert_eq!((first, then), ("perhaps", "said"));
+    assert!((a - over) < 0.65 && (b - a) > 0.35, "{:.2} s and {:.2} s after the last word", a - over, b - over);
+    assert!((soft - loud).abs() <= 1, "as loud as it will be: {soft} {loud}");
+    println!("told {:.2} s after the last word, over after {:.2} s", a - over, b - over);
+}
+
+/// Somebody speaks to it while a film talks on without a breath, 20 dB softer. Their sentence is over when they are, and what the
+/// film said before belongs to a sentence of its own.
+#[test]
+fn a_film_that_talks_on_does_not_keep_a_sentence_open() {
+    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../public/silero_vad_v5.onnx");
+    let wav = wav_samples(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/smoke/live-id.wav")));
+    let (from, to) = (wav.iter().position(|x| x.abs() > 0.02).unwrap(), wav.iter().rposition(|x| x.abs() > 0.02).unwrap());
+    // Without any silence in it, over and over.
+    let talk: Vec<f32> = wav.chunks(SR / 20).filter(|c| c.iter().any(|x| x.abs() > 0.05)).flatten().map(|x| x * 0.032).collect();
+    let film = |n: usize, at: usize| -> Vec<f32> { (0..n).map(|i| talk[(i + at) % talk.len()]).collect() };
+    // One sentence of the recording, without the pause that it has in the middle.
+    let said: Vec<f32> = wav[from..to].chunks(SR / 20).filter(|c| c.iter().any(|x| x.abs() > 0.012)).flatten().map(|x| x * 0.32).collect();
+    let run = |border: fn() -> Option<f64>| {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let fed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (t, f) = (told.clone(), fed.clone());
+        let opts = StartOpts { device: None, auto_gain: false, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(800), max_ms: None, live: true, goes_on: true, quiet: false, held: false };
+        let sink: Sink = Box::new(move |e| {
+            if let Event::Said { loud, .. } = e {
+                t.lock().unwrap().push((loud, f.load(Ordering::SeqCst) as f32 / SR as f32));
+            }
+        });
+        let mut p = Proc::new(sink, SR, opts, Ears::new(model), None);
+        p.border = border;
+        let (before, after) = (4 * SR, 8 * SR);
+        let mut all = film(before + said.len() + after, 0);
+        said.iter().enumerate().for_each(|(i, x)| all[before + i] += x);
+        all.chunks(160).for_each(|c| {
+            p.feed(c);
+            fed.fetch_add(c.len(), Ordering::SeqCst);
+        });
+        let told = told.lock().unwrap().clone();
+        (told, before as f32 / SR as f32, (before + said.len()) as f32 / SR as f32)
+    };
+    let (told, _, over) = run(|| None);
+    println!("without the border: {told:?}, the user was done at {over:.1}");
+    assert!(!told.iter().any(|(_, at)| (over..over + 2.0).contains(at)), "that is what it is for: {told:?}");
+    let (told, begins, over) = run(|| Some(-42.0));
+    println!("with it: {told:?}, the user spoke from {begins:.1} to {over:.1}");
+    let [(film, a), (user, b)] = told[..] else { panic!("{told:?}") };
+    assert!((begins - 0.1..begins + 0.6).contains(&a) && film < -46, "the film's words apart: {told:?}");
+    assert!((over + 0.5..over + 1.25).contains(&b) && user > -36, "and theirs when they are done: {told:?}");
+}
+
+/// A key or the mouse close to the microphone is nobody who speaks.
+#[test]
+fn a_click_is_not_the_user() {
+    let mut whose = Whose::default();
+    let (soft, click) = (vec![0.003; 160], vec![0.1; 320]);
+    for _ in 0..50 {
+        assert!(whose.counts(&soft, 10.0, Some(-42.0)), "nobody close has spoken: it is as before");
+    }
+    whose.counts(&click, 20.0, Some(-42.0));
+    (0..5).for_each(|_| { whose.counts(&soft, 10.0, Some(-42.0)); });
+    assert!(!whose.close, "20 ms are a click");
+    (0..12).for_each(|_| { whose.counts(&vec![0.03; 160], 10.0, Some(-42.0)); });
+    assert!(whose.close);
+    (0..40).for_each(|_| { whose.counts(&soft, 10.0, Some(-42.0)); });
+    assert!(!whose.counts(&soft, 10.0, Some(-42.0)), "the film goes on, the user does not");
+    assert!(whose.counts(&soft, 10.0, None), "nothing is known: every voice counts");
+}
+
+/// Without the Mac's own sound any voice is the user's, however loud the computer plays; the faint rest of that is not.
+#[test]
+fn over_a_mac_that_is_left_out_every_voice_counts() {
+    let mut whose = Whose::default();
+    let (rest, user) = (vec![0.002; 160], vec![0.02; 160]);
+    (0..100).for_each(|_| whose.alone(&rest, 10.0, true));
+    assert!(!whose.close, "what is left of what is played");
+    (0..100).for_each(|_| whose.alone(&user, 10.0, false));
+    assert!(!whose.close, "loud, and no voice");
+    (0..15).for_each(|_| whose.alone(&user, 10.0, true));
+    assert!(!whose.close, "a cough");
+    (0..15).for_each(|_| whose.alone(&user, 10.0, true));
+    assert!(whose.close && whose.counts(&user, 0.0, None));
+}
+
+/// One that goes on listening: every pause is told, the microphone stays open, and nothing of it is kept.
+#[test]
+fn a_pause_does_not_end_it() {
+    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../public/silero_vad_v5.onnx");
+    let sentence = wav_samples(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/smoke/live-id.wav")));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let t = told.clone();
+    let opts = StartOpts { device: None, auto_gain: false, boost_db: None, boosts: Default::default(), auto_stop: true, silence_ms: Some(1100), max_ms: None, live: true, goes_on: true, quiet: false, held: false };
+    let sink: Sink = Box::new(move |e| match e {
+        Event::Said { whole, loud } => t.lock().unwrap().push(format!("{whole} {loud}")),
+        Event::Pcm(_) => t.lock().unwrap().push("sound".into()),
+        Event::Stop(why) => t.lock().unwrap().push(why.into()),
+        _ => {}
+    });
+    let mut p = Proc::new(sink, SR, opts, Ears::new(model), None);
+    let quiet = vec![0.0; 2 * SR];
+    let mut feed = |parts: &[&[f32]]| {
+        told.lock().unwrap().clear();
+        parts.iter().for_each(|part| part.chunks(160).for_each(|c| p.feed(c)));
+        let told = told.lock().unwrap();
+        (told.iter().filter(|x| *x == "sound").count(), told.iter().filter(|x| *x != "sound").cloned().collect::<Vec<_>>())
+    };
+    assert_eq!(feed(&[&quiet, &quiet, &quiet, &quiet]), (0, vec![]), "nobody speaks: the live text gets nothing");
+    let (sound, said) = feed(&[&sentence, &quiet]);
+    // The recording itself begins and ends with silence.
+    let voiced = |x: &&f32| x.abs() > 0.02;
+    let long = (sentence.len() - sentence.iter().position(|x| voiced(&x)).unwrap() - sentence.iter().rev().position(|x| voiced(&x)).unwrap()) / LIVE_CHUNK;
+    assert!((long + 5..long + 26).contains(&sound), "all of the voice, what came just before, and the pause: {sound} of {long}");
+    assert!(said.len() == 1 && said[0].starts_with("true -"), "{said:?}");
+    // Softer, and it is told so.
+    let soft: Vec<f32> = sentence.iter().map(|x| x * 0.1).collect();
+    let loud = |s: &[String]| s[0].split(' ').nth(1).unwrap().parse::<i32>().unwrap();
+    let (_, far) = feed(&[&quiet, &soft, &quiet]);
+    assert_eq!(far.len(), 1);
+    assert!((18..=22).contains(&(loud(&said) - loud(&far))), "{said:?} {far:?}");
+    let (sound, _) = feed(&[&quiet, &quiet]);
+    assert_eq!(sound, 0, "and nothing again after it");
+    // A piece of a word: told as a sound, and it does not stay open.
+    let from = sentence.iter().position(|x| x.abs() > 0.05).unwrap();
+    let (_, piece) = feed(&[&sentence[from..from + SR / 4], &quiet, &quiet]);
+    assert!(piece.len() <= 1 && piece.iter().all(|p| p.starts_with("false")), "{piece:?}");
+    assert_eq!(feed(&[&quiet]).0, 0);
+    drop(feed);
+    assert!(p.finish().pcm.is_empty());
 }

@@ -31,6 +31,8 @@ const SETTLED: Duration = Duration::from_millis(300);
 const HEARD: Duration = Duration::from_millis(250);
 /// The popup is off the screen for this long: nobody dictates any more.
 const HIDDEN: Duration = Duration::from_millis(1200);
+/// Esc alone is given back after this long whatever happens.
+const ESCAPE_AT_MOST: Duration = Duration::from_secs(150);
 
 /// Those that are borrowed now.
 static BORROWED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
@@ -42,6 +44,8 @@ static STAYED: AtomicBool = AtomicBool::new(false);
 /// macOS gives the keyboard to a window that is clicked although its app stays behind, and the words
 /// were then pasted into the popup itself.
 static QUIET: AtomicBool = AtomicBool::new(false);
+/// Only Esc is borrowed: another app has come to the front, where Enter and Backspace belong to the user.
+static ESCAPE_ONLY: AtomicBool = AtomicBool::new(false);
 
 pub fn set_quiet(on: bool) {
     QUIET.store(on, SeqCst);
@@ -72,6 +76,7 @@ fn borrowed() -> MutexGuard<'static, Vec<&'static str>> {
 /// it used to: our own window is in front, or macOS does not give us Enter or Esc.
 pub fn borrow(app: &AppHandle) -> bool {
     let turn = TURN.fetch_add(1, SeqCst) + 1;
+    ESCAPE_ONLY.store(false, SeqCst);
     STAYED.store(false, SeqCst);
     let Some(pid) = frontmost_pid().filter(|p| *p != std::process::id() as i32) else {
         give_back(app);
@@ -141,7 +146,8 @@ fn unregister(app: &AppHandle) -> impl Fn(&'static str) + '_ {
 }
 
 fn take(app: &AppHandle) -> bool {
-    let wanted: Vec<(&'static str, bool)> = KEYS.iter().map(|k| (k.0, k.2)).collect();
+    let only = ESCAPE_ONLY.load(SeqCst);
+    let wanted: Vec<(&'static str, bool)> = KEYS.iter().filter(|k| !only || k.0 == "Escape").map(|k| (k.0, k.2)).collect();
     let register = |key: &'static str| {
         let act = KEYS.iter().find(|k| k.0 == key).map_or("", |k| k.1);
         app.global_shortcut()
@@ -183,7 +189,39 @@ pub fn after_reset(app: &AppHandle) {
 pub fn end(app: &AppHandle) -> bool {
     TURN.fetch_add(1, SeqCst);
     give_back(app);
+    ESCAPE_ONLY.store(false, SeqCst);
     STAYED.swap(false, SeqCst)
+}
+
+/// Another app comes to the front while the popup still listens: from now on only Esc is borrowed, and it stays so
+/// although that app is in front. Until the popup is gone, and never longer than ESCAPE_AT_MOST.
+pub fn keep_escape(app: &AppHandle) {
+    ESCAPE_ONLY.store(true, SeqCst);
+    release(|key| key != "Escape", unregister(app));
+    // Given back meanwhile, because another app came to the front: borrowed again, for as long as something is done.
+    take(app);
+    // The watch that looks for another app in front ends here.
+    let turn = TURN.fetch_add(1, SeqCst) + 1;
+    STAYED.store(false, SeqCst);
+    let _ = app.emit_to("recording", "voice-keys", false);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (began, mut hidden) = (Instant::now(), None);
+        loop {
+            std::thread::sleep(LOOK_EVERY);
+            if TURN.load(SeqCst) != turn {
+                return;
+            }
+            let shown = app.get_webview_window("recording").is_some_and(|w| w.is_visible().unwrap_or(false));
+            if long(&mut hidden, !shown, HIDDEN) || began.elapsed() >= ESCAPE_AT_MOST {
+                if TURN.compare_exchange(turn, turn + 1, SeqCst, SeqCst).is_ok() {
+                    give_back(&app);
+                    ESCAPE_ONLY.store(false, SeqCst);
+                }
+                return;
+            }
+        }
+    });
 }
 
 /// Whether something has been so for `limit`, looked at again and again.

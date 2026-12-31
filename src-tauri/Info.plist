@@ -3,7 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>VibeTranslate uses your microphone for voice-to-text input to transcribe and translate speech.</string>
+	<string>VibeTranslate uses your microphone to turn what you say into text and to translate it.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>VibeTranslate opens a file that you ask it to open.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>VibeTranslate opens a file that you ask it to open.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>VibeTranslate opens a file that you ask it to open.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>VibeTranslate listens to the sound your computer plays to show live subtitles. It is understood on this computer and never sent or saved.</string>
 	<key>NSAppleEventsUsageDescription</key>

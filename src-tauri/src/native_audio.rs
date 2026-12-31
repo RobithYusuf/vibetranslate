@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use sherpa_onnx::{LinearResampler, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
 use tauri::{Emitter, Manager};
 
-use crate::pause::{Ears, Pause};
+use crate::pause::{Whose, Ears, Pause};
 
 use crate::computer_sound::TAP_NAME;
 use crate::mic_level::{db, Heard, Pieces, PIECE};
@@ -45,6 +45,8 @@ const DEFAULT_MAX_MS: u32 = 600_000;
 const BAR_COUNT: usize = 5;
 const FFT_N: usize = 1024;
 const PROC_FRAME: usize = 2048;
+/// So many of these before a voice go along with it: the detector hears a soft first word late.
+const AHEAD: usize = 10;
 const LIVE_CHUNK: usize = SR / 10; // 100ms at 16 kHz // the web recorder's ScriptProcessor block: meter + stats rate
 
 #[derive(Deserialize)]
@@ -63,6 +65,15 @@ pub struct StartOpts {
     max_ms: Option<u32>,
     /// Send 100ms PCM chunks to the overlay for live dictation.
     live: bool,
+    /// A pause ends a sentence, not the recording; and what was said is not kept (a page that goes on listening).
+    #[serde(default)]
+    goes_on: bool,
+    /// Without what this Mac itself plays (quiet_mic.rs), where that can be had.
+    #[serde(default)]
+    quiet: bool,
+    /// The key is held while one speaks: letting go of it ends the sentence, and nothing is heard until it is held again.
+    #[serde(default)]
+    held: bool,
 }
 
 fn known_gain(db: Option<f32>) -> Option<f32> {
@@ -83,6 +94,8 @@ pub struct StartInfo {
     built_in: bool,
     /// The system default was a loopback device; `device` was used instead.
     fallback_from: Option<String>,
+    /// What the Mac plays is taken out.
+    quiet: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -462,6 +475,12 @@ enum Event {
     Level(Level),
     Pcm(String),
     Stop(&'static str),
+    /// `goes_on`: somebody has said something. Not `whole`: only a sound, or one short word. How loud, in dB.
+    Said { whole: bool, loud: i32 },
+    /// `goes_on`: a short silence after something was said. The sentence may be over, or may go on.
+    Perhaps { loud: i32 },
+    /// `goes_on`: the one at the microphone begins to speak, whatever else is being heard.
+    Close,
 }
 type Sink = Box<dyn FnMut(Event) + Send>;
 
@@ -470,7 +489,7 @@ fn check_sink(app: tauri::AppHandle, window: String) -> Sink {
     Box::new(move |e| {
         let _ = match e {
             Event::Level(l) => app.emit_to(&window, "mic-check-level", (l.db, l.cut)),
-            Event::Pcm(_) => Ok(()),
+            Event::Pcm(_) | Event::Said { .. } | Event::Perhaps { .. } | Event::Close => Ok(()),
             Event::Stop(r) => app.emit_to(&window, "mic-check-stop", r),
         };
     })
@@ -482,9 +501,42 @@ fn overlay_sink(app: tauri::AppHandle) -> Sink {
             Event::Level(b) => app.emit_to("recording", "native-audio-level", b),
             Event::Pcm(p) => app.emit_to("recording", "native-audio-pcm", p),
             Event::Stop(r) => app.emit_to("recording", "native-audio-stop", r),
+            Event::Said { whole, loud } => app.emit_to("recording", "native-audio-said", (whole, loud)),
+            Event::Close => app.emit_to("recording", "native-audio-close", ()),
+            Event::Perhaps { loud } => app.emit_to("recording", "native-audio-perhaps", loud),
         };
     })
 }
+
+/// After so much silence the sentence may be over: whoever goes on listening can get ready.
+const PERHAPS_MS: f64 = 350.0;
+/// Of a voice, in dB: the sum of its squares, and how many there were.
+fn loudness((sum, n): (f64, u64)) -> i32 {
+    (10.0 * (sum / n.max(1) as f64).max(1e-10).log10()).round() as i32
+}
+
+/// Listening only while a key is held: 0 it is not used, 1 the key is down, 2 it is up.
+static KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[tauri::command]
+pub fn native_audio_hold(down: bool) {
+    KEY.store(if down { 1 } else { 2 }, Ordering::SeqCst);
+}
+/// The recogniser needs to hear a little after the last word before it is sure of it.
+const AFTER_LAST_WORD: usize = 5; // chunks of 100 ms
+
+/// Where the border lies between the user and what plays, in dB; learnt by the page that goes on listening.
+static BORDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MIN);
+#[tauri::command]
+pub fn native_audio_border(db: Option<i32>) {
+    BORDER.store(db.unwrap_or(i32::MIN), Ordering::Relaxed);
+}
+fn border() -> Option<f64> {
+    Some(BORDER.load(Ordering::Relaxed)).filter(|b| *b != i32::MIN).map(f64::from)
+}
+/// So much of a film's voice is a sentence of its own when the user begins to speak over it.
+const FILM_FROM: u64 = SR as u64 * 2 / 5;
+/// The user's first sound is noticed a moment late: so many pieces of the live text's sound belong to their sentence as well.
+const AGAIN: usize = 2;
 
 struct Proc {
     sink: Sink,
@@ -500,6 +552,18 @@ struct Proc {
     pcm: Vec<f32>,
     near: Option<Near>,
     live_carry: Vec<f32>,
+    /// `goes_on`: what came just before somebody began to speak. The live text gets that, and nothing of the time in
+    /// which nobody does: out of a hiss it makes words, and out of a far voice thank-yous.
+    ahead: std::collections::VecDeque<String>,
+    speaking: bool,
+    whose: Whose,
+    /// The microphone leaves out what this computer plays.
+    alone: Arc<AtomicBool>,
+    border: fn() -> Option<f64>,
+    /// The last pieces that the live text got.
+    given: std::collections::VecDeque<String>,
+    /// Of the sentence: the power of its voice, and for how many samples.
+    voice: (f64, u64),
     trim_ranges: Vec<(usize, usize)>,
     pieces: Pieces,
     // stats on the high-passed raw signal, per PROC_FRAME block
@@ -530,6 +594,10 @@ impl Proc {
     }
 
     fn feed(&mut self, raw: &[f32]) {
+        let key = if self.opts.held { KEY.load(Ordering::SeqCst) } else { 0 };
+        if key == 2 {
+            return self.let_go(raw.len());
+        }
         let mut rec = Vec::with_capacity(raw.len());
         let piece = self.rate * PIECE / SR;
         for &x in raw {
@@ -591,7 +659,20 @@ impl Proc {
                     })
                     .collect();
                 let b64 = base64::engine::general_purpose::STANDARD.encode(chunk);
-                (self.sink)(Event::Pcm(b64));
+                if self.opts.goes_on && self.ears.is_some() && !self.speaking {
+                    self.ahead.push_back(b64);
+                    if self.ahead.len() > AHEAD {
+                        self.ahead.pop_front();
+                    }
+                } else {
+                    if self.opts.goes_on {
+                        self.given.push_back(b64.clone());
+                        if self.given.len() > AGAIN {
+                            self.given.pop_front();
+                        }
+                    }
+                    (self.sink)(Event::Pcm(b64));
+                }
             }
         }
 
@@ -600,7 +681,44 @@ impl Proc {
             let near = match &self.rs_ear { Some(r) => r.resample(raw, false), None => raw.to_vec() };
             if let Some(e) = &mut self.ears {
                 let speaks = e.hear(&near);
-                if self.pause.over(speaks, near.len() as f64 / 16.0) {
+                if self.opts.goes_on {
+                    let (ms, was) = (near.len() as f64 / 16.0, self.whose.close);
+                    let border = (self.border)();
+                    if self.alone.load(Ordering::Relaxed) {
+                        self.whose.alone(&near, ms, speaks);
+                    }
+                    let ours = self.whose.counts(&near, if self.alone.load(Ordering::Relaxed) { 0.0 } else { ms }, border);
+                    if self.whose.close && !was {
+                        (self.sink)(Event::Close);
+                    }
+                    // Somebody at the microphone begins, over a film: its words are a sentence of their own.
+                    if self.whose.close && !was && border.is_some() && self.speaking && self.voice.1 > FILM_FROM {
+                        let loud = loudness(std::mem::take(&mut self.voice));
+                        self.pause = self.pause.anew();
+                        (self.sink)(Event::Said { whole: true, loud });
+                        self.given.iter().for_each(|p| (self.sink)(Event::Pcm(p.clone())));
+                    }
+                    let speaks = speaks && ours;
+                    if speaks {
+                        self.voice = (self.voice.0 + near.iter().map(|x| (x * x) as f64).sum::<f64>(), self.voice.1 + near.len() as u64);
+                        if !self.speaking {
+                            self.speaking = true;
+                            self.ahead.drain(..).for_each(|p| (self.sink)(Event::Pcm(p)));
+                        }
+                    }
+                    let over = self.pause.over(speaks, near.len() as f64 / 16.0);
+                    if key == 1 {
+                        // Whoever holds the key may think in between: only letting go ends it.
+                    } else if over || self.pause.only_a_sound() {
+                        let loud = loudness(std::mem::take(&mut self.voice));
+                        self.pause = self.pause.anew();
+                        self.speaking = false;
+                        self.whose.close = false;
+                        (self.sink)(Event::Said { whole: over, loud });
+                    } else if self.pause.perhaps(PERHAPS_MS) {
+                        (self.sink)(Event::Perhaps { loud: loudness(self.voice) });
+                    }
+                } else if self.pause.over(speaks, near.len() as f64 / 16.0) {
                     if !self.fired {
                         let (voice, room) = e.levels();
                         crate::diag::log("audio", &format!("a pause of {:.1}s ended it after {:.1}s: voice {voice} dB, room {room} dB", self.pause.wanted_ms / 1000.0, ms as f64 / 1000.0));
@@ -611,8 +729,40 @@ impl Proc {
                 }
             }
         }
+        if self.opts.goes_on {
+            self.pcm.clear(); // it goes to the live text, and nowhere else
+        }
         let max = self.opts.max_ms.filter(|m| *m > 0).unwrap_or(DEFAULT_MAX_MS) as u64;
         if ms >= max && !self.maxed {
+            self.maxed = true;
+            (self.sink)(Event::Stop("maxed"));
+        }
+    }
+
+    /// The key is up: what was said is a sentence now, and the room is not listened to.
+    fn let_go(&mut self, samples: usize) {
+        self.elapsed += samples as u64;
+        let said = std::mem::take(&mut self.speaking) || self.voice.1 > 0;
+        self.ahead.clear();
+        self.given.clear();
+        // The last tenth of a second as well: the end of a word may be in it.
+        let mut last = std::mem::take(&mut self.live_carry);
+        if said {
+            last.resize(LIVE_CHUNK, 0.0);
+            let last: Vec<u8> = to_i16(&last).iter().flat_map(|v| v.to_le_bytes()).collect();
+            (self.sink)(Event::Pcm(base64::engine::general_purpose::STANDARD.encode(last)));
+            let quiet = base64::engine::general_purpose::STANDARD.encode(vec![0u8; LIVE_CHUNK * 2]);
+            (0..AFTER_LAST_WORD).for_each(|_| (self.sink)(Event::Pcm(quiet.clone())));
+            let loud = loudness(std::mem::take(&mut self.voice));
+            self.pause = self.pause.anew();
+            self.whose.close = false;
+            (self.sink)(Event::Said { whole: true, loud });
+            // The wave lies still.
+            let heard_ms = self.frames as f64 * self.frame_ms();
+            (self.sink)(Event::Level(Level { db: -100.0, loud: -100.0, cut: false, bars: [0.0; BAR_COUNT], peak: self.peak, heard_ms, loud_ms: self.loud_ms }));
+        }
+        let max = self.opts.max_ms.filter(|m| *m > 0).unwrap_or(DEFAULT_MAX_MS) as u64;
+        if self.elapsed * 1000 / self.rate as u64 >= max && !self.maxed {
             self.maxed = true;
             (self.sink)(Event::Stop("maxed"));
         }
@@ -840,6 +990,11 @@ fn build_stream(device: &cpal::Device, tx: SyncSender<Msg>) -> Result<(cpal::Str
     Ok((stream, rate))
 }
 
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn plain_for_test(name: &str, tx: SyncSender<Msg>) -> Result<(cpal::Stream, usize), String> {
+    build_stream(&pick_device(Some(name))?.0, tx)
+}
+
 /// Debug builds only: the test machines (scripts/smoke) have no microphone, and everything after
 /// it (engine, page, upload, paste) is what broke on Windows without anybody noticing.
 fn fake_microphone() -> bool {
@@ -916,6 +1071,8 @@ pub async fn native_audio_devices() -> Vec<InputDevice> {
 
 #[tauri::command]
 pub async fn native_audio_start(app: tauri::AppHandle, opts: StartOpts) -> Result<StartInfo, String> {
+    native_audio_border(None);
+    KEY.store(u8::from(opts.held), Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || start(app, opts, None))
         .await
         .map_err(|e| e.to_string())?
@@ -944,6 +1101,9 @@ fn start(app: tauri::AppHandle, mut opts: StartOpts, check: Option<String>) -> R
     let (tx, rx): (SyncSender<Msg>, Receiver<Msg>) = mpsc::sync_channel(512);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<usize, String>>();
     let stop_c = stop.clone();
+    let quiet = Arc::new(AtomicBool::new(false));
+    #[cfg(target_os = "macos")]
+    let wants_quiet = (opts.quiet && check.is_none()).then(|| (name.clone(), quiet.clone()));
     let capture = std::thread::Builder::new()
         .name("native-audio-capture".into())
         .spawn(move || {
@@ -951,6 +1111,17 @@ fn start(app: tauri::AppHandle, mut opts: StartOpts, check: Option<String>) -> R
                 let _ = ready_tx.send(Ok(48_000));
                 return play_test_tone(&tx, &stop_c);
             };
+            #[cfg(target_os = "macos")]
+            if let Some((name, is)) = wants_quiet {
+                match crate::quiet_mic::QuietMic::open(&name, tx.clone()) {
+                    Ok(mic) => {
+                        is.store(true, Ordering::SeqCst);
+                        let _ = ready_tx.send(Ok(crate::quiet_mic::RATE));
+                        return crate::quiet_mic::keep(mic, &name, &tx, &stop_c);
+                    }
+                    Err(e) => crate::diag::log("audio", &format!("the Mac's own sound stays in: {e}")),
+                }
+            }
             match build_stream(&device, tx) {
                 Ok((stream, rate)) => {
                     let _ = ready_tx.send(Ok(rate));
@@ -991,7 +1162,8 @@ fn start(app: tauri::AppHandle, mut opts: StartOpts, check: Option<String>) -> R
         None => overlay_sink(app.clone()),
     };
     let mut gone_sink = sink();
-    let proc = Proc::new(sink(), rate, opts, ears, vad_trim);
+    let mut proc = Proc::new(sink(), rate, opts, ears, vad_trim);
+    proc.alone = quiet.clone();
     let stop_p = stop.clone();
     let process = std::thread::Builder::new()
         .name("native-audio-process".into())
@@ -1025,8 +1197,8 @@ fn start(app: tauri::AppHandle, mut opts: StartOpts, check: Option<String>) -> R
         .map_err(|e| e.to_string())?;
 
     *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Active { stop, capture, process, check: check.clone() });
-    crate::diag::log("audio", &format!("native capture {rate}Hz boost {boost}{}", if check.is_some() { " (check)" } else { "" }));
-    Ok(StartInfo { built_in: is_built_in(&name), device: name, fallback_from })
+    crate::diag::log("audio", &format!("native capture {rate}Hz boost {boost}{}{}", if check.is_some() { " (check)" } else { "" }, if quiet.load(Ordering::SeqCst) { ", without the Mac's own sound" } else { "" }));
+    Ok(StartInfo { built_in: is_built_in(&name), device: name, fallback_from, quiet: quiet.load(Ordering::SeqCst) })
 }
 
 impl Proc {
@@ -1039,7 +1211,8 @@ impl Proc {
     ) -> Self {
     let boost = || opts.auto_gain.then(|| Boost::new(rate as f32, opts.known_boost()));
     let near = opts.live.then(|| Near::new(rate, boost()));
-    let pause = Pause::new(opts.silence_ms.filter(|s| *s >= 500).unwrap_or(DEFAULT_SILENCE_MS));
+    let mut pause = Pause::new(opts.silence_ms.filter(|s| *s >= 500).unwrap_or(DEFAULT_SILENCE_MS));
+    pause.pieces = opts.goes_on;
     Proc {
         sink,
         rate,
@@ -1053,6 +1226,13 @@ impl Proc {
         pcm: Vec::with_capacity(SR * 30),
         near,
         live_carry: Vec::new(),
+        ahead: Default::default(),
+        speaking: false,
+        whose: Whose::default(),
+        alone: Arc::default(),
+        border,
+        given: Default::default(),
+        voice: (0.0, 0),
         trim_ranges: Vec::new(),
         pieces: Pieces::default(),
         blk: 0,
@@ -1130,6 +1310,9 @@ pub async fn mic_check_start(window: tauri::WebviewWindow, device: Option<String
         silence_ms: Some(1200),
         max_ms: Some(12_000),
         live: false,
+        goes_on: false,
+        quiet: false,
+        held: false,
     };
     tauri::async_runtime::spawn_blocking(move || start(app, opts, Some(label))).await.map_err(|e| e.to_string())?
 }
