@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.154',
+    date: '2026-12-31',
+    changes: [
+      { en: 'On a Mac, all three permissions now stand together, with a button for each', id: 'Di Mac, ketiga izin sekarang tampil bersama, masing-masing dengan tombolnya' },
+    ],
+  },
+  {
     version: '1.0.153',
     date: '2026-12-31',
     changes: [

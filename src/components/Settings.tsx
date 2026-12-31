@@ -630,7 +630,26 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   const report = useProblemReport(perms);
 
-  // Accessibility + Microphone in one card. It sits at the top of General while something is
+  // Screen Recording, for screenshot translate: asked for when the feature is switched on (not
+  // on the first shortcut press), and re-read whenever the window comes back to the front.
+  const [screenOk, setScreenOk] = useState<boolean | null>(null);
+  const refreshScreenOk = useCallback(() => {
+    if (!isMac) return;
+    void invoke<boolean>('screen_recording_status').then(setScreenOk).catch(() => setScreenOk(null));
+  }, [isMac]);
+  useEffect(() => {
+    refreshScreenOk();
+    window.addEventListener('focus', refreshScreenOk);
+    return () => window.removeEventListener('focus', refreshScreenOk);
+  }, [refreshScreenOk]);
+  const askScreen = useCallback(async () => {
+    const ok = await invoke<boolean>('request_screen_recording').catch(() => false);
+    setScreenOk(ok);
+    // macOS shows its own prompt only the first time; after that the switch lives in Settings.
+    if (!ok) void invoke('open_screen_recording_settings').catch(() => {});
+  }, []);
+
+  // Accessibility, Microphone and Screen Recording in one card. It sits at the top of General while something is
   // missing (a user who never scrolls down otherwise only found out when shortcuts silently
   // did nothing) and returns to the bottom once everything is granted. A microphone that was
   // simply never asked is not "missing": most people grant it the first time they use voice.
@@ -675,7 +694,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       title={t('sectionPermissions')}
       footnote={perms && !perms.accessibility ? t('macAccessibilityHelp') : undefined}
     >
-      {perms?.accessibility && micOk ? (
+      {perms?.accessibility && micOk && (screenOk || !prefs.screenshotEnabled) ? (
         <Group>
           <Row
             title={t('permAllGrantedTitle')}
@@ -722,6 +741,15 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             ) : undefined
           }
         />
+        {/* Never "missing": translating and dictating work without it. */}
+        {prefs.screenshotEnabled && (
+          <Row
+            title={t('permScreen')}
+            badge={screenOk === null ? null : permBadge(screenOk ? 'accent' : 'neutral', t(screenOk ? 'permGranted' : 'permOptional'))}
+            desc={t('permScreenDesc')}
+            aside={screenOk === false ? <button onClick={() => { void askScreen(); }} className={btnSecondary}>{t('allowScreen')}</button> : undefined}
+          />
+        )}
       </Group>
       )}
     </Section>
@@ -729,25 +757,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
 
   // ---------------------------------------------------------------- shared bits
 
-
- // Screen Recording, for screenshot translate: asked for when the feature is switched on (not
-  // on the first shortcut press), and re-read whenever the window comes back to the front.
-  const [screenOk, setScreenOk] = useState<boolean | null>(null);
-  const refreshScreenOk = useCallback(() => {
-    if (!isMac) return;
-    void invoke<boolean>('screen_recording_status').then(setScreenOk).catch(() => setScreenOk(null));
-  }, [isMac]);
-  useEffect(() => {
-    refreshScreenOk();
-    window.addEventListener('focus', refreshScreenOk);
-    return () => window.removeEventListener('focus', refreshScreenOk);
-  }, [refreshScreenOk]);
-  const askScreen = useCallback(async () => {
-    const ok = await invoke<boolean>('request_screen_recording').catch(() => false);
-    setScreenOk(ok);
-    // macOS shows its own prompt only the first time; after that the switch lives in Settings.
-    if (!ok) void invoke('open_screen_recording_settings').catch(() => {});
-  }, []);
   const setScreenshotEnabled = (on: boolean) => {
     setPref('screenshotEnabled', on);
     if (on) void askScreen();
