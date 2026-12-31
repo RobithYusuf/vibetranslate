@@ -17,27 +17,29 @@ html, body, #root { height: 100%; }
     --app-font: 'Onest Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
     color-scheme: light;
-    --c-window: 236 236 238;
-    --c-sidebar: 227 227 230;
-    --c-content: 245 245 247;
-    --c-group: 255 255 255;
-    --c-group-2: 242 242 244;
-    --c-field: 255 255 255;
-    --c-line: 227 227 231;
-    --c-line-strong: 209 209 214;
+    /* No white sheets: the cards are a little off white, and the second and third text reach a contrast of 8 and 6.8 on them, 5 on
+       what is selected. The themes by day (skins.css) keep to the same. */
+    --c-window: 229 229 231;
+    --c-sidebar: 221 221 224;
+    --c-content: 234 234 236;
+    --c-group: 244 244 245;
+    --c-group-2: 232 232 234;
+    --c-field: 252 252 252;
+    --c-line: 216 216 221;
+    --c-line-strong: 196 196 201;
     --c-text: 29 29 31;
-    --c-text-2: 110 110 115;
-    --c-text-3: 107 107 112;
+    --c-text-2: 73 73 76;
+    --c-text-3: 84 84 88;
     /* Good news, the same in every theme. */
     --c-ok: 4 120 87;
     --c-ok-soft: 231 246 239;
-    --c-ok-ink: 4 108 78;
+    --c-ok-ink: 4 99 71;
     --c-accent: 4 120 87;
     --c-accent-hover: 6 95 70;
     --c-accent-soft: 231 246 239;
-    --c-accent-ink: 4 108 78;
+    --c-accent-ink: 4 98 70;
     --c-on-accent: 255 255 255;
-    --c-selected: 211 211 216;
+    --c-selected: 204 204 208;
     /* The same by day and by night: what stands on black, and the pictures of the first page. */
     --c-hot: 16 185 129;
     --c-on-hot: 4 38 27;
@@ -45,18 +47,18 @@ html, body, #root { height: 100%; }
     --c-pressed: 110 231 183;
     --c-desk-a: 47 94 80;
     --c-desk-b: 143 191 170;
-    --c-warn: 180 83 9;
+    --c-warn: 150 69 8;
     --c-warn-soft: 254 243 226;
     --c-warn-line: 245 215 166;
-    --c-danger: 217 45 32;
+    --c-danger: 176 36 26;
     --c-danger-soft: 253 236 234;
     --c-rec: 255 59 48;
-    --c-hud-solid: 255 255 255; /* overlay windows are opaque: the HUD fill without alpha */
+    --c-hud-solid: 249 249 250; /* overlay windows are opaque: the HUD fill without alpha */
     --c-hud-text: 29 29 31;
-    --c-hud-2: 99 99 104;
+    --c-hud-2: 80 80 84;
     --c-key: 255 255 255;
     --c-key-line: 207 207 212;
-    --hud: rgba(255, 255, 255, 0.95);
+    --hud: rgba(249, 249, 250, 0.96);
     --hud-line: rgba(0, 0, 0, 0.1);
     --scrim: rgba(0, 0, 0, 0.25);
     --shadow: rgba(0, 0, 0, 0.18);
@@ -114,6 +116,10 @@ html, body, #root { height: 100%; }
     letter-spacing: -0.003em;
     font-feature-settings: 'cv11', 'ss01';
   }
+  /* Thinned letters suit light on dark. Dark on light they get so thin that small text is hard to read: there macOS draws them
+     at their full weight. The width of the words stays the same. */
+  [data-theme='light'] body { -webkit-font-smoothing: auto; }
+  [data-theme='light'] [data-theme='dark'] { -webkit-font-smoothing: antialiased; }
 }
 
 /* A list that can be moved without showing a scrollbar for it. */

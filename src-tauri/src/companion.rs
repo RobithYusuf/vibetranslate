@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ pub struct Companion {
     into: Mutex<Option<ChildStdin>>,
     waiting: Mutex<HashMap<u64, mpsc::Sender<Answer>>>,
     next: AtomicU64,
+    /// It says nothing more. Known a moment before the system calls the process ended.
+    silent: AtomicBool,
     child: Mutex<Child>,
 }
 static ONE: Mutex<Option<Arc<Companion>>> = Mutex::new(None);
@@ -45,7 +47,7 @@ impl Companion {
         let mut child = program.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let gone = || std::io::Error::other("no pipe");
         let (into, from) = (child.stdin.take().ok_or_else(gone)?, child.stdout.take().ok_or_else(gone)?);
-        let me = Arc::new(Self { into: Mutex::new(Some(into)), waiting: Mutex::default(), next: AtomicU64::new(1), child: Mutex::new(child) });
+        let me = Arc::new(Self { into: Mutex::new(Some(into)), waiting: Mutex::default(), next: AtomicU64::new(1), silent: AtomicBool::new(false), child: Mutex::new(child) });
         // Not a hold on it: with the last one who has it, it ends.
         let it = Arc::downgrade(&me);
         std::thread::spawn(move || {
@@ -65,6 +67,7 @@ impl Companion {
             }
             // It has ended: whoever waits is told, instead of waiting for ever.
             if let Some(it) = it.upgrade() {
+                it.silent.store(true, Ordering::SeqCst);
                 lock(&it.waiting).clear();
             }
         });
@@ -83,7 +86,9 @@ impl Companion {
         let (id, (tx, rx)) = (self.next.fetch_add(1, Ordering::Relaxed), mpsc::channel());
         lock(&self.waiting).insert(id, tx);
         what["id"] = json!(id);
-        if let Err(e) = self.write(&what) {
+        // Looked at after the entry above: one that came too late to be told would wait for nobody.
+        let sent = if self.silent.load(Ordering::SeqCst) { Err("it has ended".to_string()) } else { self.write(&what) };
+        if let Err(e) = sent {
             lock(&self.waiting).remove(&id);
             return Err(e);
         }
@@ -93,7 +98,7 @@ impl Companion {
         })
     }
     fn lives(&self) -> bool {
-        matches!(lock(&self.child).try_wait(), Ok(None))
+        !self.silent.load(Ordering::SeqCst) && matches!(lock(&self.child).try_wait(), Ok(None))
     }
 }
 impl Drop for Companion {

@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.157',
+    date: '2026-12-31',
+    changes: [
+      { en: 'Light mode is easier to read: softer white, clearer text', id: 'Mode terang lebih nyaman: putihnya lembut, teksnya lebih jelas' },
+    ],
+  },
+  {
     version: '1.0.156',
     date: '2026-12-31',
     changes: [
