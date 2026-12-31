@@ -5,7 +5,7 @@
 //! One JSON a line, over its stdin and stdout; no port, nothing that another program could listen to:
 //!   to it      {"id":1,"do":"get","path":"/index.html"}              answer: {"type":"text/html","body":"..."} or "base64"
 //!              {"id":2,"do":"call","name":"...","args":{...}}        answer: any JSON
-//!              {"tell":"...","data":...}                             nothing comes back
+//!              {"tell":"...","data":...}                             nothing comes back; "ticket" is the first thing it is told
 //!   from it    {"id":1,"answer":...}  or  {"id":1,"error":"..."}
 //!              {"event":"...","data":...}                            goes to the page
 //!              {"log":["area","text"]}                               a line for the app's own log
@@ -130,6 +130,9 @@ fn running(app: &tauri::AppHandle) -> Result<Arc<Companion>, String> {
     // Nothing is told to it before this; when it is dropped, it ends.
     let pid = lock(&c.child).id();
     trusted_process(pid).inspect_err(|e| crate::diag::log("app", &format!("the companion was ended: {e}")))?;
+    if let Some(t) = crate::companion_file::ticket(app) {
+        c.write(&json!({ "tell": "ticket", "data": t }))?;
+    }
     let about = c.ask_for(json!({ "do": "call", "name": "about", "args": {} }), Duration::from_secs(15))?;
     if !young_enough(about["version"].as_str().unwrap_or_default()) {
         crate::diag::log("app", "the companion was ended: too old");
@@ -138,6 +141,29 @@ fn running(app: &tauri::AppHandle) -> Result<Arc<Companion>, String> {
     crate::diag::log("app", "the companion was started");
     *one = Some(c.clone());
     Ok(c)
+}
+
+/// Asks it. When it wants a new ticket, the app's own pages hear of it: they fetch one (src/services/companion.ts).
+fn asked(app: &tauri::AppHandle, what: Value) -> Answer {
+    use tauri::Emitter;
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let got = running(app)?.ask(what);
+    if got.as_ref().is_err_and(|e| e == "no ticket") {
+        let mut last = lock(&LAST);
+        if last.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            *last = Some(std::time::Instant::now());
+            let _ = app.emit("companion-ticket", ());
+        }
+    }
+    got
+}
+/// A new one has come: kept for the next start, and told to the one that runs.
+#[tauri::command]
+pub fn companion_ticket(app: tauri::AppHandle, ticket: String, device: String) -> Result<(), String> {
+    let data = json!({ "ticket": ticket, "device": device });
+    crate::companion_file::keep_ticket(&app, &data)?;
+    companion_tell("ticket".into(), data);
+    Ok(())
 }
 
 /// What the program may ask of the app: only this.
@@ -190,7 +216,7 @@ pub fn ends() {
 /// What the frame asks for: a file of its page, or something the program does.
 pub fn serve(app: tauri::AppHandle, request: tauri::http::Request<Vec<u8>>, done: tauri::UriSchemeResponder) {
     std::thread::spawn(move || {
-        let (status, kind, body) = answer(request.uri().path(), request.body(), |q| running(&app)?.ask(q));
+        let (status, kind, body) = answer(request.uri().path(), request.body(), |q| asked(&app, q));
         let response = tauri::http::Response::builder().status(status).header("content-type", kind).header("cache-control", "no-store").body(body);
         done.respond(response.unwrap_or_default());
     });

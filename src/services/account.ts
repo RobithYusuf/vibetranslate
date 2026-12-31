@@ -50,9 +50,9 @@ export async function fetchFeatures(): Promise<{ login: boolean; premium: boolea
 export const plansOpen = (): Promise<boolean> => fetchFeatures().then((f) => f.premium);
 
 /** A program beside the app: whether this account may have it, and from where. 0: no answer. */
-export async function fetchCompanion(arch: string, app: string): Promise<{ code: number; [k: string]: any }> {
+export async function fetchCompanion(arch: string, app: string, /** It is wanted now, not only looked at: that may take one of the free days. */ use = false): Promise<{ code: number; [k: string]: any }> {
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000); // AbortSignal.timeout() is missing on an older macOS
-  try { await loaded; return await ask(`companion?arch=${encodeURIComponent(arch)}&app=${encodeURIComponent(app)}`, undefined, ctrl.signal); } catch { return { code: 0 }; } finally { clearTimeout(timer); }
+  try { await loaded; return await ask(`companion?arch=${encodeURIComponent(arch)}&app=${encodeURIComponent(app)}${use ? '&use=1' : ''}`, undefined, ctrl.signal); } catch { return { code: 0 }; } finally { clearTimeout(timer); }
 }
 /** The headers that say who asks, for a file that Rust fetches. */
 export const whoAsks = async (): Promise<Record<string, string>> => { await loaded; return { 'X-Device-Id': getDeviceId(), ...sessionHeader() }; };
@@ -66,11 +66,21 @@ export interface Me {
   plan: { id: string; name: string; until: number; limits: Record<string, { used: number; limit: number }> } | null;
 }
 
+/** "MacBook Pro (16-inch, 2021), M1 Max": what the list of computers on the website shows. */
+const computer = async (): Promise<string> => (await invoke<string>('computer_model').catch(() => '')) || (isMac() ? 'Mac' : isLinux() ? 'Linux' : 'Windows');
+const TOLD = 'vt-computer';
+/** Those that signed in before the app said its model tell it once. */
+async function tellComputer(): Promise<void> {
+  const name = await computer();
+  try { if (localStorage.getItem(TOLD) === name) return; if ((await ask('me/computer', { device: name })).code === 200) localStorage.setItem(TOLD, name); } catch { /* the next time */ }
+}
+
 /** Null: this computer is no longer signed in (ended on the website, or the account is gone). Undefined: no answer. */
 export async function fetchMe(): Promise<Me | null | undefined> {
   try {
     const r = await ask('me');
     if (r.code === 401) { await keep(''); return null; }
+    if (r.code === 200) void tellComputer();
     return r.code === 200 ? (r as unknown as Me) : undefined;
   } catch { return undefined; }
 }
@@ -92,7 +102,7 @@ export async function signIn(lang: string, open: (url: string) => void, show: (w
   const pause = () => new Promise<void>((done) => { setTimeout(done, 2000); });
   const platform = isMac() ? 'macos' : isLinux() ? 'linux' : 'windows';
   let start;
-  try { start = await ask('login/start', { kind: 'app', platform, device: isMac() ? 'Mac' : isLinux() ? 'Linux' : 'Windows', lang }, signal); } catch { return signal.aborted ? 'cancelled' : 'offline'; }
+  try { start = await ask('login/start', { kind: 'app', platform, device: await computer(), lang }, signal); } catch { return signal.aborted ? 'cancelled' : 'offline'; }
   if (typeof start.url !== 'string' || !start.url.startsWith(`${APP_CONFIG.API_URL}/`)) return 'closed';
   const w: Waiting = { number: start.number, url: start.url };
   show(w); open(w.url);

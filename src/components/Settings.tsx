@@ -2172,7 +2172,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           {activeTab === 'overlay' && <OverlayTab />}
           {activeTab === 'companion' && companion && !companion.may && <CompanionGate companion={companion} title={companionTitle} />}
           {activeTab === 'companion' && companion?.may && <div className="flex h-full flex-col"><CompanionNewer companion={companion} /><div className="min-h-0 flex-1">
-            <CompanionPage key={companion.there} title={companionTitle} ownKey={onFreeServer ? '' : AI_PROVIDERS[provider].name.split(' (')[0]} onShortcuts={() => setActiveTab('shortcuts')} may={[
+            <CompanionPage key={`${companion.there} ${companion.round ?? 0}`} title={companionTitle} ownKey={onFreeServer ? '' : AI_PROVIDERS[provider].name.split(' (')[0]} onShortcuts={() => setActiveTab('shortcuts')} may={[
               { id: 'mic', ok: perms ? micOk : null, open: () => { if (micState === 'denied') void invoke('fix_microphone').catch(() => {}); else if (micNotAsked) void requestMicrophone(); else void invoke('open_microphone_settings').catch(() => {}); } },
               { id: 'ears', ok: sttReady[liveUsed] ?? null, go: t('voiceLiveDownload').replace('{size}', LOCAL_STT_MODELS[liveUsed]?.size ?? ''), ...(sttDl[liveUsed] ? { busy: `${Math.round((sttDl[liveUsed].received / Math.max(1, sttDl[liveUsed].total)) * 100)}%` } : {}), open: () => downloadStt(liveUsed) },
               { id: 'access', ok: perms ? perms.accessibility : null, open: () => { void invoke(perms && !perms.accessibility ? 'request_accessibility' : 'open_accessibility_settings').catch(() => {}); } },

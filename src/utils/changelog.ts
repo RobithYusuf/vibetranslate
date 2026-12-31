@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.156',
+    date: '2026-12-31',
+    changes: [
+      { en: 'Pages fit at every text size', id: 'Halaman pas di semua ukuran teks' },
+      { en: 'Small repairs to the account and its page', id: 'Perbaikan kecil di akun dan halamannya' },
+    ],
+  },
+  {
     version: '1.0.155',
     date: '2026-12-31',
     changes: [

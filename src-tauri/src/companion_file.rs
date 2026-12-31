@@ -14,7 +14,7 @@ const AT_MOST: u64 = 80 * 1024 * 1024;
 const OURS: &str = "identifier \"id.vibetranslate.companion\" and anchor apple generic and certificate leaf[subject.OU] = \"F4UMH3HPFU\" \
     and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"; // Developer ID, not one for development
 /// Older ones are not started any more, also when they are signed: raised when something was found in them.
-const LOWEST: [u32; 3] = [1, 0, 0];
+const LOWEST: [u32; 3] = [1, 1, 0];
 /// `says`: the program itself. The file "version" beside it anybody may write.
 pub fn young_enough(says: &str) -> bool {
     let n: Vec<u32> = says.split('.').map_while(|x| x.parse().ok()).collect();
@@ -119,7 +119,7 @@ pub struct Offer {
 fn fits(o: &Offer) -> bool {
     let plain = |s: &str| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".-/".contains(&b));
     let rest = o.url.strip_prefix(FROM);
-    rest.is_some_and(|r| plain(r) && !r.contains("..")) && plain(&o.version) && (1..=AT_MOST).contains(&o.size) && o.sha256.len() == 64 && o.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    rest.is_some_and(|r| plain(r) && !r.contains("..")) && plain(&o.version) && young_enough(&o.version) && (1..=AT_MOST).contains(&o.size) && o.sha256.len() == 64 && o.sha256.bytes().all(|b| b.is_ascii_hexdigit())
 }
 /// The new one lies beside the old one until everything about it is right.
 struct Coming {
@@ -167,7 +167,17 @@ pub fn companion_arch() -> &'static str {
 #[tauri::command]
 pub fn companion_version(app: tauri::AppHandle) -> Option<String> {
     place(&app)?;
-    Some(std::fs::read_to_string(folder(&app)?.join("version")).unwrap_or_default().trim().to_string())
+    let version = std::fs::read_to_string(folder(&app)?.join("version")).unwrap_or_default().trim().to_string();
+    // One that would not be started is as good as none: a newer one is fetched in its place.
+    (version.is_empty() || young_enough(&version)).then_some(version)
+}
+/// What the server gave for the program: for how long it may be used on this computer. The app passes it on, and does not read it.
+pub fn ticket(app: &tauri::AppHandle) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(folder(app)?.join("ticket")).ok()?).ok()
+}
+pub fn keep_ticket(app: &tauri::AppHandle, ticket: &serde_json::Value) -> Result<(), String> {
+    let folder = folder(app).ok_or("no folder")?;
+    std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("ticket"), ticket.to_string())).map_err(|e| e.to_string())
 }
 /// Fetches what the server offers, with the headers that say who asks. The one that is here stays until the new one has passed.
 #[tauri::command]
@@ -219,6 +229,7 @@ pub fn companion_remove(app: tauri::AppHandle) -> Result<(), String> {
     crate::companion::ends();
     let folder = folder(&app).ok_or("no folder")?;
     let _ = std::fs::remove_file(folder.join("version"));
+    let _ = std::fs::remove_file(folder.join("ticket"));
     match std::fs::remove_file(folder.join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX))) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
@@ -229,7 +240,7 @@ pub fn companion_remove(app: tauri::AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
     fn offer(url: &str, bytes: &[u8]) -> Offer {
-        Offer { version: "1.0.0".into(), size: bytes.len() as u64, sha256: Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect(), url: url.into() }
+        Offer { version: "1.1.0".into(), size: bytes.len() as u64, sha256: Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect(), url: url.into() }
     }
 
     #[test]
@@ -245,7 +256,7 @@ mod tests {
 
     #[test]
     fn one_that_is_too_old_is_not_started() {
-        assert!(young_enough("1.0.0") && young_enough("1.0.10") && young_enough("2.0.0") && !young_enough("0.0.2") && !young_enough("0.9.9"));
+        assert!(young_enough("1.1.0") && young_enough("1.1.10") && young_enough("2.0.0") && !young_enough("0.0.2") && !young_enough("1.0.9"));
         for old in ["0.0.0", "", "1", "1.0", "1.0.x", "9.9.9.9"] {
             assert!(!young_enough(old), "{old}");
         }
@@ -265,7 +276,7 @@ mod tests {
         assert!(come(b"new one").unwrap().done(&o, |_| Err("not ours".into())).is_err());
         assert_eq!(std::fs::read(&there).unwrap(), b"old");
         come(b"new one").unwrap().done(&o, |_| Ok(())).unwrap();
-        assert_eq!((std::fs::read(&there).unwrap(), std::fs::read_to_string(dir.join("version")).unwrap()), (b"new one".to_vec(), "1.0.0".into()));
+        assert_eq!((std::fs::read(&there).unwrap(), std::fs::read_to_string(dir.join("version")).unwrap()), (b"new one".to_vec(), "1.1.0".into()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

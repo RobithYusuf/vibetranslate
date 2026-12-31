@@ -7,6 +7,7 @@ mod dlog;
 mod secrets;
 mod commands;
 mod companion;
+mod computer;
 mod companion_file;
 #[cfg(target_os = "macos")]
 mod displays;
@@ -235,9 +236,11 @@ fn main() {
             brain::last_mic_used,
             brain::shortcut_problems,
             quiet_apps::open_apps,
+            computer::computer_model,
             companion::companion_there,
             companion::companion_about,
             companion::companion_tell,
+            companion::companion_ticket,
             companion::companion_ends,
             companion_file::companion_arch,
             companion_file::companion_version,

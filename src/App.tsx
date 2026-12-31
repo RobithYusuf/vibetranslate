@@ -5,6 +5,7 @@ import { useAppStore } from './stores/appStore';
 import { restWhenLeft } from '@/utils/clock';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
+import { lookForCompanion, onTicketWanted } from '@/services/companion';
 import { sendCounts } from '@/services/counts';
 import { configureHistory } from './services/history';
 import { pasteLast } from './services/pasteLast';
@@ -180,6 +181,15 @@ function App() {
     const first = setTimeout(() => void sendCounts(), 20_000), again = setInterval(() => void sendCounts(), 3_600_000);
     return () => { clearTimeout(first); clearInterval(again); };
   }, [isMainWindow, isBrain, prefs.counts]);
+
+  // Whoever only presses its key never opens the settings: whether the companion program may still be used is asked here too, once an hour.
+  useEffect(() => {
+    if (!isBrain || !settingsLoaded || !prefs.companionOn) return;
+    const ask = () => { void lookForCompanion(false); };
+    const first = setTimeout(ask, 20_000), timer = setInterval(ask, 3_600_000);
+    const deaf = onTicketWanted();
+    return () => { clearTimeout(first); clearInterval(timer); deaf(); };
+  }, [isBrain, settingsLoaded, prefs.companionOn]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {

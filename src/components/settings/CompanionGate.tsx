@@ -19,9 +19,11 @@ export function useFetching(offer: Offer): { part: number | null; problem: Trans
   return { part, problem, get };
 }
 
-/** Above its page: a newer one is there. */
+/** Above its page: a newer one is there. When the page is opened it is fetched by itself; one that turns up later waits for a click, so that nothing is closed under somebody's hands. */
 export function CompanionNewer({ companion }: { companion: Companion }) {
   const { t } = useI18n(), offer = newerOf(companion), { part, problem, get } = useFetching(offer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(get, []);
   if (!offer) return null;
   return <div className="mb-3 shrink-0"><Banner tone="accent" icon={ArrowDownToLine} action={<button type="button" className={btnSecondary} onClick={get} disabled={part !== null}>{part === null ? t('cgUpdate') : t('cgComing').replace('{n}', String(part))}</button>}>{t(problem ?? 'cgNew')}</Banner></div>;
 }
@@ -31,11 +33,15 @@ export default function CompanionGate({ companion: { offer }, title }: { compani
   const { t, language } = useI18n(), { part, problem, get } = useFetching(offer);
   // Bought in the browser: seen when one comes back from there.
   useEffect(() => { const back = () => { void lookForCompanion(); }; window.addEventListener('focus', back); return () => window.removeEventListener('focus', back); }, []);
+  // Whoever opens the page wants it: it is fetched without a click. The button is for another try.
+  const wanted = offer?.is === 'ok' && !offer.tooOld ? offer.version : '';
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (wanted) get(); }, [wanted]);
   const [says, button]: [TranslationKey, ReactNode] = offer?.is === 'signed out' ? ['cgInSays', <button type="button" className={btnPrimary} onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new Event(OPEN_ACCOUNT)); }}>{t('acEnter')}</button>]
     : offer?.is === 'plan' ? ['cgPlanSays', <button type="button" className={btnPrimary} onClick={() => void openShell(plansPage(language))}>{t('acBuy')}</button>]
       : offer?.is !== 'ok' ? ['acOffline', null]
         : offer.tooOld ? ['cgOld', null]
-          : ['cgGetSays', <button type="button" className={btnPrimary} onClick={get} disabled={part !== null}>{part === null ? t('cgGet').replace('{n}', String(Math.max(1, Math.round(offer.size / 1e6)))) : t('cgComing').replace('{n}', String(part))}</button>];
+          : ['cgGetSays', problem ? <button type="button" className={btnPrimary} onClick={get}>{t('cgGet').replace('{n}', String(Math.max(1, Math.round(offer.size / 1e6))))}</button> : <p className="text-[12.5px] tabular-nums text-ink-2">{t('cgComing').replace('{n}', String(part ?? 0))}</p>];
   return (
     <div className="flex h-full min-h-[340px] flex-col">
       <h1 data-tauri-drag-region className="h-[40px] shrink-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-ink">{title}</h1>
