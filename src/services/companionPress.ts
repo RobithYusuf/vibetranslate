@@ -3,6 +3,8 @@ import { emit, emitTo, listen } from '@tauri-apps/api/event';
 
 /** The key of the companion program: its page is in the popup's window (components/RecordingWindow.tsx), which is built when it is not there. */
 export async function pressCompanion(typed?: string): Promise<void> {
+  // Not there just now, because it is being exchanged: its page says how far that is. An empty popup would say nothing.
+  if ((await invoke<string | null>('companion_version').catch(() => '')) === null) { askForPage(); await invoke('show_settings_window').catch(() => {}); return; }
   let ready = () => {};
   const page = new Promise<void>((r) => { ready = r; }), un = await listen('recording-ready', () => ready());
   try {

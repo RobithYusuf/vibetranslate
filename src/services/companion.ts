@@ -10,7 +10,7 @@ import { ACCOUNT, fetchCompanion, whoAsks } from './account';
 /** What the server has for this computer, or why it does not give it. Null: no answer. */
 export type Offer = { is: 'ok'; version: string; size: number; sha256: string; url: string; tooOld: boolean } | { is: 'signed out' | 'plan' } | null;
 /** A program that is fetched beside the app and brings a page of its own (src-tauri/src/companion_file.rs). `may`: it can be used now. */
-export interface Companion { title: Record<string, string>; there: string | null; offer: Offer; may: boolean; /** Counts the tickets it asked for: its page is opened again with a new one. */ round?: number }
+export interface Companion { title: Record<string, string>; there: string | null; offer: Offer; may: boolean; /** One is here that is too old to be started. */ old?: boolean; /** Counts the tickets it asked for: its page is opened again with a new one. */ round?: number }
 
 const KEY = 'vt-companion', KEPT_MS = 7 * 86_400_000, AGAIN_MS = 3_600_000;
 interface Kept { at: number; may: boolean; title: Record<string, string>; offer?: Offer }
@@ -34,7 +34,8 @@ async function look(now: boolean, use: boolean): Promise<Companion | null> {
   if (!title) return null;
   const may = offer ? offer.is === 'ok' : !!was?.may;
   if (offer) try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), may, title, offer } satisfies Kept)); } catch { /* asked again next time */ }
-  return { title, there, offer, may: may && there !== null };
+  const old = there === null && (await invoke<boolean>('companion_outdated').catch(() => false));
+  return { title, there, offer, may: may && there !== null, old };
 }
 let now: Companion | null = null, round = 0;
 const heard = new Set<(c: Companion | null) => void>();
@@ -43,7 +44,9 @@ export async function lookForCompanion(atOnce = true, use = false): Promise<void
   now = await look(atOnce, use).catch(() => { answered = false; return now; });
   if (now) now.round = round;
   // Its key does nothing for somebody who may not use it any more: not theirs now, switched off for all, or no answer for too long.
-  if (answered && !now?.may && useAppStore.getState().prefs.companionOn) useAppStore.getState().setPref('companionOn', false);
+  // One that only has to be exchanged keeps its key, also until the internet is back.
+  const exchanged = !!now?.old && (now.offer === null || now.offer.is === 'ok');
+  if (answered && !now?.may && !exchanged && useAppStore.getState().prefs.companionOn) useAppStore.getState().setPref('companionOn', false);
   heard.forEach((f) => f(now));
 }
 /** It wants a new ticket. Heard by the settings and by the hidden page, whichever is there. */
@@ -67,6 +70,11 @@ export async function getCompanion(o: Extract<Offer, { is: 'ok' }>): Promise<voi
   await invoke('companion_get', { offer: { version: o.version, size: o.size, sha256: o.sha256, url: o.url }, headers: await whoAsks() });
   await invoke('companion_ends').catch(() => { /* it did not run */ });
   await lookForCompanion();
+}
+/** One that is too old is exchanged without being asked for: nothing of it can run, and whoever only presses its key never sees its page. */
+export async function renewCompanion(): Promise<void> {
+  await lookForCompanion(false);
+  if (now?.old && now.offer?.is === 'ok' && !now.offer.tooOld) await getCompanion(now.offer).catch(() => { /* in an hour again, or when its page is opened */ });
 }
 /** Takes the program away; its settings and what it kept stay. */
 export async function removeCompanion(): Promise<void> {

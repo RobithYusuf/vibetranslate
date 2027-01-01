@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.158',
+    date: '2027-01-01',
+    changes: [
+      { en: 'The menu says more clearly which languages each speech model is for', id: 'Menu model suara lebih jelas: untuk bahasa apa saja' },
+      { en: 'What is fetched beside the app now renews itself', id: 'Bagian yang diunduh terpisah kini memperbarui diri sendiri' },
+    ],
+  },
+  {
     version: '1.0.157',
     date: '2026-12-31',
     changes: [

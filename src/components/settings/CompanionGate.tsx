@@ -29,7 +29,7 @@ export function CompanionNewer({ companion }: { companion: Companion }) {
 }
 
 /** In place of its page, as long as the program is not here or may not be used: what is missing, and one button for it. */
-export default function CompanionGate({ companion: { offer }, title }: { companion: Companion; title: string }) {
+export default function CompanionGate({ companion: { offer, old }, title }: { companion: Companion; title: string }) {
   const { t, language } = useI18n(), { part, problem, get } = useFetching(offer);
   // Bought in the browser: seen when one comes back from there.
   useEffect(() => { const back = () => { void lookForCompanion(); }; window.addEventListener('focus', back); return () => window.removeEventListener('focus', back); }, []);
@@ -41,7 +41,7 @@ export default function CompanionGate({ companion: { offer }, title }: { compani
     : offer?.is === 'plan' ? ['cgPlanSays', <button type="button" className={btnPrimary} onClick={() => void openShell(plansPage(language))}>{t('acBuy')}</button>]
       : offer?.is !== 'ok' ? ['acOffline', null]
         : offer.tooOld ? ['cgOld', null]
-          : ['cgGetSays', problem ? <button type="button" className={btnPrimary} onClick={get}>{t('cgGet').replace('{n}', String(Math.max(1, Math.round(offer.size / 1e6))))}</button> : <p className="text-[12.5px] tabular-nums text-ink-2">{t('cgComing').replace('{n}', String(part ?? 0))}</p>];
+          : [old ? 'cgRenewSays' : 'cgGetSays', problem ? <button type="button" className={btnPrimary} onClick={get}>{t('cgGet').replace('{n}', String(Math.max(1, Math.round(offer.size / 1e6))))}</button> : <p className="text-[12.5px] tabular-nums text-ink-2">{t('cgComing').replace('{n}', String(part ?? 0))}</p>];
   return (
     <div className="flex h-full min-h-[340px] flex-col">
       <h1 data-tauri-drag-region className="h-[40px] shrink-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-ink">{title}</h1>

@@ -5,7 +5,7 @@ import { useAppStore } from './stores/appStore';
 import { restWhenLeft } from '@/utils/clock';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
-import { lookForCompanion, onTicketWanted } from '@/services/companion';
+import { onTicketWanted, renewCompanion } from '@/services/companion';
 import { sendCounts } from '@/services/counts';
 import { configureHistory } from './services/history';
 import { pasteLast } from './services/pasteLast';
@@ -185,7 +185,7 @@ function App() {
   // Whoever only presses its key never opens the settings: whether the companion program may still be used is asked here too, once an hour.
   useEffect(() => {
     if (!isBrain || !settingsLoaded || !prefs.companionOn) return;
-    const ask = () => { void lookForCompanion(false); };
+    const ask = () => { void renewCompanion(); };
     const first = setTimeout(ask, 20_000), timer = setInterval(ask, 3_600_000);
     const deaf = onTicketWanted();
     return () => { clearTimeout(first); clearInterval(timer); deaf(); };

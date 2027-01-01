@@ -244,6 +244,7 @@ fn main() {
             companion::companion_ends,
             companion_file::companion_arch,
             companion_file::companion_version,
+            companion_file::companion_outdated,
             companion_file::companion_get,
             companion_file::companion_remove,
             native_audio::native_audio_start,
