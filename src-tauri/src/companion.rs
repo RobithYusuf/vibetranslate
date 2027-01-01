@@ -143,7 +143,8 @@ fn running(app: &tauri::AppHandle) -> Result<Arc<Companion>, String> {
         crate::diag::log("app", "the companion was ended: too old");
         return Err("too old".into());
     }
-    crate::diag::log("app", "the companion was started");
+    // Which one it is stands only here, for a report: whoever uses it knows the version of the app.
+    crate::diag::log("app", &format!("the companion was started: {}", about["version"].as_str().unwrap_or_default()));
     *one = Some(c.clone());
     Ok(c)
 }
@@ -207,9 +208,12 @@ pub fn companion_tell(what: String, data: Value) {
         let _ = c.write(&json!({ "tell": what, "data": data }));
     }
 }
-/// Its page is not wanted any more, or the app ends.
+/// Its page is not wanted any more, or the app ends. `idle`: only when nobody sees it; then the new one comes with the next start.
 #[tauri::command]
-pub fn companion_ends() {
+pub fn companion_ends(app: tauri::AppHandle, idle: Option<bool>) {
+    if idle.unwrap_or(false) && crate::companion_file::in_use(&app) {
+        return;
+    }
     // It gets a second to end by itself: not on the main thread.
     std::thread::spawn(ends);
 }

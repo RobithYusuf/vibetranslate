@@ -3,6 +3,7 @@ import { User } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useI18n } from '@/i18n';
 import { ACCOUNT, OPEN_ACCOUNT, SITE, fetchFeatures, fetchMe, signIn, signOut, signedIn, type Me, type SignIn, type Waiting } from '@/services/account';
+import { renewCompanion } from '@/services/companion';
 import { btnGhost, btnPrimary, btnSecondary } from './ui';
 
 const SAYS = { refused: 'acRefused', over: 'acOver', closed: 'acClosed', offline: 'acOffline', store: 'acStore' } as const;
@@ -34,6 +35,7 @@ export default function Account({ open, rail, says, ownKey, children }: { open: 
   const trying = useRef<AbortController | null>(null);
   const [shown, setShown] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const had = useRef<string | null>(null);
   useEffect(() => {
     if (!shown) return;
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setShown(false); };
@@ -46,7 +48,12 @@ export default function Account({ open, rail, says, ownKey, children }: { open: 
   const look = useCallback(() => {
     if (!signedIn()) { setMine(false); setMe(undefined); return; }
     setMine(true);
-    void fetchMe().then((m) => { setAsked(true); setMe(m); if (m === null) setMine(false); });
+    void fetchMe().then((m) => {
+      setAsked(true); setMe(m); if (m === null) setMine(false);
+      // A plan that was not there before: what belongs to it comes now, not with the next update.
+      if (m?.plan && m.plan.id !== had.current) void renewCompanion();
+      if (m !== undefined) had.current = m?.plan?.id ?? null;
+    });
   }, []);
   useEffect(() => { void fetchFeatures().then(setOn); }, [mine]);
   useEffect(() => {

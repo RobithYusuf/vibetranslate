@@ -5,6 +5,8 @@ import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { besideUpdate } from '@/services/companion';
+import { installUpdate } from '@/services/installUpdate';
 import { isPackaged } from '@/services/packaged';
 import { useAppStore } from '@/stores/appStore';
 
@@ -54,6 +56,7 @@ export function useUpdater(enabled: boolean) {
   const [error, setError] = useState<string | null>(null);
   const updateRef = useRef<Update | null>(null);
   const checkedRef = useRef(false);
+  const progressRef = useRef(0);
   const installingRef = useRef(false); // re-entrancy guard: block a second install() (double-click)
   const phaseRef = useRef<UpdatePhase>('idle'); // for the timer and the tray, which outlive renders
   useEffect(() => { phaseRef.current = phase; }, [phase]);
@@ -143,33 +146,22 @@ export function useUpdater(enabled: boolean) {
       setError(null);
       setPhase('downloading');
       setProgress(0);
+      progressRef.current = 0;
       setStalled(false);
-      let total = 0;
-      let downloaded = 0;
       let lastByteAt = Date.now();
       watchdog = setInterval(() => {
         if (Date.now() - lastByteAt > 30_000) {
           setStalled((was) => {
-            if (!was) diag('update', `download stalled at ${Math.round(downloaded / 1024)}KB`);
+            if (!was) diag('update', `download stalled at ${Math.round(progressRef.current * 100)}%`);
             return true;
           });
         }
       }, 5_000);
-      await upd.downloadAndInstall((ev) => {
-        lastByteAt = Date.now();
-        setStalled(false);
-        switch (ev.event) {
-          case 'Started':
-            total = ev.data.contentLength ?? 0;
-            break;
-          case 'Progress':
-            downloaded += ev.data.chunkLength;
-            if (total > 0) setProgress(Math.min(1, downloaded / total));
-            break;
-          case 'Finished':
-            setPhase('installing');
-            break;
-        }
+      // What belongs to the app comes in the same download. Asked for only for a moment: the update does not wait for it.
+      const beside = await Promise.race([besideUpdate(upd.version), new Promise<null>((r) => { setTimeout(r, 5_000, null); })]);
+      await installUpdate(upd, beside, {
+        part: (p) => { lastByteAt = Date.now(); setStalled(false); progressRef.current = p; setProgress(p); },
+        installing: () => { clearInterval(watchdog); setPhase('installing'); },
       });
       clearInterval(watchdog);
       // New version staged — relaunch into it.

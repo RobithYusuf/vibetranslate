@@ -5,19 +5,31 @@ import { listen } from '@tauri-apps/api/event';
 import { useAppStore } from '@/stores/appStore';
 import { isMac } from '@/utils/helpers';
 import { isOlder } from '@/utils/versions';
-import { ACCOUNT, fetchCompanion, whoAsks } from './account';
+import { ACCOUNT, fetchCompanion, signedIn, whoAsks } from './account';
 
-/** What the server has for this computer, or why it does not give it. Null: no answer. */
-export type Offer = { is: 'ok'; version: string; size: number; sha256: string; url: string; tooOld: boolean } | { is: 'signed out' | 'plan' } | null;
+/** What the server has for this computer, or why it does not give it. Null: no answer. `bought`: theirs on every day. `lowest`: older ones are exchanged at once. */
+export type Offer = { is: 'ok'; version: string; size: number; sha256: string; url: string; tooOld: boolean; bought?: boolean; lowest?: string } | { is: 'signed out' | 'plan' } | null;
+type Given = Extract<Offer, { is: 'ok' }>;
 /** A program that is fetched beside the app and brings a page of its own (src-tauri/src/companion_file.rs). `may`: it can be used now. */
 export interface Companion { title: Record<string, string>; there: string | null; offer: Offer; may: boolean; /** One is here that is too old to be started. */ old?: boolean; /** Counts the tickets it asked for: its page is opened again with a new one. */ round?: number }
 
 const KEY = 'vt-companion', KEPT_MS = 7 * 86_400_000, AGAIN_MS = 3_600_000;
-interface Kept { at: number; may: boolean; title: Record<string, string>; offer?: Offer }
-const read = (): Kept | null => { try { const k = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Kept | null; return k?.title && Date.now() - k.at < KEPT_MS ? k : null; } catch { return null; } };
+/** The version of the app that it was last brought up to: people know only that one. */
+const WITH = 'vt-companion-with';
+/** Its key was on when the internet had been away for too long: it is on again with the next yes. */
+const WAITS = 'vt-companion-waits';
+const stored = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+const store = (k: string, v: string | null): void => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* asked again next time */ } };
+interface Kept { at: number; app?: string; may: boolean; title: Record<string, string>; offer?: Offer }
+const read = (): Kept | null => { try { const k = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Kept | null; return k?.title ? k : null; } catch { return null; } };
 const TRIAL = !!import.meta.env.VITE_COMPANION_TRIAL; // a build of our own, to try the two together without the server
 
 const isTitle = (v: unknown): v is Record<string, string> => !!v && typeof v === 'object' && typeof (v as Record<string, unknown>).en === 'string';
+function offerOf(r: { code: number; [k: string]: any }, app: string): Offer {
+  if (r.code === 200) return { is: 'ok', version: String(r.version), size: Number(r.size), sha256: String(r.sha256), url: String(r.url), tooOld: isOlder(app, String(r.app ?? '')), bought: r.bought === true, ...(typeof r.lowest === 'string' ? { lowest: r.lowest } : {}) };
+  // Only in our server's own words: a network that stands in between (a hotel, a firewall) also says 401 and 403.
+  return r.code === 401 && r.error === 'signed out' ? { is: 'signed out' } : r.code === 403 && r.error === 'plan' ? { is: 'plan' } : null;
+}
 /** Whether it may be used says the server, and only it. Without an answer what it said last counts for some days. */
 async function look(now: boolean, use: boolean): Promise<Companion | null> {
   if (!isMac()) return null;
@@ -25,28 +37,36 @@ async function look(now: boolean, use: boolean): Promise<Companion | null> {
   const about = () => (there === null ? Promise.resolve(null) : invoke<{ title: Record<string, string> }>('companion_about').then((a) => a.title, () => null));
   if (TRIAL) { const title = await about(); return title && { title, there, offer: null, may: true }; }
   // It is here and may be used: asked once an hour whether that is still so, and whether there is a newer one.
-  if (!now && there !== null && was?.may && was.offer && Date.now() - was.at < AGAIN_MS) return { title: was.title, there, offer: was.offer, may: true };
+  if (!now && there !== null && was?.may && was.offer && was.app === app && Date.now() - was.at < AGAIN_MS) return { title: was.title, there, offer: was.offer, may: true };
   const r = await fetchCompanion(arch, app, use);
   if (r.code === 404 || r.code === 503) { localStorage.removeItem(KEY); return null; }
   if (r.code === 200 && typeof r.ticket === 'string') await invoke('companion_ticket', { ticket: r.ticket, device: (await whoAsks())['X-Device-Id'] });
-  const offer: Offer = r.code === 200 ? { is: 'ok', version: String(r.version), size: Number(r.size), sha256: String(r.sha256), url: String(r.url), tooOld: isOlder(app, String(r.app ?? '')) } : r.code === 401 ? { is: 'signed out' } : r.code === 403 ? { is: 'plan' } : null;
+  const offer = offerOf(r, app);
   const title = isTitle(r.title) ? r.title : was?.title;
   if (!title) return null;
-  const may = offer ? offer.is === 'ok' : !!was?.may;
-  if (offer) try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), may, title, offer } satisfies Kept)); } catch { /* asked again next time */ }
+  // `use` without an answer: the program has just said that its ticket is over, whatever was said last.
+  const may = offer ? offer.is === 'ok' : !use && !!was?.may && Date.now() - was.at < KEPT_MS;
+  if (offer) store(KEY, JSON.stringify({ at: Date.now(), app, may, title, offer } satisfies Kept));
   const old = there === null && (await invoke<boolean>('companion_outdated').catch(() => false));
   return { title, there, offer, may: may && there !== null, old };
 }
 let now: Companion | null = null, round = 0;
 const heard = new Set<(c: Companion | null) => void>();
+export const companionNow = (): Companion | null => now;
 export async function lookForCompanion(atOnce = true, use = false): Promise<void> {
   let answered = true;
   now = await look(atOnce, use).catch(() => { answered = false; return now; });
   if (now) now.round = round;
+  // Not theirs any more: it goes from this computer, its settings stay. Never without a clear no: whoever is offline or signed out keeps
+  // the file, and the program itself stops when its ticket is over (7 days at most). In use: in an hour again.
+  if (now?.offer?.is === 'plan' && (now.there !== null || now.old)) { const c = now; await invoke('companion_remove').then(() => { c.there = null; c.old = false; }, () => {}); }
   // Its key does nothing for somebody who may not use it any more: not theirs now, switched off for all, or no answer for too long.
   // One that only has to be exchanged keeps its key, also until the internet is back.
   const exchanged = !!now?.old && (now.offer === null || now.offer.is === 'ok');
-  if (answered && !now?.may && !exchanged && useAppStore.getState().prefs.companionOn) useAppStore.getState().setPref('companionOn', false);
+  const { prefs, setPref } = useAppStore.getState();
+  if (answered && !now?.may && !exchanged && !(use && now?.offer === null) && prefs.companionOn) { store(WAITS, now && now.offer === null ? '1' : null); setPref('companionOn', false); }
+  else if (now?.may && stored(WAITS)) { store(WAITS, null); setPref('companionOn', true); }
+  else if (now?.offer && now.offer.is !== 'ok') store(WAITS, null);
   heard.forEach((f) => f(now));
 }
 /** It wants a new ticket. Heard by the settings and by the hidden page, whichever is there. */
@@ -65,22 +85,46 @@ export function useCompanion(): Companion | null {
   }, []);
   return c;
 }
-/** Fetches what was offered; throws why it did not come. The one that runs ends, and the next look at its page starts the new one. */
-export async function getCompanion(o: Extract<Offer, { is: 'ok' }>): Promise<void> {
-  await invoke('companion_get', { offer: { version: o.version, size: o.size, sha256: o.sha256, url: o.url }, headers: await whoAsks() });
-  await invoke('companion_ends').catch(() => { /* it did not run */ });
+const fetched = async (o: Given, held = false): Promise<void> => invoke('companion_get', { offer: { version: o.version, size: o.size, sha256: o.sha256, url: o.url }, headers: await whoAsks(), held });
+/** Fetches what was offered; throws why it did not come. The one that runs ends, and the next look at its page starts the new one. `idle`: only if nobody sees it. */
+export async function getCompanion(o: Given, idle = false): Promise<void> {
+  await fetched(o);
+  store(WITH, await getVersion());
+  await invoke('companion_ends', { idle }).catch(() => { /* it did not run */ });
   await lookForCompanion();
 }
-/** One that is too old is exchanged without being asked for: nothing of it can run, and whoever only presses its key never sees its page. */
+/**
+ * It belongs to the app, and nobody has to know of it: it comes with an update of the app (`besideUpdate`). This is for what that left
+ * open: the download broke off, it was bought since, or the one that is here cannot wait. A newer one alone waits for the next update.
+ */
 export async function renewCompanion(): Promise<void> {
+  // Signed out with its key still on: that has to be found out too.
+  if (!signedIn() && !useAppStore.getState().prefs.companionOn) return;
   await lookForCompanion(false);
-  if (now?.old && now.offer?.is === 'ok' && !now.offer.tooOld) await getCompanion(now.offer).catch(() => { /* in an hour again, or when its page is opened */ });
+  const c = now, app = await getVersion(), o = c?.offer?.is === 'ok' && !c.offer.tooOld ? c.offer : null;
+  if (!c || !o) return;
+  const newer = c.there !== null && isOlder(c.there, o.version), cannotWait = c.there !== null && !!o.lowest && isOlder(c.there, o.lowest);
+  if (c.there !== null && !newer) return store(WITH, app);
+  const due = c.old || (newer ? cannotWait || stored(WITH) !== app : o.bought);
+  if (due) await getCompanion(o, !c.old && !cannotWait).catch(() => { /* in an hour again, or when its page is opened */ });
 }
-/** Takes the program away; its settings and what it kept stay. */
-export async function removeCompanion(): Promise<void> {
-  await invoke('companion_remove');
-  useAppStore.getState().setPref('companionOn', false);
-  await lookForCompanion();
+/** What comes with an update of the app to `app`: how large it is, the way to fetch it, and the way to put it in its place, or not. */
+export interface Beside { size: number; get: (told: (part: number) => void) => Promise<void>; settle: (take: boolean) => Promise<void> }
+/** Null: nothing comes with it, because it is not theirs, or there is no newer one. Nothing here may hold up the update itself. */
+export async function besideUpdate(app: string): Promise<Beside | null> {
+  if (!isMac() || TRIAL || !signedIn()) return null;
+  try {
+    const [arch, there, old] = await Promise.all([invoke<string>('companion_arch'), invoke<string | null>('companion_version'), invoke<boolean>('companion_outdated')]);
+    const o = offerOf(await fetchCompanion(arch, app), app);
+    if (o?.is !== 'ok' || o.tooOld || !(there === null ? old || o.bought : isOlder(there, o.version))) return null;
+    let here = false;
+    return {
+      size: o.size,
+      get: async (told) => {
+        const un = await listen<number>('companion-coming', ({ payload }) => told(payload / 100));
+        try { await fetched(o, true); here = true; } finally { un(); }
+      },
+      settle: async (take) => { await invoke('companion_settle', { take: take && here }); if (take && here) store(WITH, app); },
+    };
+  } catch { return null; }
 }
-/** A newer one than the one that is here, if this app can work with it. */
-export const newerOf = (c: Companion): Extract<Offer, { is: 'ok' }> | null => (c.there !== null && c.offer?.is === 'ok' && !c.offer.tooOld && isOlder(c.there, c.offer.version) ? c.offer : null);

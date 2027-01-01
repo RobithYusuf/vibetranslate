@@ -5,6 +5,7 @@ import { useAppStore } from './stores/appStore';
 import { restWhenLeft } from '@/utils/clock';
 import { useSettings } from './hooks/useSettings';
 import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
+import { ACCOUNT } from '@/services/account';
 import { onTicketWanted, renewCompanion } from '@/services/companion';
 import { sendCounts } from '@/services/counts';
 import { configureHistory } from './services/history';
@@ -182,14 +183,18 @@ function App() {
     return () => { clearTimeout(first); clearInterval(again); };
   }, [isMainWindow, isBrain, prefs.counts]);
 
-  // Whoever only presses its key never opens the settings: whether the companion program may still be used is asked here too, once an hour.
+  // The companion program belongs to the app and is never asked about: what an update left open is made up for here, and once an hour it is
+  // asked whether it may still be used. In the hidden page too: whoever only presses its key never opens the settings.
   useEffect(() => {
-    if (!isBrain || !settingsLoaded || !prefs.companionOn) return;
+    if (!(isMainWindow || isBrain) || !settingsLoaded || !isMac()) return;
     const ask = () => { void renewCompanion(); };
     const first = setTimeout(ask, 20_000), timer = setInterval(ask, 3_600_000);
-    const deaf = onTicketWanted();
-    return () => { clearTimeout(first); clearInterval(timer); deaf(); };
-  }, [isBrain, settingsLoaded, prefs.companionOn]);
+    // Bought or signed in just now.
+    window.addEventListener(ACCOUNT, ask);
+    // The settings listen for it themselves.
+    const deaf = isBrain && prefs.companionOn ? onTicketWanted() : () => {};
+    return () => { clearTimeout(first); clearInterval(timer); window.removeEventListener(ACCOUNT, ask); deaf(); };
+  }, [isMainWindow, isBrain, settingsLoaded, prefs.companionOn]);
 
   // How loud the app's sounds are. Rust plays them for every window, so it keeps the number.
   useEffect(() => {

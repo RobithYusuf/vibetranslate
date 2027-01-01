@@ -142,8 +142,8 @@ impl Coming {
         self.hash.update(bytes);
         std::io::Write::write_all(&mut self.file, bytes).map_err(|e| e.to_string())
     }
-    /// `looks`: at its signature. Then it takes the place of the old one, in one step.
-    fn done(self, o: &Offer, looks: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    /// `looks`: at its signature. Then it takes the place of the old one, in one step; `held`: it waits beside it for `settle`.
+    fn done(self, o: &Offer, held: bool, looks: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
         let hash: String = self.hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if self.has != o.size || !hash.eq_ignore_ascii_case(&o.sha256) {
             return Err("it did not arrive whole".into());
@@ -153,9 +153,33 @@ impl Coming {
         std::fs::set_permissions(&self.path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| e.to_string())?;
         looks(&self.path)?;
         let folder = self.path.parent().ok_or("no folder")?;
-        std::fs::rename(&self.path, folder.join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX))).map_err(|e| e.to_string())?;
-        std::fs::write(folder.join("version"), &o.version).map_err(|e| e.to_string())
+        if held {
+            std::fs::rename(&self.path, folder.join(NEXT)).map_err(|e| e.to_string())?;
+            return std::fs::write(folder.join("next"), &o.version).map_err(|e| e.to_string());
+        }
+        takes_its_place(&self.path, &o.version)
     }
+}
+/// The one that waits for the new app beside the old one.
+const NEXT: &str = "vibetranslate-companion.next";
+fn takes_its_place(new: &Path, version: &str) -> Result<(), String> {
+    let folder = new.parent().ok_or("no folder")?;
+    std::fs::rename(new, folder.join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX))).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("version"), version).map_err(|e| e.to_string())
+}
+/// The one that waits takes its place, or goes away. None waits: nothing happens. It has lain there for a while, so it is looked at again.
+fn settle(folder: &Path, take: bool, looks: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    let (waits, version) = (folder.join(NEXT), std::fs::read_to_string(folder.join("next")).unwrap_or_default().trim().to_string());
+    let done = if !take || !waits.is_file() {
+        Ok(())
+    } else if !young_enough(&version) {
+        Err("too old".into())
+    } else {
+        looks(&waits).and_then(|()| takes_its_place(&waits, &version))
+    };
+    let _ = std::fs::remove_file(&waits);
+    let _ = std::fs::remove_file(folder.join("next"));
+    done
 }
 
 /// For which kind of computer: as the server calls them.
@@ -186,12 +210,14 @@ pub fn keep_ticket(app: &tauri::AppHandle, ticket: &serde_json::Value) -> Result
 }
 static FETCHES: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 /// Fetches what the server offers, with the headers that say who asks. The one that is here stays until the new one has passed.
+/// `held`: it comes with an update of the app, and waits until that is in its place (`companion_settle`).
 #[tauri::command]
-pub async fn companion_get(app: tauri::AppHandle, offer: Offer, headers: std::collections::HashMap<String, String>) -> Result<(), String> {
+pub async fn companion_get(app: tauri::AppHandle, offer: Offer, headers: std::collections::HashMap<String, String>, held: Option<bool>) -> Result<(), String> {
+    let held = held.unwrap_or(false);
     if !fits(&offer) {
         return Err("not from us".into());
     }
-    if busy(&app) {
+    if !held && busy(&app) {
         return Err("busy".into());
     }
     // Two windows may want it at once. The second one waits, and finds it there.
@@ -200,14 +226,14 @@ pub async fn companion_get(app: tauri::AppHandle, offer: Offer, headers: std::co
         return Ok(());
     }
     let folder = folder(&app).ok_or("no folder")?;
-    let got = fetched(&app, &offer, headers, &folder).await;
+    let got = fetched(&app, &offer, headers, &folder, held).await;
     if let Err(e) = &got {
         let _ = std::fs::remove_file(folder.join(format!("{NAME}.new")));
         crate::diag::log("app", &format!("the companion was not fetched: {e}"));
     }
     got
 }
-async fn fetched(app: &tauri::AppHandle, offer: &Offer, headers: std::collections::HashMap<String, String>, folder: &Path) -> Result<(), String> {
+async fn fetched(app: &tauri::AppHandle, offer: &Offer, headers: std::collections::HashMap<String, String>, folder: &Path, held: bool) -> Result<(), String> {
     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(std::time::Duration::from_secs(15)).read_timeout(std::time::Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
     let ask = headers.iter().fold(client.get(&offer.url), |r, (k, v)| r.header(k, v));
     let mut answer = ask.send().await.map_err(|_| "no connection")?;
@@ -224,32 +250,69 @@ async fn fetched(app: &tauri::AppHandle, offer: &Offer, headers: std::collection
         }
     }
     let offer = offer.clone();
-    tauri::async_runtime::spawn_blocking(move || coming.done(&offer, trusted)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || coming.done(&offer, held, trusted)).await.map_err(|e| e.to_string())?
+}
+/// The app was updated: the one that came with it takes its place. `take` false: the update failed, and the old two stay together.
+#[tauri::command]
+pub async fn companion_settle(app: tauri::AppHandle, take: bool) -> Result<(), String> {
+    let _one = FETCHES.lock().await;
+    let folder = folder(&app).ok_or("no folder")?;
+    tauri::async_runtime::spawn_blocking(move || settle(&folder, take, trusted)).await.map_err(|e| e.to_string())?
 }
 /// The popup is on the screen: whatever works there is not taken away under the user's hands.
 fn busy(app: &tauri::AppHandle) -> bool {
-    use tauri::Manager;
-    app.get_webview_window("recording").is_some_and(|w| w.is_visible().unwrap_or(false))
+    shown(app, "recording")
 }
-/// Takes the program away. What it has kept is its own, and stays.
+fn shown(app: &tauri::AppHandle, window: &str) -> bool {
+    app.get_webview_window(window).is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+/// Somebody may be looking at a page of it, or work with it.
+pub fn in_use(app: &tauri::AppHandle) -> bool {
+    busy(app) || shown(app, "settings")
+}
+
+/// What is fetched and what gives the right to it. Whatever else lies there is the program's own, and stays.
+fn clear(folder: &Path) -> std::io::Result<()> {
+    for name in ["version", "ticket", "next", NEXT] {
+        let _ = std::fs::remove_file(folder.join(name));
+    }
+    match std::fs::remove_file(folder.join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+/// The server said that it is not theirs any more (src/services/companion.ts). Not while it works, and not from behind the settings:
+/// those ask for themselves, and show at once what is there instead.
 #[tauri::command]
-pub fn companion_remove(app: tauri::AppHandle) -> Result<(), String> {
-    if busy(&app) {
+pub fn companion_remove(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    if busy(&app) || (window.label() != "settings" && shown(&app, "settings")) {
         return Err("busy".into());
     }
     crate::companion::ends();
-    let folder = folder(&app).ok_or("no folder")?;
-    let _ = std::fs::remove_file(folder.join("version"));
-    let _ = std::fs::remove_file(folder.join("ticket"));
-    match std::fs::remove_file(folder.join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX))) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-        _ => Ok(()),
-    }
+    clear(&folder(&app).ok_or("no folder")?).map_err(|e| e.to_string())?;
+    crate::diag::log("app", "the companion was taken away: no plan");
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taken_away_with_its_right_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("vt-clear-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = format!("{NAME}{}", std::env::consts::EXE_SUFFIX);
+        for name in ["version", "ticket", "next", NEXT, program.as_str(), "companion-seen", "settings.json"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        clear(&dir).unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["companion-seen", "settings.json"]);
+        clear(&dir).expect("nothing there: nothing to do");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     fn offer(url: &str, bytes: &[u8]) -> Offer {
         Offer { version: LOWEST.map(|n| n.to_string()).join("."), size: bytes.len() as u64, sha256: Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect(), url: url.into() }
     }
@@ -283,11 +346,28 @@ mod tests {
         let o = offer(&format!("{FROM}1.0.0/arm64"), b"new one");
         let come = |bytes: &[u8]| { let mut c = Coming::new(&dir).unwrap(); c.take(bytes, o.size).map(|_| c) };
         assert!(come(b"far more than was said").is_err());
-        assert!(come(b"new on").unwrap().done(&o, |_| Ok(())).is_err(), "cut off");
-        assert!(come(b"new 0ne").unwrap().done(&o, |_| Ok(())).is_err(), "another one");
-        assert!(come(b"new one").unwrap().done(&o, |_| Err("not ours".into())).is_err());
+        assert!(come(b"new on").unwrap().done(&o, false, |_| Ok(())).is_err(), "cut off");
+        assert!(come(b"new 0ne").unwrap().done(&o, false, |_| Ok(())).is_err(), "another one");
+        assert!(come(b"new one").unwrap().done(&o, false, |_| Err("not ours".into())).is_err());
         assert_eq!(std::fs::read(&there).unwrap(), b"old");
-        come(b"new one").unwrap().done(&o, |_| Ok(())).unwrap();
+        // One that comes with an update of the app waits for it, and is gone when that fails.
+        let (read, held) = (|| std::fs::read(&there).unwrap(), || come(b"new one").unwrap().done(&o, true, |_| Ok(())).unwrap());
+        held();
+        assert_eq!(read(), b"old", "it waits");
+        settle(&dir, false, |_| Ok(())).unwrap();
+        settle(&dir, true, |_| Ok(())).unwrap();
+        assert_eq!(read(), b"old", "the update failed, and nothing waits any more");
+        held();
+        assert!(settle(&dir, true, |_| Err("not ours".into())).is_err(), "exchanged while it waited");
+        assert_eq!(read(), b"old");
+        held();
+        std::fs::write(dir.join("next"), "1.0.0").unwrap();
+        assert!(settle(&dir, true, |_| Ok(())).is_err(), "too old");
+        held();
+        settle(&dir, true, |_| Ok(())).unwrap();
+        assert_eq!((read(), dir.join(NEXT).exists(), dir.join("next").exists()), (b"new one".to_vec(), false, false));
+        std::fs::write(&there, b"old").unwrap();
+        come(b"new one").unwrap().done(&o, false, |_| Ok(())).unwrap();
         assert_eq!((std::fs::read(&there).unwrap(), std::fs::read_to_string(dir.join("version")).unwrap()), (b"new one".to_vec(), "1.1.2".into()));
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -18,6 +18,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.159',
+    date: '2027-01-01',
+    changes: [
+      { en: 'One update now brings everything at once', id: 'Satu update sekarang membawa semuanya sekaligus' },
+    ],
+  },
+  {
     version: '1.0.158',
     date: '2027-01-01',
     changes: [

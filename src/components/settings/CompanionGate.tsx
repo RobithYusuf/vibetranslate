@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { AppWindow, ArrowDownToLine } from 'lucide-react';
+import { AppWindow } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { OPEN_ACCOUNT, plansPage } from '@/services/account';
-import { getCompanion, lookForCompanion, newerOf, type Companion, type Offer } from '@/services/companion';
+import { getCompanion, lookForCompanion, type Companion, type Offer } from '@/services/companion';
 import { openShell } from '@/utils/openShell';
-import { Banner, btnPrimary, btnSecondary } from './ui';
+import { btnPrimary } from './ui';
 
 /** Fetches it, and says how far it is. */
 export function useFetching(offer: Offer): { part: number | null; problem: TranslationKey | null; get: () => void } {
@@ -19,27 +19,20 @@ export function useFetching(offer: Offer): { part: number | null; problem: Trans
   return { part, problem, get };
 }
 
-/** Above its page: a newer one is there. When the page is opened it is fetched by itself; one that turns up later waits for a click, so that nothing is closed under somebody's hands. */
-export function CompanionNewer({ companion }: { companion: Companion }) {
-  const { t } = useI18n(), offer = newerOf(companion), { part, problem, get } = useFetching(offer);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(get, []);
-  if (!offer) return null;
-  return <div className="mb-3 shrink-0"><Banner tone="accent" icon={ArrowDownToLine} action={<button type="button" className={btnSecondary} onClick={get} disabled={part !== null}>{part === null ? t('cgUpdate') : t('cgComing').replace('{n}', String(part))}</button>}>{t(problem ?? 'cgNew')}</Banner></div>;
-}
-
 /** In place of its page, as long as the program is not here or may not be used: what is missing, and one button for it. */
-export default function CompanionGate({ companion: { offer, old }, title }: { companion: Companion; title: string }) {
+export default function CompanionGate({ companion: { offer, old, there }, title }: { companion: Companion; title: string }) {
   const { t, language } = useI18n(), { part, problem, get } = useFetching(offer);
-  // Bought in the browser: seen when one comes back from there.
-  useEffect(() => { const back = () => { void lookForCompanion(); }; window.addEventListener('focus', back); return () => window.removeEventListener('focus', back); }, []);
+  // It is here, and nobody could be asked for too long whether it may be used.
+  const locked = offer === null && there !== null;
+  // Bought in the browser: seen when one comes back from there. Or the internet is back.
+  useEffect(() => { const back = () => { void lookForCompanion(true, locked); }; for (const e of ['focus', 'online']) window.addEventListener(e, back); return () => { for (const e of ['focus', 'online']) window.removeEventListener(e, back); }; }, [locked]);
   // Whoever opens the page wants it: it is fetched without a click. The button is for another try.
   const wanted = offer?.is === 'ok' && !offer.tooOld ? offer.version : '';
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (wanted) get(); }, [wanted]);
   const [says, button]: [TranslationKey, ReactNode] = offer?.is === 'signed out' ? ['cgInSays', <button type="button" className={btnPrimary} onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new Event(OPEN_ACCOUNT)); }}>{t('acEnter')}</button>]
     : offer?.is === 'plan' ? ['cgPlanSays', <button type="button" className={btnPrimary} onClick={() => void openShell(plansPage(language))}>{t('acBuy')}</button>]
-      : offer?.is !== 'ok' ? ['acOffline', null]
+      : offer?.is !== 'ok' ? [locked ? 'cgLocked' : 'acOffline', <button type="button" className={btnPrimary} onClick={() => void lookForCompanion(true, locked)}>{t('popupRetry')}</button>]
         : offer.tooOld ? ['cgOld', null]
           : [old ? 'cgRenewSays' : 'cgGetSays', problem ? <button type="button" className={btnPrimary} onClick={get}>{t('cgGet').replace('{n}', String(Math.max(1, Math.round(offer.size / 1e6))))}</button> : <p className="text-[12.5px] tabular-nums text-ink-2">{t('cgComing').replace('{n}', String(part ?? 0))}</p>];
   return (
