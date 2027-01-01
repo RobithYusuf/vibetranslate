@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useAppStore } from '@/stores/appStore';
 import { isMac } from '@/utils/helpers';
 import { isOlder } from '@/utils/versions';
-import { ACCOUNT, fetchCompanion, fetchSlip, signedIn, whoAsks } from './account';
+import { ACCOUNT, accountMark, fetchCompanion, fetchSlip, signedIn, whoAsks } from './account';
 
 /** What the server has for this computer, or why it does not give it. Null: no answer. `bought`: theirs on every day. `lowest`: older ones are exchanged at once. */
 export type Offer = { is: 'ok'; version: string; size: number; sha256: string; url: string; tooOld: boolean; bought?: boolean; lowest?: string } | { is: 'signed out' | 'plan' } | null;
@@ -20,7 +20,7 @@ const WITH = 'vt-companion-with';
 const WAITS = 'vt-companion-waits';
 const stored = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k: string, v: string | null): void => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* asked again next time */ } };
-interface Kept { at: number; app?: string; may: boolean; title: Record<string, string>; offer?: Offer }
+interface Kept { at: number; /** Whose answer it was. */ who?: string; app?: string; may: boolean; title: Record<string, string>; offer?: Offer }
 const read = (): Kept | null => { try { const k = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Kept | null; return k?.title ? k : null; } catch { return null; } };
 const TRIAL = !!import.meta.env.VITE_COMPANION_TRIAL; // a build of our own, to try the two together without the server
 
@@ -33,27 +33,44 @@ function offerOf(r: { code: number; [k: string]: any }, app: string): Offer {
 /** Whether it may be used says the server, and only it. Without an answer what it said last counts for some days. */
 async function look(now: boolean, use: boolean): Promise<Companion | null> {
   if (!isMac()) return null;
-  const [arch, there, app] = await Promise.all([invoke<string>('companion_arch'), invoke<string | null>('companion_version'), getVersion()]), was = read();
+  const [arch, there, app] = await Promise.all([invoke<string>('companion_arch'), invoke<string | null>('companion_version'), getVersion()]), who = accountMark();
+  let was = read();
+  // Signed out, or somebody else signed in: nothing that was said before counts for them, and its ticket goes.
+  if (was && (was.who ?? '') !== who) {
+    was = { at: 0, who, may: false, title: was.title };
+    store(KEY, JSON.stringify(was));
+    await invoke('companion_forget').catch(() => { /* it ends when its ticket is over */ });
+  }
   const about = () => (there === null ? Promise.resolve(null) : invoke<{ title: Record<string, string> }>('companion_about').then((a) => a.title, () => null));
   if (TRIAL) { const title = await about(); return title && { title, there, offer: null, may: true }; }
   // It is here and may be used: asked once an hour whether that is still so, and whether there is a newer one.
   if (!now && there !== null && was?.may && was.offer && was.app === app && Date.now() - was.at < AGAIN_MS) return { title: was.title, there, offer: was.offer, may: true };
   const r = await fetchCompanion(arch, app, use);
-  if (r.code === 404 || r.code === 503) { localStorage.removeItem(KEY); return null; }
+  // Meanwhile it is another account: theirs is asked for by itself.
+  if (accountMark() !== who) throw new Error('another account');
+  // Only in our server's own words, here too: a 503 can also be a server that is busy for a moment.
+  if ((r.code === 404 && r.error === 'none') || (r.code === 503 && r.error === 'closed')) { store(KEY, null); return null; }
   if (r.code === 200 && typeof r.ticket === 'string') await invoke('companion_ticket', { ticket: r.ticket, device: (await whoAsks())['X-Device-Id'] });
   const offer = offerOf(r, app);
   const title = isTitle(r.title) ? r.title : was?.title;
   if (!title) return null;
   // `use` without an answer: the program has just said that its ticket is over, whatever was said last.
   const may = offer ? offer.is === 'ok' : !use && !!was?.may && Date.now() - was.at < KEPT_MS;
-  if (offer) store(KEY, JSON.stringify({ at: Date.now(), app, may, title, offer } satisfies Kept));
+  if (offer) store(KEY, JSON.stringify({ at: Date.now(), who, app, may, title, offer } satisfies Kept));
   const old = there === null && (await invoke<boolean>('companion_outdated').catch(() => false));
   return { title, there, offer, may: may && there !== null, old };
 }
 let now: Companion | null = null, round = 0;
 const heard = new Set<(c: Companion | null) => void>();
 export const companionNow = (): Companion | null => now;
-export async function lookForCompanion(atOnce = true, use = false): Promise<void> {
+let turn: Promise<void> = Promise.resolve();
+/** One after the other: an answer that was long under way must not undo a newer one. */
+export function lookForCompanion(atOnce = true, use = false): Promise<void> {
+  const mine = turn.then(() => looked(atOnce, use));
+  turn = mine.catch(() => { /* whoever asked hears of it */ });
+  return mine;
+}
+async function looked(atOnce: boolean, use: boolean): Promise<void> {
   let answered = true;
   now = await look(atOnce, use).catch(() => { answered = false; return now; });
   if (now) now.round = round;

@@ -12,7 +12,8 @@ import { appHeader } from '@/services/appTag';
 import { hedgedFetch } from '@/services/hedge';
 import { engineInUse } from '@/services/engine';
 import { asWritten, typed } from '@/utils/asWritten';
-import { diag } from '@/services/diag';
+import { diag, errorKind } from '@/services/diag';
+import { useAppStore } from '@/stores/appStore';
 import { effort, thinks, willStay, type Listed } from '@/utils/currentModels';
 
 interface TranslateOptions {
@@ -365,22 +366,24 @@ export async function translateText(
   const config = AI_PROVIDERS[provider];
 
   // Offline model (NLLB-200 via the mt-cli sidecar). One 615MB model covers every
-  // language in the app dropdown. 'auto' source can't be resolved offline -> online path.
-  // Any failure falls through to the online path (never silently dead).
+  // language in the app dropdown. With 'auto' the system says which language it is, here too.
+  // Whoever chose it did not want the text sent: the online one only steps in for who allowed that.
   if (model === 'offline-nllb') {
     const OFFLINE_LANGS = ['id', 'en', 'ja', 'zh', 'ko', 'ar', 'es', 'fr', 'de', 'pt', 'ru'];
-    if (sourceLang && sourceLang !== 'auto' && OFFLINE_LANGS.includes(sourceLang) && OFFLINE_LANGS.includes(targetLang)) {
+    const from = sourceLang && sourceLang !== 'auto' ? sourceLang : await invoke<string>('text_language', { text: text.slice(0, 2000) }).catch(() => '');
+    let why = 'Offline model failed';
+    if (OFFLINE_LANGS.includes(from) && OFFLINE_LANGS.includes(targetLang)) {
+      if (from === targetLang) return { translatedText: text, detectedLang: from, who: { by: 'offline-nllb', at: 'here' } };
       try {
-        const out = await invoke<string>('translate_local', { text, from: sourceLang, to: targetLang });
+        const out = await invoke<string>('translate_local', { text, from, to: targetLang });
         if (out && out.trim()) {
-          return { translatedText: out.trim(), detectedLang: sourceLang, who: { by: 'offline-nllb', at: 'here' } };
+          return { translatedText: out.trim(), detectedLang: from, who: { by: 'offline-nllb', at: 'here' } };
         }
       } catch (e) {
-        console.warn('[Translate] Offline model failed, falling back to online:', e);
+        diag('translate', `the offline model failed: ${errorKind(String(e))}`);
       }
-    } else {
-      console.warn(`[Translate] Offline needs an explicit source language (${sourceLang}->${targetLang}), using online`);
-    }
+    } else why = 'Offline model: language not known';
+    if (!useAppStore.getState().prefs.offlineMaySend) throw new Error(why);
     const serverResult = await tryServerTranslate(text, sourceLang, targetLang, false, undefined, signal, fromSpeech);
     if (serverResult) {
       return serverResult;

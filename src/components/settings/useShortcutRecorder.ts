@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import toast from 'react-hot-toast';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
-import { formatShortcut } from '@/utils/formatShortcut';
+import { saySaved } from '@/services/shortcutSaved';
 import { isLinux } from '@/utils/helpers';
 import { sideModifierFromCode } from '@/utils/mouseShortcut';
 
@@ -38,8 +36,7 @@ export function useShortcutRecorder() {
     // A mouse shortcut is any combo ENDING in a mouse button (Mouse1/3/4/5), with or without
     // modifiers — e.g. "Mouse3", "Alt+Mouse3", "CommandOrControl+Shift+Mouse4".
     const mouseShortcut = keys.length > 0 && /^Mouse\d+$/.test(keys[keys.length - 1]);
-    const modifierTap = keys.length === 2 && (keys[0] === 'DoubleTap' || keys[0] === 'Tap');
-    // One key alone is allowed, with a warning below (it fires every time it is pressed).
+    // One key alone is allowed, with a warning (it fires every time it is pressed).
     const singleKey = keys.length === 1 && !MODIFIER_TOKENS.includes(keys[0]) && !mouseShortcut;
     if (keys.length < 2 && !singleFnKey && !singleKey && !mouseShortcut) return;
     // ⌘⇧ let go of without a third key: no system can register that, so keep listening.
@@ -55,43 +52,12 @@ export function useShortcutRecorder() {
     setIsRecording(null);
     setRecordedKeys([]);
 
-    // Conflict check: warn (but still apply) on a duplicate within the app, an AltGr-risky
-    // Ctrl+Alt+letter on Windows, or a combo the OS usually reserves.
-    const macNow = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
     const others = ([
       ['translate', shortcut], ['popup', popupShortcut],
       ['enhance', enhanceShortcut], ['voice', voiceShortcut], ['voiceOriginal', voiceOriginalShortcut],
       ...PREF_SHORTCUTS.map((k) => [k, prefs[`${k}Shortcut`]] as const),
     ] as const).filter(([k]) => k !== which).map(([, v]) => v);
-    const reserved = macNow
-      ? ['CommandOrControl+Space', 'CommandOrControl+Tab', 'CommandOrControl+Q', 'CommandOrControl+W', 'CommandOrControl+H', 'CommandOrControl+M', 'CommandOrControl+C', 'CommandOrControl+V', 'CommandOrControl+X', 'CommandOrControl+Z', 'CommandOrControl+A']
-      : ['Alt+Tab', 'Alt+F4', 'CommandOrControl+Escape', 'CommandOrControl+Alt+Delete'];
-    let warnKey: 'shortcutDupWarn' | 'shortcutAltGrWarn' | 'shortcutReservedWarn' | 'singleKeyWarn' | null = null;
-    if (others.includes(newShortcut)) warnKey = 'shortcutDupWarn';
-    else if (singleKey && !/^F(1[3-9]|2[0-4])$/i.test(keys[0])) warnKey = 'singleKeyWarn';
-    else if (!macNow && /^CommandOrControl\+Alt\+[A-Za-z0-9]$/.test(newShortcut)) warnKey = 'shortcutAltGrWarn';
-    else if (reserved.includes(newShortcut)) warnKey = 'shortcutReservedWarn';
-
-    if (warnKey) {
-      toast(t(warnKey), { icon: '⚠️', duration: 6000 });
-    } else if (mouseShortcut || modifierTap) {
-      // Mouse shortcuts (and double-tapped modifiers) need the native global hook, which requires Accessibility permission.
-      // If it isn't active, tell the user how to enable it (and retry the hook once granted).
-      // The hook only exists while something needs it, so the FIRST such shortcut starts it:
-      // give the bindings a moment to reach it before asking whether it is running.
-      window.setTimeout(() => {
-        void invoke<boolean>('mouse_hook_active').then((active) => {
-          if (active) {
-            toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut, macNow)));
-          } else {
-            void invoke('restart_mouse_hook').catch(() => {});
-            toast(t('mouseHookPermission'), { icon: '🖱️', duration: 9000 });
-          }
-        }).catch(() => toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut, macNow))));
-      }, 600);
-    } else {
-      toast.success(t('shortcutSaved').replace('{keys}', formatShortcut(newShortcut, macNow)));
-    }
+    saySaved(newShortcut, others, t);
   }, [isRecording, setShortcut, setPopupShortcut, setEnhanceShortcut, setVoiceShortcut, setVoiceOriginalShortcut, shortcut, popupShortcut, enhanceShortcut, voiceShortcut, voiceOriginalShortcut, prefs, setPref, t]);
 
   // Double-tapping a lone modifier records "DoubleTap+RightAlt" (left/right kept apart). Same

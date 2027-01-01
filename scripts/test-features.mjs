@@ -106,6 +106,19 @@ const is = (got, want, what) => { assert.deepEqual(got, want, what); n += 1; };
     is((await translateText({ ...ask, provider, text: 'Buka **Tentang**.' })).translatedText, 'Open **About**.', `${name}: those that were stay`);
     is((await enhanceText({ provider, apiKey: 'k', text: 'buka tentang' })).translatedText, 'Open About.', `${name}: improved, none are added`);
   }
+  // The model on this computer: nothing is sent when it fails, unless that was allowed. With "Auto" the system says which language it is.
+  {
+    const { useAppStore } = await load('stores/appStore.ts'), was = globalThis.fetch; let sent = 0, here = async () => 'Open About.', lang = 'id';
+    globalThis.fetch = async (...a) => { sent++; return was(...a); };
+    globalThis.tauri = async (c, a) => (c === 'text_language' ? lang : c === 'translate_local' ? here(a) : undefined);
+    const go = (sourceLang, text = 'Buka Tentang.') => translateText({ ...ask, sourceLang, provider: 'server', model: 'offline-nllb', text });
+    is([(await go('id')).translatedText, (await go('auto')).detectedLang, sent], ['Open About.', 'id', 0], 'offline: here, also with Auto');
+    lang = 'en'; is([(await go('auto', 'Open it.')).translatedText, sent], ['Open it.', 0], 'already in that language: as it was');
+    lang = ''; await assert.rejects(go('auto'), /language not known/); here = async () => { throw new Error('mt-cli crashed'); };
+    await assert.rejects(go('id'), /Offline model failed/); is(sent, 0, 'it failed: nothing is sent');
+    useAppStore.getState().setPref('offlineMaySend', true); is([(await go('id')).translatedText, sent], ['Open About.', 1], 'allowed: the online one does it');
+    useAppStore.getState().setPref('offlineMaySend', false); globalThis.tauri = undefined; globalThis.fetch = was;
+  }
   // What a model is asked for, and once more without what it does not know.
   const asked = [];
   globalThis.answer = async (_, body) => { asked.push(body); return { choices: [{ finish_reason: 'stop', message: { content: 'Open About.' } }] }; };

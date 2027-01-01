@@ -294,6 +294,19 @@ pub fn companion_remove(app: tauri::AppHandle, window: tauri::WebviewWindow) -> 
     Ok(())
 }
 
+/// Signed out, or somebody else signed in: its ticket was for another one. The program itself stays.
+#[tauri::command]
+pub fn companion_forget(app: tauri::AppHandle) {
+    if let Some(folder) = folder(&app) {
+        let _ = std::fs::remove_file(folder.join("ticket"));
+    }
+    // What works just now may finish: without a ticket it does not start again.
+    if !busy(&app) {
+        std::thread::spawn(crate::companion::ends);
+    }
+    crate::diag::log("app", "the companion has no ticket any more: another account");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

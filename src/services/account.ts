@@ -11,13 +11,16 @@ const NAME = 'account';
 /** Only a sign that there is a token, so that nobody else is ever asked for their password store. Also the event's name. */
 export const ACCOUNT = 'vt-account';
 export const SITE = 'https://vibetranslate.web.id';
+/** Another one with every sign-in and sign-out: what was said for one account counts for no other. */
+const MARK = 'vt-account-mark';
+export const accountMark = (): string => { try { return localStorage.getItem(MARK) ?? ''; } catch { return ''; } };
 
 const has = () => { try { return localStorage.getItem(ACCOUNT) === '1'; } catch { return false; } };
 let token = '';
 const load = async () => { token = has() ? ((await invoke<string | null>('secret_get', { key: NAME }).catch(() => null)) ?? '') : ''; };
 let loaded = load();
 // Signed in or out in the settings window: the others hear of it.
-if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === ACCOUNT) loaded = load(); });
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === ACCOUNT || e.key === MARK) loaded = load(); });
 
 export const sessionHeader = (): Record<string, string> => (token ? { 'X-Session': token } : {});
 export const signedIn = () => has();
@@ -25,6 +28,7 @@ export const signedIn = () => has();
 async function keep(value: string): Promise<void> {
   if (value) await invoke('secret_set', { key: NAME, value }); else await invoke('secret_delete', { key: NAME }).catch(() => { /* it is worth nothing any more */ });
   token = value;
+  localStorage.setItem(MARK, crypto.randomUUID());
   if (value) localStorage.setItem(ACCOUNT, '1'); else localStorage.removeItem(ACCOUNT);
   // For what is left, in the sidebar of this same window.
   window.dispatchEvent(new Event(ACCOUNT));
@@ -40,11 +44,20 @@ export async function ask(path: string, body?: unknown, signal?: AbortSignal): P
   return { ...(await res.json().catch(() => ({}))), code: res.status };
 }
 
-/** What is switched on for this computer. Nothing, when the server does not say. */
-export async function fetchFeatures(): Promise<{ login: boolean; premium: boolean; sync: boolean }> {
-  const f: Record<string, unknown> = await ask('features').catch(() => ({}));
-  return { login: f.login === true, premium: f.premium === true, sync: f.sync === true };
+export interface Features { login: boolean; premium: boolean; sync: boolean }
+const FEATURES = 'vt-features';
+const featuresOf = (f: Record<string, unknown> | null): Features => ({ login: f?.login === true, premium: f?.premium === true, sync: f?.sync === true });
+/** What our server said last, for while it does not answer. */
+export const lastFeatures = (): Features => { try { return featuresOf(JSON.parse(localStorage.getItem(FEATURES) ?? 'null')); } catch { return featuresOf(null); } };
+/** What is switched on for this computer. Null: no answer. */
+export async function askFeatures(): Promise<Features | null> {
+  const f = await ask('features').catch(() => null);
+  if (f?.code !== 200) return null;
+  const now = featuresOf(f);
+  try { localStorage.setItem(FEATURES, JSON.stringify(now)); } catch { /* asked again the next time */ }
+  return now;
 }
+export const fetchFeatures = async (): Promise<Features> => (await askFeatures()) ?? lastFeatures();
 
 /** Whether the plans can be bought now. */
 export const plansOpen = (): Promise<boolean> => fetchFeatures().then((f) => f.premium);
@@ -80,10 +93,12 @@ async function tellComputer(): Promise<void> {
   try { if (localStorage.getItem(TOLD) === name) return; if ((await ask('me/computer', { device: name })).code === 200) localStorage.setItem(TOLD, name); } catch { /* the next time */ }
 }
 
-/** Null: this computer is no longer signed in (ended on the website, or the account is gone). Undefined: no answer. */
+/** Null: this computer is no longer signed in (ended on the website, or the account is gone). Undefined: no answer, or one for who was signed in before. */
 export async function fetchMe(): Promise<Me | null | undefined> {
   try {
-    const r = await ask('me');
+    await loaded;
+    const asked = token, r = await ask('me');
+    if (asked !== token) return undefined;
     if (r.code === 401) { await keep(''); return null; }
     if (r.code === 200) void tellComputer();
     return r.code === 200 ? (r as unknown as Me) : undefined;
@@ -92,7 +107,9 @@ export async function fetchMe(): Promise<Me | null | undefined> {
 
 /** This computer gives its place back. Without a connection the token goes all the same, and the place ends on the website. */
 export async function signOut(): Promise<void> {
-  await ask('me/end', {}).catch(() => { /* see above */ });
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 4000);
+  await ask('me/end', {}, ctrl.signal).catch(() => { /* see above */ });
+  clearTimeout(timer);
   await keep('');
 }
 

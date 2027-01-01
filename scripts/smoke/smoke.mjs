@@ -544,15 +544,19 @@ try {
       press('^(About|Tentang)$'); await sleep(1200);
       shot('9-package-about');
     }
-    // The usage numbers: nothing before the yes, a day that is over is sent once, and the no forgets them all.
+    // The usage numbers: on since the welcome page told of them, the no forgets them all, and with the yes a day that is
+    // over is sent once, also one that was counted by the version before.
     {
       const file = path.join(data, 'counts.json'), yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10), sent = () => asked.filter((a) => a.kind === 'counts');
+      const begun = await until(90_000, () => /"welcomeFirst":1/.test(read(file)) && read(file));
+      check('it counts once the welcome page was left, and how', Boolean(begun) && sent().length === 0, `${read(file)} ${sent().map((a) => a.body).join(' ')}`);
       press('^(About|Tentang)$'); await sleep(1200);
-      check('nothing is counted before the yes', !existsSync(file) && sent().length === 0);
+      const no = press('^(Usage numbers|Hitungan pemakaian)$');
+      check('switched off, it is all forgotten', await until(10_000, () => !existsSync(file)), no);
       writeFileSync(file, JSON.stringify({ [yesterday]: { popup: 3, voice: 2 } }));
       const yes = press('^(Usage numbers|Hitungan pemakaian)$');
       await until(45_000, () => sent().length > 0); await sleep(8000);
-      check('after it a day that is over is sent, once', sent().length === 1 && sent()[0].body === JSON.stringify({ day: yesterday, counts: { popup: 3, voice: 2 } }), `${yes}: ${sent().map((a) => a.body).join(' ')}`);
+      check('switched on, a day that is over is sent, once', sent().length === 1 && sent()[0].body === JSON.stringify({ day: yesterday, counts: { popup: 3, voice: 2 } }), `${yes}: ${sent().map((a) => a.body).join(' ')}`);
       press('^(History|Riwayat)$');
       const today = await until(75_000, () => /"seeHistory":1/.test(read(file)) && read(file));
       check('and today is added up', Boolean(today) && !today.includes(yesterday), read(file));
@@ -563,7 +567,7 @@ try {
       press('^(List|Daftar)$'); await sleep(800);
       press('^(About|Tentang)$'); await sleep(1200);
       press('^(Usage numbers|Hitungan pemakaian)$');
-      check('switched off, it is all forgotten', await until(10_000, () => !existsSync(file)));
+      check('and switched off again, nothing is left', await until(10_000, () => !existsSync(file)));
     }
     press('^(Home|Beranda)$'); await sleep(1200);
     await tryIt((name) => press(`^${name}$`));

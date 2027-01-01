@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.161',
+    date: '2027-01-02',
+    changes: [
+      { en: 'An offline model that fails no longer goes online by itself; you can allow it in the settings', id: 'Model offline yang gagal tidak lagi otomatis pindah ke online; bisa diizinkan di pengaturan' },
+      { en: 'If it fails, another model on your computer is tried first', id: 'Kalau gagal, model lain di komputermu dicoba dulu' },
+      { en: 'Small repairs around signing in and the account menu', id: 'Perbaikan kecil di bagian masuk dan menu akun' },
+    ],
+  },
+  {
     version: '1.0.160',
     date: '2027-01-02',
     changes: [

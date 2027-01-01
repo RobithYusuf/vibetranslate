@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { User } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useI18n } from '@/i18n';
-import { ACCOUNT, OPEN_ACCOUNT, SITE, fetchFeatures, fetchMe, signIn, signOut, signedIn, type Me, type SignIn, type Waiting } from '@/services/account';
+import { ACCOUNT, OPEN_ACCOUNT, SITE, askFeatures, fetchMe, lastFeatures, signIn, signOut, signedIn, type Me, type SignIn, type Waiting } from '@/services/account';
 import { renewCompanion } from '@/services/companion';
 import { btnGhost, btnPrimary, btnSecondary } from './ui';
 
@@ -26,7 +26,7 @@ const googleButton = 'inline-flex h-7 items-center gap-2 whitespace-nowrap round
  */
 export default function Account({ open, rail, says, ownKey, master, children }: { open: (url: string) => void; rail: boolean; says: ReactNode; ownKey: boolean; master: ReactNode; children: ReactNode }) {
   const { t, language } = useI18n();
-  const [on, setOn] = useState({ login: false, premium: false, sync: false });
+  const [on, setOn] = useState(lastFeatures);
   const [mine, setMine] = useState(signedIn);
   const [me, setMe] = useState<Me | null | undefined>();
   const [asked, setAsked] = useState(false);
@@ -45,23 +45,35 @@ export default function Account({ open, rail, says, ownKey, master, children }: 
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key, true); };
   }, [shown]);
 
+  const turn = useRef(0);
   const look = useCallback(() => {
+    const mine = ++turn.current;
     if (!signedIn()) { setMine(false); setMe(undefined); return; }
     setMine(true);
     void fetchMe().then((m) => {
+      if (mine !== turn.current) return; // signed out or asked again meanwhile
       setAsked(true); setMe(m); if (m === null) setMine(false);
       // A plan that was not there before: what belongs to it comes now, not with the next update.
       if (m?.plan && m.plan.id !== had.current) void renewCompanion();
       if (m !== undefined) had.current = m?.plan?.id ?? null;
     });
   }, []);
-  useEffect(() => { void fetchFeatures().then(setOn); }, [mine]);
+  useEffect(() => {
+    let known = false, gone = false;
+    const ask = () => { if (!known) void askFeatures().then((f) => { if (f && !gone) { known = true; setOn(f); } }); };
+    ask();
+    // Opened without internet: once it is there, or when one comes back to the app.
+    window.addEventListener('online', ask);
+    window.addEventListener('focus', ask);
+    return () => { gone = true; window.removeEventListener('online', ask); window.removeEventListener('focus', ask); };
+  }, [mine]);
   useEffect(() => {
     look();
     // Bought or signed out in the browser: seen when one comes back from there.
     window.addEventListener('focus', look);
+    window.addEventListener('online', look);
     window.addEventListener(ACCOUNT, look);
-    return () => { window.removeEventListener('focus', look); window.removeEventListener(ACCOUNT, look); };
+    return () => { window.removeEventListener('focus', look); window.removeEventListener('online', look); window.removeEventListener(ACCOUNT, look); };
   }, [look]);
   useEffect(() => () => trying.current?.abort(), []);
   useEffect(() => { const up = () => setShown(true); window.addEventListener(OPEN_ACCOUNT, up); return () => window.removeEventListener(OPEN_ACCOUNT, up); }, []);
@@ -125,9 +137,9 @@ export default function Account({ open, rail, says, ownKey, master, children }: 
               )}
               {plan && ownKey && <p className="mt-2 px-1 text-[11.5px] leading-[1.45] text-ink-2">{t('acOwnKey')}</p>}
               {me && on.premium && plan?.id !== 'lifetime' && <button type="button" className={`mt-3 w-full ${plan ? btnSecondary : btnPrimary}`} onClick={() => page('premium')}>{t(plan ? 'acLonger' : 'acBuy')}</button>}
-              <div className="mt-2 border-t border-line pt-2">
-                <button type="button" className={line} onClick={() => page('account')}>{t('acManage')}</button>
-                <button type="button" className={line} onClick={() => { void signOut().then(() => { setShown(false); toast.success(t('acSignedOut')); }); }}>{t('acOut')}</button>
+              <div className="mt-2 divide-y divide-ink/15 border-t border-ink/15">
+                <div className="py-1"><button type="button" className={line} onClick={() => page('account')}>{t('acManage')}</button></div>
+                <div className="py-1"><button type="button" className={line} onClick={() => { void signOut().then(() => { setShown(false); toast.success(t('acSignedOut')); }); }}>{t('acOut')}</button></div>
               </div>
             </>
           ) : waiting ? (
@@ -147,7 +159,7 @@ export default function Account({ open, rail, says, ownKey, master, children }: 
               {problem && <p role="alert" className="mt-2 text-[11.5px] font-medium text-danger">{t(SAYS[problem])}</p>}
             </div>
           )}
-          <div className={`flex min-h-7 items-center justify-between gap-3 border-t border-line px-2 pt-2 text-[13px] text-ink ${mine ? 'mt-2' : 'mt-3'}`}>
+          <div className={`flex min-h-7 items-center justify-between gap-3 border-t border-ink/15 px-2 text-[13px] text-ink ${mine ? 'pt-1' : 'mt-3 pt-2'}`}>
             <span>{t('masterSwitch')}</span>
             {master}
           </div>

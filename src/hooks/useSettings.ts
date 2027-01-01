@@ -13,6 +13,8 @@ import { DEFAULT_SHORTCUT, DEFAULT_POPUP_SHORTCUT, DEFAULT_VOICE_SHORTCUT, DEFAU
 import { SETTINGS_REPLACED, keepingOthers } from '@/utils/settingsFile';
 import { currentModel } from '@/utils/currentModels';
 import { engineAsBefore } from '@/utils/engineMeant';
+import { OFFLINE_ENGINES } from '@/services/onThisComputer';
+import { invoke } from '@tauri-apps/api/core';
 
 // App (every window) and Settings (main window) both call this hook, so the load ran twice in
 // the main window: double keychain reads and migration, and the second pass could land after
@@ -253,6 +255,10 @@ export function useSettings() {
             useAppStore.setState({ prefs: loaded });
             const { voiceSttEngine: engine, voiceLiveMode: live, setVoiceSttEngine } = useAppStore.getState();
             setVoiceSttEngine(engineAsBefore(engine, live, loaded.voiceEngineMeant));
+            // Until 1.0.160 an offline engine that was never downloaded went online, and the settings said so. Whoever dictates that way goes on.
+            if (raw && !('offlineMaySend' in raw) && OFFLINE_ENGINES.includes(engine)) {
+              void invoke<boolean>('stt_model_status', { modelId: engine }).then((here) => { if (!here) useAppStore.getState().setPref('offlineMaySend', true); }).catch(() => { /* then it stays off */ });
+            }
           }
           if (settings.soundEnabled !== undefined) setSoundEnabled(settings.soundEnabled);
           if (settings.loadingEnabled !== undefined) setLoadingEnabled(settings.loadingEnabled);

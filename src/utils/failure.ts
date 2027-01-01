@@ -3,6 +3,8 @@ import type { TranslationKey } from '@/i18n';
 /** What went wrong, in one short sentence that says what to do (the indicator, the result window). */
 export function failureNote(message: string): TranslationKey {
   if (/accessibility permission|not allowed assistive/i.test(message)) return 'leAccess';
+  if (/offline model: language/i.test(message)) return 'leOfflineLanguage';
+  if (/offline model failed/i.test(message)) return 'leOffline';
   if (/quota/i.test(message)) return 'leQuota';
   if (/own key limit/i.test(message)) return 'leKeyLimit';
   if (/needs a base url|custom endpoint|api key is required/i.test(message)) return 'leNoEngine';

@@ -51,7 +51,7 @@ import { step, type Doer, type Step } from '@/utils/made';
 
 // The pill's text is set in English by the session logic (and goes to diagnostics as-is);
 // it is translated only for display, by exact string.
-const KEY_REFUSED = 'API key refused', KEY_LIMIT = 'API key limit reached';
+const KEY_REFUSED = 'API key refused', KEY_LIMIT = 'API key limit reached', OFFLINE_FAILED = 'Offline model failed, nothing sent';
 const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   [KEY_REFUSED]: 'veBadKey',
   [KEY_LIMIT]: 'veKeyLimit',
@@ -79,6 +79,7 @@ const VOICE_MSG_KEYS: Record<string, TranslationKey> = {
   'Mic blocked by device policy': 'veMicPolicy',
   'Allow the mic, then retry': 'veMicAllow',
   'Offline model failed — sending online': 'veOfflineFallback',
+  [OFFLINE_FAILED]: 'veOfflineFailed',
   'Copied — press ⌘V to paste': 'veCopiedPaste',
   'Not translated — text copied': 'veNotTranslated',
   'Say what to change': 'vsSayChange',
@@ -113,6 +114,7 @@ function shortVoiceError(msg: string): string {
   if (/too large|too long/i.test(msg)) return 'Recording too long';
   if (/daily free quota|used up for today/i.test(msg)) return 'Daily limit reached';
   if (/invalid api key/i.test(msg)) return KEY_REFUSED;
+  if (/offline model failed/i.test(msg)) return OFFLINE_FAILED;
   if (/own key limit/i.test(msg)) return KEY_LIMIT;
   if (/busy|too many|429|rate/i.test(msg)) return 'Server busy — try again';
   if (/unreachable|fetch|network|load failed/i.test(msg)) return 'Server unreachable';
@@ -131,6 +133,11 @@ function reportVoiceError(msg: string): string {
   if (short === KEY_REFUSED || short === KEY_LIMIT) {
     const words = translations[useAppStore.getState().uiLanguage];
     void notify(words[short === KEY_REFUSED ? 'leBadKey' : 'leKeyLimit'], words.keyWhatNow);
+    return short;
+  }
+  if (short === OFFLINE_FAILED) {
+    const words = translations[useAppStore.getState().uiLanguage];
+    void notify(words.veOfflineFailed, words.offlineFailedWhatNow);
     return short;
   }
   if (msg.length > short.length + 4) {
@@ -635,22 +642,40 @@ export default function RecordingOverlay() {
             rawTranscript = await invoke<string>('transcribe_local', { modelId: config.voiceSttEngine, samplesB64, sampleRate: 16000, language: config.sourceLang || '' });
             console.log(`[Voice] local engine ok in ${Math.round(performance.now() - t0)}ms`);
           } catch (localErr) {
-            console.warn('[Voice] local engine failed, falling back to online:', localErr);
-            // The user picked an offline engine, so uploading the audio is the opposite of what
-            // they asked for. It still beats losing the recording, but it must not be silent —
-            // a console warning is invisible to them, and the README now promises this is shown.
-            announce('transcribing', 'Offline model failed — sending online');
-            rawTranscript = await transcribe({
-              blob: sttBlob,
-              provider: config.provider,
-              apiKeys: config.apiKeys,
-              preferProvider: config.voiceSttEngine,
-              language: config.sourceLang || 'auto',
-              fallbackLanguage: VOICE_AUTODETECT_FALLBACK_LANG,
-              signal: controller.signal,
-              onWho,
-            });
-            heardBy = online;
+            console.warn('[Voice] local engine failed:', localErr);
+            diag('stt', `the offline model failed: ${errorKind(String(localErr))}`);
+            if (stale()) return;
+            // Another one on this computer first (the same once more, if it is that one), then the model of the live text.
+            const other = await writeHere(sttBlob, { language: config.sourceLang, seconds: recMs / 1000 }).catch(() => '');
+            if (stale()) return;
+            const late = other ? '' : await blobToPcm16k(sttBlob).then((pcm) => listenAfterwards(liveModelOf(config.voiceLiveModel), toPcm16(pcm))).catch(() => '');
+            if (stale()) return;
+            if (other) {
+              rawTranscript = other;
+              heardBy = turbo;
+            } else if (late.trim()) {
+              editorRef.current.reset(writesCase(config.voiceLiveModel));
+              rawTranscript = editorRef.current.finalText(late);
+              heardBy = live;
+              liveOnly = true;
+            } else if (config.offlineMaySend) {
+              // Only for who switched that on: whoever chose a model on this computer did not want their voice sent.
+              announce('transcribing', 'Offline model failed — sending online');
+              rawTranscript = await transcribe({
+                blob: sttBlob,
+                provider: config.provider,
+                apiKeys: config.apiKeys,
+                preferProvider: config.voiceSttEngine,
+                language: config.sourceLang || 'auto',
+                fallbackLanguage: VOICE_AUTODETECT_FALLBACK_LANG,
+                signal: controller.signal,
+                onWho,
+              });
+              heardBy = online;
+            } else {
+              throw new Error(OFFLINE_FAILED);
+            }
+            sttPath = heardBy === online ? 'online, offline failed' : 'another offline model';
           }
         } else {
           const written = () => writeHere(sttBlob, { language: config.sourceLang, seconds: recMs / 1000 }).catch((why) => {

@@ -101,6 +101,7 @@ export interface VoiceStartPayload {
     micAutoGain: boolean;       // boost quiet mics
     micBoostDb?: number;        // by how much; -1 = what this microphone needs
     voiceSttEngine: string;     // 'auto' | 'omnilingual-300m' (offline, experimental)
+    offlineMaySend?: boolean;   // an offline engine that fails may hand over to the online one
     voiceLiveMode: boolean;     // show text while speaking
     liveLater?: boolean;        // the computer is busy: only once the microphone is open
     liveRested?: boolean;       // wanted, but not on this computer now
@@ -256,7 +257,7 @@ export function useVoiceInput() {
       targetPid,
       edit,
       practice: tried,
-      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, voiceReturn: useAppStore.getState().prefs.voiceReturn, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, voiceLiveMode: live, liveLater: strained === 'cpu', liveRested: voiceLiveMode && !live, voiceLiveModel, voiceFollows, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, popupLook: useAppStore.getState().prefs.popupLook, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' && !tried },
+      config: { apiKeys, provider, model, sourceLang, targetLang, voiceAutoStop, soundEnabled, voiceSoundEnabled, voiceStartSound: useAppStore.getState().prefs.voiceStartSound, voiceDoneSound: useAppStore.getState().prefs.voiceDoneSound, voiceEndPeriod: useAppStore.getState().prefs.voiceEndPeriod, voiceReturn: useAppStore.getState().prefs.voiceReturn, nativeAudio: true, micBoostDb: useAppStore.getState().prefs.micBoostDb, micDeviceName: useAppStore.getState().prefs.micDeviceName, micAutoGain, voiceSttEngine, offlineMaySend: useAppStore.getState().prefs.offlineMaySend, voiceLiveMode: live, liveLater: strained === 'cpu', liveRested: voiceLiveMode && !live, voiceLiveModel, voiceFollows, voiceCleanup, voiceMaxMs, voiceSilenceMs, micDeviceId, voiceCorrections, quickTexts: useAppStore.getState().prefs.quickTexts, customBaseURL, customModel, popupLook: useAppStore.getState().prefs.popupLook, finishKey, holdToTalk: voiceHoldToTalk && mode !== 'edit' && !tried },
     };
     void emitTo('recording', 'voice-start', payload);
     // Cold-start insurance: Tauri events aren't buffered, so if the overlay's listener wasn't

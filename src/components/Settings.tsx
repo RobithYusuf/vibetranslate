@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { warmLive, releaseLive } from '@/services/sttStream';
-import { INSTANT_ENGINE } from '@/services/onThisComputer';
+import { INSTANT_ENGINE, OFFLINE_ENGINES } from '@/services/onThisComputer';
 import { currentModel } from '@/utils/currentModels';
 import { modelName } from '@/utils/made';
 import ShortcutStage from './ShortcutStage';
@@ -62,6 +62,7 @@ import MicCheck from './settings/MicCheck';
 import SoundPicker from './settings/SoundPicker';
 import SoundVolume from './settings/SoundVolume';
 import HistoryTab from './settings/HistoryTab';
+import MaySend from './settings/MaySend';
 import CompanionPage from './settings/CompanionPage';
 import CompanionGate from './settings/CompanionGate';
 import { useCompanion } from '@/services/companion';
@@ -823,7 +824,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   const sttStatus: { tone: Tone; text: string } = voiceSttEngine === INSTANT_ENGINE
     ? { tone: 'accent', text: t('voiceSttActiveLocal') }
     : voiceSttEngine in LOCAL_STT_MODELS
-    ? (sttReady[voiceSttEngine] === false ? { tone: 'warn', text: t('sttStatusNoModel') } : { tone: 'accent', text: t('voiceSttActiveLocal') })
+    ? (sttReady[voiceSttEngine] === false ? { tone: 'warn', text: t(prefs.offlineMaySend ? 'sttStatusNoModel' : 'sttStatusNoModelYet') } : { tone: 'accent', text: t('voiceSttActiveLocal') })
     : voiceSttEngine === 'groq' || voiceSttEngine === 'openai'
       ? ((apiKeys[voiceSttEngine as 'groq' | 'openai'] || '').trim()
         ? { tone: 'accent', text: t('voiceSttActiveByok').replace('{provider}', voiceSttEngine === 'groq' ? 'Groq' : 'OpenAI') }
@@ -1215,7 +1216,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
             <Row
               title={t('modelTranslates')}
               desc={
-                isServer ? t('modelAutoDesc')
+                isServer ? t(model === 'offline-nllb' ? 'mtOfflineDesc' : 'modelAutoDesc')
                   : modelsLoading ? <span className="inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> {t('modelsFetching')}</span>
                   : fetchedModels.length > 0 ? <span className="inline-flex items-center gap-1.5 text-accent-ink font-medium"><CheckCircle2 size={12} /> {fetchedModels.length} {t('modelsLoadedLive')}</span>
                   : (provider === 'custom' ? t('enterKeyBaseUrlToLoadModels') : t('enterKeyToLoadModels'))
@@ -1246,6 +1247,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 )
               }
             />
+            {model === 'offline-nllb' && <MaySend />}
         </Group>
       </Section>
       {readsPictures() && prefs.screenshotEnabled && (
@@ -1370,6 +1372,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
                 />
               )}
             </Row>
+            {OFFLINE_ENGINES.includes(voiceSttEngine) && <MaySend />}
             <>
               {/* Live dictation (Beta): the language of its model and the switch are one thing. The
                   switch only arms once a model is on disk. */}

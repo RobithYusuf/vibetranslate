@@ -32,13 +32,16 @@ export async function beginCopy(): Promise<Begun> {
   return r.code === 401 ? 'signedOut' : r.code === 402 ? 'plan' : r.code === 404 ? 'closed' : 'offline';
 }
 
-/** Switches it off: the copy on the website is deleted. False: no answer, so nothing has changed. */
-export async function endCopy(): Promise<boolean> {
-  const r = await ask('me/history/off', {}).catch(() => ({ code: 0 }));
-  // Signed out: then it cannot be deleted from here. Nothing more goes up all the same.
-  if (r.code !== 200 && r.code !== 401) return false;
+export type Ended = 'gone' | 'stopped' | 'offline';
+/**
+ * Switches it off: the copy on the website is deleted. 'stopped': nothing more goes up, but the copy is still there, because nobody is
+ * signed in, or somebody else, whose own copy is not ours to delete. 'offline': no answer, so nothing has changed.
+ */
+export async function endCopy(): Promise<Ended> {
+  const r = await ask('me/history/off', { begun: copyState()?.begun }).catch(() => ({ code: 0 }));
+  if (r.code !== 200 && r.code !== 401 && r.code !== 409) return 'offline';
   keep(null);
-  return true;
+  return r.code === 200 ? 'gone' : 'stopped';
 }
 
 const cut = (s: string) => (s.length > LONGEST ? `${s.slice(0, LONGEST)}…` : s);

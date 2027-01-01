@@ -95,6 +95,8 @@ export interface Prefs {
   voiceLiveModel: string;
   /** The engine was chosen by hand while live text was on (see utils/engineMeant.ts). */
   voiceEngineMeant: boolean;
+  /** A model on this computer that was chosen has failed: the online one may do it. Off: nothing is ever sent then. */
+  offlineMaySend: boolean;
   /** Phrases that are written as something longer when they are said on their own. */
   quickTexts: QuickText[];
   /** Apps in which the shortcuts stand aside (src-tauri/src/quiet_apps.rs). */
@@ -138,6 +140,7 @@ export const DEFAULT_PREFS: Prefs = {
   countsNotice: '',
   voiceLiveModel: '',
   voiceEngineMeant: false,
+  offlineMaySend: false,
   quickTexts: [],
   quietApps: [],
 };

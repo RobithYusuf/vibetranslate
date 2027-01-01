@@ -253,6 +253,7 @@ fn main() {
             companion_file::companion_get,
             companion_file::companion_settle,
             companion_file::companion_remove,
+            companion_file::companion_forget,
             native_audio::native_audio_start,
             native_audio::native_audio_border,
             native_audio::native_audio_hold,

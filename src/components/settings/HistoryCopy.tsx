@@ -27,7 +27,7 @@ export default function HistoryCopy() {
     if (r === 'on') { setAsks(null); void copyHistory(); } else if (r === 'signedOut') window.dispatchEvent(new Event(OPEN_ACCOUNT));
     else if (r === 'plan') setAsks(r); else toast.error(t(r === 'closed' ? 'hcClosed' : 'hcOffline'));
   };
-  const end = async () => { setBusy(true); const gone = await endCopy().finally(() => setBusy(false)); setAsks(null); if (gone) toast.success(t('hcGone')); else toast.error(t('hcOffline')); };
+  const end = async () => { setBusy(true); const ended = await endCopy().finally(() => setBusy(false)); setAsks(null); if (ended === 'gone') toast.success(t('hcGone')); else if (ended === 'stopped') toast(t('hcStopped'), { duration: 7000 }); else toast.error(t('hcOffline')); };
   const says = !state ? 'hcDesc' : state.missed ? (state.missed.why === 'plan' ? 'hcOver' : 'hcFull') : state.done ? 'hcDone' : 'hcBusy';
 
   return (
