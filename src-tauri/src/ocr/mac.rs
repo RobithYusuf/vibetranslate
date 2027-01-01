@@ -209,6 +209,10 @@ pub fn capture_and_read(
 ) -> Result<Option<super::Shot>, String> {
     unsafe {
         if !CGPreflightScreenCaptureAccess() {
+            // Switched on while the app runs: nothing to allow any more.
+            if super::switched_on() {
+                return Err("permission: open again".into());
+            }
             // Shows the system prompt the first time; later it only lists the app in
             // System Settings › Privacy & Security › Screen Recording.
             CGRequestScreenCaptureAccess();

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 
-const REST = 1700;
-const COME = 500;
-const SWEEP = 1300;
+/** Before the first round hardly anything: a page that stands still looks as if nothing came. */
+const FIRST = 250;
+const REST = 1000;
+const COME = 300;
+const PRESS = 90;
+const SWEEP = 950;
 const STAY = 1500;
 
 type Now = { from: number; pointer: boolean; down: boolean };
@@ -30,22 +33,23 @@ export default function SelectShow({ text, onDown, className = '' }: {
       const t0 = performance.now();
       const step = () => {
         const x = Math.min(1, (performance.now() - t0) / SWEEP);
-        const eased = x < 0.5 ? 2 * x * x : 1 - (2 - 2 * x) ** 2 / 2;
+        // Off at once, slower towards the end: the block must not wait behind the button.
+        const eased = 1 - (1 - x) ** 1.8;
         show({ from: Math.round(text.length * (1 - eased)), pointer: true, down: true });
         if (x < 1) frame = requestAnimationFrame(step);
-        else after(250, () => { show({ from: 0, pointer: true, down: false }); after(STAY, round); });
+        else after(250, () => { show({ from: 0, pointer: true, down: false }); after(STAY, () => round()); });
       };
       step();
     };
-    const round = () => {
+    const round = (rest = REST) => {
       show(none);
-      after(REST, () => {
-        if (still) { show({ from: 0, pointer: false, down: false }); after(STAY, round); return; }
+      after(rest, () => {
+        if (still) { show({ from: 0, pointer: false, down: false }); after(STAY, () => round()); return; }
         show({ ...none, pointer: true });
-        after(COME, () => { show({ ...none, pointer: true, down: true }); after(180, sweep); });
+        after(COME, () => { show({ ...none, pointer: true, down: true }); after(PRESS, sweep); });
       });
     };
-    after(500, () => { round(); });
+    round(FIRST);
     return () => { clearTimeout(timer); cancelAnimationFrame(frame); onDown(false); };
   }, [text, onDown]);
 

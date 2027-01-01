@@ -503,7 +503,7 @@ mod tests {
 }
 
 /// Ok(None) = the user cancelled the selection, or pressed the shortcut again for a new one. An
-/// empty text = the region held none. Err("permission") = Screen Recording is not granted yet;
+/// empty text = the region held none. Err("permission") = Screen Recording is not granted yet, with "open again" = it is, but only for the app once it was opened again;
 /// macOS has been asked. The event `screenshot-taken` says that the choice is made and reading
 /// begins: from there on the app shows that it is busy (before, that would be in the picture). Its
 /// value is whether the picture can be shown already (`screenshot_preview`).
@@ -554,9 +554,47 @@ pub fn choosing() -> bool {
     false
 }
 
-/// Whether Screen Recording is granted (always true off macOS: nothing to ask).
+/// Started with this word, the app only says whether it may see the screen, and ends (main.rs).
+pub const SEES_ARG: &str = "--may-see-screen";
+const YES: i32 = 10;
+const NO: i32 = 11;
+pub fn says_whether() -> ! {
+    std::process::exit(if screen_recording_here() { YES } else { NO })
+}
+
+/// Whether Screen Recording is switched on in System Settings. macOS goes on saying "no" to a process that was there
+/// before, so one that has just begun is asked. Remembered for a moment.
 #[tauri::command]
-pub fn screen_recording_status() -> bool {
+pub async fn screen_recording_status() -> bool {
+    tauri::async_runtime::spawn_blocking(switched_on).await.unwrap_or(false)
+}
+#[cfg(not(target_os = "macos"))]
+fn switched_on() -> bool {
+    true
+}
+#[cfg(target_os = "macos")]
+fn switched_on() -> bool {
+    use std::time::{Duration, Instant};
+    static LAST: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, was)) = last.filter(|(at, _)| at.elapsed() < Duration::from_millis(900)) {
+        return was;
+    }
+    let null = std::process::Stdio::null;
+    let asked = std::env::current_exe().and_then(|me| std::process::Command::new(me).arg(SEES_ARG).stdin(null()).stdout(null()).stderr(null()).status());
+    let is = match asked.ok().and_then(|s| s.code()) {
+        Some(YES) => true,
+        Some(NO) => false,
+        _ => screen_recording_here(),
+    };
+    *last = Some((Instant::now(), is));
+    is
+}
+
+/// Whether this process can use it already (always true off macOS: nothing to ask). Switched on while the app
+/// runs, that is only after it was opened again.
+#[tauri::command]
+pub fn screen_recording_here() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
         mac::CGPreflightScreenCaptureAccess()
@@ -567,15 +605,11 @@ pub fn screen_recording_status() -> bool {
 
 /// Ask for Screen Recording now (Settings, when the feature is switched on), so the first
 /// shortcut press just works. macOS shows its prompt once; later calls only report.
+/// True: it is switched on; whether this process can use it already, screen_recording_here says.
 #[tauri::command]
-pub fn request_screen_recording() -> bool {
+pub async fn request_screen_recording() -> bool {
     #[cfg(target_os = "macos")]
-    unsafe {
-        if mac::CGPreflightScreenCaptureAccess() {
-            return true;
-        }
-        mac::CGRequestScreenCaptureAccess()
-    }
+    return tauri::async_runtime::spawn_blocking(|| screen_recording_here() || switched_on() || unsafe { mac::CGRequestScreenCaptureAccess() }).await.unwrap_or(false);
     #[cfg(not(target_os = "macos"))]
     true
 }

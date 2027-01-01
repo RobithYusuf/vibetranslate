@@ -166,15 +166,7 @@ pub fn report(app_version: &str, extra_header: &str) -> String {
     s
 }
 
-pub fn clear() {
-    LINES.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    if let Some(path) = FILE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        let _ = std::fs::remove_file(path.with_extension("log.1"));
-        let _ = std::fs::write(path, "");
-    }
-}
-
-pub fn folder() -> Option<PathBuf> {
+fn folder() -> Option<PathBuf> {
     FILE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
@@ -249,27 +241,6 @@ pub fn diag_log(area: String, msg: String) {
 #[tauri::command]
 pub fn diag_report(app: tauri::AppHandle, header: String) -> String {
     report(&app.package_info().version.to_string(), &header)
-}
-
-#[tauri::command]
-pub fn diag_clear() {
-    clear();
-}
-
-#[tauri::command]
-pub fn diag_open_folder() -> Result<(), String> {
-    let dir = crate::packaged::seen_by_others(&folder().ok_or("log folder unknown")?);
-    #[cfg(target_os = "macos")]
-    let mut cmd = std::process::Command::new("/usr/bin/open");
-    #[cfg(target_os = "windows")]
-    let mut cmd = crate::files::explorer();
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let mut cmd = std::process::Command::new("xdg-open");
-    let mut child = cmd.arg(dir).spawn().map_err(|e| e.to_string())?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
 }
 
 #[cfg(test)]

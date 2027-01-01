@@ -116,7 +116,7 @@ mod imp {
 
     pub fn look_at(pids: &[i32], window: Option<i64>, stay: bool, part: (f64, f64), languages: &[String]) -> Result<Option<(i64, Vec<Line>)>, String> {
         // Never the question of macOS from here: that comes when the user switches this on.
-        if !crate::ocr::screen_recording_status() || !there() {
+        if !crate::ocr::screen_recording_here() || !there() {
             return Err("not allowed".into());
         }
         let all = crate::ocr::windows_of(pids);

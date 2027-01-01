@@ -22,11 +22,11 @@ const googleButton = 'inline-flex h-7 items-center gap-2 whitespace-nowrap round
 /**
  * The account at the foot of the sidebar: who is signed in and with which plan. A click opens the rest above it: signing in,
  * what is left of the month, the pages on the website. While signing in is switched off there is only `children`.
- * `ownKey`: neither translating nor dictating uses our server. `says` takes the place of the plan for a moment: saved, or a permission that is missing.
+ * `master` is the switch for the whole app: in the menu, and beside `children` while there is no menu. `ownKey`: neither translating nor dictating uses our server. `says` takes the place of the plan for a moment: saved, or a permission that is missing.
  */
-export default function Account({ open, rail, says, ownKey, children }: { open: (url: string) => void; rail: boolean; says: ReactNode; ownKey: boolean; children: ReactNode }) {
+export default function Account({ open, rail, says, ownKey, master, children }: { open: (url: string) => void; rail: boolean; says: ReactNode; ownKey: boolean; master: ReactNode; children: ReactNode }) {
   const { t, language } = useI18n();
-  const [on, setOn] = useState({ login: false, premium: false });
+  const [on, setOn] = useState({ login: false, premium: false, sync: false });
   const [mine, setMine] = useState(signedIn);
   const [me, setMe] = useState<Me | null | undefined>();
   const [asked, setAsked] = useState(false);
@@ -65,7 +65,7 @@ export default function Account({ open, rail, says, ownKey, children }: { open: 
   }, [look]);
   useEffect(() => () => trying.current?.abort(), []);
   useEffect(() => { const up = () => setShown(true); window.addEventListener(OPEN_ACCOUNT, up); return () => window.removeEventListener(OPEN_ACCOUNT, up); }, []);
-  if (!on.login && !mine) return <>{children}</>;
+  if (!on.login && !mine) return <>{children}<span className="grid shrink-0 place-items-center pr-1">{master}</span></>;
 
   const page = (path: string) => open(`${SITE}/${language === 'id' ? 'id/' : ''}${path}/`);
   const start = async () => {
@@ -84,7 +84,7 @@ export default function Account({ open, rail, says, ownKey, children }: { open: 
   const name = me?.email ?? t(mine ? 'acTitle' : waiting ? 'acWait' : 'acEnter');
   const under = says ?? (plan ? (soon ? t('acSoonOver').replace('{d}', new Date(plan.until * 1000).toLocaleDateString(language, { day: 'numeric', month: 'long' })) : plan.name) : t(mine ? (me ? 'acNoPlan' : asked ? 'acOffline' : 'acLooking') : waiting && !waiting.computers ? 'acMatch' : 'acFor'));
   const until = plan && (plan.until > Date.now() / 1000 + 50 * 365 * 86400 ? t('acLife') : t('acUntil').replace('{plan}', plan.name).replace('{d}', new Date(plan.until * 1000).toLocaleDateString(language, { day: 'numeric', month: 'long', year: 'numeric' })));
-  const line = 'flex h-7 w-full items-center rounded-[7px] px-2 text-left text-[13px] text-ink transition-colors hover:bg-selected';
+  const line = 'flex h-7 w-full items-center rounded-[7px] px-2 text-left text-[13px] text-ink transition-colors hover:bg-ink/10';
 
   return (
     <div ref={box} className={`relative min-w-0 ${rail ? '' : 'flex-1'}`}>
@@ -147,6 +147,10 @@ export default function Account({ open, rail, says, ownKey, children }: { open: 
               {problem && <p role="alert" className="mt-2 text-[11.5px] font-medium text-danger">{t(SAYS[problem])}</p>}
             </div>
           )}
+          <div className={`flex min-h-7 items-center justify-between gap-3 border-t border-line px-2 pt-2 text-[13px] text-ink ${mine ? 'mt-2' : 'mt-3'}`}>
+            <span>{t('masterSwitch')}</span>
+            {master}
+          </div>
         </div>
       )}
     </div>

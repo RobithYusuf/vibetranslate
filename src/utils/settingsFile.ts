@@ -26,7 +26,7 @@ const PARTS: Record<string, (v: unknown) => boolean> = {
   uiFont: word, uiScale: word, soundEnabled: yesNo, loadingEnabled: yesNo, autoUpdateCheck: yesNo,
 };
 // How long the history is kept is not taken either: a shorter time deletes what is older at once.
-const NOT_THESE = ['welcomeDone', 'counts', 'micDeviceName', 'micBoostDb', 'voiceLiveModel', 'historyEnabled', 'historyDays', 'historySubtitles'];
+const NOT_THESE = ['welcomeDone', 'counts', 'countsNotice', 'micDeviceName', 'micBoostDb', 'voiceLiveModel', 'historyEnabled', 'historyDays', 'historySubtitles'];
 const fitsPref = ([name, v]: [string, unknown]) => !NOT_THESE.includes(name) && (!name.endsWith('Shortcut') || v === '' || shortcut(v));
 
 type Saved = Record<string, unknown>;

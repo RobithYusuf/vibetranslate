@@ -401,7 +401,7 @@ html:has(.vt-subtitles), body:has(.vt-subtitles) { background: transparent; }
 /* How selecting is done, shown on that sentence. */
 .vt-select-block { background: rgb(var(--c-text)); color: rgb(var(--c-group)); box-shadow: 0 0 0 2px rgb(var(--c-text)); border-radius: 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .vt-select-block:empty { display: none; }
-.vt-select-pointer { z-index: 1; opacity: 0; transform: translate(26px, 12px); transition: opacity 180ms var(--vt-ease), transform 420ms var(--vt-ease); fill: none; stroke-linecap: round; }
+.vt-select-pointer { z-index: 1; opacity: 0; transform: translate(26px, 12px); transition: opacity 140ms var(--vt-ease), transform 260ms var(--vt-ease); fill: none; stroke-linecap: round; }
 .vt-select-pointer.is-here { opacity: 1; transform: none; }
 .vt-select-pointer.is-down { transform: scale(0.88); transition-duration: 90ms; }
 .vt-select-pointer path:first-child { stroke: rgb(var(--c-group)); stroke-width: 4; }

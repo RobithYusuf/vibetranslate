@@ -106,6 +106,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn init(app: &AppHandle) {
     match read_saved(app) {
         Some(b) => {
+            // Here as well: the page sends the same ones again, and then set_bindings has nothing to do.
+            crate::counts::allow(app, b.counts);
             apply(app, &b);
             *lock(&BINDINGS) = Some(b);
             watch_front(app);

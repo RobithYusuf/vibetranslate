@@ -228,6 +228,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 // process::exit never unwinds, so the TrayIcon is never dropped — and on
                 // Windows dropping it is what issues Shell_NotifyIcon(NIM_DELETE). Without
                 // this, every quit stranded a ghost icon in the notification area.
+                crate::counts::ended(app);
                 app.cleanup_before_exit();
                 std::process::exit(0);
             }

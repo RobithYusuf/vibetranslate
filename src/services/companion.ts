@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useAppStore } from '@/stores/appStore';
 import { isMac } from '@/utils/helpers';
 import { isOlder } from '@/utils/versions';
-import { ACCOUNT, fetchCompanion, signedIn, whoAsks } from './account';
+import { ACCOUNT, fetchCompanion, fetchSlip, signedIn, whoAsks } from './account';
 
 /** What the server has for this computer, or why it does not give it. Null: no answer. `bought`: theirs on every day. `lowest`: older ones are exchanged at once. */
 export type Offer = { is: 'ok'; version: string; size: number; sha256: string; url: string; tooOld: boolean; bought?: boolean; lowest?: string } | { is: 'signed out' | 'plan' } | null;
@@ -69,10 +69,15 @@ export async function lookForCompanion(atOnce = true, use = false): Promise<void
   else if (now?.offer && now.offer.is !== 'ok') store(WAITS, null);
   heard.forEach((f) => f(now));
 }
-/** It wants a new ticket. Heard by the settings and by the hidden page, whichever is there. */
+/** A slip, or that there is none: it waits for the answer. */
+async function handSlip(): Promise<void> {
+  const r = await fetchSlip();
+  await invoke('companion_tell', { what: 'slip', data: { slip: r.code === 200 && typeof r.slip === 'string' ? r.slip : '', code: r.code } });
+}
+/** It wants a new ticket, or a slip. Heard by the settings and by the hidden page, whichever is there. */
 export function onTicketWanted(): () => void {
-  const un = listen('companion-ticket', () => { round++; void lookForCompanion(true, true); });
-  return () => { void un.then((f) => f()); };
+  const un = [listen('companion-ticket', () => { round++; void lookForCompanion(true, true); }), listen('companion-slip', () => { void handSlip(); })];
+  return () => { un.forEach((u) => void u.then((f) => f())); };
 }
 export function useCompanion(): Companion | null {
   const [c, set] = useState(now);

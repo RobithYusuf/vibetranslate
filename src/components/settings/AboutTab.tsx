@@ -1,22 +1,24 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { AlertTriangle, Check, CheckCircle2, Copy, Download, FolderOpen, Globe, Loader2, RefreshCw, Send } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Copy, Download, Globe, Loader2, RefreshCw, Send } from 'lucide-react';
 import logo from '@/assets/logo.png';
 import APP_CONFIG from '@/config';
 import { useI18n } from '@/i18n';
-import { diagClear, diagOpenFolder, diagReport } from '@/services/diag';
+import { diagReport } from '@/services/diag';
+import { copyState } from '@/services/historyCopy';
 import { usePackaged } from '@/services/packaged';
 import { useAppStore } from '@/stores/appStore';
 import { getDeviceId } from '@/utils/deviceId';
 import { openShell } from '@/utils/openShell';
 import Toggle from '../Toggle';
-import { btnGhost, btnPrimary, btnSecondary, fieldClass, Group, Row, Section } from './ui';
+import { btnPrimary, btnSecondary, fieldClass, Group, Row, Section } from './ui';
 
 /** Copy or send the safe event log (src-tauri/src/diag.rs). Kept by Settings: what somebody has written is still there
  *  when they come back from another page. */
 export function useProblemReport(perms: { accessibility: boolean; microphone: string } | null) {
   const [diagNote, setDiagNote] = useState('');
-  const [diagState, setDiagState] = useState<'idle' | 'sending' | 'copied' | 'failed' | 'limit'>('idle');
+  const [diagState, setDiagState] = useState<'idle' | 'sending' | 'failed' | 'limit'>('idle');
+  const [copied, setCopied] = useState(false);
   const [diagRefId, setDiagRefId] = useState('');
   const diagHeader = async () => {
     const st = useAppStore.getState(), beside = await invoke<string | null>('companion_version').catch(() => null);
@@ -31,11 +33,9 @@ export function useProblemReport(perms: { accessibility: boolean; microphone: st
     try {
       const report = await diagReport(await diagHeader());
       await navigator.clipboard.writeText(diagNote.trim() ? `Note: ${diagNote.trim()}\n${report}` : report);
-      setDiagState('copied');
-      setTimeout(() => setDiagState('idle'), 2000);
-    } catch {
-      setDiagState('failed');
-    }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* the clipboard is busy: the button stays, press it again */ }
   };
   const sendDiagnostics = async () => {
     setDiagState('sending');
@@ -64,7 +64,7 @@ export function useProblemReport(perms: { accessibility: boolean; microphone: st
       clearTimeout(timer);
     }
   };
-  return { diagNote, setDiagNote, diagState, diagRefId, setDiagRefId, copyDiagnostics, sendDiagnostics };
+  return { diagNote, setDiagNote, diagState, diagRefId, copied, copyDiagnostics, sendDiagnostics };
 }
 
 /** Settings › About: the version, what is sent, and a report when something went wrong.
@@ -133,7 +133,7 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
         <Group>
           <Row title={t('aboutSent')} desc={t('aboutSentDesc')} />
           <Row title={t('countsTitle')} desc={t('countsDesc')} aside={<Toggle enabled={counts === 'yes'} onChange={(on) => setPref('counts', on ? 'yes' : 'no')} label={t('countsTitle')} />} />
-          <Row title={t('tabHistory')} desc={t('aboutHistoryDesc')} aside={<button onClick={onHistory} className={btnSecondary}>{t('aboutOpenHistory')}</button>} />
+          <Row title={t('tabHistory')} desc={t(copyState() ? 'aboutHistoryCopied' : 'aboutHistoryDesc')} aside={<button onClick={onHistory} className={btnSecondary}>{t('aboutOpenHistory')}</button>} />
         </Group>
       </Section>
 
@@ -148,22 +148,10 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
               rows={2}
               className={`${fieldClass} h-auto py-2 resize-none leading-[1.45]`}
             />
-            <div className="flex flex-wrap items-center gap-2">
-              <button onClick={() => { void report.sendDiagnostics(); }} disabled={report.diagState === 'sending'} className={btnPrimary}>
-                {report.diagState === 'sending' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
-                {report.diagState === 'sending' ? t('diagSending') : t('diagSend')}
-              </button>
-              <button onClick={() => { void report.copyDiagnostics(); }} className={btnSecondary}>
-                {report.diagState === 'copied' ? <Check size={13} /> : <Copy size={13} />}
-                {report.diagState === 'copied' ? t('diagCopied') : t('diagCopy')}
-              </button>
-              <button onClick={() => { void diagOpenFolder().catch(() => {}); }} className={btnSecondary}>
-                <FolderOpen size={13} /> {t('diagOpenFolder')}
-              </button>
-              <button onClick={() => { void diagClear().catch(() => {}); report.setDiagRefId(''); }} className={btnGhost}>
-                {t('diagClear')}
-              </button>
-            </div>
+            <button onClick={() => { void report.sendDiagnostics(); }} disabled={report.diagState === 'sending'} className={btnPrimary}>
+              {report.diagState === 'sending' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+              {report.diagState === 'sending' ? t('diagSending') : t('diagSend')}
+            </button>
             {report.diagRefId && (
               <div className="flex items-center gap-2 rounded-[8px] bg-accent-soft px-3 py-2 text-[12.5px] text-accent-ink">
                 <CheckCircle2 size={14} className="shrink-0" />
@@ -172,8 +160,12 @@ export default function AboutTab({ appVersion, update, checkingUpdate, onCheck, 
               </div>
             )}
             {(report.diagState === 'failed' || report.diagState === 'limit') && (
-              <div className="flex items-center gap-2 rounded-[8px] bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
-                <AlertTriangle size={14} className="shrink-0" /> {t(report.diagState === 'limit' ? 'diagSendLimit' : 'diagSendFailed')}
+              <div className="flex flex-wrap items-center gap-2 rounded-[8px] bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span className="min-w-0 flex-1 basis-48">{t(report.diagState === 'limit' ? 'diagSendLimit' : 'diagSendFailed')}</span>
+                <button onClick={() => { void report.copyDiagnostics(); }} className={btnSecondary}>
+                  {report.copied ? <Check size={13} /> : <Copy size={13} />} {t(report.copied ? 'diagCopied' : 'diagCopy')}
+                </button>
               </div>
             )}
           </div>

@@ -81,6 +81,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(sound_off::GUARD_ARG) {
         sound_off::guard(std::env::args_os().nth(2).unwrap_or_default().into());
     }
+    // … and as the one who asks macOS afresh whether the screen may be seen.
+    if std::env::args().nth(1).as_deref() == Some(ocr::SEES_ARG) {
+        ocr::says_whether();
+    }
     packaged::keep_inside();
     let builder = tauri::Builder::default();
     // Opening the app again shows the one that runs (macOS does this by itself). A second copy
@@ -215,6 +219,7 @@ fn main() {
             overlay::overlay_browser,
             weight::app_weight,
             counts::count,
+            counts::count_first,
             counts::counts_due,
             counts::counts_sent,
             subtitles::subtitles_permission,
@@ -284,8 +289,6 @@ fn main() {
             diag::transcript_debug_enabled,
             diag::transcript_debug_audio,
             diag::diag_report,
-            diag::diag_clear,
-            diag::diag_open_folder,
             commands::resize_transcript_window,
             commands::recording_layout,
             commands::set_recording_expanded,
@@ -325,6 +328,7 @@ fn main() {
             history::last_result,
             history::history_correct,
             history::history_list,
+            history::history_changes,
             history::history_dictations,
             history::history_delete,
             history::history_set_pinned,
@@ -358,6 +362,7 @@ fn main() {
             brain::stop_reading_aloud,
             ocr::open_screen_recording_settings,
             ocr::screen_recording_status,
+            ocr::screen_recording_here,
             ocr::request_screen_recording,
             history::history_image,
             history::history_open_image,
@@ -430,6 +435,10 @@ fn main() {
                     return;
                 }
                 sound_off::release_mute_if_held();
+                counts::ended(_app);
+            }
+            if let tauri::RunEvent::Exit = &event {
+                counts::ended(_app);
             }
         });
 }

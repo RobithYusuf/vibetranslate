@@ -11,6 +11,8 @@ import Toggle from '../Toggle';
 import Select from '../Select';
 import { Section, Group, Row, Segmented, btnSecondary, btnDanger, btnGhost, fieldClass, underLights } from './ui';
 import FixWords from './FixWords';
+import HistoryCopy from './HistoryCopy';
+import { COPY, copyState } from '@/services/historyCopy';
 import { Listen, ListenIcon } from './Listen';
 import Made, { PLACE, doerName } from './Made';
 import FilmText from './FilmText';
@@ -346,6 +348,8 @@ export default function HistoryTab() {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [copies, setCopies] = useState(() => !!copyState());
+  useEffect(() => { const look = () => setCopies(!!copyState()); window.addEventListener(COPY, look); return () => window.removeEventListener(COPY, look); }, []);
   const [page, setPage] = useState(1);
   const toCheck = useLooked().looked.wrong.length;
   /** The map in place of the list, the word that is open in it, and the one the list was opened with from there. */
@@ -416,7 +420,7 @@ export default function HistoryTab() {
   return (
     <div ref={top} className="space-y-6">
       {showSettings && (
-        <Section title={t('histSettings')} footnote={t('histPrivacyNote')}>
+        <Section title={t('histSettings')} footnote={t(copies ? 'hcNote' : 'histPrivacyNote')}>
           <Group>
             <Row
               title={t('histKeep')}
@@ -442,10 +446,11 @@ export default function HistoryTab() {
                 />
               }
             />
+            <HistoryCopy />
             {total > 0 && (
               <Row
                 title={t('histClear')}
-                desc={confirmClear ? t('histClearConfirm') : t('histClearDesc')}
+                desc={confirmClear ? t('histClearConfirm') : t(copies ? 'hcClear' : 'histClearDesc')}
                 aside={confirmClear ? (
                   <>
                     <button type="button" className={btnSecondary} onClick={() => setConfirmClear(false)}>{t('cancel')}</button>

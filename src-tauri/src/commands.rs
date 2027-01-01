@@ -21,6 +21,7 @@ pub fn dev_log(msg: String) {
 pub fn quit_app(app: AppHandle) {
     crate::sound_off::release_mute_if_held();
     // See the tray Quit handler: without this, Windows strands a ghost tray icon.
+    crate::counts::ended(&app);
     app.cleanup_before_exit();
     std::process::exit(0);
 }

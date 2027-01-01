@@ -1,21 +1,26 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { AlertTriangle, Check, Languages, Loader2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Check, Languages, Loader2, Monitor, Moon, RotateCcw, Sun } from 'lucide-react';
 import { useI18n, UI_LANGUAGES } from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import { translateText } from '@/services/openai';
+import { countWelcome } from '@/services/counts';
 import { diag, errorKind } from '@/services/diag';
 import { LANGUAGES } from '@/utils/constants';
 import { isMac, languageName, readsPictures } from '@/utils/helpers';
 import Select from '@/components/Select';
 import SelectShow from '@/components/SelectShow';
 import logoMark from '@/assets/logo-mark.png';
-import { Banner, Segmented, btnGhost, btnLink, btnPrimary, btnSecondary } from '@/components/settings/ui';
-import ShortcutGuide, { KeyPicture, useShortcutHint } from '@/components/KeyboardHint';
+import { useThemePref } from '@/components/settings/theme';
+import Toggle from '@/components/Toggle';
+import { Banner, Group, Keys, Row, Segmented, btnGhost, btnLink, btnPrimary, btnSecondary } from '@/components/settings/ui';
+import { KeyPicture, useShortcutHint } from '@/components/KeyboardHint';
 
-type Step = 'try' | 'allow' | 'done';
+type Step = 'set' | 'try';
 type Phase = 'idle' | 'working' | 'done' | 'failed';
+const SEEN = 'vt-welcome-seen';
 
 // A message people really send. Never in the language it is about to be translated into.
 const SAMPLE = {
@@ -48,17 +53,17 @@ function useHeldKeys(ids: string[], fired: boolean): string[] {
 }
 
 /**
- * The first thing a new user sees, instead of a page of settings: translate one sentence with the
- * real shortcut, then allow it in other apps, then where the app lives. The practice text is ours,
- * so it works before any permission: while this window is in front Rust sends the shortcut here
- * (practice_shortcuts) and not to the app behind it.
+ * The first thing a new user sees, in two steps: the few things worth choosing (and what macOS has to allow), then one
+ * sentence translated with the real shortcut. The practice text is ours, so it works before any permission: while this
+ * window is in front Rust sends the shortcut here (practice_shortcuts) and not to the app behind it.
  */
-export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }: {
+export function Welcome({ permissions, accessibility, autoStart, onAutoStart, onAllow, onDone }: {
   /** The macOS permission rows, live, from Settings. */
   permissions: ReactNode;
   /** null = not known yet, or not a Mac. */
   accessibility: boolean | null;
-  permsOk: boolean;
+  autoStart: boolean;
+  onAutoStart: (on: boolean) => void;
   onAllow: () => void;
   onDone: (openTab?: 'home' | 'shortcuts') => void;
 }) {
@@ -66,14 +71,21 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   const s = useAppStore();
   const mac = isMac();
 
-  // Decided once: granting a permission must not make its own page vanish.
-  const [skipAllow, setSkipAllow] = useState<boolean | null>(mac ? null : true);
-  useEffect(() => {
-    if (skipAllow === null && accessibility !== null) setSkipAllow(permsOk);
-  }, [skipAllow, accessibility, permsOk]);
-  const steps: Step[] = skipAllow ? ['try', 'done'] : ['try', 'allow', 'done'];
-  const [step, setStep] = useState<Step>('try');
-  const at = Math.max(0, steps.indexOf(step));
+  // Opened again from the guide: everything is chosen already, so straight to the practice.
+  const [step, setStep] = useState<Step>(s.prefs.welcomeDone ? 'try' : 'set');
+  const [theme, setTheme] = useThemePref();
+  // Usage numbers are on unless somebody says no, and nothing is counted before this page was left (services/counts.ts).
+  const [counts, setCounts] = useState(s.prefs.welcomeDone ? s.prefs.counts === 'yes' : s.prefs.counts !== 'no');
+  // Seen once already, and not finished then.
+  const [again] = useState(() => { try { return localStorage.getItem(SEEN) !== null; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem(SEEN, '1'); } catch { /* then it counts as the first time */ } }, []);
+  const leave = (tab?: 'home' | 'shortcuts') => {
+    if (!s.prefs.welcomeDone) {
+      s.setPref('counts', counts ? 'yes' : 'no');
+      if (counts) countWelcome([step === 'set' ? 'welcomeFirst' : phase === 'done' ? 'welcomeWorked' : phase === 'failed' ? 'welcomeFailed' : 'welcomeUntried', ...(accessibility === false ? ['welcomeNoAccess'] : []), ...(again ? ['welcomeAgain'] : [])]);
+    }
+    onDone(tab);
+  };
 
   const sample = s.targetLang !== language ? SAMPLE[language] : language === 'id' ? SAMPLE.en : SAMPLE.es;
   const [text, setText] = useState(sample);
@@ -108,15 +120,24 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
     const has = !!f && f.value.slice(f.selectionStart, f.selectionEnd).trim() !== '';
     setSelected(has);
     if (has) {
-      setRange([f.selectionStart, f.selectionEnd]);
+      const [from, to] = [f.selectionStart, f.selectionEnd];
+      setRange((was) => (was[0] === from && was[1] === to ? was : [from, to]));
       setMissed(false);
     }
   }, []);
   // onSelect waits for the mouse button to come up; the block has to grow while it is dragged.
   useEffect(() => {
     const on = () => { if (document.activeElement === field.current) readSelection(); };
+    // That event comes a moment after the pointer: while the button is down it is looked at in each picture, so that the block stays with the hand.
+    let frame = 0;
+    const follow = () => { flushSync(readSelection); frame = requestAnimationFrame(follow); };
+    const down = (e: PointerEvent) => { if (e.target === field.current) { cancelAnimationFrame(frame); frame = requestAnimationFrame(follow); } };
+    const up = () => cancelAnimationFrame(frame);
     document.addEventListener('selectionchange', on);
-    return () => document.removeEventListener('selectionchange', on);
+    document.addEventListener('pointerdown', down);
+    const ends = ['pointerup', 'pointercancel', 'blur'];
+    ends.forEach((e) => window.addEventListener(e, up));
+    return () => { up(); document.removeEventListener('selectionchange', on); document.removeEventListener('pointerdown', down); ends.forEach((e) => window.removeEventListener(e, up)); };
   }, [readSelection]);
 
   // The real thing on the practice text: only the selected part is translated and replaced.
@@ -201,9 +222,15 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
   const [dragging, setDragging] = useState(false);
   const showing = selecting && !near && text.trim() !== '';
 
-  const next = () => setStep(steps[Math.min(at + 1, steps.length - 1)]);
   const heading = 'text-[26px] font-semibold leading-[1.2] tracking-[-0.02em] text-ink text-balance';
   const body = 'mt-2 max-w-[52ch] text-[14px] leading-[1.55] text-ink-2 text-pretty';
+
+  const more: { title: string; desc: string; keys: string }[] = [
+    { title: t('translatePopup'), desc: t('translatePopupDesc'), keys: s.popupShortcut },
+    ...(s.voiceEnabled ? [{ title: t('voiceOriginalLabel'), desc: t('welDictateDesc'), keys: s.voiceOriginalShortcut }] : []),
+    ...(readsPictures() && s.prefs.screenshotEnabled ? [{ title: t('screenshotTranslate'), desc: t('screenshotTranslateDesc'), keys: s.prefs.screenshotShortcut }] : []),
+  ];
+  const blocked = mac && accessibility === false;
 
   const tryStep = (
     <>
@@ -231,19 +258,10 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
         )}
         {showing && <SelectShow text={text} onDown={setDragging} className="px-5 pt-5 text-[18px] leading-[1.5]" />}
         </div>
-        <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-2.5">
-          <span className="text-[12.5px] text-ink-2">{t('welTo')}</span>
-          <Select
-            value={s.targetLang}
-            onChange={s.setTargetLang}
-            options={LANGUAGES.filter((l) => l.code !== 'auto').map((l) => ({ value: l.code, label: languageName(l.code, language), icon: <Languages size={14} /> }))}
-            className="w-[200px]"
-          />
-        </div>
       </div>
 
       <div className="mt-6 [@media(max-height:620px)]:mt-3 flex items-center gap-6">
-        {(selecting || !hint.unknown) && (
+        {phase !== 'done' && (selecting || !hint.unknown) && (
           <div className="grid h-[116px] w-[330px] shrink-0 place-items-center">
             <KeyPicture
               ids={selecting ? ['m0'] : ids}
@@ -277,7 +295,7 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
                   {wayland ? t('waylandNote') : (
                     <>
                       {t('welStuck')}{' '}
-                      <button type="button" onClick={() => onDone('shortcuts')} className={`${btnLink} !text-[12.5px]`}>{t('welStuckAction')}</button>
+                      <button type="button" onClick={() => leave('shortcuts')} className={`${btnLink} !text-[12.5px]`}>{t('welStuckAction')}</button>
                     </>
                   )}
                 </span>
@@ -288,36 +306,47 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
           )}
         </div>
       </div>
-    </>
-  );
-
-  const allowStep = (
-    <>
-      <h1 className={heading}>{t('welAllowTitle')}</h1>
-      <p className={body}>{t('welAllowBody')}</p>
-      <div className="mt-7">{permissions}</div>
-    </>
-  );
-
-  const more: { title: string; desc: string; keys: string }[] = [
-    { title: t('translateReplace'), desc: t('translateReplaceDesc'), keys: s.shortcut },
-    { title: t('translatePopup'), desc: t('translatePopupDesc'), keys: s.popupShortcut },
-    ...(s.voiceEnabled ? [{ title: t('voiceOriginalLabel'), desc: t('welDictateDesc'), keys: s.voiceOriginalShortcut }] : []),
-    ...(readsPictures() && s.prefs.screenshotEnabled ? [{ title: t('screenshotTranslate'), desc: t('screenshotTranslateDesc'), keys: s.prefs.screenshotShortcut }] : []),
-  ];
-  const blocked = mac && accessibility === false;
-  const doneStep = (
-    <>
-      <h1 className={heading}>{t(blocked ? 'welAlmostTitle' : 'welReadyTitle')}</h1>
-      <p className={body}>{t(mac ? 'welReadyMac' : 'welReadyTray')}{!blocked && ` ${t('welReadyKeys')}`}</p>
+      {phase === 'done' && (
+        <div className="vt-swap mt-5">
+          <div className="mb-2 text-[13px] font-semibold text-ink">{t('welMore')}</div>
+          <Group>{more.map((m) => <Row key={m.title} title={m.title} desc={m.desc} aside={<Keys shortcut={m.keys} />} />)}</Group>
+        </div>
+      )}
       {blocked && (
-        <div className="mt-6">
+        <div className="mt-5">
           <Banner icon={AlertTriangle} action={<button type="button" onClick={onAllow} className={btnPrimary}>{t('allowAccessibility')}</button>}>
             {t('welBlocked')}
           </Banner>
         </div>
       )}
-      <div className="mt-5"><ShortcutGuide items={more} small /></div>
+      <p className="mt-5 text-[12.5px] leading-[1.5] text-ink-2">{t(mac ? 'welReadyMac' : 'welReadyTray')}</p>
+    </>
+  );
+
+  const setPage = (
+    <>
+      <h1 className={heading}>{t('welSetTitle')}</h1>
+      <p className={body}>{t('welSetBody')}</p>
+      <Group className="mt-5">
+        <Row
+          title={t('welTo')}
+          aside={(
+            <Select
+              value={s.targetLang}
+              onChange={s.setTargetLang}
+              options={LANGUAGES.filter((l) => l.code !== 'auto').map((l) => ({ value: l.code, label: languageName(l.code, language), icon: <Languages size={14} /> }))}
+              className="w-[220px]"
+            />
+          )}
+        />
+        <Row
+          title={t('welLook')}
+          aside={<Segmented className="w-[300px]" value={theme} onChange={setTheme} options={[{ value: 'system', label: t('themeSystem'), icon: <Monitor size={13} /> }, { value: 'light', label: t('themeLight'), icon: <Sun size={13} /> }, { value: 'dark', label: t('themeDark'), icon: <Moon size={13} /> }]} />}
+        />
+        <Row title={t('startAtLogin')} desc={t('startAtLoginDesc')} aside={<Toggle enabled={autoStart} onChange={onAutoStart} label={t('startAtLogin')} />} />
+        <Row title={t('countsTitle')} desc={t('countsDesc')} aside={<Toggle enabled={counts} onChange={setCounts} label={t('countsTitle')} />} />
+      </Group>
+      {permissions && <div className="mt-5">{permissions}</div>}
     </>
   );
 
@@ -334,35 +363,25 @@ export function Welcome({ permissions, accessibility, permsOk, onAllow, onDone }
           onChange={s.setUiLanguage}
           options={UI_LANGUAGES.map((l) => ({ value: l.code, label: l.nativeName }))}
         />
-        <button type="button" onClick={() => onDone()} className={btnGhost}>{t('welSkip')}</button>
+        <button type="button" onClick={() => leave()} className={btnGhost}>{t('welSkip')}</button>
       </div>
 
       <main className="min-h-0 flex-1 overflow-y-auto px-8">
         <div key={step} className="vt-section mx-auto flex min-h-full w-full max-w-[600px] flex-col justify-center py-6 [@media(max-height:620px)]:py-2">
-          {step === 'try' ? tryStep : step === 'allow' ? allowStep : doneStep}
+          {step === 'try' ? tryStep : setPage}
         </div>
       </main>
 
       <footer className="mx-auto flex w-full max-w-[664px] shrink-0 items-center justify-between gap-4 px-8 pb-7 pt-3">
-        <span className="text-[12.5px] tabular-nums text-ink-2">{skipAllow !== null && t('welStep').replace('{n}', String(at + 1)).replace('{total}', String(steps.length))}</span>
+        <span className="text-[12.5px] tabular-nums text-ink-2">{t('welStep').replace('{n}', step === 'set' ? '1' : '2').replace('{total}', '2')}</span>
         <div className="flex items-center gap-2">
-          {at > 0 && <button type="button" onClick={() => setStep(steps[at - 1])} className={btnGhost}>{t('welBack')}</button>}
-          {step === 'done' ? (
+          {step === 'set' ? <button type="button" onClick={() => setStep('try')} className={btnPrimary}>{t('welNext')}</button> : (
             <>
-              <button type="button" onClick={() => onDone('home')} className={btnGhost}>{t('welSettings')}</button>
-              <button
-                type="button"
-                onClick={() => { onDone(); void invoke('hide_settings_window').catch(() => {}); }}
-                className={blocked ? btnSecondary : btnPrimary}
-              >
-                {t('welClose')}
-              </button>
+              <button type="button" onClick={() => setStep('set')} className={btnGhost}>{t('welBack')}</button>
+              <button type="button" onClick={() => leave('home')} className={btnGhost}>{t('welSettings')}</button>
+              {/* Quiet until the sentence is translated: the page's own action comes first. */}
+              <button type="button" onClick={() => { leave(); void invoke('hide_settings_window').catch(() => {}); }} className={phase === 'done' && !blocked ? btnPrimary : btnSecondary}>{t('welClose')}</button>
             </>
-          ) : (
-            // Quiet until the step is done: the page's own action comes first.
-            <button type="button" onClick={next} className={(step === 'try' ? phase === 'done' : accessibility) ? btnPrimary : btnSecondary}>
-              {t(step === 'allow' && !accessibility ? 'welLater' : 'welNext')}
-            </button>
           )}
         </div>
       </footer>

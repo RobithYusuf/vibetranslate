@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { relaunch } from '@tauri-apps/plugin-process';
 import { ALargeSmall, AppWindow, ArrowRight, Captions, ChevronDown, ChevronLeft, ChevronRight, Film, Languages, RectangleEllipsis, SlidersHorizontal, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { useHandCursor } from '@/hooks/useHandCursor';
@@ -102,7 +103,22 @@ export default function SubtitleOverlay() {
   useEffect(() => { void invoke<boolean>('subtitles_can_speak').then(setCanSpeak, () => setCanSpeak(false)); }, []);
   // Whether we may read the film's window: macOS asks the user for that, and only when they switch it on.
   const [maySee, setMaySee] = useState<boolean | null>(null);
-  useEffect(() => { void invoke<boolean>('screen_recording_status').then(setMaySee, () => setMaySee(false)); }, []);
+  // It is switched on in System Settings, but only the app that is opened again can use it.
+  const [again, setAgain] = useState(false), [putOff, setPutOff] = useState(false);
+  const seeWhether = useCallback(async () => {
+    const here = await invoke<boolean>('screen_recording_here').catch(() => false);
+    setMaySee(here);
+    setAgain(!here && await invoke<boolean>('screen_recording_status').catch(() => false));
+  }, []);
+  useEffect(() => { void seeWhether(); }, [seeWhether]);
+  // They are in System Settings for it now, which tells nobody: looked at for two minutes.
+  const [waits, setWaits] = useState(0);
+  useEffect(() => {
+    if (!waits || again || maySee) return;
+    let left = 80;
+    const timer = setInterval(() => { if (left-- > 0) void seeWhether(); else clearInterval(timer); }, 1500);
+    return () => clearInterval(timer);
+  }, [waits, again, maySee, seeWhether]);
   const read = prefs.read === true && maySee === true;
   const wantsVoice = translate && prefs.voice !== 'off' && canSpeak === true && canSay(to);
   // Its model may still have to come: the words do not wait for it.
@@ -410,12 +426,21 @@ export default function SubtitleOverlay() {
     return () => { clearTimeout(timer); setAsking(false); };
   }, [stage.is]);
   const asks = asking && prefs.read === undefined && !wrong && !view.whole;
+  // They want it and have allowed it: said for a moment, over the words.
+  const wantsAgain = again && prefs.read === true;
+  useEffect(() => {
+    if (!wantsAgain) return;
+    const timer = setTimeout(() => setPutOff(true), ASK_MS);
+    return () => clearTimeout(timer);
+  }, [wantsAgain, putOff]);
+  const reopens = wantsAgain && !putOff && stage.is === 'listening' && !wrong && !view.whole;
+  const reopen = () => void relaunch().catch(() => { /* they can do it themselves */ });
   useEffect(() => {
     if (!follows) return;
     const timer = setTimeout(() => setFollows(false), FOLLOWS_MS);
     return () => clearTimeout(timer);
   }, [follows]);
-  const text = lines.length > 0 && !asks;
+  const text = lines.length > 0 && !asks && !reopens;
 
   const resting = !text && !options && !wrong && stage.is === 'listening';
   const [greeted, setGreeted] = useState(false);
@@ -425,7 +450,7 @@ export default function SubtitleOverlay() {
     return () => clearTimeout(timer);
   }, [stage.is]);
   // Between two scenes only the two buttons stay, faint.
-  const bare = resting && greeted && !asks && !follows;
+  const bare = resting && greeted && !asks && !reopens && !follows;
   const original = prefs.original && prefs.translate;
   const usual = Math.max(LEAST_HEIGHT, Math.ceil(size.px * LINE * LINES + EDGE + (original ? size.px * 0.62 * 1.4 + 6 : 0)));
   const voices = canSpeak && translate && canSay(to);
@@ -531,10 +556,13 @@ export default function SubtitleOverlay() {
   const letRead = async (on: boolean) => {
     change({ read: on });
     if (!on || maySee) return;
+    setPutOff(false);
     const ok = await invoke<boolean>('request_screen_recording').catch(() => false);
-    setMaySee(ok);
+    await seeWhether();
+    if (ok) return;
+    setWaits((n) => n + 1);
     // macOS asks only once: from then on it is a switch in its settings.
-    if (!ok) void invoke('open_screen_recording_settings').catch(() => {});
+    void invoke('open_screen_recording_settings').catch(() => {});
   };
 
   const close = useCallback(() => void invoke('subtitles_close'), []);
@@ -631,7 +659,9 @@ export default function SubtitleOverlay() {
               {label(Film, 'subRead')}
               <span className="flex gap-1.5">
                 {([[true, 'subReadOn'], [false, 'subReadOff']] as const).map(([v, k]) => <button key={k} type="button" aria-pressed={read === v} onClick={() => void letRead(v)} className={chip(read === v)}>{t(k)}</button>)}
-                <span className="self-center pl-1.5 text-[11.5px] text-white/60">{t(maySee === false ? 'subReadAsk' : 'subReadNote')}</span>
+                {wantsAgain
+                  ? <button type="button" onClick={reopen} title={t('subReadAgainNote')} className={chip(false)}>{t('permReopen')}</button>
+                  : <span className="self-center pl-1.5 text-[11.5px] text-white/60">{t(maySee === false && !again ? 'subReadAsk' : 'subReadNote')}</span>}
               </span>
               {isMac() && (
                 <>
@@ -730,6 +760,11 @@ export default function SubtitleOverlay() {
                     <span className="block font-semibold">{t('subReadFilm')}</span>
                     <span className="block text-white/70">{t(maySee === false ? 'subReadFilmAllow' : 'subReadFilmNote')}</span>
                   </>
+                ) : reopens ? (
+                  <>
+                    <span className="block font-semibold">{t('subReadAgain')}</span>
+                    <span className="block text-white/70">{t('subReadAgainNote')}</span>
+                  </>
                 ) : follows ? (
                   <>
                     <span className="block font-semibold">{t('subFollows')}</span>
@@ -746,6 +781,12 @@ export default function SubtitleOverlay() {
                 <span className="flex shrink-0 gap-1.5">
                   <button type="button" onClick={() => change({ read: false })} className="vt-press h-8 rounded-[8px] bg-white/10 px-3 text-[13px] text-white/85 hover:bg-white/20">{t('subReadNo')}</button>
                   <button type="button" onClick={() => void letRead(true)} className={action}>{t('subReadOn')}</button>
+                </span>
+              )}
+              {reopens && (
+                <span className="flex shrink-0 gap-1.5">
+                  <button type="button" onClick={() => setPutOff(true)} className="vt-press h-8 rounded-[8px] bg-white/10 px-3 text-[13px] text-white/85 hover:bg-white/20">{t('subReadLater')}</button>
+                  <button type="button" onClick={reopen} className={action}>{t('permReopen')}</button>
                 </span>
               )}
               {stage.is === 'failed' && <button type="button" onClick={() => (stage.note === 'subNoDownload' ? void download(need) : setRound((n) => n + 1))} className={action}>{t('popupRetry')}</button>}

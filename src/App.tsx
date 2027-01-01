@@ -8,6 +8,7 @@ import { useScreenshotTranslate } from './hooks/useScreenshotTranslate';
 import { ACCOUNT } from '@/services/account';
 import { onTicketWanted, renewCompanion } from '@/services/companion';
 import { sendCounts } from '@/services/counts';
+import { copyHistory } from '@/services/historyCopy';
 import { configureHistory } from './services/history';
 import { pasteLast } from './services/pasteLast';
 import { readSelected, stopReading } from './services/readAloud';
@@ -182,6 +183,16 @@ function App() {
     const first = setTimeout(() => void sendCounts(), 20_000), again = setInterval(() => void sendCounts(), 3_600_000);
     return () => { clearTimeout(first); clearInterval(again); };
   }, [isMainWindow, isBrain, prefs.counts]);
+
+  // The copy of the history on the website, for who switched it on: a moment after something changed, and once an hour what was missed.
+  useEffect(() => {
+    if (!(isMainWindow || isBrain)) return;
+    let soon = 0;
+    const later = (ms: number) => { clearTimeout(soon); soon = window.setTimeout(() => void copyHistory(), ms); };
+    const heard = listen('history-changed', () => later(15_000)), timer = setInterval(() => void copyHistory(), 3_600_000);
+    later(40_000);
+    return () => { clearTimeout(soon); clearInterval(timer); void heard.then((stop) => stop()); };
+  }, [isMainWindow, isBrain]);
 
   // The companion program belongs to the app and is never asked about: what an update left open is made up for here, and once an hour it is
   // asked whether it may still be used. In the hidden page too: whoever only presses its key never opens the settings.

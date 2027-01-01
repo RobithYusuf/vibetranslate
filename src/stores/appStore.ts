@@ -87,8 +87,10 @@ export interface Prefs {
   voicePopupMovable: boolean;
   /** How much louder the microphone is made, in dB; -1 = as much as it needs (services/micMemory.ts). */
   micBoostDb: number;
-  /** Whether it may be told how often each feature is used, as numbers only: '' = not asked yet (services/counts.ts). */
+  /** Whether it may be told how often each feature is used, as numbers only: '' = never told about it, so no (services/counts.ts). */
   counts: '' | 'yes' | 'no';
+  /** Who used the app before it counted is told once (settings/CountsNotice.tsx): 'shown' until one of its buttons is pressed. */
+  countsNotice: '' | 'shown' | 'done';
   /** The model that writes live text (utils/liveModels.ts); '' = never chosen. */
   voiceLiveModel: string;
   /** The engine was chosen by hand while live text was on (see utils/engineMeant.ts). */
@@ -133,6 +135,7 @@ export const DEFAULT_PREFS: Prefs = {
   voicePopupMovable: false,
   micBoostDb: -1,
   counts: '',
+  countsNotice: '',
   voiceLiveModel: '',
   voiceEngineMeant: false,
   quickTexts: [],
@@ -158,6 +161,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
   if (out.voiceFrom !== 'auto' && !Object.keys(LANGUAGE_MAP).includes(out.voiceFrom)) out.voiceFrom = '';
   if (!Object.keys(LANGUAGE_MAP).includes(out.voiceTo)) out.voiceTo = '';
   if (out.counts !== 'yes' && out.counts !== 'no') out.counts = '';
+  if (out.countsNotice !== 'shown' && out.countsNotice !== 'done') out.countsNotice = '';
   if (out.voiceReturn !== 'stay') out.voiceReturn = 'there';
   if (!(out.micBoostDb >= 0 && out.micBoostDb <= 24)) out.micBoostDb = -1;
   if (!(out.soundVolume >= 10 && out.soundVolume <= 200)) out.soundVolume = DEFAULT_PREFS.soundVolume;

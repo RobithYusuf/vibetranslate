@@ -17,14 +17,6 @@ export async function diagReport(header: string): Promise<string> {
   return await invoke<string>('diag_report', { header });
 }
 
-export async function diagClear(): Promise<void> {
-  await invoke('diag_clear');
-}
-
-export async function diagOpenFolder(): Promise<void> {
-  await invoke('diag_open_folder');
-}
-
 /** Coarse error class for logs: status codes and known failure kinds, not raw server text. */
 export function errorKind(msg: string): string {
   const m = msg.toLowerCase();

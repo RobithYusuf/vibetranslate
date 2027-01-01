@@ -107,6 +107,10 @@ export function useScreenshotTranslate() {
       try {
         shot = await invoke<Shot | null>('screenshot_text', { mode, hint: translations[st.uiLanguage].shotHint });
       } catch (e) {
+        if (String(e).includes('open again')) {
+          await say('leScreenAgain', 'Open VibeTranslate again', 'Screen Recording is allowed. It takes effect once the app was opened again.');
+          return;
+        }
         if (String(e).includes('permission')) {
           diag('screenshot', 'screen recording not granted');
           void invoke('open_screen_recording_settings').catch(() => {});

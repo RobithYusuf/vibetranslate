@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.0.160',
+    date: '2027-01-02',
+    changes: [
+      { en: 'A shorter first page for new users, tried out right there', id: 'Halaman awal lebih singkat, bisa langsung dicoba di situ' },
+      { en: 'Mac: clearer permissions, and ⌘ no longer acts as if held after translating', id: 'Mac: izin lebih jelas, dan ⌘ tidak lagi seperti tertahan setelah menerjemahkan' },
+      { en: 'Usage numbers help us improve, without text or voice; switch them off under About', id: 'Hitungan pemakaian untuk perbaikan, tanpa teks atau suara; bisa dimatikan di Tentang' },
+    ],
+  },
+  {
     version: '1.0.159',
     date: '2027-01-01',
     changes: [

@@ -38,6 +38,7 @@ export async function copyScreenText(): Promise<void> {
     await hideLoading();
   } catch (e) {
     const msg = String(e);
+    if (msg.includes('open again')) return await fail('leScreenAgain');
     if (msg.includes('permission')) {
       diag('screenshot', 'screen recording not granted');
       void invoke('open_screen_recording_settings').catch(() => {});

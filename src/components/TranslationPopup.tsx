@@ -244,7 +244,8 @@ export default function TranslationPopup() {
       if (!improve) cacheTranslation(cacheKey, result.translatedText);
       show(result.translatedText);
       if (failed && data.from) {
-        recordHistory({ ...data.from, source: data.original, result: result.translatedText, sourceLang: data.sourceLang, targetLang: newLang, made: [...(data.from.made ?? []), step(improve ? 'improved' : 'translated', result.who, asked)] });
+        const last = step(improve ? 'improved' : 'translated', result.who, asked);
+        recordHistory({ ...data.from, source: data.original, result: result.translatedText, sourceLang: data.sourceLang, targetLang: newLang, made: [...(data.from.made ?? []), last] }, [last]);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

@@ -708,6 +708,54 @@ pub fn history_list(app: AppHandle, query: Option<String>, kind: Option<String>,
     with(&app, &mut state(), |db, _| list(db, &query, &kind, offset.unwrap_or(0).max(0), limit.unwrap_or(50).clamp(0, 500))).unwrap_or(Page { items: vec![], total: 0 })
 }
 
+/// Something that is new, different or deleted since a moment, for the copy on the website (src/services/historyCopy.ts).
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    id: String,
+    created_at: i64,
+    updated_at: i64,
+    deleted: bool,
+    kind: String,
+    source: String,
+    result: String,
+    source_lang: String,
+    target_lang: String,
+    app: String,
+    made: Vec<Step>,
+}
+
+/// The oldest change first, after the one that is named. Films stay here, and so do window titles and pictures.
+fn changes(db: &Connection, since: i64, after: &str, limit: i64) -> rusqlite::Result<Vec<Change>> {
+    let mut all = db.prepare(
+        "SELECT id, created_at, updated_at, deleted, kind, source, result, source_lang, target_lang, app, made FROM entries
+         WHERE kind <> 'subtitle' AND (updated_at, id) > (?1, ?2) ORDER BY updated_at, id LIMIT ?3",
+    )?;
+    let found = all
+        .query_map(params![since, after, limit], |r| {
+            Ok(Change {
+                id: r.get(0)?,
+                created_at: r.get(1)?,
+                updated_at: r.get(2)?,
+                deleted: r.get(3)?,
+                kind: r.get(4)?,
+                source: r.get(5)?,
+                result: r.get(6)?,
+                source_lang: r.get(7)?,
+                target_lang: r.get(8)?,
+                app: r.get(9)?,
+                made: serde_json::from_str(&r.get::<_, String>(10)?).unwrap_or_default(),
+            })
+        })?
+        .collect();
+    found
+}
+
+#[tauri::command(async)]
+pub fn history_changes(app: AppHandle, since: i64, after: String, limit: i64) -> Vec<Change> {
+    with(&app, &mut state(), |db, _| changes(db, since, &after, limit.clamp(1, 200))).unwrap_or_default()
+}
+
 /// One dictation, as it was heard.
 #[derive(Serialize)]
 pub struct Dictation {
@@ -827,6 +875,23 @@ mod tests {
         std::fs::write(d.0.join(old::FILE), store.to_string()).unwrap();
         std::fs::create_dir_all(d.0.join(old::TEXTS)).unwrap();
         std::fs::write(d.0.join(old::TEXTS).join("film-f0.txt"), "3\tHalo.\tHello.\n65\tCuaca buruk.\tBad weather.\nnot a line\n").unwrap();
+    }
+
+    #[test]
+    fn what_changed_is_told_once_and_never_a_film() {
+        let d = Dir::new("changes");
+        let db = open_history(&d.0).unwrap();
+        for (id, kind, at) in [("b", "voice", 10), ("a", "translate", 10), ("c", "popup", 20), ("f", "subtitle", 15)] {
+            db.execute("INSERT INTO entries (id, created_at, updated_at, kind, source, result, source_lang, target_lang, app, title, image, made) VALUES (?1, 1, ?3, ?2, 'asal', 'hasil', 'id', 'en', 'Slack', 'rahasia', '', '[{\"did\":\"heard\",\"by\":\"live-id\",\"at\":\"here\",\"ms\":210}]')", params![id, kind, at]).unwrap();
+        }
+        let ids = |since, after: &str, limit| changes(&db, since, after, limit).unwrap().into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(0, "", 50), ["a", "b", "c"]);
+        assert_eq!((ids(0, "", 1), ids(10, "a", 50), ids(20, "c", 50)), (vec!["a".into()], vec!["b".to_string(), "c".into()], vec![]));
+        assert!(!serde_json::to_string(&changes(&db, 0, "", 50).unwrap()).unwrap().contains("rahasia"), "window titles stay here");
+        assert_eq!(changes(&db, 0, "", 1).unwrap()[0].made, [Step { did: "heard".into(), by: "live-id".into(), at: "here".into(), ms: 210 }]);
+        wipe(&db, "id = ?1", &"a").unwrap();
+        let gone = changes(&db, 20, "c", 50).unwrap();
+        assert!(gone.len() == 1 && gone[0].id == "a" && gone[0].deleted && gone[0].source.is_empty(), "deleted: told, without what it said");
     }
 
     #[test]

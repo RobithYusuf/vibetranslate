@@ -29,6 +29,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { relaunch } from '@tauri-apps/plugin-process';
 import { setStartAtLogin, startsAtLogin, usePackaged } from '@/services/packaged';
 import { translateText, fetchModels } from '@/services/openai';
 import { engineInUse } from '@/services/engine';
@@ -39,6 +40,7 @@ import { openShell } from '@/utils/openShell';
 import { count } from '@/services/counts';
 import { diag } from '@/services/diag';
 import Toggle from './Toggle';
+import CountsNotice from './settings/CountsNotice';
 import FilesTab from './settings/FilesTab';
 import HomeTab from './settings/HomeTab';
 import QuickTexts from './settings/QuickTexts';
@@ -638,8 +640,11 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   const report = useProblemReport(perms);
 
   // Screen Recording, for screenshot translate: asked for when the feature is switched on (not
-  // on the first shortcut press), and re-read whenever the window comes back to the front.
+  // on the first shortcut press), and re-read whenever the window comes back to the front, or again
+  // and again while another app is in front: the switch is in System Settings, which tells nobody.
   const [screenOk, setScreenOk] = useState<boolean | null>(null);
+  // Switched on while the app runs: it can use it only after it was opened again.
+  const [screenHere, setScreenHere] = useState(true);
   const refreshScreenOk = useCallback(() => {
     if (!isMac) return;
     void invoke<boolean>('screen_recording_status').then(setScreenOk).catch(() => setScreenOk(null));
@@ -647,8 +652,16 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   useEffect(() => {
     refreshScreenOk();
     window.addEventListener('focus', refreshScreenOk);
-    return () => window.removeEventListener('focus', refreshScreenOk);
-  }, [refreshScreenOk]);
+    // Only until it is switched on: one that is taken back is seen when they come back here.
+    const timer = isMac && prefs.screenshotEnabled && screenOk !== true ? setInterval(() => {
+      if (document.hasFocus() || document.hidden) return;
+      void getCurrentWindow().isVisible().then((is) => { if (is) refreshScreenOk(); }).catch(() => { /* a browser preview */ });
+    }, 1500) : undefined;
+    return () => { clearInterval(timer); window.removeEventListener('focus', refreshScreenOk); };
+  }, [refreshScreenOk, isMac, prefs.screenshotEnabled, screenOk]);
+  useEffect(() => {
+    if (isMac && screenOk) void invoke<boolean>('screen_recording_here').then((v) => setScreenHere(v !== false)).catch(() => { /* as it was */ });
+  }, [isMac, screenOk]);
   const askScreen = useCallback(async () => {
     const ok = await invoke<boolean>('request_screen_recording').catch(() => false);
     setScreenOk(ok);
@@ -701,7 +714,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       title={t('sectionPermissions')}
       footnote={perms && !perms.accessibility ? t('macAccessibilityHelp') : undefined}
     >
-      {perms?.accessibility && micOk && (screenOk || !prefs.screenshotEnabled) ? (
+      {perms?.accessibility && micOk && ((screenOk && screenHere) || !prefs.screenshotEnabled) ? (
         <Group>
           <Row
             title={t('permAllGrantedTitle')}
@@ -753,8 +766,9 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
           <Row
             title={t('permScreen')}
             badge={screenOk === null ? null : permBadge(screenOk ? 'accent' : 'neutral', t(screenOk ? 'permGranted' : 'permOptional'))}
-            desc={t('permScreenDesc')}
-            aside={screenOk === false ? <button onClick={() => { void askScreen(); }} className={btnSecondary}>{t('allowScreen')}</button> : undefined}
+            desc={screenOk === false ? <>{t('permScreenDesc')} {t('permScreenWhich')}</> : screenOk && !screenHere ? t('permScreenAgain') : t('permScreenDesc')}
+            aside={screenOk === false ? <button onClick={() => { void askScreen(); }} className={btnSecondary}>{t('allowScreen')}</button>
+              : screenOk && !screenHere ? <button onClick={() => { void relaunch().catch(() => { /* they can do it themselves */ }); }} className={btnSecondary}>{t('permReopen')}</button> : undefined}
           />
         )}
       </Group>
@@ -1146,7 +1160,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
   );
 
   const footSays = saveStatus !== 'idle' ? <span key={saveStatus} className="vt-swap">{t(saveStatus === 'saving' ? 'saving' : 'saved')}</span>
-    : !appEnabled ? <span key="off" className="vt-swap">{t('masterOff')}</span>
+    : !appEnabled ? <span key="off" className="vt-swap font-medium text-warn">{t('masterOff')}</span>
     : permsNeedAttention ? <span className="font-medium text-warn">{t('permBadge')}</span> : null;
 
   const generalTab = (
@@ -1891,7 +1905,8 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
       <Welcome
         permissions={permissionsSection}
         accessibility={isMac && perms ? perms.accessibility : null}
-        permsOk={!permsNeedAttention}
+        autoStart={autoStart}
+        onAutoStart={(on) => { void handleAutoStartChange(on); }}
         onAllow={() => { void invoke('request_accessibility').catch(() => {}); }}
         onDone={(tab) => {
           setPractising(false);
@@ -2049,7 +2064,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         {/* The last row of the sidebar: whose account it is, and the switch for the whole app. What there is to say
             (saved, a permission missing) stands there for a moment in place of the plan, so nothing moves. */}
         <div className={`shrink-0 border-t border-line-strong py-2 ${railMode ? 'mx-2 flex flex-col items-center gap-2' : 'mx-3 flex min-h-12 items-center gap-1.5'}`}>
-          <Account open={(url) => { void openShell(url); }} rail={railMode} says={footSays} ownKey={!onFreeServer && !dictatesFree}>
+          <Account open={(url) => { void openShell(url); }} rail={railMode} says={footSays} ownKey={!onFreeServer && !dictatesFree} master={<Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />}>
             {!railMode && (
               <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2 text-[13px]">
                 <Power size={16} strokeWidth={1.8} className={`shrink-0 transition-colors duration-150 ${appEnabled ? 'text-ink-2' : 'text-ink-3'}`} aria-hidden="true" />
@@ -2057,9 +2072,6 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
               </div>
             )}
           </Account>
-          <span className="grid shrink-0 place-items-center pr-1" title={t(appEnabled ? 'masterOn' : 'masterOff')}>
-            <Toggle size="sm" enabled={appEnabled} onChange={setAppEnabled} label={t('masterSwitch')} />
-          </span>
         </div>
       </aside>
 
@@ -2076,6 +2088,7 @@ export default function Settings({ onCheckForUpdates, update }: SettingsProps = 
         <div ref={panelScrollRef} className="flex-1 min-h-0 overflow-y-auto px-7 pb-7 pt-1">
           <div className={`mx-auto w-full max-w-[820px] ${activeTab === 'companion' ? 'flex h-full flex-col' : 'space-y-6'}`}>
           {notice && <Banner tone="warn" icon={AlertTriangle}>{notice}</Banner>}
+          {settingsLoaded && activeTab !== 'companion' && <CountsNotice />}
 
           {problems.wayland && (activeTab === 'home' || activeTab === 'general' || activeTab === 'shortcuts') && (
             <Banner tone="warn" icon={AlertTriangle}>{t('waylandNote')}</Banner>

@@ -5,7 +5,8 @@
 //! One JSON a line, over its stdin and stdout; no port, nothing that another program could listen to:
 //!   to it      {"id":1,"do":"get","path":"/index.html"}              answer: {"type":"text/html","body":"..."} or "base64"
 //!              {"id":2,"do":"call","name":"...","args":{...}}        answer: any JSON
-//!              {"tell":"...","data":...}                             nothing comes back; "ticket" is the first thing it is told
+//!              {"tell":"...","data":...}                             nothing comes back; "ticket" is the first thing it is told,
+//!                                                                   "slip" comes when it has asked for one
 //!   from it    {"id":1,"answer":...}  or  {"id":1,"error":"..."}
 //!              {"event":"...","data":...}                            goes to the page
 //!              {"log":["area","text"]}                               a line for the app's own log
@@ -181,6 +182,11 @@ fn host(app: &tauri::AppHandle, name: &str, data: &Value) -> Value {
         "subtitles" if on => { crate::subtitles::subtitles_toggle(app.clone()); json!(true) }
         "subtitles" => { crate::subtitles::subtitles_close(app.clone()); json!(true) }
         "settings" => json!(tauri::async_runtime::block_on(crate::commands::show_settings_window(app.clone())).is_ok()),
+        // With a slip it may ask our server something in the name of who is signed in. The app's own pages fetch it (src/services/companion.ts).
+        "slip" => {
+            use tauri::Emitter;
+            json!(app.emit("companion-slip", ()).is_ok())
+        }
         // Esc is the app's while the program is at work.
         #[cfg(target_os = "macos")]
         "escape" if on => { crate::popup_keys::keep_escape(app); json!(true) }

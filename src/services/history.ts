@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { Step } from '@/utils/made';
+import { countMade } from './counts';
 
 /**
  * Translation history, stored on this device by the native side (src-tauri/src/history.rs).
@@ -51,7 +52,7 @@ export async function foregroundContext(): Promise<ForegroundContext> {
   }
 }
 
-/** Save one finished translation. The native side ignores it when history is off. */
+/** Save one finished translation. The native side ignores it when history is off. `anew`: what of `made` was not counted before. */
 export function recordHistory(entry: {
   kind: HistoryKind;
   source: string;
@@ -62,7 +63,8 @@ export function recordHistory(entry: {
   window?: string;
   image?: string;
   made?: Step[];
-}): void {
+}, anew: Step[] = entry.made ?? []): void {
+  countMade(entry.kind, anew);
   void invoke('history_add', {
     entry: {
       sourceLang: '',

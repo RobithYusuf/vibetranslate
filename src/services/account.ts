@@ -30,7 +30,7 @@ async function keep(value: string): Promise<void> {
   window.dispatchEvent(new Event(ACCOUNT));
 }
 
-async function ask(path: string, body?: unknown, signal?: AbortSignal): Promise<{ code: number; [k: string]: any }> {
+export async function ask(path: string, body?: unknown, signal?: AbortSignal): Promise<{ code: number; [k: string]: any }> {
   await loaded;
   const res = await fetch(`${APP_CONFIG.API_URL}/api/${path}`, {
     method: body === undefined ? 'GET' : 'POST', cache: 'no-store', signal,
@@ -41,9 +41,9 @@ async function ask(path: string, body?: unknown, signal?: AbortSignal): Promise<
 }
 
 /** What is switched on for this computer. Nothing, when the server does not say. */
-export async function fetchFeatures(): Promise<{ login: boolean; premium: boolean }> {
+export async function fetchFeatures(): Promise<{ login: boolean; premium: boolean; sync: boolean }> {
   const f: Record<string, unknown> = await ask('features').catch(() => ({}));
-  return { login: f.login === true, premium: f.premium === true };
+  return { login: f.login === true, premium: f.premium === true, sync: f.sync === true };
 }
 
 /** Whether the plans can be bought now. */
@@ -53,6 +53,11 @@ export const plansOpen = (): Promise<boolean> => fetchFeatures().then((f) => f.p
 export async function fetchCompanion(arch: string, app: string, /** It is wanted now, not only looked at: that may take one of the free days. */ use = false): Promise<{ code: number; [k: string]: any }> {
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000); // AbortSignal.timeout() is missing on an older macOS
   try { await loaded; return await ask(`companion?arch=${encodeURIComponent(arch)}&app=${encodeURIComponent(app)}${use ? '&use=1' : ''}`, undefined, ctrl.signal); } catch { return { code: 0 }; } finally { clearTimeout(timer); }
+}
+/** With it the program beside the app may ask our server something in the name of who is signed in, for an hour. The sign-in itself stays here. 0: no answer. */
+export async function fetchSlip(): Promise<{ code: number; [k: string]: any }> {
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000);
+  try { await loaded; return token ? await ask('steps/slip', {}, ctrl.signal) : { code: 401 }; } catch { return { code: 0 }; } finally { clearTimeout(timer); }
 }
 /** The headers that say who asks, for a file that Rust fetches. */
 export const whoAsks = async (): Promise<Record<string, string>> => { await loaded; return { 'X-Device-Id': getDeviceId(), ...sessionHeader() }; };
